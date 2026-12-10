@@ -6,6 +6,7 @@ import 'dart:ui' as ui;
 import 'package:comicnotes_core/comicnotes_core.dart';
 import 'package:comicnotes_design/comicnotes_design.dart';
 import 'package:comicnotes_documents/comicnotes_documents.dart';
+import 'package:comicnotes_l10n/comicnotes_l10n.dart';
 import 'package:crypto/crypto.dart';
 
 import '../sync/organization_cover_assets.dart';
@@ -24,7 +25,7 @@ Future<Uint8List> readCoverCropSource(
   final document = await covers.openDocument(documentId);
   try {
     if (document.pageCount == 0) {
-      throw const FormatException('漫画中没有可用的封面');
+      throw FormatException(tr('漫画中没有可用的封面'));
     }
     return await document.coverBytes();
   } finally {
@@ -202,7 +203,7 @@ Future<Uint8List> encodeCoverCrop(
       crop.top < -1e-9 ||
       crop.right > 1 + 1e-9 ||
       crop.bottom > 1 + 1e-9) {
-    throw ArgumentError.value(crop, 'crop', '选区必须位于图片内');
+    throw ArgumentError.value(crop, 'crop', tr('选区必须位于图片内'));
   }
   crop = crop.intersect(const ui.Rect.fromLTWH(0, 0, 1, 1));
   final source = ui.Rect.fromLTWH(
@@ -230,7 +231,7 @@ Future<Uint8List> encodeCoverCrop(
   try {
     output = await picture.toImage(width, height);
     final png = await output.toByteData(format: ui.ImageByteFormat.png);
-    if (png == null) throw const FormatException('无法生成封面图片');
+    if (png == null) throw FormatException(tr('无法生成封面图片'));
     return png.buffer.asUint8List(png.offsetInBytes, png.lengthInBytes);
   } finally {
     output?.dispose();
@@ -249,7 +250,7 @@ Future<Uri> saveCoverCrop(
   final digest = sha256.convert(bytes).toString();
   final assets = OrganizationCoverAssets(applicationSupport);
   if (!assets.write(digest, bytes)) {
-    throw const FileSystemException('无法保存裁剪封面');
+    throw FileSystemException(tr('无法保存裁剪封面'));
   }
   return Uri.parse(assets.decode('manjian-cover:$digest'));
 }

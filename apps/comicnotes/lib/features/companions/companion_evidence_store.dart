@@ -1,6 +1,7 @@
 import 'dart:convert';
 
 import 'package:comicnotes_core/comicnotes_core.dart';
+import 'package:comicnotes_l10n/comicnotes_l10n.dart';
 import 'package:sqlite3/sqlite3.dart';
 
 import 'companion_codec.dart';
@@ -31,12 +32,12 @@ final class CompanionEvidenceStore {
   }
 
   void remember(DocumentId id, CompanionIdentity identity) {
-    if (!identity.isSampled) throw StateError('新核验档案必须明确使用抽样证据。');
+    if (!identity.isSampled) throw StateError(tr('新核验档案必须明确使用抽样证据。'));
     final row = _row(id, identity.fingerprint);
     final previous = sample(id, identity.fingerprint);
     if (previous != null) {
       if (!previous.sameContent(identity)) {
-        throw StateError('当前样本与已保存样本不同，未改变原文档身份。');
+        throw StateError(tr('当前样本与已保存样本不同，未改变原文档身份。'));
       }
       return;
     }
@@ -54,7 +55,7 @@ final class CompanionEvidenceStore {
       jsonDecode(row['identity_json'] as String),
     );
     if (!legacy.sameManifest(identity)) {
-      throw StateError('原核验档案的页面索引与当前文件不同，未建立抽样档案。');
+      throw StateError(tr('原核验档案的页面索引与当前文件不同，未建立抽样档案。'));
     }
     // Keep legacy identity_json unchanged for historical review and recovery.
     database.execute(
@@ -63,6 +64,6 @@ final class CompanionEvidenceStore {
       WHERE document_id=? AND fingerprint=? AND identity_json=? AND sample_json IS NULL''',
       [encoded, now, id.value, identity.fingerprint, row['identity_json']],
     );
-    if (database.updatedRows != 1) throw StateError('核验档案已变化，请重试。');
+    if (database.updatedRows != 1) throw StateError(tr('核验档案已变化，请重试。'));
   }
 }

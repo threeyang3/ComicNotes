@@ -8,6 +8,7 @@ import 'package:comicnotes_core/comicnotes_core.dart';
 import 'package:comicnotes_design/comicnotes_design.dart';
 import 'package:comicnotes_documents/comicnotes_documents.dart';
 import 'package:comicnotes_ipad/comicnotes_ipad.dart';
+import 'package:comicnotes_l10n/comicnotes_l10n.dart';
 import 'package:comicnotes_library/comicnotes_library.dart';
 import 'package:file_selector/file_selector.dart';
 import 'package:flutter/material.dart';
@@ -40,7 +41,7 @@ import '../settings/app_preferences.dart';
 export 'note_previews.dart';
 
 const _workspaceKinds = [AnnotationKind.region, AnnotationKind.pageNote];
-const _bookmarkLocation = '页面书签可在阅读器的页面与笔记导航中查看。';
+String get _bookmarkLocation => tr('页面书签可在阅读器的页面与笔记导航中查看。');
 
 List<NoteGalleryItem> galleryNotes(
   LibraryCatalog catalog,
@@ -250,7 +251,7 @@ class NotesGalleryState extends State<NotesGallery> {
     try {
       _preferences.setNoteGalleryLayout(layout);
     } catch (_) {
-      _message('显示方式未保存，请重试。', kind: CNNoticeKind.error);
+      _message(tr('显示方式未保存，请重试。'), kind: CNNoticeKind.error);
     }
   }
 
@@ -260,7 +261,7 @@ class NotesGalleryState extends State<NotesGallery> {
         !_preferences.value.noteGalleryGroupByWork,
       );
     } catch (_) {
-      _message('分组设置未保存，请重试。', kind: CNNoticeKind.error);
+      _message(tr('分组设置未保存，请重试。'), kind: CNNoticeKind.error);
     }
   }
 
@@ -268,7 +269,7 @@ class NotesGalleryState extends State<NotesGallery> {
     try {
       _preferences.setNoteGalleryCardWidth(width);
     } catch (_) {
-      _message('卡片大小未保存，请重试。', kind: CNNoticeKind.error);
+      _message(tr('卡片大小未保存，请重试。'), kind: CNNoticeKind.error);
     }
   }
 
@@ -307,8 +308,10 @@ class NotesGalleryState extends State<NotesGallery> {
       _reviewStatus != null;
 
   LibraryWindowCount get _workspaceCount => (
-    label: '$_total 则笔记',
-    semanticsLabel: _hasSearchFilters ? '筛选结果，共 $_total 则笔记' : null,
+    label: trf('{count} 则笔记', {'count': _total}),
+    semanticsLabel: _hasSearchFilters
+        ? trf('筛选结果，共 {count} 则笔记', {'count': _total})
+        : null,
   );
 
   bool _inViewRange(DocumentId id, NoteViewRange range) =>
@@ -512,18 +515,18 @@ class NotesGalleryState extends State<NotesGallery> {
     try {
       final action = await cnAlert<_NoteTransition>(
         context,
-        title: '处理未保存的修改',
-        message: '这则笔记有未保存的修改。',
-        actions: const [
-          CNAlertAction(label: '留在当前条目', isCancel: true),
+        title: tr('处理未保存的修改'),
+        message: tr('这则笔记有未保存的修改。'),
+        actions: [
+          CNAlertAction(label: tr('留在当前条目'), isCancel: true),
           CNAlertAction(
             value: _NoteTransition.discard,
-            label: '放弃并继续',
+            label: tr('放弃并继续'),
             destructive: true,
           ),
           CNAlertAction(
             value: _NoteTransition.save,
-            label: '保存并继续',
+            label: tr('保存并继续'),
             isDefault: true,
           ),
         ],
@@ -569,7 +572,7 @@ class NotesGalleryState extends State<NotesGallery> {
         : widget.store.queryIds(_filter(offset: 0, limit: count));
     final index = ids.indexOf(item.note.id);
     if (index < 0) {
-      _message('这则笔记不在当前筛选结果中');
+      _message(tr('这则笔记不在当前筛选结果中'));
       return;
     }
     setState(() {
@@ -674,7 +677,7 @@ class NotesGalleryState extends State<NotesGallery> {
   Future<void> openAnnotation(AnnotationId id) async {
     final note = _noteById(id);
     if (note == null || !mounted) {
-      if (mounted) _message('这则笔记已不存在或已移入回收站');
+      if (mounted) _message(tr('这则笔记已不存在或已移入回收站'));
       return;
     }
     final width = (context.findRenderObject() as RenderBox?)?.size.width ?? 0;
@@ -792,7 +795,7 @@ class NotesGalleryState extends State<NotesGallery> {
             children: [
               Expanded(
                 child: Text(
-                  '笔记详情',
+                  tr('笔记详情'),
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
                   style: CNTypography.bodySecondary.copyWith(
@@ -811,7 +814,7 @@ class NotesGalleryState extends State<NotesGallery> {
                     children: [
                       _healthStatusButton(item, refresh, actionStyle),
                       IconButton(
-                        tooltip: '回到漫画',
+                        tooltip: tr('回到漫画'),
                         icon: const CNSystemSymbol(
                           'book',
                           fallback: CupertinoIcons.book,
@@ -822,7 +825,7 @@ class NotesGalleryState extends State<NotesGallery> {
                             : () => _readDetail(refresh),
                       ),
                       IconButton(
-                        tooltip: '复制图片',
+                        tooltip: tr('复制图片'),
                         icon: const CNSystemSymbol(
                           'doc.on.doc',
                           fallback: CupertinoIcons.doc_on_doc,
@@ -836,7 +839,7 @@ class NotesGalleryState extends State<NotesGallery> {
                             : () => _copyImage(item),
                       ),
                       CNPopupMenuButton<_NoteDetailAction>(
-                        tooltip: '更多笔记操作',
+                        tooltip: tr('更多笔记操作'),
                         style: actionStyle,
                         icon: const CNSystemSymbol(
                           'ellipsis',
@@ -861,35 +864,35 @@ class NotesGalleryState extends State<NotesGallery> {
                           }
                         },
                         itemBuilder: (_) => [
-                          const PopupMenuItem(
+                          PopupMenuItem(
                             value: _NoteDetailAction.copyText,
-                            child: Text('复制笔记文字'),
+                            child: Text(tr('复制笔记文字')),
                           ),
-                          const PopupMenuItem(
+                          PopupMenuItem(
                             value: _NoteDetailAction.copyLink,
-                            child: Text('复制回源链接'),
+                            child: Text(tr('复制回源链接')),
                           ),
                           if (!_reviewing && !_trash) ...[
                             const PopupMenuDivider(),
-                            const PopupMenuItem(
+                            PopupMenuItem(
                               value: _NoteDetailAction.filterPage,
-                              child: Text('仅看此页的笔记'),
+                              child: Text(tr('仅看此页的笔记')),
                             ),
                             PopupMenuItem(
                               value: _NoteDetailAction.review,
                               enabled: _total > 0,
-                              child: const Text('回顾当前结果'),
+                              child: Text(tr('回顾当前结果')),
                             ),
                             const PopupMenuDivider(),
-                            const PopupMenuItem(
+                            PopupMenuItem(
                               value: _NoteDetailAction.trash,
-                              child: Text('移入回收站…'),
+                              child: Text(tr('移入回收站…')),
                             ),
                           ],
                         ],
                       ),
                       IconButton(
-                        tooltip: _reviewing ? '返回列表' : '关闭详情',
+                        tooltip: _reviewing ? tr('返回列表') : tr('关闭详情'),
                         icon: const CNSystemSymbol(
                           'xmark',
                           fallback: CupertinoIcons.xmark,
@@ -947,7 +950,7 @@ class NotesGalleryState extends State<NotesGallery> {
                       if (!_reviewing) _reload(reset: false);
                     });
                     refresh?.call();
-                    _message('已保存笔记', kind: CNNoticeKind.success);
+                    _message(tr('已保存笔记'), kind: CNNoticeKind.success);
                   },
                 ),
         ),
@@ -983,24 +986,29 @@ class NotesGalleryState extends State<NotesGallery> {
         child: Row(
           children: [
             IconButton(
-              tooltip: '上一条',
+              tooltip: tr('上一条'),
               onPressed: hasPrevious ? () => _stepReview(-1, refresh) : null,
               icon: const Icon(CupertinoIcons.chevron_left, size: 16),
             ),
             Expanded(
               child: Column(
                 children: [
-                  Text('回顾 ${_reviewIndex + 1} / ${_reviewIds.length}'),
+                  Text(
+                    trf('回顾 {current} / {total}', {
+                      'current': _reviewIndex + 1,
+                      'total': _reviewIds.length,
+                    }),
+                  ),
                   if (!_filter().matches(item.note))
                     Text(
-                      '已不符合当前筛选',
+                      tr('已不符合当前筛选'),
                       style: Theme.of(context).textTheme.bodySmall,
                     ),
                 ],
               ),
             ),
             IconButton(
-              tooltip: '下一条',
+              tooltip: tr('下一条'),
               onPressed: hasNext ? () => _stepReview(1, refresh) : null,
               icon: const Icon(CupertinoIcons.chevron_right, size: 16),
             ),
@@ -1014,9 +1022,9 @@ class NotesGalleryState extends State<NotesGallery> {
     if (!await _discard() || !mounted) return;
     if (!await cnConfirm(
           context,
-          title: '移入回收站？',
-          message: '移入回收站，正文、截图和出处保留。可在回收站恢复，30 天后可清理。',
-          confirm: '移入回收站',
+          title: tr('移入回收站？'),
+          message: tr('移入回收站，正文、截图和出处保留。可在回收站恢复，30 天后可清理。'),
+          confirm: tr('移入回收站'),
           destructive: true,
         ) ||
         !mounted) {
@@ -1035,9 +1043,9 @@ class NotesGalleryState extends State<NotesGallery> {
           persist: false,
           duration: const Duration(seconds: 6),
           showCloseIcon: true,
-          content: const CNNotice(title: '已移入回收站', kind: CNNoticeKind.success),
+          content: CNNotice(title: tr('已移入回收站'), kind: CNNoticeKind.success),
           action: SnackBarAction(
-            label: '撤销',
+            label: tr('撤销'),
             onPressed: () {
               try {
                 _service.restore(item.note);
@@ -1045,14 +1053,16 @@ class NotesGalleryState extends State<NotesGallery> {
                   setState(() => _reload(reset: false));
                 }
               } catch (_) {
-                if (mounted) _message('恢复未完成，请重试。', kind: CNNoticeKind.error);
+                if (mounted) {
+                  _message(tr('恢复未完成，请重试。'), kind: CNNoticeKind.error);
+                }
               }
             },
           ),
         ),
       );
     } catch (_) {
-      if (mounted) _message('删除未完成，请重试。', kind: CNNoticeKind.error);
+      if (mounted) _message(tr('删除未完成，请重试。'), kind: CNNoticeKind.error);
     }
   }
 
@@ -1129,7 +1139,7 @@ class NotesGalleryState extends State<NotesGallery> {
   ) => showDialog<void>(
     context: context,
     builder: (dialogContext) => CNDialog(
-      title: const Text('附件与来源校验'),
+      title: Text(tr('附件与来源校验')),
       maxWidth: 420,
       content: Column(
         mainAxisSize: MainAxisSize.min,
@@ -1150,7 +1160,10 @@ class NotesGalleryState extends State<NotesGallery> {
                 borderRadius: CNRadius.control,
               ),
               child: SelectableText(
-                '收藏时：${health.capturedFingerprint ?? '未记录'}\n当前：${health.currentFingerprint ?? '未验证'}',
+                trf('收藏时：{captured}\n当前：{current}', {
+                  'captured': health.capturedFingerprint ?? tr('未记录'),
+                  'current': health.currentFingerprint ?? tr('未验证'),
+                }),
                 style: const TextStyle(fontSize: 11, height: 1.5),
               ),
             ),
@@ -1165,7 +1178,7 @@ class NotesGalleryState extends State<NotesGallery> {
               setState(() => _selectedHealth = _thumbnails.inspect(item));
               refresh?.call();
             },
-            child: const Text('检查原作版本与页面'),
+            child: Text(tr('检查原作版本与页面')),
           ),
         if (health.canRepair && !_trash)
           FilledButton(
@@ -1175,11 +1188,11 @@ class NotesGalleryState extends State<NotesGallery> {
                     Navigator.pop(dialogContext);
                     unawaited(_repairNoteAttachment(item, refresh));
                   },
-            child: Text(_repairing ? '正在修复…' : '从原作修复附件'),
+            child: Text(_repairing ? tr('正在修复…') : tr('从原作修复附件')),
           ),
         TextButton(
           onPressed: () => Navigator.pop(dialogContext),
-          child: const Text('关闭'),
+          child: Text(tr('关闭')),
         ),
       ],
     ),
@@ -1201,11 +1214,11 @@ class NotesGalleryState extends State<NotesGallery> {
             _loadDetailImage(item);
           });
         }
-        _message('已从验证过的原始页面修复图片', kind: CNNoticeKind.success);
+        _message(tr('已从验证过的原始页面修复图片'), kind: CNNoticeKind.success);
       }
     } catch (_) {
       if (mounted) {
-        _message('无法修复。需要收藏时的原作版本与精确页面，原附件已保留。', kind: CNNoticeKind.error);
+        _message(tr('无法修复。需要收藏时的原作版本与精确页面，原附件已保留。'), kind: CNNoticeKind.error);
       }
     } finally {
       if (mounted) {
@@ -1253,7 +1266,7 @@ class NotesGalleryState extends State<NotesGallery> {
                       onPressed: _repairing
                           ? null
                           : () => _repairNoteAttachment(item, refresh),
-                      child: Text(_repairing ? '正在修复…' : '修复'),
+                      child: Text(_repairing ? tr('正在修复…') : tr('修复')),
                     ),
                 ],
               ),
@@ -1262,44 +1275,54 @@ class NotesGalleryState extends State<NotesGallery> {
         },
       );
 
-  Widget _trashDetail(
-    NoteGalleryItem item,
-    VoidCallback close,
-  ) => SingleChildScrollView(
-    padding: const EdgeInsets.all(20),
-    child: Column(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: [
-        Text(
-          noteTitle(item.note),
-          style: Theme.of(context).textTheme.titleMedium,
-        ),
-        const SizedBox(height: 12),
-        Text(
-          '${item.source}\n${_caption(item)}\n移入时间：${item.note.deletedAt?.toLocal().toString().split('.').first ?? ''}',
-        ),
-        if (item.note.kind != AnnotationKind.bookmark)
-          SizedBox(height: 220, child: _preview(item, full: true)),
-        SelectableText(item.note.body),
-        const SizedBox(height: 12),
-        Text(item.note.tags.join('、')),
-        const SizedBox(height: 16),
-        Wrap(
-          spacing: 8,
+  Widget _trashDetail(NoteGalleryItem item, VoidCallback close) =>
+      SingleChildScrollView(
+        padding: const EdgeInsets.all(20),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
-            FilledButton(
-              onPressed: () => _restoreNotes([item.note], close: close),
-              child: const Text('恢复笔记'),
+            Text(
+              noteTitle(item.note),
+              style: Theme.of(context).textTheme.titleMedium,
             ),
-            TextButton(
-              onPressed: () => _permanentDelete([item.note], close: close),
-              child: const Text('永久删除…'),
+            const SizedBox(height: 12),
+            Text(
+              [
+                item.source,
+                _caption(item),
+                trf('移入时间：{time}', {
+                  'time':
+                      item.note.deletedAt
+                          ?.toLocal()
+                          .toString()
+                          .split('.')
+                          .first ??
+                      '',
+                }),
+              ].join('\n'),
+            ),
+            if (item.note.kind != AnnotationKind.bookmark)
+              SizedBox(height: 220, child: _preview(item, full: true)),
+            SelectableText(item.note.body),
+            const SizedBox(height: 12),
+            Text(item.note.tags.join('、')),
+            const SizedBox(height: 16),
+            Wrap(
+              spacing: 8,
+              children: [
+                FilledButton(
+                  onPressed: () => _restoreNotes([item.note], close: close),
+                  child: Text(tr('恢复笔记')),
+                ),
+                TextButton(
+                  onPressed: () => _permanentDelete([item.note], close: close),
+                  child: Text(tr('永久删除…')),
+                ),
+              ],
             ),
           ],
         ),
-      ],
-    ),
-  );
+      );
 
   Future<void> _restoreNotes(
     List<Annotation> notes, {
@@ -1317,9 +1340,12 @@ class NotesGalleryState extends State<NotesGallery> {
           _reload(reset: false);
         });
       }
-      _message('已恢复 ${restored.length} 则笔记', kind: CNNoticeKind.success);
+      _message(
+        trf('已恢复 {count} 则笔记', {'count': restored.length}),
+        kind: CNNoticeKind.success,
+      );
     } catch (_) {
-      if (mounted) _message('恢复未完成，回收站内容已保留。', kind: CNNoticeKind.error);
+      if (mounted) _message(tr('恢复未完成，回收站内容已保留。'), kind: CNNoticeKind.error);
     }
   }
 
@@ -1330,9 +1356,9 @@ class NotesGalleryState extends State<NotesGallery> {
     if (!await _discard() || !mounted) return;
     if (!await cnConfirm(
           context,
-          title: '删除 ${notes.length} 则笔记？',
-          message: '移入回收站后仍可恢复，正文、截图和出处会保留。',
-          confirm: '移入回收站',
+          title: trf('删除 {count} 则笔记？', {'count': notes.length}),
+          message: tr('移入回收站后仍可恢复，正文、截图和出处会保留。'),
+          confirm: tr('移入回收站'),
           destructive: true,
         ) ||
         !mounted) {
@@ -1359,17 +1385,17 @@ class NotesGalleryState extends State<NotesGallery> {
             duration: const Duration(seconds: 6),
             showCloseIcon: true,
             content: CNNotice(
-              title: '已移入回收站 ${deleted.length} 则',
+              title: trf('已移入回收站 {count} 则', {'count': deleted.length}),
               kind: CNNoticeKind.success,
             ),
             action: SnackBarAction(
-              label: '撤销',
+              label: tr('撤销'),
               onPressed: () => _restoreNotes(deleted),
             ),
           ),
         );
     } catch (_) {
-      if (mounted) _message('批量删除未完成，请重试。', kind: CNNoticeKind.error);
+      if (mounted) _message(tr('批量删除未完成，请重试。'), kind: CNNoticeKind.error);
     }
   }
 
@@ -1379,9 +1405,9 @@ class NotesGalleryState extends State<NotesGallery> {
   }) async {
     if (!await cnConfirm(
           context,
-          title: '永久删除 ${notes.length} 则笔记？',
-          message: '这些笔记将无法从回收站恢复。无引用的图片可随后在附件管理中清理。',
-          confirm: '永久删除',
+          title: trf('永久删除 {count} 则笔记？', {'count': notes.length}),
+          message: tr('这些笔记将无法从回收站恢复。无引用的图片可随后在附件管理中清理。'),
+          confirm: tr('永久删除'),
           destructive: true,
         ) ||
         !mounted) {
@@ -1397,9 +1423,12 @@ class NotesGalleryState extends State<NotesGallery> {
         _resetSelection();
         _reload(reset: false);
       });
-      _message('已永久删除 ${deleted.length} 则笔记', kind: CNNoticeKind.success);
+      _message(
+        trf('已永久删除 {count} 则笔记', {'count': deleted.length}),
+        kind: CNNoticeKind.success,
+      );
     } catch (_) {
-      if (mounted) _message('永久删除未完成，请重试。', kind: CNNoticeKind.error);
+      if (mounted) _message(tr('永久删除未完成，请重试。'), kind: CNNoticeKind.error);
     }
   }
 
@@ -1416,9 +1445,9 @@ class NotesGalleryState extends State<NotesGallery> {
         _resetSelection();
         _reload(reset: false);
       });
-      _message('已更新整理状态', kind: CNNoticeKind.success);
+      _message(tr('已更新整理状态'), kind: CNNoticeKind.success);
     } catch (_) {
-      if (mounted) _message('整理状态未修改，请重试。', kind: CNNoticeKind.error);
+      if (mounted) _message(tr('整理状态未修改，请重试。'), kind: CNNoticeKind.error);
     }
   }
 
@@ -1460,14 +1489,17 @@ class NotesGalleryState extends State<NotesGallery> {
           }
         }
       });
-      _message('已修改标签', kind: CNNoticeKind.success);
+      _message(tr('已修改标签'), kind: CNNoticeKind.success);
     } catch (_) {
-      _message('标签未修改。最多 32 个标签，每个最多 64 字；请检查后重试。', kind: CNNoticeKind.warning);
+      _message(
+        tr('标签未修改。最多 32 个标签，每个最多 64 字；请检查后重试。'),
+        kind: CNNoticeKind.warning,
+      );
     }
   }
 
   String _caption(NoteGalleryItem item) => [
-    if (item.note.point != null) '点批注',
+    if (item.note.point != null) tr('点批注'),
     item.entry.publication.title,
     ?notePageLabel(item.note),
   ].join(' · ');
@@ -1498,7 +1530,7 @@ class NotesGalleryState extends State<NotesGallery> {
           final preview = full
               ? GestureDetector(
                   onTap: () => _showFullImage(snapshot.data!),
-                  child: Tooltip(message: '点击查看完整图片', child: image),
+                  child: Tooltip(message: tr('点击查看完整图片'), child: image),
                 )
               : image;
           return framedHeight == null
@@ -1506,14 +1538,14 @@ class NotesGalleryState extends State<NotesGallery> {
               : notePreviewFrame(context, height: framedHeight, child: preview);
         }
         final status = snapshot.connectionState == ConnectionState.done
-            ? '预览暂不可用'
-            : '正在加载摘录';
+            ? tr('预览暂不可用')
+            : tr('正在加载摘录');
         if (framedHeight != null) {
           final loading = snapshot.connectionState == ConnectionState.waiting;
           final message = Semantics(
             liveRegion: true,
             child: Text(
-              loading ? '正在加载摘录' : '预览暂不可用',
+              loading ? tr('正在加载摘录') : tr('预览暂不可用'),
               style: CNTypography.bodySecondary.copyWith(
                 color: CNPalette.of(context).textSecondary,
               ),
@@ -1552,7 +1584,7 @@ class NotesGalleryState extends State<NotesGallery> {
       final dpr = MediaQuery.devicePixelRatioOf(context);
       final maxCacheWidth = (1000 * dpr * 2).ceil().clamp(1000, 3200);
       final close = IconButton(
-        tooltip: '关闭完整图片',
+        tooltip: tr('关闭完整图片'),
         onPressed: () => Navigator.pop(context),
         style: mac ? CNCompactWindowToolbar.buttonStyle(context) : null,
         icon: Icon(CupertinoIcons.xmark, size: mac ? 14 : 18),
@@ -1614,7 +1646,7 @@ class NotesGalleryState extends State<NotesGallery> {
                 children: [
                   Expanded(
                     child: Text(
-                      '筛选笔记',
+                      tr('筛选笔记'),
                       style: TextStyle(
                         fontSize: 13,
                         fontWeight: FontWeight.w600,
@@ -1625,7 +1657,7 @@ class NotesGalleryState extends State<NotesGallery> {
                   if (onClose != null)
                     IconButton(
                       key: const ValueKey('notes-filters-close'),
-                      tooltip: '关闭筛选栏',
+                      tooltip: tr('关闭筛选栏'),
                       constraints: const BoxConstraints.tightFor(
                         width: 28,
                         height: 28,
@@ -1639,13 +1671,13 @@ class NotesGalleryState extends State<NotesGallery> {
               const SizedBox(height: 14),
             ],
             NotePopup<_Scope>(
-              label: '来源范围',
+              label: tr('来源范围'),
               value: _scope,
-              options: const {
-                _Scope.all: '全部',
-                _Scope.series: '当前作品',
-                _Scope.volume: '当前卷',
-                _Scope.page: '当前页',
+              options: {
+                _Scope.all: tr('全部'),
+                _Scope.series: tr('当前作品'),
+                _Scope.volume: tr('当前卷'),
+                _Scope.page: tr('当前页'),
               },
               onSelected: (value) => _change(() {
                 if (_scope != value) _pinnedRange = null;
@@ -1656,10 +1688,10 @@ class NotesGalleryState extends State<NotesGallery> {
               const SizedBox(height: 16),
               if (_entries.isNotEmpty)
                 NotePopup<String>(
-                  label: '参考出处',
+                  label: tr('参考出处'),
                   value: _reference?.value ?? '',
                   options: {
-                    if (_reference == null) '': '请选择参考出处',
+                    if (_reference == null) '': tr('请选择参考出处'),
                     for (final e in _entries)
                       e.document.id.value:
                           '${e.series.title} / ${e.publication.title}',
@@ -1679,13 +1711,13 @@ class NotesGalleryState extends State<NotesGallery> {
                 const SizedBox(height: 12),
                 if (pages.isNotEmpty)
                   NotePopup<String>(
-                    label: '页面',
+                    label: tr('页面'),
                     value: _referencePage?.value ?? '',
                     options: {
                       if (!pages.any(
                         (page) => page.id == _referencePage?.value,
                       ))
-                        _referencePage?.value ?? '': '请选择页面',
+                        _referencePage?.value ?? '': tr('请选择页面'),
                       for (final page in pages) page.id: page.label,
                     },
                     onSelected: (value) {
@@ -1699,19 +1731,19 @@ class NotesGalleryState extends State<NotesGallery> {
                   )
                 else
                   Text(
-                    '在笔记详情的更多操作中选择「仅看此页的笔记」。',
+                    tr('在笔记详情的更多操作中选择「仅看此页的笔记」。'),
                     style: Theme.of(context).textTheme.bodySmall,
                   ),
               ],
             ],
             const SizedBox(height: 18),
             NotePopup<String>(
-              label: '整理状态',
+              label: tr('整理状态'),
               value: _reviewStatus?.name ?? 'all',
-              options: const {
-                'all': '全部状态',
-                'inbox': '待整理',
-                'organized': '已整理',
+              options: {
+                'all': tr('全部状态'),
+                'inbox': tr('待整理'),
+                'organized': tr('已整理'),
               },
               onSelected: (value) => _change(
                 () => _reviewStatus = value == 'all'
@@ -1721,13 +1753,14 @@ class NotesGalleryState extends State<NotesGallery> {
             ),
             const SizedBox(height: 18),
             NotePopup<String>(
-              label: '内容类型',
+              label: tr('内容类型'),
               value: _kind?.name ?? 'all',
               options: {
-                'all': '全部类型',
-                'region': '区域摘录',
-                'pageNote': '整页笔记与点批注',
-                if (_kind == AnnotationKind.bookmark) 'bookmark': '旧视图的页面书签',
+                'all': tr('全部类型'),
+                'region': tr('区域摘录'),
+                'pageNote': tr('整页笔记与点批注'),
+                if (_kind == AnnotationKind.bookmark)
+                  'bookmark': tr('旧视图的页面书签'),
               },
               onSelected: (value) => _change(
                 () => _kind = value == 'all'
@@ -1737,12 +1770,12 @@ class NotesGalleryState extends State<NotesGallery> {
             ),
             const SizedBox(height: 18),
             NotePopup<AnnotationSort>(
-              label: '排序',
+              label: tr('排序'),
               value: _sort,
-              options: const {
-                AnnotationSort.updatedAt: '最近更新',
-                AnnotationSort.createdAt: '最近创建',
-                AnnotationSort.readingOrder: '作品内阅读顺序',
+              options: {
+                AnnotationSort.updatedAt: tr('最近更新'),
+                AnnotationSort.createdAt: tr('最近创建'),
+                AnnotationSort.readingOrder: tr('作品内阅读顺序'),
               },
               onSelected: (value) => _change(() => _sort = value),
             ),
@@ -1751,11 +1784,11 @@ class NotesGalleryState extends State<NotesGallery> {
               child: Divider(height: 1),
             ),
             NotePopup<AnnotationTagMatch>(
-              label: '标签匹配方式',
+              label: tr('标签匹配方式'),
               value: _tagMatch,
-              options: const {
-                AnnotationTagMatch.all: '同时包含所有标签',
-                AnnotationTagMatch.any: '包含任意标签',
+              options: {
+                AnnotationTagMatch.all: tr('同时包含所有标签'),
+                AnnotationTagMatch.any: tr('包含任意标签'),
               },
               onSelected: (value) => _change(() => _tagMatch = value),
             ),
@@ -1766,9 +1799,9 @@ class NotesGalleryState extends State<NotesGallery> {
               onSubmitted: (_) => _addFilterTags(),
               decoration: noteFieldDecoration(
                 context,
-                hintText: '输入标签筛选',
+                hintText: tr('输入标签筛选'),
                 suffixIcon: IconButton(
-                  tooltip: '添加筛选标签',
+                  tooltip: tr('添加筛选标签'),
                   onPressed: _addFilterTags,
                   icon: const Icon(CupertinoIcons.plus, size: 14),
                 ),
@@ -1812,13 +1845,13 @@ class NotesGalleryState extends State<NotesGallery> {
             ),
             if (available.isEmpty)
               Text(
-                '添加标签后可在这里筛选。',
+                tr('添加标签后可在这里筛选。'),
                 style: Theme.of(context).textTheme.bodySmall,
               ),
             const SizedBox(height: 12),
             TextButton(
               onPressed: _clearFilters,
-              child: const Text('清除筛选', style: TextStyle(fontSize: 12)),
+              child: Text(tr('清除筛选'), style: const TextStyle(fontSize: 12)),
             ),
           ],
         ),
@@ -1937,7 +1970,7 @@ class NotesGalleryState extends State<NotesGallery> {
         _selected?.note.id == item.note.id;
     final check = Checkbox(
       key: ValueKey('check-${item.note.id.value}'),
-      semanticLabel: '选择 ${noteTitle(item.note)}',
+      semanticLabel: trf('选择 {title}', {'title': noteTitle(item.note)}),
       side: BorderSide(color: palette.textSecondary, width: 1.5),
       value: _checked.containsKey(item.note.id),
       onChanged: (value) => _toggleChecked(
@@ -1975,7 +2008,7 @@ class NotesGalleryState extends State<NotesGallery> {
         ),
         if (!item.sourceAvailable)
           Text(
-            '原作不可用 · 摘录已独立保留',
+            tr('原作不可用 · 摘录已独立保留'),
             maxLines: 1,
             overflow: TextOverflow.ellipsis,
             style: metadata,
@@ -2084,7 +2117,7 @@ class NotesGalleryState extends State<NotesGallery> {
       ? const SizedBox.shrink()
       : IconButton(
           key: ValueKey('copy-${item.note.id.value}'),
-          tooltip: '复制图片',
+          tooltip: tr('复制图片'),
           constraints: const BoxConstraints.tightFor(width: 30, height: 30),
           padding: EdgeInsets.zero,
           style: IconButton.styleFrom(
@@ -2139,7 +2172,7 @@ class NotesGalleryState extends State<NotesGallery> {
     height += measure(item.entry.series.title, bodySmall);
     height += measure(_caption(item), bodySmall);
     if (!item.sourceAvailable) {
-      height += measure('原作不可用 · 摘录已独立保留', bodySmall);
+      height += measure(tr('原作不可用 · 摘录已独立保留'), bodySmall);
     }
     if (item.note.tags.isNotEmpty) {
       height += measure(
@@ -2167,14 +2200,14 @@ class NotesGalleryState extends State<NotesGallery> {
       crossAxisAlignment: WrapCrossAlignment.center,
       children: [
         Text(
-          '已选 ${_checked.length} 则',
+          trf('已选 {count} 则', {'count': _checked.length}),
           style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w600),
         ),
         CNPopupMenuButton<_SelectionAction>(
           key: const ValueKey('notes-select-range'),
-          tooltip: '选择范围',
+          tooltip: tr('选择范围'),
           enabled: _items.isNotEmpty,
-          child: _toolbarMenuLabel('选择范围'),
+          child: _toolbarMenuLabel(tr('选择范围')),
           onSelected: (action) {
             switch (action) {
               case _SelectionAction.page:
@@ -2186,27 +2219,27 @@ class NotesGalleryState extends State<NotesGallery> {
             }
           },
           itemBuilder: (_) => [
-            const PopupMenuItem(
+            PopupMenuItem(
               value: _SelectionAction.page,
-              child: Text('选择本页'),
+              child: Text(tr('选择本页')),
             ),
-            const PopupMenuItem(
+            PopupMenuItem(
               value: _SelectionAction.invertPage,
-              child: Text('反选本页'),
+              child: Text(tr('反选本页')),
             ),
             if (_total > _pageSize)
               PopupMenuItem(
                 value: _SelectionAction.all,
                 enabled: _checked.length < _total,
-                child: Text('选择当前结果的全部 $_total 则'),
+                child: Text(trf('选择当前结果的全部 {count} 则', {'count': _total})),
               ),
           ],
         ),
         if (_checked.isNotEmpty) ...[
           if (!_trash) ...[
             CNPopupMenuButton<_OrganizationAction>(
-              tooltip: '整理已选笔记',
-              child: _toolbarMenuLabel('整理'),
+              tooltip: tr('整理已选笔记'),
+              child: _toolbarMenuLabel(tr('整理')),
               onSelected: (action) async {
                 switch (action) {
                   case _OrganizationAction.add:
@@ -2221,44 +2254,44 @@ class NotesGalleryState extends State<NotesGallery> {
                     await _batchStatus(AnnotationReviewStatus.organized);
                 }
               },
-              itemBuilder: (_) => const [
+              itemBuilder: (_) => [
                 PopupMenuItem(
                   value: _OrganizationAction.add,
-                  child: Text('添加标签…'),
+                  child: Text(tr('添加标签…')),
                 ),
                 PopupMenuItem(
                   value: _OrganizationAction.remove,
-                  child: Text('移除标签…'),
+                  child: Text(tr('移除标签…')),
                 ),
                 PopupMenuItem(
                   value: _OrganizationAction.replace,
-                  child: Text('替换全部标签…'),
+                  child: Text(tr('替换全部标签…')),
                 ),
-                PopupMenuDivider(),
+                const PopupMenuDivider(),
                 PopupMenuItem(
                   value: _OrganizationAction.inbox,
-                  child: Text('标为待整理'),
+                  child: Text(tr('标为待整理')),
                 ),
                 PopupMenuItem(
                   value: _OrganizationAction.organized,
-                  child: Text('标为已整理'),
+                  child: Text(tr('标为已整理')),
                 ),
               ],
             ),
             _exportMenu(inSelection: true),
-            TextButton(onPressed: _deleteSelected, child: const Text('移入回收站…')),
+            TextButton(onPressed: _deleteSelected, child: Text(tr('移入回收站…'))),
           ] else ...[
             TextButton(
               onPressed: () => _restoreNotes(_checked.values.toList()),
-              child: const Text('恢复所选'),
+              child: Text(tr('恢复所选')),
             ),
             TextButton(
               onPressed: () => _permanentDelete(_checked.values.toList()),
-              child: const Text('永久删除所选…'),
+              child: Text(tr('永久删除所选…')),
             ),
           ],
         ],
-        TextButton(onPressed: _clearSelection, child: const Text('完成选择')),
+        TextButton(onPressed: _clearSelection, child: Text(tr('完成选择'))),
       ],
     ),
   );
@@ -2288,15 +2321,15 @@ class NotesGalleryState extends State<NotesGallery> {
                     title: _kind == AnnotationKind.bookmark
                         ? _bookmarkLocation
                         : _hasSearchFilters
-                        ? '没有找到匹配的笔记'
+                        ? tr('没有找到匹配的笔记')
                         : _trash
-                        ? '回收站为空'
-                        : '还没有笔记',
+                        ? tr('回收站为空')
+                        : tr('还没有笔记'),
                     description:
                         !_trash &&
                             !_hasSearchFilters &&
                             _kind != AnnotationKind.bookmark
-                        ? '阅读时框选画面，收藏你的想法。'
+                        ? tr('阅读时框选画面，收藏你的想法。')
                         : null,
                   ),
                 ),
@@ -2348,7 +2381,9 @@ class NotesGalleryState extends State<NotesGallery> {
                               ),
                               const SizedBox(width: 8),
                               Text(
-                                '本页 ${group.items.length} 则',
+                                trf('本页 {count} 则', {
+                                  'count': group.items.length,
+                                }),
                                 style: Theme.of(context).textTheme.bodySmall,
                               ),
                             ],
@@ -2358,7 +2393,7 @@ class NotesGalleryState extends State<NotesGallery> {
                             children: [
                               TextButton(
                                 onPressed: () => _showSeries(group.items.first),
-                                child: const Text('仅看这个作品'),
+                                child: Text(tr('仅看这个作品')),
                               ),
                               if (_selectionMode)
                                 TextButton(
@@ -2371,7 +2406,7 @@ class NotesGalleryState extends State<NotesGallery> {
                                       }
                                     });
                                   },
-                                  child: const Text('选择本组'),
+                                  child: Text(tr('选择本组')),
                                 ),
                             ],
                           ),
@@ -2391,13 +2426,13 @@ class NotesGalleryState extends State<NotesGallery> {
             mainAxisAlignment: MainAxisAlignment.center,
             children: [
               IconButton(
-                tooltip: '上一页结果',
+                tooltip: tr('上一页结果'),
                 onPressed: _page == 0 ? null : () => _changePage(-1),
                 icon: const Icon(CupertinoIcons.chevron_left, size: 18),
               ),
               Text('${_page + 1} / ${(_total / _pageSize).ceil()}'),
               IconButton(
-                tooltip: '下一页结果',
+                tooltip: tr('下一页结果'),
                 onPressed: (_page + 1) * _pageSize >= _total
                     ? null
                     : () => _changePage(1),
@@ -2424,7 +2459,10 @@ class NotesGalleryState extends State<NotesGallery> {
     final pages = widget.catalog.pagesForDocument(id);
     return [
       for (final page in pages)
-        NoteFilterPage(id: page.id.value, label: '第 ${page.pageIndex + 1} 页'),
+        NoteFilterPage(
+          id: page.id.value,
+          label: trf('第 {page} 页', {'page': page.pageIndex + 1}),
+        ),
       if (_pinnedRange
           case (
             scope: NoteViewScope.page,
@@ -2434,7 +2472,7 @@ class NotesGalleryState extends State<NotesGallery> {
           when document == id &&
               !_pinnedRangeUnavailable &&
               !pages.any((item) => item.id == page))
-        NoteFilterPage(id: page.value, label: '已保存页面'),
+        NoteFilterPage(id: page.value, label: tr('已保存页面')),
     ];
   }
 
@@ -2503,14 +2541,14 @@ class NotesGalleryState extends State<NotesGallery> {
         builder: (context, local) {
           _filtersRefresh = local;
           return NoteSheet(
-            title: '筛选笔记',
+            title: tr('筛选笔记'),
             width: 400,
             height: (MediaQuery.sizeOf(context).height - 80).clamp(220, 690),
             content: _filters(heading: false),
             actions: [
               FilledButton(
                 onPressed: () => Navigator.pop(context),
-                child: const Text('完成'),
+                child: Text(tr('完成')),
               ),
             ],
           );
@@ -2570,7 +2608,7 @@ class NotesGalleryState extends State<NotesGallery> {
         kinds: _workspaceKinds,
       ).where((note) => !note.deletedAt!.isAfter(cutoff)).toList();
       if (expired.isEmpty) {
-        _message('没有满 30 天的已删除笔记');
+        _message(tr('没有满 30 天的已删除笔记'));
         return;
       }
       await _permanentDelete(expired);
@@ -2578,7 +2616,7 @@ class NotesGalleryState extends State<NotesGallery> {
     }
     final attachments = widget.attachments;
     if (attachments == null) {
-      _message('当前资料目录尚未就绪', kind: CNNoticeKind.warning);
+      _message(tr('当前资料目录尚未就绪'), kind: CNNoticeKind.warning);
       return;
     }
     setState(() => _maintaining = true);
@@ -2588,7 +2626,7 @@ class NotesGalleryState extends State<NotesGallery> {
         // whose attachments are not visible in this workspace.
         if (widget.privacy case final privacy?
             when privacy.unavailable || privacy.hiddenSeriesIds.isNotEmpty) {
-          _message('当前资料库的完整附件清单不可用');
+          _message(tr('当前资料库的完整附件清单不可用'));
           return;
         }
         await _manageAttachments(attachments);
@@ -2598,10 +2636,10 @@ class NotesGalleryState extends State<NotesGallery> {
     } catch (error) {
       if (mounted) {
         await _exportNotice(
-          '笔记维护未完成',
+          tr('笔记维护未完成'),
           error is FormatException
               ? error.message.toString()
-              : '操作失败，已有笔记未覆盖。请检查备份完整性和存储权限后重试。',
+              : tr('操作失败，已有笔记未覆盖。请检查备份完整性和存储权限后重试。'),
         );
       }
     } finally {
@@ -2629,8 +2667,8 @@ class NotesGalleryState extends State<NotesGallery> {
       } else {
         access = await DirectoryAccess.pick(
           confirmButtonText: action == _Maintenance.backup
-              ? '备份至此目录'
-              : '选择笔记备份目录',
+              ? tr('备份至此目录')
+              : tr('选择笔记备份目录'),
         );
         if (access == null) return;
         directory = access.path;
@@ -2649,23 +2687,24 @@ class NotesGalleryState extends State<NotesGallery> {
         if (!mounted) return;
         if (useFiles &&
             !await mobileFileTransfer.exportDirectory(result.directory)) {
-          if (mounted) _message('已取消备份导出');
+          if (mounted) _message(tr('已取消备份导出'));
           return;
         }
         if (mounted) {
-          await _exportNotice(
-            '笔记独立备份完成',
-            '已备份 ${result.noteCount} 则笔记（含回收站）、图片与出处。\n'
-                '${useFiles ? '已存到你选择的位置。' : result.directory}'
-                '${result.warnings.isEmpty ? '' : '\n${result.warnings.length} 则附件异常，文字已保留。'}',
-          );
+          final backupLines = [
+            trf('已备份 {count} 则笔记（含回收站）、图片与出处。', {'count': result.noteCount}),
+            useFiles ? tr('已存到你选择的位置。') : result.directory,
+            if (result.warnings.isNotEmpty)
+              trf('{count} 则附件异常，文字已保留。', {'count': result.warnings.length}),
+          ];
+          await _exportNotice(tr('笔记独立备份完成'), backupLines.join('\n'));
         }
       } else {
         if (!await cnConfirm(
               context,
-              title: '恢复独立笔记备份？',
-              message: '仅添加新笔记与图片，不替换书库。相同笔记会跳过，冲突会报告并保留已有内容。',
-              confirm: '恢复笔记',
+              title: tr('恢复独立笔记备份？'),
+              message: tr('仅添加新笔记与图片，不替换书库。相同笔记会跳过，冲突会报告并保留已有内容。'),
+              confirm: tr('恢复笔记'),
             ) ||
             !mounted) {
           return;
@@ -2676,12 +2715,17 @@ class NotesGalleryState extends State<NotesGallery> {
           _selected = null;
           _reload();
         });
-        await _exportNotice(
-          '笔记恢复完成',
-          '新增 ${result.created} 则，跳过 ${result.skipped} 则，冲突 ${result.conflicts.length} 则。'
-              '${result.conflicts.isEmpty ? '' : '\n保留已有笔记：${result.conflicts.join('、')}'}'
-              '${result.warnings.isEmpty ? '' : '\n${result.warnings.join('\n')}'}',
-        );
+        final restoreLines = [
+          trf('新增 {created} 则，跳过 {skipped} 则，冲突 {conflicts} 则。', {
+            'created': result.created,
+            'skipped': result.skipped,
+            'conflicts': result.conflicts.length,
+          }),
+          if (result.conflicts.isNotEmpty)
+            trf('保留已有笔记：{ids}', {'ids': result.conflicts.join('、')}),
+          ...result.warnings,
+        ];
+        await _exportNotice(tr('笔记恢复完成'), restoreLines.join('\n'));
       }
     } finally {
       try {
@@ -2707,26 +2751,39 @@ class NotesGalleryState extends State<NotesGallery> {
     final collect = await showDialog<bool>(
       context: context,
       builder: (context) => CNDialog(
-        title: const Text('笔记附件管理'),
+        title: Text(tr('笔记附件管理')),
         scrollable: false,
         content: SingleChildScrollView(
           child: Text(
-            '笔记总数（含回收站）：$workspaceCount\n持久图片：${stats.imageCount}\n图片占用：${size(stats.totalBytes)}\n平均大小：${size(stats.averageBytes)}\n'
-            '缺失：${stats.missingCount} · 损坏：${stats.corruptCount} · 出处不匹配：${stats.anchorMismatchCount}\n'
-            '无引用附件：${stats.orphanCount}（${size(stats.orphanBytes)}）\n\n'
-            '回收仅处理超过 24 小时且未被任何笔记或回收站引用的受管图片。损坏附件可在详情中验证来源后修复。',
+            trf(
+              '笔记总数（含回收站）：{total}\n持久图片：{images}\n图片占用：{totalSize}\n平均大小：{averageSize}\n'
+              '缺失：{missing} · 损坏：{corrupt} · 出处不匹配：{mismatch}\n'
+              '无引用附件：{orphans}（{orphanSize}）\n\n'
+              '回收仅处理超过 24 小时且未被任何笔记或回收站引用的受管图片。损坏附件可在详情中验证来源后修复。',
+              {
+                'total': workspaceCount,
+                'images': stats.imageCount,
+                'totalSize': size(stats.totalBytes),
+                'averageSize': size(stats.averageBytes),
+                'missing': stats.missingCount,
+                'corrupt': stats.corruptCount,
+                'mismatch': stats.anchorMismatchCount,
+                'orphans': stats.orphanCount,
+                'orphanSize': size(stats.orphanBytes),
+              },
+            ),
           ),
         ),
         actions: [
           TextButton(
             onPressed: () => Navigator.pop(context),
-            child: const Text('关闭'),
+            child: Text(tr('关闭')),
           ),
           FilledButton(
             onPressed: stats.orphanCount == 0
                 ? null
                 : () => Navigator.pop(context, true),
-            child: const Text('回收无引用附件…'),
+            child: Text(tr('回收无引用附件…')),
           ),
         ],
       ),
@@ -2734,16 +2791,21 @@ class NotesGalleryState extends State<NotesGallery> {
     if (collect != true || !mounted) return;
     if (!await cnConfirm(
           context,
-          title: '回收无引用的笔记附件？',
-          message: '只清理超过 24 小时、且当前笔记与回收站均未引用的图片。此操作不可撤销。',
-          confirm: '回收附件',
+          title: tr('回收无引用的笔记附件？'),
+          message: tr('只清理超过 24 小时、且当前笔记与回收站均未引用的图片。此操作不可撤销。'),
+          confirm: tr('回收附件'),
           destructive: true,
         ) ||
         !mounted) {
       return;
     }
     final count = await attachments.collectOrphans(currentNotes: _allNotes);
-    if (mounted) _message('已回收 $count 个无引用附件', kind: CNNoticeKind.success);
+    if (mounted) {
+      _message(
+        trf('已回收 {count} 个无引用附件', {'count': count}),
+        kind: CNNoticeKind.success,
+      );
+    }
   }
 
   Future<void> _manageTags() async {
@@ -2752,7 +2814,7 @@ class NotesGalleryState extends State<NotesGallery> {
       visibility: _sources.visibility,
     );
     if (counts.isEmpty) {
-      _message('还没有标签');
+      _message(tr('还没有标签'));
       return;
     }
     try {
@@ -2763,7 +2825,7 @@ class NotesGalleryState extends State<NotesGallery> {
       if (values == null || !mounted) return;
       final sources = parseNoteTags(values[0]);
       if (sources.isEmpty || sources.any((tag) => !counts.containsKey(tag))) {
-        _message('请选择存在的原标签', kind: CNNoticeKind.warning);
+        _message(tr('请选择存在的原标签'), kind: CNNoticeKind.warning);
         return;
       }
       final changed = _service.mergeTags(
@@ -2779,9 +2841,14 @@ class NotesGalleryState extends State<NotesGallery> {
         _selected = null;
         _reload();
       });
-      _message('已更新 ${changed.length} 则笔记的标签', kind: CNNoticeKind.success);
+      _message(
+        trf('已更新 {count} 则笔记的标签', {'count': changed.length}),
+        kind: CNNoticeKind.success,
+      );
     } catch (_) {
-      if (mounted) _message('标签未修改。目标标签需要 1–64 字。', kind: CNNoticeKind.warning);
+      if (mounted) {
+        _message(tr('标签未修改。目标标签需要 1–64 字。'), kind: CNNoticeKind.warning);
+      }
     }
   }
 
@@ -2834,9 +2901,10 @@ class NotesGalleryState extends State<NotesGallery> {
     String title,
     String action, {
     String initial = '',
-    String fieldLabel = '视图名称',
+    String? fieldLabel,
     int maxLength = 80,
   }) async {
+    final label = fieldLabel ?? tr('视图名称');
     var name = initial;
     if (CNNativeForms.available) {
       var message = '';
@@ -2848,7 +2916,7 @@ class NotesGalleryState extends State<NotesGallery> {
           fields: [
             {
               'id': 'name',
-              'label': fieldLabel,
+              'label': label,
               'value': name,
               'required': true,
               'maxLength': maxLength,
@@ -2861,8 +2929,8 @@ class NotesGalleryState extends State<NotesGallery> {
           return name;
         }
         message = name.trim().isEmpty
-            ? '请输入$fieldLabel。'
-            : '$fieldLabel最多 $maxLength 个字符。';
+            ? trf('请输入{field}。', {'field': label})
+            : trf('{field}最多 {max} 个字符。', {'field': label, 'max': maxLength});
       }
       return null;
     }
@@ -2885,13 +2953,13 @@ class NotesGalleryState extends State<NotesGallery> {
                 inputFormatters: [LengthLimitingTextInputFormatter(maxLength)],
                 onChanged: (value) => refresh(() => name = value),
                 onFieldSubmitted: (_) => submit(),
-                decoration: noteFieldDecoration(context, hintText: fieldLabel),
+                decoration: noteFieldDecoration(context, hintText: label),
               ),
             ),
             actions: [
               TextButton(
                 onPressed: () => Navigator.pop(context),
-                child: const Text('取消'),
+                child: Text(tr('取消')),
               ),
               FilledButton(
                 onPressed: name.trim().isEmpty ? null : submit,
@@ -2920,7 +2988,7 @@ class NotesGalleryState extends State<NotesGallery> {
                 filter.range.identity == null) ||
             (filter.range.scope == NoteViewScope.page &&
                 filter.range.page == null))) {
-      _message('请选择具体的参考出处和页面后再保存。', kind: CNNoticeKind.warning);
+      _message(tr('请选择具体的参考出处和页面后再保存。'), kind: CNNoticeKind.warning);
       return;
     }
     try {
@@ -2930,8 +2998,8 @@ class NotesGalleryState extends State<NotesGallery> {
         case _SavedViewAction.save:
         case _SavedViewAction.copy:
           final name = await _viewName(
-            action == _SavedViewAction.copy ? '另存为视图' : '保存当前筛选',
-            '保存',
+            action == _SavedViewAction.copy ? tr('另存为视图') : tr('保存当前筛选'),
+            tr('保存'),
           );
           if (name == null || !mounted) return;
           final created = _savedViews.create(name, filter);
@@ -2940,16 +3008,20 @@ class NotesGalleryState extends State<NotesGallery> {
           _savedViews.update(view!, filter: filter);
           setState(() => _markViewSaved(view.id, filter));
         case _SavedViewAction.rename:
-          final name = await _viewName('重命名视图', '重命名', initial: view!.name);
+          final name = await _viewName(
+            tr('重命名视图'),
+            tr('重命名'),
+            initial: view!.name,
+          );
           if (name == null || !mounted) return;
           _savedViews.update(view, name: name);
           setState(() {});
         case _SavedViewAction.delete:
           if (!await cnConfirm(
                 context,
-                title: '删除视图？',
-                message: '仅移除筛选配置，笔记和图片仍会保留。',
-                confirm: '删除视图',
+                title: tr('删除视图？'),
+                message: tr('仅移除筛选配置，笔记和图片仍会保留。'),
+                confirm: tr('删除视图'),
                 destructive: true,
               ) ||
               !mounted) {
@@ -2959,7 +3031,9 @@ class NotesGalleryState extends State<NotesGallery> {
           setState(() => _activeViewId = null);
       }
     } catch (_) {
-      if (mounted) _message('未能保存视图配置，请检查资料库后重试。', kind: CNNoticeKind.error);
+      if (mounted) {
+        _message(tr('未能保存视图配置，请检查资料库后重试。'), kind: CNNoticeKind.error);
+      }
     }
   }
 
@@ -2972,7 +3046,7 @@ class NotesGalleryState extends State<NotesGallery> {
   }
 
   Widget _savedViewMenu(ButtonStyle style) {
-    const label = '已保存视图';
+    final label = tr('已保存视图');
     final active = _activeView;
     final modified =
         active != null && !_currentViewFilter.sameAs(active.filter);
@@ -2990,7 +3064,7 @@ class NotesGalleryState extends State<NotesGallery> {
       onSelected: _savedViewAction,
       itemBuilder: (_) => [
         if (_savedViews.loadFailed)
-          const PopupMenuItem(enabled: false, child: Text('视图配置暂不可读取'))
+          PopupMenuItem(enabled: false, child: Text(tr('视图配置暂不可读取')))
         else ...[
           for (final view in _savedViews.views)
             CNCheckedMenuItem(
@@ -3004,27 +3078,27 @@ class NotesGalleryState extends State<NotesGallery> {
             ),
           if (_savedViews.views.isNotEmpty) const PopupMenuDivider(),
           if (active == null)
-            const PopupMenuItem(
-              value: (action: _SavedViewAction.save, view: null),
-              child: Text('保存当前筛选…'),
+            PopupMenuItem(
+              value: const (action: _SavedViewAction.save, view: null),
+              child: Text(tr('保存当前筛选…')),
             )
           else ...[
             PopupMenuItem(
               value: (action: _SavedViewAction.update, view: active),
               enabled: modified,
-              child: const Text('更新此视图'),
+              child: Text(tr('更新此视图')),
             ),
-            const PopupMenuItem(
-              value: (action: _SavedViewAction.copy, view: null),
-              child: Text('另存为…'),
+            PopupMenuItem(
+              value: const (action: _SavedViewAction.copy, view: null),
+              child: Text(tr('另存为…')),
             ),
             PopupMenuItem(
               value: (action: _SavedViewAction.rename, view: active),
-              child: const Text('重命名视图…'),
+              child: Text(tr('重命名视图…')),
             ),
             PopupMenuItem(
               value: (action: _SavedViewAction.delete, view: active),
-              child: const Text('删除视图…'),
+              child: Text(tr('删除视图…')),
             ),
           ],
         ],
@@ -3034,7 +3108,9 @@ class NotesGalleryState extends State<NotesGallery> {
         selected: active != null,
         value: active == null
             ? null
-            : '${active.name}${modified ? '，已修改' : ''}',
+            : modified
+            ? trf('{name}，已修改', {'name': active.name})
+            : active.name,
         child: modified
             ? Badge(backgroundColor: CNPalette.of(context).accent, child: icon)
             : icon,
@@ -3061,7 +3137,7 @@ class NotesGalleryState extends State<NotesGallery> {
         },
         decoration: cnSearchDecoration(
           context,
-          hint: '搜索笔记、漫画或标签',
+          hint: tr('搜索笔记、漫画或标签'),
           compact: true,
           onClear: value.text.isEmpty
               ? null
@@ -3098,7 +3174,7 @@ class NotesGalleryState extends State<NotesGallery> {
     context: context,
     barrierColor: Colors.transparent,
     builder: (context) => CNDialog(
-      title: const Text('显示'),
+      title: Text(tr('显示')),
       maxWidth: 380,
       content: ListenableBuilder(
         listenable: _preferences,
@@ -3111,7 +3187,7 @@ class NotesGalleryState extends State<NotesGallery> {
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
                 NotePopup<NoteGalleryLayout>(
-                  label: '笔记布局',
+                  label: tr('笔记布局'),
                   value: display.noteGalleryLayout,
                   options: {
                     for (final layout in NoteGalleryLayout.values)
@@ -3125,12 +3201,12 @@ class NotesGalleryState extends State<NotesGallery> {
                   value: display.noteGalleryGroupByWork,
                   contentPadding: EdgeInsets.zero,
                   dense: true,
-                  title: const Text('按作品分组'),
+                  title: Text(tr('按作品分组')),
                   onChanged: (_) => _toggleWorkGrouping(),
                 ),
                 Row(
                   children: [
-                    const Expanded(child: Text('卡片大小')),
+                    Expanded(child: Text(tr('卡片大小'))),
                     NoteThumbnailScale(
                       value: display.noteGalleryCardWidth,
                       onChanged: _setCardWidth,
@@ -3145,15 +3221,17 @@ class NotesGalleryState extends State<NotesGallery> {
       actions: [
         TextButton(
           onPressed: () => Navigator.pop(context),
-          child: const Text('完成'),
+          child: Text(tr('完成')),
         ),
       ],
     ),
   );
 
   String _exportScope(int count) {
-    if (_checked.isNotEmpty) return '已选 $count 则笔记';
-    return _hasSearchFilters ? '当前筛选的全部 $count 则笔记' : '全部 $count 则笔记';
+    if (_checked.isNotEmpty) return trf('已选 {count} 则笔记', {'count': count});
+    return _hasSearchFilters
+        ? trf('当前筛选的全部 {count} 则笔记', {'count': count})
+        : trf('全部 {count} 则笔记', {'count': count});
   }
 
   Widget _exportMenu({bool inSelection = false, ButtonStyle? style}) {
@@ -3164,7 +3242,9 @@ class NotesGalleryState extends State<NotesGallery> {
         MediaQuery.sizeOf(context).shortestSide < 600;
     return CNPopupMenuButton<_ExportFormat>(
       key: const ValueKey('notes-export-menu'),
-      tooltip: compactSheet ? '导出 · $scope' : '导出笔记',
+      tooltip: compactSheet
+          ? trf('导出 · {scope}', {'scope': scope})
+          : tr('导出笔记'),
       style: style ?? CNCompactWindowToolbar.buttonStyle(context),
       enabled:
           !_trash && !_exporting && !_maintaining && !_publishing && count > 0,
@@ -3183,31 +3263,31 @@ class NotesGalleryState extends State<NotesGallery> {
             child: Text(scope, style: Theme.of(context).textTheme.labelMedium),
           ),
         if (!usesAndroidDocuments)
-          const PopupMenuItem(
+          PopupMenuItem(
             value: _ExportFormat.obsidian,
-            child: Text('增量导出到 Obsidian…'),
+            child: Text(tr('增量导出到 Obsidian…')),
           ),
         if (!usesMobileFileTransfer)
-          const PopupMenuItem(
+          PopupMenuItem(
             value: _ExportFormat.eagle,
-            child: Text('导入到 Eagle…'),
+            child: Text(tr('导入到 Eagle…')),
           ),
         if (!usesAndroidDocuments && widget.publications != null)
-          const PopupMenuItem(
+          PopupMenuItem(
             value: _ExportFormat.publication,
-            child: Text('追加到作品随记…'),
+            child: Text(tr('追加到作品随记…')),
           ),
         if (!usesAndroidDocuments) const PopupMenuDivider(),
-        const PopupMenuItem(
+        PopupMenuItem(
           value: _ExportFormat.markdown,
-          child: Text('导出 Markdown 与原图快照…'),
+          child: Text(tr('导出 Markdown 与原图快照…')),
         ),
-        const PopupMenuItem(
+        PopupMenuItem(
           value: _ExportFormat.html,
-          child: Text('导出 HTML 图文快照…'),
+          child: Text(tr('导出 HTML 图文快照…')),
         ),
       ],
-      child: inSelection ? _toolbarMenuLabel('导出') : null,
+      child: inSelection ? _toolbarMenuLabel(tr('导出')) : null,
     );
   }
 
@@ -3221,7 +3301,7 @@ class NotesGalleryState extends State<NotesGallery> {
       if (!_selectionMode)
         IconButton(
           key: const ValueKey('notes-multi-select'),
-          tooltip: '选择笔记',
+          tooltip: tr('选择笔记'),
           style: style,
           onPressed: _beginSelection,
           icon: CNSystemSymbol(
@@ -3232,7 +3312,7 @@ class NotesGalleryState extends State<NotesGallery> {
         ),
       IconButton(
         key: const ValueKey('notes-view-menu'),
-        tooltip: '显示',
+        tooltip: tr('显示'),
         style: style,
         icon: widget.phone
             ? const CNSystemSymbol(
@@ -3245,7 +3325,9 @@ class NotesGalleryState extends State<NotesGallery> {
       ),
       IconButton(
         key: const ValueKey('notes-filter-action'),
-        tooltip: wideFilters ? (_wideFiltersOpen ? '关闭筛选栏' : '打开筛选栏') : '筛选',
+        tooltip: wideFilters
+            ? (_wideFiltersOpen ? tr('关闭筛选栏') : tr('打开筛选栏'))
+            : tr('筛选'),
         style: style,
         onPressed: wideFilters
             ? () => setState(() => _wideFiltersOpen = !_wideFiltersOpen)
@@ -3271,7 +3353,7 @@ class NotesGalleryState extends State<NotesGallery> {
           color: palette.separator,
         ),
       IconButton(
-        tooltip: _trash ? '返回笔记' : '回收站',
+        tooltip: _trash ? tr('返回笔记') : tr('回收站'),
         style: style,
         onPressed: _toggleTrash,
         icon: CNSystemSymbol(
@@ -3282,7 +3364,7 @@ class NotesGalleryState extends State<NotesGallery> {
       ),
       if (!_trash && !_selectionMode) _exportMenu(style: style),
       CNPopupMenuButton<_Maintenance>(
-        tooltip: _trash ? '回收站管理' : '笔记管理',
+        tooltip: _trash ? tr('回收站管理') : tr('笔记管理'),
         style: style,
         enabled: !_maintaining && !_exporting,
         icon: CNSystemSymbol(
@@ -3292,37 +3374,37 @@ class NotesGalleryState extends State<NotesGallery> {
         ),
         onSelected: _maintain,
         itemBuilder: (_) => _trash
-            ? const [
+            ? [
                 PopupMenuItem(
                   value: _Maintenance.cleanTrash,
-                  child: Text('清理已满 30 天的笔记…'),
+                  child: Text(tr('清理已满 30 天的笔记…')),
                 ),
               ]
             : [
-                const PopupMenuItem(
+                PopupMenuItem(
                   value: _Maintenance.tags,
-                  child: Text('标签管理…'),
+                  child: Text(tr('标签管理…')),
                 ),
                 PopupMenuItem(
                   value: _Maintenance.attachments,
                   enabled: widget.attachments != null,
-                  child: const Text('附件管理…'),
+                  child: Text(tr('附件管理…')),
                 ),
                 if (widget.onOpenVocabulary != null)
-                  const PopupMenuItem(
+                  PopupMenuItem(
                     value: _Maintenance.vocabulary,
-                    child: Text('生词本…'),
+                    child: Text(tr('生词本…')),
                   ),
                 const PopupMenuDivider(),
                 PopupMenuItem(
                   value: _Maintenance.backup,
                   enabled: widget.attachments != null,
-                  child: const Text('独立备份全部笔记…'),
+                  child: Text(tr('独立备份全部笔记…')),
                 ),
                 PopupMenuItem(
                   value: _Maintenance.restore,
                   enabled: widget.attachments != null,
-                  child: const Text('恢复笔记备份…'),
+                  child: Text(tr('恢复笔记备份…')),
                 ),
               ],
       ),
@@ -3357,10 +3439,10 @@ class NotesGalleryState extends State<NotesGallery> {
         header: true,
         child: Text(
           _trash
-              ? '笔记回收站'
+              ? tr('笔记回收站')
               : widget.phone
-              ? '笔记'
-              : '笔记工作区',
+              ? tr('笔记')
+              : tr('笔记工作区'),
           key: const ValueKey('notes-workspace-title'),
           maxLines: 1,
           overflow: TextOverflow.ellipsis,
@@ -3473,7 +3555,7 @@ class NotesGalleryState extends State<NotesGallery> {
                     maxLines: 1,
                     overflow: TextOverflow.ellipsis,
                   ),
-                  deleteButtonTooltipMessage: '移除来源筛选',
+                  deleteButtonTooltipMessage: tr('移除来源筛选'),
                   onDeleted: () => _change(() {
                     _scope = _Scope.all;
                     _pinnedRange = null;
@@ -3492,24 +3574,24 @@ class NotesGalleryState extends State<NotesGallery> {
                     child: CircularProgressIndicator(strokeWidth: 1.5),
                   ),
                   if (_publishingAndroidExport)
-                    const Padding(
-                      padding: EdgeInsetsDirectional.only(start: 8),
-                      child: Text('正在保存…'),
+                    Padding(
+                      padding: const EdgeInsetsDirectional.only(start: 8),
+                      child: Text(tr('正在保存…')),
                     )
                   else
                     TextButton(
                       onPressed: () => setState(() => _cancelExport = true),
-                      child: const Text('取消导出'),
+                      child: Text(tr('取消导出')),
                     ),
                 ],
               ),
             ),
           if (_pinnedRangeUnavailable)
-            const Padding(
-              padding: EdgeInsets.only(top: 6),
+            Padding(
+              padding: const EdgeInsets.only(top: 6),
               child: Text(
-                '已保存视图的来源范围暂不可用。可修改来源范围后更新视图。',
-                style: TextStyle(fontSize: 12),
+                tr('已保存视图的来源范围暂不可用。可修改来源范围后更新视图。'),
+                style: const TextStyle(fontSize: 12),
               ),
             ),
         ],
@@ -3715,7 +3797,7 @@ class NotesGalleryState extends State<NotesGallery> {
 
     final items = _exportItems();
     if (items.isEmpty) {
-      _message('当前范围没有可发布的摘录。');
+      _message(tr('当前范围没有可发布的摘录。'));
       return;
     }
     final scopes = {
@@ -3724,7 +3806,7 @@ class NotesGalleryState extends State<NotesGallery> {
             item.note.documentId,
     };
     if (scopes.length != 1) {
-      _message('所选摘录来自多个作品，请缩小范围后分次发布。', kind: CNNoticeKind.warning);
+      _message(tr('所选摘录来自多个作品，请缩小范围后分次发布。'), kind: CNNoticeKind.warning);
       return;
     }
     final scope = scopes.single;
@@ -3748,9 +3830,13 @@ class NotesGalleryState extends State<NotesGallery> {
         linkedPath: publications.targetForScope(scopeKey)?.path,
       );
       if (result == null || !mounted) return;
-      final summary = result.added == 0 ? '没有新增摘录' : '已追加 ${result.added} 则摘录';
+      final summary = result.added == 0
+          ? tr('没有新增摘录')
+          : trf('已追加 {count} 则摘录', {'count': result.added});
       _message(
-        result.recordPending ? '$summary。发布记录待核对，下次发布会重新核对。' : summary,
+        result.recordPending
+            ? trf('{summary}。发布记录待核对，下次发布会重新核对。', {'summary': summary})
+            : summary,
         kind: result.recordPending
             ? CNNoticeKind.warning
             : result.added == 0
@@ -3791,7 +3877,9 @@ class NotesGalleryState extends State<NotesGallery> {
     try {
       final destination = useFiles
           ? null
-          : await getDirectoryPath(confirmButtonText: '导出 ${items.length} 则笔记');
+          : await getDirectoryPath(
+              confirmButtonText: trf('导出 {count} 则笔记', {'count': items.length}),
+            );
       if (!mounted || (!useFiles && destination == null)) return;
       final notes = items.map((i) => i.note).toList();
       final titles = {
@@ -3809,7 +3897,7 @@ class NotesGalleryState extends State<NotesGallery> {
           final result =
               await NoteHtmlExportService(resolveImage: _resolveImage).export(
                 destination: output,
-                title: '漫笺笔记',
+                title: tr('漫笺笔记'),
                 annotations: notes,
                 sourceTitles: titles,
                 isCancelled: isCancelled,
@@ -3820,7 +3908,7 @@ class NotesGalleryState extends State<NotesGallery> {
           final result =
               await AnnotationExportService(resolveImage: _resolveImage).export(
                 destination: output,
-                title: '漫笺笔记',
+                title: tr('漫笺笔记'),
                 annotations: notes,
                 sourceTitles: titles,
                 isCancelled: isCancelled,
@@ -3842,16 +3930,16 @@ class NotesGalleryState extends State<NotesGallery> {
       }
       if (mounted) {
         _message(
-          '已导出 ${items.length} 则笔记',
-          detail: useFiles ? '已存到所选位置' : path,
+          trf('已导出 {count} 则笔记', {'count': items.length}),
+          detail: useFiles ? tr('已存到所选位置') : path,
           kind: CNNoticeKind.success,
         );
       }
     } on AnnotationExportCancelled {
-      if (mounted) _message('已取消导出');
+      if (mounted) _message(tr('已取消导出'));
     } catch (_) {
       if (mounted) {
-        _message('导出未完成。请确认来源可读取及目标文件夹可写，然后重试。', kind: CNNoticeKind.error);
+        _message(tr('导出未完成。请确认来源可读取及目标文件夹可写，然后重试。'), kind: CNNoticeKind.error);
       }
     } finally {
       if (mounted) {
@@ -3872,13 +3960,13 @@ class NotesGalleryState extends State<NotesGallery> {
     var exported = false;
     try {
       access = await DirectoryAccess.pick(
-        confirmButtonText: '核对 ${items.length} 则并增量导出',
+        confirmButtonText: trf('核对 {count} 则并增量导出', {'count': items.length}),
       );
       if (!mounted || access == null) return;
       final result = await AnnotationExportService(resolveImage: _resolveImage)
           .exportIncrementally(
             destination: access.path,
-            title: '漫笺笔记',
+            title: tr('漫笺笔记'),
             annotations: [for (final item in items) item.note],
             sourceTitles: {
               for (final item in items) item.note.documentId.value: item.source,
@@ -3889,16 +3977,19 @@ class NotesGalleryState extends State<NotesGallery> {
       if (!mounted) return;
       final added = result.added;
       _message(
-        'Obsidian：新增 ${added?.annotationCount ?? 0} 则，跳过已有 ${result.alreadyPresent} 则',
+        trf('Obsidian：新增 {added} 则，跳过已有 {skipped} 则', {
+          'added': added?.annotationCount ?? 0,
+          'skipped': result.alreadyPresent,
+        }),
         detail: added?.directory,
         kind: added == null ? CNNoticeKind.info : CNNoticeKind.success,
       );
     } on AnnotationExportCancelled {
-      if (mounted) _message('已取消导出');
+      if (mounted) _message(tr('已取消导出'));
     } catch (_) {
       if (mounted) {
         _message(
-          'Obsidian 导出未完成。请确认来源可读取及所选文件夹可写，然后重试。',
+          tr('Obsidian 导出未完成。请确认来源可读取及所选文件夹可写，然后重试。'),
           kind: CNNoticeKind.error,
         );
       }
@@ -3915,8 +4006,8 @@ class NotesGalleryState extends State<NotesGallery> {
             if (mounted) {
               _message(
                 exported
-                    ? 'Obsidian 笔记已导出，但系统文件夹访问未能释放。请退出漫笺后重新打开。'
-                    : '系统文件夹访问未能释放。请退出漫笺后重新打开，再重试导出。',
+                    ? tr('Obsidian 笔记已导出，但系统文件夹访问未能释放。请退出漫笺后重新打开。')
+                    : tr('系统文件夹访问未能释放。请退出漫笺后重新打开，再重试导出。'),
                 kind: CNNoticeKind.warning,
               );
             }
@@ -3930,7 +4021,7 @@ class NotesGalleryState extends State<NotesGallery> {
 
   Future<void> _exportEagle(List<NoteGalleryItem> items, String scope) async {
     if (usesMobileFileTransfer) {
-      _message('Eagle 导入需要在电脑端使用；可在此设备导出 Markdown 或 HTML 图文快照。');
+      _message(tr('Eagle 导入需要在电脑端使用；可在此设备导出 Markdown 或 HTML 图文快照。'));
       return;
     }
     setState(() {
@@ -3953,29 +4044,35 @@ class NotesGalleryState extends State<NotesGallery> {
         isCancelled: () => !mounted || _cancelExport,
       );
       if (!mounted) return;
-      final summary =
-          '导入 ${result.imported} 张，已有 ${result.alreadyPresent} 张，跳过 ${result.skippedBookmarks} 个书签';
+      final summary = trf('导入 {imported} 张，已有 {present} 张，跳过 {bookmarks} 个书签', {
+        'imported': result.imported,
+        'present': result.alreadyPresent,
+        'bookmarks': result.skippedBookmarks,
+      });
       if (result.complete) {
-        _message('Eagle：$summary', kind: CNNoticeKind.success);
+        _message(
+          trf('Eagle：{summary}', {'summary': summary}),
+          kind: CNNoticeKind.success,
+        );
       } else {
         await _showEagleResult(result, summary);
       }
     } on EagleApiException catch (error) {
       if (mounted) {
         if (_cancelExport) {
-          _message('已取消 Eagle 导入');
+          _message(tr('已取消 Eagle 导入'));
         } else {
-          await _exportNotice('无法导入 Eagle', error.message);
+          await _exportNotice(tr('无法导入 Eagle'), error.message);
         }
       }
     } catch (_) {
       if (mounted) {
         if (_cancelExport) {
-          _message('已取消 Eagle 导入');
+          _message(tr('已取消 Eagle 导入'));
         } else {
           await _exportNotice(
-            'Eagle 导入未完成',
-            '请检查 Eagle 当前资料库和图片来源后重试。已导入的项目会在重试时跳过。',
+            tr('Eagle 导入未完成'),
+            tr('请检查 Eagle 当前资料库和图片来源后重试。已导入的项目会在重试时跳过。'),
           );
         }
       }
@@ -3989,21 +4086,24 @@ class NotesGalleryState extends State<NotesGallery> {
     EagleConnection target,
     String scope,
   ) async {
-    final message =
-        '${target.libraryName}${target.libraryPath == null ? '' : '\n${target.libraryPath}'}\n$scope。已在该库中的图片和页面书签会跳过。';
+    final message = [
+      target.libraryName,
+      if (target.libraryPath != null) target.libraryPath!,
+      trf('{scope}。已在该库中的图片和页面书签会跳过。', {'scope': scope}),
+    ].join('\n');
     final options = {
-      '': '不指定文件夹',
+      '': tr('不指定文件夹'),
       for (final folder in target.folders) folder.id: folder.path,
     };
     if (CNNativeForms.available) {
       final values = await CNNativeForms.show(
-        title: '导入到 Eagle',
+        title: tr('导入到 Eagle'),
         message: message,
-        submit: '开始导入',
+        submit: tr('开始导入'),
         fields: [
           {
             'id': 'folder',
-            'label': '目标文件夹',
+            'label': tr('目标文件夹'),
             'value': '',
             'options': [
               for (final e in options.entries)
@@ -4019,7 +4119,7 @@ class NotesGalleryState extends State<NotesGallery> {
       context: context,
       builder: (context) => StatefulBuilder(
         builder: (context, refresh) => CNDialog(
-          title: const Text('导入到 Eagle'),
+          title: Text(tr('导入到 Eagle')),
           content: SizedBox(
             width: 440,
             child: Column(
@@ -4029,7 +4129,7 @@ class NotesGalleryState extends State<NotesGallery> {
                 SelectableText(message),
                 const SizedBox(height: 16),
                 NotePopup<String>(
-                  label: '目标文件夹',
+                  label: tr('目标文件夹'),
                   value: selected,
                   options: options,
                   onSelected: (value) => refresh(() => selected = value),
@@ -4040,11 +4140,11 @@ class NotesGalleryState extends State<NotesGallery> {
           actions: [
             TextButton(
               onPressed: () => Navigator.pop(context),
-              child: const Text('取消'),
+              child: Text(tr('取消')),
             ),
             FilledButton(
               onPressed: () => Navigator.pop(context, selected),
-              child: const Text('开始导入'),
+              child: Text(tr('开始导入')),
             ),
           ],
         ),
@@ -4058,8 +4158,8 @@ class NotesGalleryState extends State<NotesGallery> {
         context,
         title: title,
         message: message,
-        actions: const [
-          CNAlertAction(label: '好', isDefault: true, isCancel: true),
+        actions: [
+          CNAlertAction(label: tr('好'), isDefault: true, isCancel: true),
         ],
       );
     } else {
@@ -4071,7 +4171,7 @@ class NotesGalleryState extends State<NotesGallery> {
           actions: [
             TextButton(
               onPressed: () => Navigator.pop(context),
-              child: const Text('好'),
+              child: Text(tr('好')),
             ),
           ],
         ),
@@ -4079,14 +4179,18 @@ class NotesGalleryState extends State<NotesGallery> {
     }
   }
 
-  Future<void> _showEagleResult(
-    EagleExportResult result,
-    String summary,
-  ) => _exportNotice(
-    result.cancelled ? '已停止 Eagle 导入' : '部分图片未导入 Eagle',
-    '$summary\n失败 ${result.failures.length} 则，未处理 ${result.remaining} 则。已导入的项目会保留，重试时跳过。'
-    '${result.failures.isEmpty ? '' : '\n${result.failures.first.message}'}',
-  );
+  Future<void> _showEagleResult(EagleExportResult result, String summary) =>
+      _exportNotice(
+        result.cancelled ? tr('已停止 Eagle 导入') : tr('部分图片未导入 Eagle'),
+        [
+          summary,
+          trf('失败 {failures} 则，未处理 {remaining} 则。已导入的项目会保留，重试时跳过。', {
+            'failures': result.failures.length,
+            'remaining': result.remaining,
+          }),
+          if (result.failures.isNotEmpty) result.failures.first.message,
+        ].join('\n'),
+      );
 
   Future<void> _copyImage(NoteGalleryItem item) async {
     if (_copying != null || item.note.kind == AnnotationKind.bookmark) return;
@@ -4095,9 +4199,9 @@ class NotesGalleryState extends State<NotesGallery> {
       final bytes = await _thumbnails.loadFull(item);
       if (bytes == null) throw StateError('image unavailable');
       await const NoteImageClipboard().copy(bytes);
-      if (mounted) _message('已复制完整图片', kind: CNNoticeKind.success);
+      if (mounted) _message(tr('已复制完整图片'), kind: CNNoticeKind.success);
     } catch (_) {
-      if (mounted) _message('图片未复制。请确认截图可读取后重试。', kind: CNNoticeKind.error);
+      if (mounted) _message(tr('图片未复制。请确认截图可读取后重试。'), kind: CNNoticeKind.error);
     } finally {
       if (mounted) setState(() => _copying = null);
     }
@@ -4126,10 +4230,10 @@ class NotesGalleryState extends State<NotesGallery> {
   Future<void> _renameNote(Annotation note) async {
     if (!await _confirmContinue() || !mounted) return;
     final name = await _viewName(
-      '重命名笔记',
-      '保存',
+      tr('重命名笔记'),
+      tr('保存'),
       initial: noteTitle(_noteById(note.id) ?? note),
-      fieldLabel: '笔记名称',
+      fieldLabel: tr('笔记名称'),
       maxLength: 200,
     );
     if (name == null || !mounted) return;
@@ -4143,9 +4247,11 @@ class NotesGalleryState extends State<NotesGallery> {
         }
         _reload(reset: false);
       });
-      _message('已重命名', kind: CNNoticeKind.success);
+      _message(tr('已重命名'), kind: CNNoticeKind.success);
     } catch (_) {
-      if (mounted) _message('名称未保存，请确认笔记仍在工作区后重试。', kind: CNNoticeKind.error);
+      if (mounted) {
+        _message(tr('名称未保存，请确认笔记仍在工作区后重试。'), kind: CNNoticeKind.error);
+      }
     }
   }
 
@@ -4154,7 +4260,7 @@ class NotesGalleryState extends State<NotesGallery> {
       await Clipboard.setData(ClipboardData(text: text));
       if (mounted) _message(message, kind: CNNoticeKind.success);
     } catch (_) {
-      if (mounted) _message('未能复制，请重试。', kind: CNNoticeKind.error);
+      if (mounted) _message(tr('未能复制，请重试。'), kind: CNNoticeKind.error);
     }
   }
 
@@ -4167,15 +4273,17 @@ class NotesGalleryState extends State<NotesGallery> {
         item.source,
         _caption(item),
         if (note.point case final point?)
-          '页面归一化坐标：${notePointCoordinates(point)}',
+          trf('页面归一化坐标：{coordinates}', {
+            'coordinates': notePointCoordinates(point),
+          }),
       ].join('\n'),
-      '已复制笔记文字',
+      tr('已复制笔记文字'),
     );
   }
 
   Future<void> _copySourceLink(NoteGalleryItem item) => _copyNoteText(
     NoteSourceLink.fromAnnotation(item.note).uri.toString(),
-    '已复制回源链接',
+    tr('已复制回源链接'),
   );
 
   Future<void> _showSeries(NoteGalleryItem item) async {
@@ -4195,20 +4303,24 @@ class NotesGalleryState extends State<NotesGallery> {
     final entry = _referenceEntry;
     final reference = _reference;
     return switch (_viewRange.scope) {
-      _Scope.all => '全部',
-      _Scope.series => '作品 · ${entry?.series.title ?? '暂不可用'}',
-      _Scope.volume => '卷册 · ${entry?.publication.title ?? '暂不可用'}',
+      _Scope.all => tr('全部'),
+      _Scope.series => trf('作品 · {title}', {
+        'title': entry?.series.title ?? tr('暂不可用'),
+      }),
+      _Scope.volume => trf('卷册 · {title}', {
+        'title': entry?.publication.title ?? tr('暂不可用'),
+      }),
       _Scope.page => [
-        '页面',
+        tr('页面'),
         ?entry?.publication.title,
         if (reference != null)
           _referencePages(reference)
                   .where((page) => page.id == _referencePage?.value)
                   .firstOrNull
                   ?.label ??
-              '暂不可用'
+              tr('暂不可用')
         else
-          '暂不可用',
+          tr('暂不可用'),
       ].join(' · '),
     };
   }
@@ -4219,63 +4331,89 @@ class NotesGalleryState extends State<NotesGallery> {
         ? _checked.values.toList()
         : [item.note];
     final multiple = notes.length > 1;
-    final selection = '已选 ${notes.length} 则';
+    final count = notes.length;
     final items = <PopupMenuEntry<String>>[
       if (multiple)
-        PopupMenuItem(enabled: false, child: Text('$selection笔记'))
+        PopupMenuItem(
+          enabled: false,
+          child: Text(trf('已选 {count} 则笔记', {'count': count})),
+        )
       else ...[
-        const PopupMenuItem(value: 'detail', child: Text('查看笔记')),
+        PopupMenuItem(value: 'detail', child: Text(tr('查看笔记'))),
         if (!_trash)
           PopupMenuItem(
             value: 'read',
             enabled: item.sourceAvailable,
-            child: const Text('回到漫画'),
+            child: Text(tr('回到漫画')),
           ),
         PopupMenuItem(
           value: 'select',
-          child: Text(_checked.containsKey(item.note.id) ? '取消选择此笔记' : '选择此笔记'),
+          child: Text(
+            _checked.containsKey(item.note.id) ? tr('取消选择此笔记') : tr('选择此笔记'),
+          ),
         ),
         const PopupMenuDivider(),
         if (NoteImageClipboard.supported &&
             item.note.kind != AnnotationKind.bookmark)
-          const PopupMenuItem(value: 'copy', child: Text('复制图片')),
-        const PopupMenuItem(value: 'text', child: Text('复制笔记文字')),
-        const PopupMenuItem(value: 'link', child: Text('复制回源链接')),
+          PopupMenuItem(value: 'copy', child: Text(tr('复制图片'))),
+        PopupMenuItem(value: 'text', child: Text(tr('复制笔记文字'))),
+        PopupMenuItem(value: 'link', child: Text(tr('复制回源链接'))),
         const PopupMenuDivider(),
       ],
       if (_trash) ...[
         PopupMenuItem(
           value: 'restore',
-          child: Text(multiple ? '恢复$selection笔记' : '恢复笔记'),
+          child: Text(
+            multiple ? trf('恢复已选 {count} 则笔记', {'count': count}) : tr('恢复笔记'),
+          ),
         ),
         PopupMenuItem(
           value: 'permanentDelete',
-          child: Text(multiple ? '永久删除$selection笔记…' : '永久删除…'),
+          child: Text(
+            multiple
+                ? trf('永久删除已选 {count} 则笔记…', {'count': count})
+                : tr('永久删除…'),
+          ),
         ),
       ] else ...[
-        if (!multiple)
-          const PopupMenuItem(value: 'rename', child: Text('重命名…')),
+        if (!multiple) PopupMenuItem(value: 'rename', child: Text(tr('重命名…'))),
         PopupMenuItem(
           value: 'tags',
-          child: Text(multiple ? '为$selection添加标签…' : '添加标签…'),
+          child: Text(
+            multiple
+                ? trf('为已选 {count} 则添加标签…', {'count': count})
+                : tr('添加标签…'),
+          ),
         ),
         if (multiple ||
             item.note.reviewStatus != AnnotationReviewStatus.organized)
           PopupMenuItem(
             value: 'organized',
-            child: Text(multiple ? '将$selection标为已整理' : '标为已整理'),
+            child: Text(
+              multiple
+                  ? trf('将已选 {count} 则标为已整理', {'count': count})
+                  : tr('标为已整理'),
+            ),
           ),
         if (multiple || item.note.reviewStatus != AnnotationReviewStatus.inbox)
           PopupMenuItem(
             value: 'inbox',
-            child: Text(multiple ? '将$selection标为待整理' : '标为待整理'),
+            child: Text(
+              multiple
+                  ? trf('将已选 {count} 则标为待整理', {'count': count})
+                  : tr('标为待整理'),
+            ),
           ),
         if (!multiple)
-          const PopupMenuItem(value: 'series', child: Text('仅看这个作品')),
+          PopupMenuItem(value: 'series', child: Text(tr('仅看这个作品'))),
         const PopupMenuDivider(),
         PopupMenuItem(
           value: 'delete',
-          child: Text(multiple ? '将$selection移入回收站…' : '移入回收站…'),
+          child: Text(
+            multiple
+                ? trf('将已选 {count} 则移入回收站…', {'count': count})
+                : tr('移入回收站…'),
+          ),
         ),
       ],
     ];
@@ -4284,7 +4422,7 @@ class NotesGalleryState extends State<NotesGallery> {
       action = await cnShowMenu<String>(
         context: context,
         globalPosition: position,
-        semanticLabel: '笔记操作',
+        semanticLabel: tr('笔记操作'),
         items: items,
       );
     } finally {
@@ -4355,13 +4493,13 @@ class _BatchTagsState extends State<_BatchTags> {
   @override
   Widget build(BuildContext context) {
     final label = switch (widget.operation) {
-      NoteTagOperation.add => '添加标签',
-      NoteTagOperation.remove => '移除标签',
-      NoteTagOperation.replace => '替换全部标签',
+      NoteTagOperation.add => tr('添加标签'),
+      NoteTagOperation.remove => tr('移除标签'),
+      NoteTagOperation.replace => tr('替换全部标签'),
     };
     return NoteSheet(
       title: label,
-      subtitle: '修改已选的 ${widget.count} 则笔记',
+      subtitle: trf('修改已选的 {count} 则笔记', {'count': widget.count}),
       content: SingleChildScrollView(
         padding: const EdgeInsets.all(24),
         child: Column(
@@ -4369,9 +4507,9 @@ class _BatchTagsState extends State<_BatchTags> {
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
             if (widget.operation == NoteTagOperation.replace)
-              const Padding(
-                padding: EdgeInsets.only(bottom: 16),
-                child: Text('这会清空所选笔记原有的全部标签，并替换为下方标签。'),
+              Padding(
+                padding: const EdgeInsets.only(bottom: 16),
+                child: Text(tr('这会清空所选笔记原有的全部标签，并替换为下方标签。')),
               ),
             NoteTagField(controller: _input, suggestions: widget.recentTags),
           ],
@@ -4380,7 +4518,7 @@ class _BatchTagsState extends State<_BatchTags> {
       actions: [
         TextButton(
           onPressed: () => Navigator.pop(context),
-          child: const Text('取消'),
+          child: Text(tr('取消')),
         ),
         FilledButton(
           onPressed: () => Navigator.pop(context, parseNoteTags(_input.text)),

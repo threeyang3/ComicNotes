@@ -1,5 +1,6 @@
 import 'package:comicnotes_core/comicnotes_core.dart';
 import 'package:comicnotes_design/comicnotes_design.dart';
+import 'package:comicnotes_l10n/comicnotes_l10n.dart';
 import 'package:comicnotes_library/comicnotes_library.dart';
 import 'package:flutter/material.dart';
 
@@ -18,7 +19,7 @@ class SeriesVolumeSelection extends StatefulWidget {
   const SeriesVolumeSelection({
     super.key,
     required this.documents,
-    this.selectAllLabel = '全选',
+    this.selectAllLabel,
     required this.onRename,
     required this.onCrop,
     required this.onQueue,
@@ -34,7 +35,7 @@ class SeriesVolumeSelection extends StatefulWidget {
   });
 
   final List<LibraryEntry> documents;
-  final String selectAllLabel;
+  final String? selectAllLabel;
   final Future<bool> Function(List<LibraryEntry>)? onQueue,
       onRemove,
       onRename,
@@ -131,7 +132,7 @@ class _SeriesVolumeSelectionState extends State<SeriesVolumeSelection> {
 
   Widget _buildToggle(BuildContext context, VoidCallback? onToggle) {
     final palette = CNPalette.of(context);
-    final label = _active ? '退出多选' : '多选';
+    final label = _active ? tr('退出多选') : tr('多选');
     final touch = CNTheme.usesTouchLayout(context);
     return IconButton(
       tooltip: label,
@@ -206,7 +207,7 @@ class _SeriesVolumeSelectionState extends State<SeriesVolumeSelection> {
               Semantics(
                 liveRegion: true,
                 child: Text(
-                  '已选 ${_ids.length} 项',
+                  trf('已选 {count} 项', {'count': _ids.length}),
                   style: TextStyle(fontSize: 12, color: palette.textSecondary),
                 ),
               ),
@@ -217,7 +218,7 @@ class _SeriesVolumeSelectionState extends State<SeriesVolumeSelection> {
                     onPressed: _busy || eligible.every(_ids.contains)
                         ? null
                         : () => setState(() => _ids.addAll(eligible)),
-                    child: Text(widget.selectAllLabel),
+                    child: Text(widget.selectAllLabel ?? tr('全选')),
                   ),
                   TextButton(
                     style: selectionStyle,
@@ -228,14 +229,14 @@ class _SeriesVolumeSelectionState extends State<SeriesVolumeSelection> {
                             _ids.removeAll(eligible);
                             _ids.addAll(unselected);
                           }),
-                    child: const Text('反选'),
+                    child: Text(tr('反选')),
                   ),
                   TextButton(
                     style: selectionStyle,
                     onPressed: _busy || _ids.isEmpty
                         ? null
                         : () => setState(_ids.clear),
-                    child: const Text('清空选择'),
+                    child: Text(tr('清空选择')),
                   ),
                 ],
               ),
@@ -248,7 +249,7 @@ class _SeriesVolumeSelectionState extends State<SeriesVolumeSelection> {
                         )
                       : null,
                   icon: const Icon(CupertinoIcons.checkmark_circle, size: 16),
-                  label: const Text('标记所选为已读'),
+                  label: Text(tr('标记所选为已读')),
                 ),
               if (onMarkUnread != null)
                 TextButton.icon(
@@ -259,7 +260,7 @@ class _SeriesVolumeSelectionState extends State<SeriesVolumeSelection> {
                         )
                       : null,
                   icon: const Icon(CupertinoIcons.circle, size: 15),
-                  label: const Text('标为未读'),
+                  label: Text(tr('标为未读')),
                 ),
               if (onMove != null)
                 TextButton.icon(
@@ -267,7 +268,7 @@ class _SeriesVolumeSelectionState extends State<SeriesVolumeSelection> {
                       ? () => _perform(onMove, selected)
                       : null,
                   icon: const Icon(CupertinoIcons.folder, size: 15),
-                  label: const Text('移入其他系列…'),
+                  label: Text(tr('移入其他系列…')),
                 ),
               if (onQueue != null)
                 TextButton.icon(
@@ -279,7 +280,7 @@ class _SeriesVolumeSelectionState extends State<SeriesVolumeSelection> {
                     fallback: CupertinoIcons.cloud_download,
                     size: 16,
                   ),
-                  label: const Text('下载所选'),
+                  label: Text(tr('下载所选')),
                 ),
               if (onRemove != null)
                 TextButton.icon(
@@ -287,7 +288,7 @@ class _SeriesVolumeSelectionState extends State<SeriesVolumeSelection> {
                       ? () => _perform(onRemove, remove)
                       : null,
                   icon: const Icon(CupertinoIcons.trash, size: 15),
-                  label: const Text('移除下载'),
+                  label: Text(tr('移除下载')),
                 ),
               if (onDeleteLocal != null)
                 TextButton.icon(
@@ -295,11 +296,11 @@ class _SeriesVolumeSelectionState extends State<SeriesVolumeSelection> {
                       ? () => _perform(onDeleteLocal, local)
                       : null,
                   icon: const Icon(CupertinoIcons.trash, size: 15),
-                  label: const Text('删除本地副本…'),
+                  label: Text(tr('删除本地副本…')),
                 ),
               if (onRename != null)
                 IconButton(
-                  tooltip: '批量修改卷名',
+                  tooltip: tr('批量修改卷名'),
                   color: palette.textSecondary,
                   onPressed: !_busy && selected.isNotEmpty
                       ? () => _perform(onRename, selected)
@@ -312,7 +313,7 @@ class _SeriesVolumeSelectionState extends State<SeriesVolumeSelection> {
                 ),
               if (onCrop != null)
                 IconButton(
-                  tooltip: '批量裁剪封面',
+                  tooltip: tr('批量裁剪封面'),
                   color: palette.textSecondary,
                   onPressed: !_busy && selected.isNotEmpty
                       ? () => _perform(onCrop, selected)

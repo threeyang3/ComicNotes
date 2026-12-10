@@ -6,6 +6,7 @@ import 'package:comicnotes_core/comicnotes_core.dart';
 import 'package:comicnotes_database/comicnotes_database.dart';
 import 'package:flutter/foundation.dart';
 import 'package:sqlite3/sqlite3.dart';
+import 'package:comicnotes_l10n/comicnotes_l10n.dart';
 
 part 'reading_checkpoint_recovery.dart';
 
@@ -76,8 +77,9 @@ enum ReadingStatisticsPeriod {
   year('年'),
   all('累计');
 
-  const ReadingStatisticsPeriod(this.label);
-  final String label;
+  const ReadingStatisticsPeriod(this._label);
+  final String _label;
+  String get label => tr(_label);
 
   ({DateTime? start, DateTime? end}) range(DateTime anchor) => switch (this) {
     day => (
@@ -141,12 +143,17 @@ String readingLocalDay(DateTime date) =>
 
 String formatReadingTime(int milliseconds) {
   final seconds = milliseconds ~/ 1000;
-  if (seconds == 0) return '0 分钟';
-  if (seconds < 60) return '$seconds 秒';
+  if (seconds == 0) return tr('0 分钟');
+  if (seconds < 60) return trf('{seconds} 秒', {'seconds': seconds});
   final minutes = seconds ~/ 60;
-  if (minutes < 60) return '$minutes 分钟';
+  if (minutes < 60) return trf('{minutes} 分钟', {'minutes': minutes});
   final remaining = minutes % 60;
-  return '${minutes ~/ 60} 小时${remaining == 0 ? '' : ' $remaining 分钟'}';
+  return trf('{minutes} 小时{remaining}', {
+    'minutes': minutes ~/ 60,
+    'remaining': remaining == 0
+        ? ''
+        : trf(' {remaining} 分钟', {'remaining': remaining}),
+  });
 }
 
 enum ReadingCheckpointStatus {
@@ -155,8 +162,9 @@ enum ReadingCheckpointStatus {
   waitingForDatabase('阅读时长已暂存在本机。资料库目前无法写入，可稍后重试保存。'),
   unsaved('部分阅读时长尚未保存。请检查本机存储后重试。');
 
-  const ReadingCheckpointStatus(this.message);
-  final String? message;
+  const ReadingCheckpointStatus(this._message);
+  final String? _message;
+  String? get message => _message == null ? null : tr(_message);
 }
 
 /// Local personal history, independent of the library's file lifetime. The

@@ -1,3 +1,4 @@
+// l10n-ignore-file
 import 'package:comicnotes_core/comicnotes_core.dart';
 
 import 'edition_tags.dart' show editionHintSuffix;

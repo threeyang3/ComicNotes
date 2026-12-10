@@ -11,6 +11,7 @@ import 'serialization_status.dart';
 import 'series_metadata.dart' show matchName;
 import 'wikipedia_publication.dart';
 import 'wikipedia_publication_client.dart';
+import 'package:comicnotes_l10n/comicnotes_l10n.dart';
 
 class WikipediaPublicationPreview {
   const WikipediaPublicationPreview({
@@ -58,16 +59,23 @@ class WikipediaPublicationService {
   WikipediaPublicationService(
     this._database, {
     WikipediaPublicationClient? client,
+    WikipediaPublicationClient? japaneseClient,
     MoegirlPublicationClient? moegirlClient,
     DateTime Function()? now,
     this.onOrganizationChanged,
   }) : _client = client ?? WikipediaPublicationClient(),
+       _japaneseClient =
+           japaneseClient ??
+           WikipediaPublicationClient(
+             source: PublicationSource.japaneseWikipedia,
+           ),
        _moegirlClient = moegirlClient ?? MoegirlPublicationClient(),
        _now = now ?? DateTime.now;
 
   final Database _database;
   final void Function()? onOrganizationChanged;
   final WikipediaPublicationClient _client;
+  final WikipediaPublicationClient _japaneseClient;
   final MoegirlPublicationClient _moegirlClient;
   final DateTime Function() _now;
   final _refreshRequests = <String, Object>{};
@@ -147,6 +155,7 @@ class WikipediaPublicationService {
       queries.putIfAbsent(trimmed.toLowerCase(), () => trimmed);
     }
     if (queries.isEmpty) return const PublicationSearchResult(candidates: []);
+    final activeSources = PublicationSource.searchOrderFor();
     final titleKeys = queries.values.map(matchName).toSet();
     final unavailable = <PublicationSource>{};
     final completed = <PublicationSource, List<PublicationSearchCandidate>>{};
@@ -156,6 +165,7 @@ class WikipediaPublicationService {
     ) async {
       final find = switch (source) {
         PublicationSource.wikipedia => _client.search,
+        PublicationSource.japaneseWikipedia => _japaneseClient.search,
         PublicationSource.moegirl => _moegirlClient.search,
       };
       final articles = <Uri, PublicationSearchCandidate>{};
@@ -181,7 +191,7 @@ class WikipediaPublicationService {
 
     PublicationSearchResult snapshot() {
       final results = [
-        for (final source in PublicationSource.values) ...?completed[source],
+        for (final source in activeSources) ...?completed[source],
       ];
       return PublicationSearchResult(
         candidates: List.unmodifiable([
@@ -193,7 +203,7 @@ class WikipediaPublicationService {
     }
 
     await Future.wait(
-      PublicationSource.values.map((source) async {
+      activeSources.map((source) async {
         final matches = await search(source);
         cancellation?.throwIfCancelled();
         completed[source] = matches;
@@ -210,12 +220,21 @@ class WikipediaPublicationService {
     WikipediaPublicationReference? previous,
   }) async {
     final moegirl = parseMoegirlPublicationLink(link);
-    final page = moegirl == null
-        ? await _client.fetch(link: link, cancellation: cancellation)
-        : await _moegirlClient.fetch(
-            link: moegirl.toString(),
-            cancellation: cancellation,
-          );
+    final WikipediaPage page;
+    if (moegirl != null) {
+      page = await _moegirlClient.fetch(
+        link: moegirl.toString(),
+        cancellation: cancellation,
+      );
+    } else if (WikipediaPublicationClient.sourceForLink(link) ==
+        PublicationSource.japaneseWikipedia) {
+      page = await _japaneseClient.fetch(
+        link: link,
+        cancellation: cancellation,
+      );
+    } else {
+      page = await _client.fetch(link: link, cancellation: cancellation);
+    }
     return _parse(page, cancellation, previous);
   }
 
@@ -223,15 +242,20 @@ class WikipediaPublicationService {
     WikipediaPublicationReference reference, {
     CancellationToken? cancellation,
   }) async {
-    final page = reference.page.source == PublicationSource.wikipedia
-        ? await _client.fetch(
-            pageId: reference.page.pageId,
-            cancellation: cancellation,
-          )
-        : await _moegirlClient.fetch(
-            previous: reference.page,
-            cancellation: cancellation,
-          );
+    final page = switch (reference.page.source) {
+      PublicationSource.wikipedia => await _client.fetch(
+        pageId: reference.page.pageId,
+        cancellation: cancellation,
+      ),
+      PublicationSource.japaneseWikipedia => await _japaneseClient.fetch(
+        pageId: reference.page.pageId,
+        cancellation: cancellation,
+      ),
+      PublicationSource.moegirl => await _moegirlClient.fetch(
+        previous: reference.page,
+        cancellation: cancellation,
+      ),
+    };
     return _parse(page, cancellation, reference);
   }
 
@@ -242,14 +266,22 @@ class WikipediaPublicationService {
   ) {
     cancellation?.throwIfCancelled();
     final now = _now();
-    final parsed = WikipediaPublicationParser.parse(page.html, today: now);
+    final parsed = WikipediaPublicationParser.parse(
+      page.html,
+      today: now,
+      japaneseWikipedia:
+          page.identity.source == PublicationSource.japaneseWikipedia,
+    );
     final ranges = [
       for (final range in parsed.ranges)
         if (range.isJapaneseOriginal)
           _preserveSchedule(previous, page.identity, range),
     ];
     final result = WikipediaPublicationParse(
-      reasons: [if (ranges.isEmpty) '没有找到可确认的日版普通单行本卷数。', ...parsed.reasons],
+      reasons: [
+        if (ranges.isEmpty) tr('没有找到可确认的日版普通单行本卷数。'),
+        ...parsed.reasons,
+      ],
       ranges: ranges,
       serialization: parsed.serialization,
     );
@@ -271,19 +303,19 @@ class WikipediaPublicationService {
     if (range == null
         ? preview.result.ranges.isNotEmpty
         : !range.isJapaneseOriginal || !preview.result.ranges.contains(range)) {
-      throw const WikipediaPublicationException('请确认一个日本原版普通单行本出版范围。');
+      throw WikipediaPublicationException(tr('请确认一个日本原版普通单行本出版范围。'));
     }
     final previous = reference(seriesId);
     _rejectOlder(previous, preview);
     if (range == null && previous?.range != null) {
-      throw const WikipediaPublicationException('目前无法识别出版范围，已保留上次结果。');
+      throw WikipediaPublicationException(tr('目前无法识别出版范围，已保留上次结果。'));
     }
     final confirmed = range == null
         ? null
         : _preserveSchedule(previous, preview.page, range);
     if (previous?.range?.japaneseVolumeCount != null &&
         confirmed?.japaneseVolumeCount == null) {
-      throw const WikipediaPublicationException('目前无法确认已发行卷数，已保留上次结果。');
+      throw WikipediaPublicationException(tr('目前无法确认已发行卷数，已保留上次结果。'));
     }
     _write(
       seriesId,
@@ -302,7 +334,7 @@ class WikipediaPublicationService {
     if (previous == null || _refreshRequests.containsKey(seriesId)) return;
     final oldRange = previous.range;
     if (oldRange != null && !oldRange.isJapaneseOriginal) {
-      throw const WikipediaPublicationException('历史出版范围需重新确认日版，已保留上次记录。');
+      throw WikipediaPublicationException(tr('历史出版范围需重新确认日版，已保留上次记录。'));
     }
     final request = _refreshRequests[seriesId] = Object();
     try {
@@ -329,11 +361,11 @@ class WikipediaPublicationService {
       if (!preview.page.sameArticle(previous.page) ||
           (range == null &&
               (oldRange != null || preview.result.ranges.isNotEmpty))) {
-        throw const WikipediaPublicationException('出版范围已变化，请重新确认。已保留上次结果。');
+        throw WikipediaPublicationException(tr('出版范围已变化，请重新确认。已保留上次结果。'));
       }
       final nextCount = range?.japaneseVolumeCount;
       if (oldCount != null && nextCount == null) {
-        throw const WikipediaPublicationException('目前无法确认已发行卷数，已保留上次结果。');
+        throw WikipediaPublicationException(tr('目前无法确认已发行卷数，已保留上次结果。'));
       }
       final candidate = _fromPreview(preview, range, previous.userLabel);
       if ((oldCount != null && nextCount != null && nextCount < oldCount) ||
@@ -381,7 +413,7 @@ class WikipediaPublicationService {
     if (pending == null ||
         jsonEncode(_referenceData(pending)) !=
             jsonEncode(_referenceData(candidate))) {
-      throw const WikipediaPublicationException('待确认记录已变化，请重新核对。');
+      throw WikipediaPublicationException(tr('待确认记录已变化，请重新核对。'));
     }
   }
 
@@ -392,7 +424,7 @@ class WikipediaPublicationService {
     if (previous != null &&
         previous.page.sameArticle(preview.page) &&
         preview.revision < previous.revision) {
-      throw const WikipediaPublicationException('收到的正文修订较旧，已保留上次结果。');
+      throw WikipediaPublicationException(tr('收到的正文修订较旧，已保留上次结果。'));
     }
   }
 
@@ -408,7 +440,7 @@ class WikipediaPublicationService {
     userLabel: userLabel == null || userLabel.isEmpty ? null : userLabel,
     serialization: preview.result.serialization,
     unsupportedReason: range == null
-        ? preview.result.reasons.firstOrNull ?? '未找到可确认的发行卷数。'
+        ? preview.result.reasons.firstOrNull ?? tr('未找到可确认的发行卷数。')
         : null,
   );
 

@@ -4,11 +4,12 @@ import 'package:comicnotes_design/comicnotes_design.dart';
 import 'package:flutter/material.dart';
 
 import 'online_catalog_service.dart';
+import 'package:comicnotes_l10n/comicnotes_l10n.dart';
 
 String catalogVersionLabel(CatalogResource resource) {
   final format = switch (resource.format) {
-    DocumentFormat.remotePages => '按页在线',
-    DocumentFormat.epub => '图片 EPUB',
+    DocumentFormat.remotePages => tr('按页在线'),
+    DocumentFormat.epub => tr('图片 EPUB'),
     _ => resource.format.name.toUpperCase(),
   };
   final date = resource.createdAt.toLocal();
@@ -96,7 +97,7 @@ class _CatalogVersionsDialogState extends State<_CatalogVersionsDialog> {
     );
     return CNDialog(
       title: Text(
-        '已保留的阅读版本',
+        tr('已保留的阅读版本'),
         style: CNTypography.title.copyWith(color: palette.textPrimary),
       ),
       scrollable: false,
@@ -151,14 +152,24 @@ class _CatalogVersionsDialogState extends State<_CatalogVersionsDialog> {
                       offline
                           ? '离线可读'
                           : current
-                          ? '当前来源版本'
-                          : '旧版本 · 记录保留',
+                          ? tr('当前来源版本')
+                          : tr('旧版本 · 记录保留'),
                       style: secondary,
                     ),
                     if (progress != null)
-                      Text('读到第 ${progress.pageIndex + 1} 页', style: secondary),
+                      Text(
+                        trf('读到第 {pageIndex} 页', {
+                          'pageIndex': progress.pageIndex + 1,
+                        }),
+                        style: secondary,
+                      ),
                     if (resource.pageCount > 0)
-                      Text('共 ${resource.pageCount} 页', style: secondary),
+                      Text(
+                        trf('共 {pageCount} 页', {
+                          'pageCount': resource.pageCount,
+                        }),
+                        style: secondary,
+                      ),
                   ],
                 ),
               ),
@@ -177,12 +188,12 @@ class _CatalogVersionsDialogState extends State<_CatalogVersionsDialog> {
       ),
       actions: [
         if (_offset > 0)
-          TextButton(onPressed: () => _page(-1), child: const Text('上一页')),
+          TextButton(onPressed: () => _page(-1), child: Text(tr('上一页'))),
         if (_more)
-          TextButton(onPressed: () => _page(1), child: const Text('下一页')),
+          TextButton(onPressed: () => _page(1), child: Text(tr('下一页'))),
         TextButton(
           onPressed: () => Navigator.pop(context),
-          child: const Text('关闭'),
+          child: Text(tr('关闭')),
         ),
       ],
     );

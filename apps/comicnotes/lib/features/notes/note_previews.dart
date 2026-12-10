@@ -6,6 +6,7 @@ import 'dart:ui' as ui;
 import 'package:comicnotes_annotations/comicnotes_annotations.dart';
 import 'package:comicnotes_core/comicnotes_core.dart';
 import 'package:comicnotes_documents/comicnotes_documents.dart';
+import 'package:comicnotes_l10n/comicnotes_l10n.dart';
 import 'package:comicnotes_library/comicnotes_library.dart';
 import 'package:comicnotes_reader/comicnotes_reader.dart'
     show encodeReaderSpreadCapture;
@@ -33,7 +34,7 @@ int _sourcePageIndex(ComicDocument document, PageId id, int? legacy) {
       id.value == 'legacy-$legacy') {
     return legacy;
   }
-  throw StateError('笔记对应页面已不可用');
+  throw StateError(tr('笔记对应页面已不可用'));
 }
 
 Future<ResolvedAnnotationImage> readNoteSourceImage(
@@ -74,7 +75,7 @@ Future<ResolvedAnnotationImage> readNoteSourceImage(
     quality: fromPdf
         ? AnnotationImageQuality.displayCache
         : AnnotationImageQuality.original,
-    warning: fromPdf ? '图片来自 PDF 页面渲染' : null,
+    warning: fromPdf ? tr('图片来自 PDF 页面渲染') : null,
     provenance: {
       ...provenance,
       'documentId': document.id.value,
@@ -101,13 +102,13 @@ Future<ResolvedAnnotationImage> resolveNoteExportImage(
   if (saved != null) return saved;
   final entry = lookup(note.documentId);
   if (entry == null) {
-    throw StateError('原作不可用，且没有可读取的持久摘录图片');
+    throw StateError(tr('原作不可用，且没有可读取的持久摘录图片'));
   }
   final document = await openDocument(note.documentId);
   try {
     final captured = note.source?.fingerprint;
     if (captured != null && captured != document.fingerprint) {
-      throw StateError('当前文件与收藏时的版本不一致，未重新生成摘录');
+      throw StateError(tr('当前文件与收藏时的版本不一致，未重新生成摘录'));
     }
     final resolved = await readNoteSourceImage(
       document,
@@ -156,23 +157,23 @@ class NoteSourceHealth {
           attachment.state == NoteAttachmentState.corrupt);
 
   String get sourceLabel => switch (sourceState) {
-    NoteSourceState.notChecked => '尚未检查当前原作版本与页面',
-    NoteSourceState.verified => '原始版本与页面已验证',
+    NoteSourceState.notChecked => tr('尚未检查当前原作版本与页面'),
+    NoteSourceState.verified => tr('原始版本与页面已验证'),
     NoteSourceState.unavailable =>
       attachment.state == NoteAttachmentState.healthy
-          ? '原作暂不可用，已保存的摘录仍可查看和导出'
-          : '原作暂不可用',
-    NoteSourceState.versionMismatch => '当前原作与收藏时版本不一致',
-    NoteSourceState.pageMissing => '原始页面无法精确定位',
-    NoteSourceState.unverified => '缺少收藏时的版本指纹，无法验证当前出处',
+          ? tr('原作暂不可用，已保存的摘录仍可查看和导出')
+          : tr('原作暂不可用'),
+    NoteSourceState.versionMismatch => tr('当前原作与收藏时版本不一致'),
+    NoteSourceState.pageMissing => tr('原始页面无法精确定位'),
+    NoteSourceState.unverified => tr('缺少收藏时的版本指纹，无法验证当前出处'),
   };
 
   String get attachmentLabel => switch (attachment.state) {
-    NoteAttachmentState.healthy => '附件校验通过',
-    NoteAttachmentState.missing => '附件缺失',
-    NoteAttachmentState.corrupt => '附件校验失败',
-    NoteAttachmentState.anchorMismatch => '附件出处不匹配',
-    NoteAttachmentState.notRequired => '页面书签无需图片附件',
+    NoteAttachmentState.healthy => tr('附件校验通过'),
+    NoteAttachmentState.missing => tr('附件缺失'),
+    NoteAttachmentState.corrupt => tr('附件校验失败'),
+    NoteAttachmentState.anchorMismatch => tr('附件出处不匹配'),
+    NoteAttachmentState.notRequired => tr('页面书签无需图片附件'),
   };
 }
 
@@ -317,31 +318,31 @@ class NoteThumbnails {
   /// existing attachment, including legacy annotations without a stable PageId.
   Future<void> repair(NoteGalleryItem item) {
     final task = _queue.then((_) async {
-      if (_closed || attachments == null) throw StateError('附件存储不可用');
-      if (!item.sourceAvailable) throw StateError('原作不可用，无法修复附件');
+      if (_closed || attachments == null) throw StateError(tr('附件存储不可用'));
+      if (!item.sourceAvailable) throw StateError(tr('原作不可用，无法修复附件'));
       final status = await attachments!.inspect(item.note);
       if (status.conflictsWithSource(item.note)) {
-        throw StateError('笔记与附件记录的原始版本不一致，未替换附件');
+        throw StateError(tr('笔记与附件记录的原始版本不一致，未替换附件'));
       }
       final captured = status.fingerprint ?? item.note.source?.fingerprint;
       if (captured == null ||
           captured.isEmpty ||
           (status.state != NoteAttachmentState.missing &&
               status.state != NoteAttachmentState.corrupt)) {
-        throw StateError('缺少可靠的原始出处，无法修复附件');
+        throw StateError(tr('缺少可靠的原始出处，无法修复附件'));
       }
       ComicDocument? document;
       try {
         document = await openDocument(item.note.documentId);
         if (document.fingerprint != captured ||
             document.id != item.note.documentId) {
-          throw StateError('当前原作版本与收藏时不一致，未替换附件');
+          throw StateError(tr('当前原作版本与收藏时不一致，未替换附件'));
         }
         final page = document.documentPages.indexWhere(
           (page) => page.id == item.note.pageId,
         );
         if (page < 0 || !_hasSpreadPages(document, item.note.spread)) {
-          throw StateError('原始页面无法精确定位，未替换附件');
+          throw StateError(tr('原始页面无法精确定位，未替换附件'));
         }
         final image = await readNoteSourceImage(
           document,
@@ -419,7 +420,7 @@ class NoteThumbnails {
       if (_closed || cancellation?.isCancelled == true) return null;
       if ((status?.hasMetadata ?? false) ||
           (attachments != null && item.note.source != null)) {
-        throw StateError('已保存附件缺失或出处不匹配，需要显式修复');
+        throw StateError(tr('已保存附件缺失或出处不匹配，需要显式修复'));
       }
       if (!item.sourceAvailable) return null;
       document = await openDocument(item.note.documentId);
@@ -428,7 +429,7 @@ class NoteThumbnails {
           item.note.source?.fingerprint ?? item.entry.document.fingerprint;
       if (document.id != item.note.documentId ||
           (expected != null && expected != document.fingerprint)) {
-        throw StateError('当前原作版本尚未验证，未生成替代附件');
+        throw StateError(tr('当前原作版本尚未验证，未生成替代附件'));
       }
       final resolved = await readNoteSourceImage(
         document,
@@ -468,7 +469,7 @@ class NoteThumbnails {
             final data = await frame.image.toByteData(
               format: ui.ImageByteFormat.png,
             );
-            if (data == null) throw StateError('无法生成笔记缩略图');
+            if (data == null) throw StateError(tr('无法生成笔记缩略图'));
             return data.buffer.asUint8List(
               data.offsetInBytes,
               data.lengthInBytes,

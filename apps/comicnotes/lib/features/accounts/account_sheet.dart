@@ -8,6 +8,7 @@ import 'account_model.dart';
 import 'cloud_account_form.dart';
 import 'cloud_accounts.dart';
 import 'cloud_provider_mark.dart';
+import 'package:comicnotes_l10n/comicnotes_l10n.dart';
 
 enum _AccountProvider {
   baidu('baidu', '百度网盘'),
@@ -36,15 +37,20 @@ enum _AccountProvider {
   }
 }
 
-const _p115Status = '接入准备中';
-const _p115Notice = '115 网盘尚未接通，需先通过开放平台应用审核。';
-const _p115Steps = ['申请开发者资格。', '创建应用并提交审核。', '获取 App ID，确认文件浏览和读取权限。'];
+final _p115Status = tr('接入准备中');
+final _p115Notice = tr('115 网盘尚未接通，需先通过开放平台应用审核。');
+final _p115Steps = [
+  tr('申请开发者资格。'),
+  tr('创建应用并提交审核。'),
+  tr('获取 App ID，确认文件浏览和读取权限。'),
+];
 const _p115Platform = 'https://open.115.com/';
-const _p115Docs = 'https://open.115.com/developer-doc';
-const _baiduQuickNotice =
-    '在百度官方页面登录并授权 OpenList。OpenList 接收授权结果并续期，文件直接从百度读取。'
-    '百度授权可能包含写入权限；通过此入口连接的账号在漫笺中只用于读取。';
-const _missingReconnectSource = '找不到这条已保存的来源，无法更新原账号的授权。';
+final _p115Docs = 'https://open.115.com/developer-doc';
+final _baiduQuickNotice = tr(
+  '在百度官方页面登录并授权 OpenList。OpenList 接收授权结果并续期，文件直接从百度读取。'
+  '百度授权可能包含写入权限；通过此入口连接的账号在漫笺中只用于读取。',
+);
+final _missingReconnectSource = tr('找不到这条已保存的来源，无法更新原账号的授权。');
 
 _AccountProvider? _providerForSource(
   AccountModel model,
@@ -105,7 +111,7 @@ class _AccountSheetState extends State<AccountSheet> {
       await Clipboard.setData(ClipboardData(text: url));
       if (mounted) setState(() => _feedback = '已复制链接');
     } catch (_) {
-      if (mounted) setState(() => _feedback = '复制失败，请选中链接手动复制。');
+      if (mounted) setState(() => _feedback = tr('复制失败，请选中链接手动复制。'));
     }
   }
 
@@ -117,7 +123,7 @@ class _AccountSheetState extends State<AccountSheet> {
       if (mounted) {
         cnShowNotice(
           context,
-          const CNNotice(title: '复制失败，请选中授权码手动复制。', kind: CNNoticeKind.warning),
+          CNNotice(title: tr('复制失败，请选中授权码手动复制。'), kind: CNNoticeKind.warning),
           replaceCurrent: true,
         );
       }
@@ -167,7 +173,7 @@ class _AccountSheetState extends State<AccountSheet> {
   }
 
   Widget _buildProvider(BuildContext context) {
-    if (_targetUnavailable) return const Text(_missingReconnectSource);
+    if (_targetUnavailable) return Text(_missingReconnectSource);
     if (_provider.formKind(widget.cloud) case final kind?) {
       return CloudAccountForm(
         kind: kind,
@@ -182,7 +188,7 @@ class _AccountSheetState extends State<AccountSheet> {
       children: [
         Text(_p115Status, style: Theme.of(context).textTheme.titleMedium),
         const SizedBox(height: 8),
-        const Text(_p115Notice),
+        Text(_p115Notice),
         const SizedBox(height: 16),
         Text(
           _p115Steps.indexed
@@ -199,9 +205,9 @@ class _AccountSheetState extends State<AccountSheet> {
             CupertinoIcons.doc_on_doc,
             CupertinoIcons.doc_on_doc,
           ),
-          label: const Text('复制开放平台地址'),
+          label: Text(tr('复制开放平台地址')),
         ),
-        const SelectableText(_p115Docs),
+        SelectableText(_p115Docs),
         TextButton.icon(
           onPressed: () => _copySetupLink(_p115Docs),
           icon: _phoneSymbol(
@@ -209,7 +215,7 @@ class _AccountSheetState extends State<AccountSheet> {
             CupertinoIcons.doc_on_doc,
             CupertinoIcons.doc_on_doc,
           ),
-          label: const Text('复制开放文档地址'),
+          label: Text(tr('复制开放文档地址')),
         ),
         if (_feedback.isNotEmpty) Text(_feedback),
       ],
@@ -246,7 +252,7 @@ class _AccountSheetState extends State<AccountSheet> {
         if (m.canQuickAuthorize && auth == null) ...[
           Text(_baiduQuickNotice, style: Theme.of(context).textTheme.bodySmall),
           if (rows.any((row) => m.canUpgradeAuthorization(row.id)))
-            const Text('切换到快捷授权后，原卷册、进度和笔记保留，停止使用此账号上传。'),
+            Text(tr('切换到快捷授权后，原卷册、进度和笔记保留，停止使用此账号上传。')),
         ],
         if (m.busy && auth == null)
           const Padding(
@@ -267,8 +273,8 @@ class _AccountSheetState extends State<AccountSheet> {
               children: [
                 Text(
                   widget.phone
-                      ? '打开百度网页并输入授权码，也可以用另一台设备扫描二维码。'
-                      : '用手机扫描二维码，在百度页面确认授权。漫笺会自动完成连接。',
+                      ? tr('打开百度网页并输入授权码，也可以用另一台设备扫描二维码。')
+                      : tr('用手机扫描二维码，在百度页面确认授权。漫笺会自动完成连接。'),
                 ),
                 const SizedBox(height: 12),
                 if (!expired && m.authorizationQr != null)
@@ -282,8 +288,8 @@ class _AccountSheetState extends State<AccountSheet> {
                           width: 200,
                           height: 200,
                           filterQuality: FilterQuality.none,
-                          errorBuilder: (_, _, _) => const Text(
-                            '二维码加载失败，请使用网页授权。',
+                          errorBuilder: (_, _, _) => Text(
+                            tr('二维码加载失败，请使用网页授权。'),
                             style: TextStyle(color: Colors.black),
                           ),
                         ),
@@ -291,10 +297,10 @@ class _AccountSheetState extends State<AccountSheet> {
                     ),
                   )
                 else
-                  Text(expired ? '二维码已过期，请重新登录。' : m.qrStatus),
+                  Text(expired ? tr('二维码已过期，请重新登录。') : m.qrStatus),
                 const SizedBox(height: 12),
                 SelectableText(
-                  '授权码：${auth.code}',
+                  trf('授权码：{code}', {'code': auth.code}),
                   style: const TextStyle(
                     fontSize: 20,
                     fontWeight: FontWeight.w600,
@@ -304,8 +310,11 @@ class _AccountSheetState extends State<AccountSheet> {
                 const SizedBox(height: 8),
                 Text(
                   expired
-                      ? '授权码已过期，请重新连接。'
-                      : '剩余 ${remaining ~/ 60} 分 ${remaining % 60} 秒 · 正在等待授权',
+                      ? tr('授权码已过期，请重新连接。')
+                      : trf('剩余 {remaining} 分 {remaining2} 秒 · 正在等待授权', {
+                          'remaining': remaining ~/ 60,
+                          'remaining2': remaining % 60,
+                        }),
                 ),
                 const SizedBox(height: 8),
                 Wrap(
@@ -313,7 +322,7 @@ class _AccountSheetState extends State<AccountSheet> {
                   children: [
                     FilledButton(
                       onPressed: expired ? null : m.openBrowser,
-                      child: const Text('使用网页授权'),
+                      child: Text(tr('使用网页授权')),
                     ),
                     TextButton.icon(
                       onPressed: expired ? null : () => _copyCode(auth),
@@ -329,7 +338,7 @@ class _AccountSheetState extends State<AccountSheet> {
                               CupertinoIcons.doc_on_doc,
                             ),
                       label: Text(
-                        _copiedCode == auth.code ? '已复制授权码' : '复制授权码',
+                        _copiedCode == auth.code ? tr('已复制授权码') : tr('复制授权码'),
                       ),
                     ),
                   ],
@@ -345,7 +354,7 @@ class _AccountSheetState extends State<AccountSheet> {
         ],
         if (rows.isNotEmpty) ...[
           const SizedBox(height: 16),
-          Text('已保存账号', style: Theme.of(context).textTheme.titleSmall),
+          Text(tr('已保存账号'), style: Theme.of(context).textTheme.titleSmall),
           const SizedBox(height: 8),
         ],
         for (final row in rows)
@@ -356,7 +365,7 @@ class _AccountSheetState extends State<AccountSheet> {
               name: row.name,
               subtitle: row.accountId == null
                   ? null
-                  : '百度账号 ID：${row.accountId}',
+                  : trf('百度账号 ID：{accountId}', {'accountId': row.accountId}),
               status: row.status,
               avatar: row.avatarUrl,
               phone: widget.phone,
@@ -370,14 +379,14 @@ class _AccountSheetState extends State<AccountSheet> {
                     CupertinoIcons.arrow_clockwise,
                     CupertinoIcons.arrow_clockwise,
                   ),
-                  label: const Text('重新授权'),
+                  label: Text(tr('重新授权')),
                 ),
                 if (m.canUpgradeAuthorization(row.id))
                   TextButton(
                     onPressed: m.busy
                         ? null
                         : () => m.upgradeAuthorization(row.id),
-                    child: const Text('改用快捷授权'),
+                    child: Text(tr('改用快捷授权')),
                   ),
                 TextButton.icon(
                   onPressed: m.busy ? null : () => m.disconnect(row.id),
@@ -386,13 +395,16 @@ class _AccountSheetState extends State<AccountSheet> {
                     CupertinoIcons.xmark_circle,
                     CupertinoIcons.xmark_circle,
                   ),
-                  label: const Text('断开连接'),
+                  label: Text(tr('断开连接')),
                 ),
               ],
             ),
           ),
         if (rows.isNotEmpty)
-          Text('断开后保留漫画、进度和笔记。', style: Theme.of(context).textTheme.bodySmall),
+          Text(
+            tr('断开后保留漫画、进度和笔记。'),
+            style: Theme.of(context).textTheme.bodySmall,
+          ),
         const SizedBox(height: 12),
         Wrap(
           spacing: 8,
@@ -406,20 +418,20 @@ class _AccountSheetState extends State<AccountSheet> {
                   CupertinoIcons.plus,
                   CupertinoIcons.plus,
                 ),
-                label: Text(rows.isEmpty ? '登录百度网盘' : '添加其他账号'),
+                label: Text(rows.isEmpty ? tr('登录百度网盘') : tr('添加其他账号')),
               ),
             if (general && m.canQuickAuthorize && m.canUsePersonalAuthorization)
               TextButton(
                 onPressed: m.busy ? null : m.connectPersonal,
-                child: const Text('高级：使用本机配置'),
+                child: Text(tr('高级：使用本机配置')),
               ),
             if (general && rows.isNotEmpty)
               TextButton(
                 onPressed: m.busy ? null : m.refreshProfiles,
-                child: const Text('刷新账号资料'),
+                child: Text(tr('刷新账号资料')),
               ),
             if (m.authorizing)
-              TextButton(onPressed: m.cancel, child: const Text('取消授权')),
+              TextButton(onPressed: m.cancel, child: Text(tr('取消授权'))),
             if (m.needsRecovery)
               TextButton(
                 onPressed: m.busy ? null : m.retry,
@@ -458,7 +470,7 @@ class _AccountSheetState extends State<AccountSheet> {
                     fallback: CupertinoIcons.checkmark,
                     size: 15,
                   ),
-                  label: const Text('完成'),
+                  label: Text(tr('完成')),
                 ),
               ),
             ),
@@ -476,7 +488,7 @@ class _AccountSheetState extends State<AccountSheet> {
               if (widget.reconnectSource == null) ...[
                 CNPopupMenuButton<_AccountProvider>(
                   enabled: widget.cloud?.busy != true,
-                  tooltip: '选择网盘服务',
+                  tooltip: tr('选择网盘服务'),
                   initialValue: _provider,
                   onSelected: _select,
                   itemBuilder: (_) => [
@@ -546,7 +558,7 @@ class _AccountSheetState extends State<AccountSheet> {
           mainAxisSize: MainAxisSize.min,
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            const Text('网盘账号'),
+            Text(tr('网盘账号')),
             if (widget.reconnectSource == null) ...[
               const SizedBox(height: 16),
               _ProviderTabs(
@@ -569,7 +581,7 @@ class _AccountSheetState extends State<AccountSheet> {
         actions: [
           TextButton(
             onPressed: () => Navigator.pop(context),
-            child: const Text('关闭'),
+            child: Text(tr('关闭')),
           ),
         ],
       );
@@ -594,7 +606,7 @@ class _ProviderTabs extends StatelessWidget {
     return FocusTraversalGroup(
       child: Semantics(
         container: true,
-        label: '网盘服务',
+        label: tr('网盘服务'),
         child: DecoratedBox(
           decoration: BoxDecoration(
             color: palette.sidebar,
@@ -727,7 +739,7 @@ Future<void> showAccountPanel(
     final selector = <String, Object?>{
       'type': 'providerTabs',
       'id': 'provider',
-      'label': '网盘服务',
+      'label': tr('网盘服务'),
       'value': provider.id,
       'enabled': cloud?.busy != true,
       'options': [
@@ -755,8 +767,8 @@ Future<void> showAccountPanel(
               .join('\n'),
         },
         buttonRow([
-          button('115:platform', '复制开放平台地址', symbol: 'doc.on.doc'),
-          button('115:docs', '复制开放文档地址', symbol: 'doc.on.doc'),
+          button('115:platform', tr('复制开放平台地址'), symbol: 'doc.on.doc'),
+          button('115:docs', tr('复制开放文档地址'), symbol: 'doc.on.doc'),
         ]),
         if (feedback.isNotEmpty) {'label': feedback},
       ];
@@ -772,77 +784,85 @@ Future<void> showAccountPanel(
       if (model.canQuickAuthorize && auth == null) ...[
         {'label': _baiduQuickNotice},
         if (rows.any((row) => model.canUpgradeAuthorization(row.id)))
-          {'label': '切换到快捷授权后，原卷册、进度和笔记保留，停止使用此账号上传。'},
+          {'label': tr('切换到快捷授权后，原卷册、进度和笔记保留，停止使用此账号上传。')},
       ],
       if (auth != null) ...[
-        {'type': 'heading', 'label': '扫码授权'},
+        {'type': 'heading', 'label': tr('扫码授权')},
         if (active && model.authorizationQr != null)
           {
             'type': 'image',
-            'label': '百度官方授权二维码',
+            'label': tr('百度官方授权二维码'),
             'bytes': model.authorizationQr,
           },
         {
           'label': !active
-              ? '二维码已过期，请重新登录。'
+              ? tr('二维码已过期，请重新登录。')
               : model.authorizationQr == null
               ? model.qrStatus
-              : '用手机扫描二维码，在百度页面确认授权，漫笺会自动连接。',
+              : tr('用手机扫描二维码，在百度页面确认授权，漫笺会自动连接。'),
         },
         {
-          'label':
-              '剩余 ${auth.deadline.difference(DateTime.now()).inSeconds.clamp(0, 99999)} 秒',
+          'label': trf('剩余 {clamp} 秒', {
+            'clamp': auth.deadline
+                .difference(DateTime.now())
+                .inSeconds
+                .clamp(0, 99999),
+          }),
         },
-        {'label': '网页备用授权码：${auth.code}'},
+        {
+          'label': trf('网页备用授权码：{code}', {'code': auth.code}),
+        },
         buttonRow([
-          button('browser', '使用网页授权', enabled: active),
-          button('copy', '复制授权码', enabled: active),
-          if (model.authorizing) button('cancel', '取消授权'),
+          button('browser', tr('使用网页授权'), enabled: active),
+          button('copy', tr('复制授权码'), enabled: active),
+          if (model.authorizing) button('cancel', tr('取消授权')),
         ]),
       ],
-      if (rows.isNotEmpty) {'type': 'heading', 'label': '已保存账号'},
+      if (rows.isNotEmpty) {'type': 'heading', 'label': tr('已保存账号')},
       for (final row in rows)
         {
           'type': 'account',
           'provider': _AccountProvider.baidu.id,
           'label': row.name,
-          'subtitle': '百度账号 ID：${row.accountId ?? '未知'}',
+          'subtitle': trf('百度账号 ID：{accountId}', {
+            'accountId': row.accountId ?? '未知',
+          }),
           'status': row.status,
           'avatar': row.avatarUrl?.toString(),
           'buttons': [
             button(
               'connect:${row.id}',
-              '重新授权',
+              tr('重新授权'),
               enabled: model.canReconnect(row.id) && !model.busy,
               symbol: 'arrow.clockwise',
             ),
             if (model.canUpgradeAuthorization(row.id))
-              button('upgrade:${row.id}', '改用快捷授权', enabled: !model.busy),
+              button('upgrade:${row.id}', tr('改用快捷授权'), enabled: !model.busy),
             button(
               'disconnect:${row.id}',
-              '断开连接',
+              tr('断开连接'),
               enabled: !model.busy,
               symbol: 'xmark',
               destructive: true,
             ),
           ],
         },
-      if (rows.isNotEmpty) {'label': '断开后保留漫画、进度和笔记。'},
+      if (rows.isNotEmpty) {'label': tr('断开后保留漫画、进度和笔记。')},
       buttonRow([
         if (general)
           button(
             'connect',
-            rows.isEmpty ? '登录百度网盘' : '添加其他账号',
+            rows.isEmpty ? tr('登录百度网盘') : tr('添加其他账号'),
             enabled: model.canAuthorize && !model.busy,
             symbol: 'plus',
           ),
         if (general &&
             model.canQuickAuthorize &&
             model.canUsePersonalAuthorization)
-          button('personal', '高级：使用本机配置', enabled: !model.busy),
+          button('personal', tr('高级：使用本机配置'), enabled: !model.busy),
         if (general && rows.isNotEmpty)
-          button('profile', '刷新账号资料', enabled: !model.busy),
-        if (model.authorizing && auth == null) button('cancel', '取消授权'),
+          button('profile', tr('刷新账号资料'), enabled: !model.busy),
+        if (model.authorizing && auth == null) button('cancel', tr('取消授权')),
         if (model.needsRecovery)
           button('retry', model.recoveryLabel, enabled: !model.busy),
       ]),
@@ -864,7 +884,7 @@ Future<void> showAccountPanel(
 
   panel = CNNativePanel(
     parentSettings: parentSettings,
-    title: '网盘账号',
+    title: tr('网盘账号'),
     items: content(),
     onAction: (id, value) async {
       if (initial == null) return;
@@ -906,7 +926,7 @@ Future<void> showAccountPanel(
             await Clipboard.setData(
               ClipboardData(text: cloud.challenge!.userCode),
             );
-            feedback = '已复制授权码';
+            feedback = tr('已复制授权码');
           } else if (general && id == 'cloud:new') {
             cloud!.clearStatus();
             form.edit(null);
@@ -951,7 +971,7 @@ Future<void> showAccountPanel(
           await Clipboard.setData(
             ClipboardData(text: model.authorization!.code),
           );
-          feedback = '已复制授权码';
+          feedback = tr('已复制授权码');
         }
         if (general && id == 'connect') await model.connect();
         if (general && id == 'personal') await model.connectPersonal();
@@ -965,7 +985,7 @@ Future<void> showAccountPanel(
         if (id == 'cancel') model.cancel();
         if (id == 'retry') await model.retry();
       } catch (_) {
-        feedback = '操作未完成，请检查连接状态后重试。';
+        feedback = tr('操作未完成，请检查连接状态后重试。');
       }
       refresh();
     },

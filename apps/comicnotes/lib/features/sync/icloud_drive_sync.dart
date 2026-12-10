@@ -14,6 +14,7 @@ import 'personal_data_sync_data.dart';
 import 'epub_study_sync_data.dart';
 import 'nutstore_sync.dart';
 import 'portable_library_archive.dart';
+import 'package:comicnotes_l10n/comicnotes_l10n.dart';
 
 /// Uses the selected folder for sync data and the readable library files.
 class ICloudDriveSyncController extends ChangeNotifier {
@@ -109,7 +110,7 @@ class ICloudDriveSyncController extends ChangeNotifier {
     if (_disposed) return;
     await _engine.restore();
     if (enabled && folderName == null) {
-      _authorizationError = '请重新授权访问原来的 iCloud Drive 文件夹。';
+      _authorizationError = tr('请重新授权访问原来的 iCloud Drive 文件夹。');
     }
     _changed();
   }
@@ -131,12 +132,12 @@ class ICloudDriveSyncController extends ChangeNotifier {
       );
     } on PlatformException catch (error) {
       _authorizationError = switch (error.code) {
-        'not_icloud_folder' => '请选择 iCloud Drive 内的专用文件夹。',
-        'folder_unavailable' => '无法访问所选文件夹，请检查 iCloud Drive 后重试。',
-        _ => '无法打开 iCloud Drive 文件夹，请稍后重试。',
+        'not_icloud_folder' => tr('请选择 iCloud Drive 内的专用文件夹。'),
+        'folder_unavailable' => tr('无法访问所选文件夹，请检查 iCloud Drive 后重试。'),
+        _ => tr('无法打开 iCloud Drive 文件夹，请稍后重试。'),
       };
     } on MissingPluginException {
-      _authorizationError = '此版本无法使用 iCloud Drive 文件夹。';
+      _authorizationError = tr('此版本无法使用 iCloud Drive 文件夹。');
     } finally {
       _authorizing = false;
       _changed();
@@ -152,14 +153,14 @@ class ICloudDriveSyncController extends ChangeNotifier {
       _folderName = await _folder.status();
       if (_disposed) return;
       if (folderName == null) {
-        _authorizationError = '请重新授权访问原来的 iCloud Drive 文件夹。';
+        _authorizationError = tr('请重新授权访问原来的 iCloud Drive 文件夹。');
         return;
       }
       await _engine.syncNow();
     } on PlatformException {
-      _authorizationError = '无法检查 iCloud Drive 文件夹，请稍后重试。';
+      _authorizationError = tr('无法检查 iCloud Drive 文件夹，请稍后重试。');
     } on MissingPluginException {
-      _authorizationError = '此版本无法使用 iCloud Drive 文件夹。';
+      _authorizationError = tr('此版本无法使用 iCloud Drive 文件夹。');
     } finally {
       _authorizing = false;
       _changed();

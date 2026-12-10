@@ -1,4 +1,5 @@
 import 'package:comicnotes_core/comicnotes_core.dart';
+import 'package:comicnotes_l10n/comicnotes_l10n.dart';
 import 'package:sqlite3/sqlite3.dart';
 
 class SeriesRelatedLink {
@@ -84,7 +85,7 @@ class SeriesRelatedLinksStore {
       'UPDATE series_related_links SET url = ?, label = ? WHERE series_id = ? AND id = ?',
       [link.url, link.label, id.value, link.id],
     );
-    if (_database.updatedRows == 0) throw StateError('找不到该系列的书签。');
+    if (_database.updatedRows == 0) throw StateError(tr('找不到该系列的书签。'));
     onChanged?.call();
     return link;
   }
@@ -139,7 +140,7 @@ class SeriesRelatedLinksStore {
 
 SeriesRelatedLink _validatedLink(String id, String url, String? label) {
   if (parseSeriesWebUrl(url) == null) {
-    throw const FormatException('请输入有效的 HTTP 或 HTTPS 网页地址。');
+    throw FormatException(tr('请输入有效的 HTTP 或 HTTPS 网页地址。'));
   }
   final name = label?.trim();
   return SeriesRelatedLink(

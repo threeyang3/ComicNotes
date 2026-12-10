@@ -3,6 +3,7 @@ import 'dart:typed_data';
 import 'dart:ui' as ui;
 
 import 'package:comicnotes_core/comicnotes_core.dart';
+import 'package:comicnotes_l10n/comicnotes_l10n.dart';
 import 'package:comicnotes_library/comicnotes_library.dart';
 import 'package:crypto/crypto.dart';
 
@@ -84,7 +85,7 @@ Future<Uint8List> readBatchCoverCropSource(
     if (cached != null) return cached;
   }
   if (cachedOnly) {
-    throw const FormatException('请先下载此卷，再批量裁剪原漫画封面。');
+    throw FormatException(tr('请先下载此卷，再批量裁剪原漫画封面。'));
   }
   return readCoverCropSource(covers, entry.document.id);
 }
@@ -109,7 +110,7 @@ Future<BatchCoverCropResult> cropPublicationCovers({
   int parallelism = 2,
 }) async {
   if (preset == CoverCropPreset.free) {
-    throw ArgumentError.value(preset, 'preset', '批量裁剪需要选择裁剪规则');
+    throw ArgumentError.value(preset, 'preset', tr('批量裁剪需要选择裁剪规则'));
   }
   if (preset == CoverCropPreset.standardCoverFrame && standardFrame == null) {
     throw ArgumentError.notNull('standardFrame');
@@ -133,7 +134,7 @@ Future<BatchCoverCropResult> cropPublicationCovers({
       try {
         final before = catalog.browseDocument(entry.document.id);
         if (before == null || before.publication.id != entry.publication.id) {
-          throw const FormatException('此卷已不在原书库位置。');
+          throw FormatException(tr('此卷已不在原书库位置。'));
         }
         final bytes = await loadOriginal(before);
         if (isCancelled?.call() == true) return;
@@ -150,10 +151,10 @@ Future<BatchCoverCropResult> cropPublicationCovers({
         if (isCancelled?.call() == true) return;
         final current = catalog.browseDocument(entry.document.id);
         if (current == null || current.publication.id != entry.publication.id) {
-          throw const FormatException('此卷已不在原书库位置。');
+          throw FormatException(tr('此卷已不在原书库位置。'));
         }
         if (current.publication.coverUri != before.publication.coverUri) {
-          throw const FormatException('封面已在其他位置修改，请重新选择后再试。');
+          throw FormatException(tr('封面已在其他位置修改，请重新选择后再试。'));
         }
         _saveCrop(catalog, current, output, applicationSupport);
         saved++;
@@ -164,7 +165,7 @@ Future<BatchCoverCropResult> cropPublicationCovers({
           entry,
           error is FormatException
               ? error.message
-              : '无法读取原漫画封面或保存裁剪结果，请检查来源和可用空间。',
+              : tr('无法读取原漫画封面或保存裁剪结果，请检查来源和可用空间。'),
         );
         completed = true;
       } finally {
@@ -198,7 +199,7 @@ void _saveCrop(
   final existed = file.existsSync();
   try {
     if (!assets.write(digest, bytes)) {
-      throw const FileSystemException('无法保存裁剪封面');
+      throw FileSystemException(tr('无法保存裁剪封面'));
     }
     catalog.savePublicationCover(entry.publication.id, uri);
   } catch (_) {

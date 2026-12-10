@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:convert';
 
 import 'package:comicnotes_core/comicnotes_core.dart';
+import 'package:comicnotes_l10n/comicnotes_l10n.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
@@ -195,6 +196,8 @@ class NativeSettingsController with WidgetsBindingObserver {
   @override
   void didChangeAccessibilityFeatures() => _scheduleRefresh();
   @override
+  void didChangeLocales(List<Locale>? locales) => _scheduleRefresh();
+  @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
     if (state == AppLifecycleState.resumed) {
       _sent = null;
@@ -203,13 +206,15 @@ class NativeSettingsController with WidgetsBindingObserver {
   }
 
   Future<Object?> _handle(MethodCall call) async {
-    if (_closed) throw PlatformException(code: 'closed', message: '设置窗口已关闭');
+    if (_closed) {
+      throw PlatformException(code: 'closed', message: tr('设置窗口已关闭'));
+    }
     if (call.method == 'getSnapshot') return snapshot;
     if (call.method == 'action') {
       final args = call.arguments;
       final callback = args is Map ? _actions[args['id']] : null;
       if (callback == null) {
-        throw PlatformException(code: 'unavailable', message: '此操作当前不可用');
+        throw PlatformException(code: 'unavailable', message: tr('此操作当前不可用'));
       }
       await callback();
       return null;
@@ -218,7 +223,7 @@ class NativeSettingsController with WidgetsBindingObserver {
     try {
       final args = call.arguments;
       if (args is! Map || args['key'] is! String) {
-        throw const FormatException('设置参数无效');
+        throw FormatException(tr('设置参数无效'));
       }
       await _settings.change(args['key'] as String, args['value']);
       final values = _values();
@@ -230,7 +235,7 @@ class NativeSettingsController with WidgetsBindingObserver {
     } catch (_) {
       throw PlatformException(
         code: 'save_failed',
-        message: '设置未能保存，请检查本机存储权限后重试。',
+        message: tr('设置未能保存，请检查本机存储权限后重试。'),
       );
     }
   }

@@ -10,6 +10,7 @@ import 'package:xml/xml.dart' show XmlText;
 
 import 'kindle_options.dart';
 import 'kindle_windows_images.dart';
+import 'package:comicnotes_l10n/comicnotes_l10n.dart';
 
 const kindleAttachmentLimit = 50000000;
 
@@ -32,18 +33,18 @@ Future<int> writeKindleEpub({
   void Function()? onOptimizing,
 }) async {
   if (document.epubPublication != null) {
-    throw const KindleEpubException(
-      '文字 EPUB 不需要漫画图片转换，请使用原 EPUB 通过 Send to Kindle 传送。',
+    throw KindleEpubException(
+      tr('文字 EPUB 不需要漫画图片转换，请使用原 EPUB 通过 Send to Kindle 传送。'),
     );
   }
   final count = document.pageCount;
-  if (count == 0) throw const KindleEpubException('这本漫画没有可转换的页面。');
+  if (count == 0) throw KindleEpubException(tr('这本漫画没有可转换的页面。'));
   if (byteLimit <= 0 || byteLimit >= kindleAttachmentLimit) {
     throw ArgumentError.value(byteLimit, 'byteLimit');
   }
   // Reserve room for the manifest, navigation, XHTML and both ZIP headers.
   if (byteLimit < 16000 + count * 2500) {
-    throw const KindleEpubException('此卷页数太多，当前邮件大小上限不足。');
+    throw KindleEpubException(tr('此卷页数太多，当前邮件大小上限不足。'));
   }
 
   final info = document.embeddedComicInfo;
@@ -125,7 +126,7 @@ Future<int> writeKindleEpub({
     );
     if (length != null) return length;
   }
-  throw const KindleEpubException('转换后的 EPUB 仍超过当前邮件大小上限。');
+  throw KindleEpubException(tr('转换后的 EPUB 仍超过当前邮件大小上限。'));
 }
 
 Future<int?> _writeKindleAttempt({
@@ -193,14 +194,23 @@ Future<int?> _writeKindleAttempt({
         '<item id="page-$number" href="$page" media-type="application/xhtml+xml"/>',
       );
       spine.writeln('<itemref idref="page-$number"/>');
-      addText('EPUB/$page', '''
-<?xml version="1.0" encoding="UTF-8"?>
-<html xmlns="http://www.w3.org/1999/xhtml" lang="$language" xml:lang="$language">
-<head><title>第 $number 页</title>
-<meta name="viewport" content="width=${converted.width}, height=${converted.height}"/>
-<style>html,body{margin:0;padding:0}img{display:block;width:100%;height:auto}</style></head>
-<body><img src="../$picture" alt="第 $number 页" width="${converted.width}" height="${converted.height}"/></body>
-</html>''');
+      addText(
+        'EPUB/$page',
+        trf(
+          '\n<?xml version="1.0" encoding="UTF-8"?>\n<html xmlns="http://www.w3.org/1999/xhtml" lang="{language}" xml:lang="{language2}">\n<head><title>第 {number} 页</title>\n<meta name="viewport" content="width={width}, height={height}"/>\n<style>html,body{margin:0;padding:0}img{display:block;width:100%;height:auto}</style></head>\n<body><img src="../{picture}" alt="第 {number2} 页" width="{width2}" height="{height2}"/></body>\n</html>',
+          {
+            'language': language,
+            'language2': language,
+            'number': number,
+            'width': converted.width,
+            'height': converted.height,
+            'picture': picture,
+            'number2': number,
+            'width2': converted.width,
+            'height2': converted.height,
+          },
+        ),
+      );
     }
 
     for (final page in covers) {
@@ -276,12 +286,18 @@ Future<int?> _writeKindleAttempt({
         : '<dc:creator>${XmlText(creator).toXmlString()}</dc:creator>';
     final modified = DateTime.now().toUtc().toIso8601String().split('.').first;
     final direction = rtl ? 'rtl' : 'ltr';
-    addText('EPUB/nav.xhtml', '''
-<?xml version="1.0" encoding="UTF-8"?>
-<html xmlns="http://www.w3.org/1999/xhtml" xmlns:epub="http://www.idpf.org/2007/ops" lang="$language" xml:lang="$language">
-<head><title>$bookTitle</title></head>
-<body><nav epub:type="toc" id="toc"><h1>目录</h1><ol>$navigation</ol></nav></body>
-</html>''');
+    addText(
+      'EPUB/nav.xhtml',
+      trf(
+        '\n<?xml version="1.0" encoding="UTF-8"?>\n<html xmlns="http://www.w3.org/1999/xhtml" xmlns:epub="http://www.idpf.org/2007/ops" lang="{language}" xml:lang="{language2}">\n<head><title>{bookTitle}</title></head>\n<body><nav epub:type="toc" id="toc"><h1>目录</h1><ol>{navigation}</ol></nav></body>\n</html>',
+        {
+          'language': language,
+          'language2': language,
+          'bookTitle': bookTitle,
+          'navigation': navigation,
+        },
+      ),
+    );
     addText('EPUB/book.opf', '''
 <?xml version="1.0" encoding="UTF-8"?>
 <package xmlns="http://www.idpf.org/2007/opf" version="3.0" unique-identifier="id">
@@ -346,7 +362,7 @@ Future<List<KindleImage>> renderKindleImage(
     } on FormatException catch (error) {
       throw KindleEpubException(error.message);
     } catch (_) {
-      throw const KindleEpubException('原始图片无法解码，请检查漫画文件。');
+      throw KindleEpubException(tr('原始图片无法解码，请检查漫画文件。'));
     }
   }
   try {
@@ -363,7 +379,7 @@ Future<List<KindleImage>> renderKindleImage(
           if (isCover) 'cover': options.cover.name,
         });
     if (result == null || result.isEmpty) {
-      throw const KindleEpubException('没有生成可用的漫画页面。');
+      throw KindleEpubException(tr('没有生成可用的漫画页面。'));
     }
     return [
       for (final item in result)
@@ -374,6 +390,6 @@ Future<List<KindleImage>> renderKindleImage(
         ),
     ];
   } on PlatformException {
-    throw const KindleEpubException('原始图片无法解码，请检查漫画文件。');
+    throw KindleEpubException(tr('原始图片无法解码，请检查漫画文件。'));
   }
 }

@@ -5,6 +5,7 @@ import 'package:flutter/material.dart';
 import '../sources/source_errors.dart';
 import 'online_catalog_dialogs.dart';
 import 'online_catalog_service.dart';
+import 'package:comicnotes_l10n/comicnotes_l10n.dart';
 
 Future<void> showOnlineCatalogConnections(
   BuildContext context,
@@ -88,15 +89,14 @@ class _OnlineCatalogConnectionsDialogState
     return PopScope(
       canPop: !_busy,
       child: CNDialog(
-        title: const Text('OPDS 连接'),
+        title: Text(tr('OPDS 连接')),
         content: SizedBox(
           width: 460,
           child: Column(
             mainAxisSize: MainAxisSize.min,
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              if (connections.isEmpty)
-                const Text('暂无连接。添加书库的 OPDS 1.2 地址即可开始。'),
+              if (connections.isEmpty) Text(tr('暂无连接。添加书库的 OPDS 1.2 地址即可开始。')),
               for (final connection in connections) ...[
                 if (connection != connections.first) const Divider(height: 1),
                 _connectionRow(connection, store.isConnected(connection.id)),
@@ -117,11 +117,11 @@ class _OnlineCatalogConnectionsDialogState
         actions: [
           TextButton(
             onPressed: _busy ? null : () => Navigator.pop(context),
-            child: const Text('完成'),
+            child: Text(tr('完成')),
           ),
           FilledButton(
             onPressed: _busy ? null : () => _run(() => _connect()),
-            child: const Text('添加连接'),
+            child: Text(tr('添加连接')),
           ),
         ],
       ),
@@ -145,23 +145,25 @@ class _OnlineCatalogConnectionsDialogState
         overflow: TextOverflow.ellipsis,
       ),
       trailing: CNPopupMenuButton<_ConnectionAction>(
-        tooltip: '管理 ${connection.name}',
+        tooltip: trf('管理 {connectionName}', {
+          'connectionName': connection.name,
+        }),
         enabled: !_busy,
         icon: const Icon(CupertinoIcons.ellipsis, size: 18),
         onSelected: (action) => _manage(connection, action),
         itemBuilder: (_) => [
-          const PopupMenuItem(
+          PopupMenuItem(
             value: _ConnectionAction.rename,
-            child: Text('修改名称'),
+            child: Text(tr('修改名称')),
           ),
           PopupMenuItem(
             value: _ConnectionAction.reconnect,
-            child: Text(connected ? '更新登录凭据' : '重新连接原账号'),
+            child: Text(connected ? tr('更新登录凭据') : tr('重新连接原账号')),
           ),
           if (connected)
-            const PopupMenuItem(
+            PopupMenuItem(
               value: _ConnectionAction.disconnect,
-              child: Text('断开连接'),
+              child: Text(tr('断开连接')),
             ),
         ],
       ),

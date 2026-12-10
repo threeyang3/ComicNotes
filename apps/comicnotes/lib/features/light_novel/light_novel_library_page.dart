@@ -14,6 +14,7 @@ import 'light_novel_edition_editor.dart';
 import 'light_novel_notes_list.dart';
 import 'light_novel_store.dart';
 import 'light_novel_volumes.dart';
+import 'package:comicnotes_l10n/comicnotes_l10n.dart';
 
 /// A separate presentation over existing Series/Publication/Document records.
 /// It never copies a book into a second catalogue or changes comic editions.
@@ -140,8 +141,8 @@ class _LightNovelLibraryPageState extends State<LightNovelLibraryPage> {
             size: 40,
             color: CNPalette.of(context).textTertiary,
           ),
-          title: _query.isEmpty ? '把轻小说加入书架' : '没有匹配的系列',
-          description: '导入 EPUB，或选择书库中已有的系列。每一卷可以保存多个译本与修订版。',
+          title: _query.isEmpty ? tr('把轻小说加入书架') : tr('没有匹配的系列'),
+          description: tr('导入 EPUB，或选择书库中已有的系列。每一卷可以保存多个译本与修订版。'),
           primaryAction: Wrap(
             spacing: 12,
             runSpacing: 8,
@@ -154,11 +155,11 @@ class _LightNovelLibraryPageState extends State<LightNovelLibraryPage> {
                   fallback: CupertinoIcons.add,
                   size: 16,
                 ),
-                label: const Text('导入 EPUB'),
+                label: Text(tr('导入 EPUB')),
               ),
               OutlinedButton(
                 onPressed: _manageSeries,
-                child: const Text('从书库添加系列'),
+                child: Text(tr('从书库添加系列')),
               ),
             ],
           ),
@@ -188,8 +189,12 @@ class _LightNovelLibraryPageState extends State<LightNovelLibraryPage> {
             return CNPosterCard(
               title: summary.series.title,
               alignMetadata: true,
-              subtitle:
-                  '${lightNovelVolumeGroups(summary.documents).length} 卷 · ${summary.documentCount} 个版本',
+              subtitle: trf('{documentsLength} 卷 · {documentCount} 个版本', {
+                'documentsLength': lightNovelVolumeGroups(
+                  summary.documents,
+                ).length,
+                'documentCount': summary.documentCount,
+              }),
               cover: ComicCover(
                 document: cover.document,
                 title: summary.series.title,
@@ -269,7 +274,7 @@ class _LightNovelLibraryPageState extends State<LightNovelLibraryPage> {
                         ),
                         if (widget.onShowBookDetails case final show?)
                           IconButton(
-                            tooltip: '书目资料与文件管理',
+                            tooltip: tr('书目资料与文件管理'),
                             onPressed: () => show(series),
                             icon: CNSystemSymbol(
                               'info.circle',
@@ -361,8 +366,7 @@ class _LightNovelLibraryPageState extends State<LightNovelLibraryPage> {
                                         ),
                                       ),
                                     ),
-                                    if (entry.isRead)
-                                      const CNBadge(label: '已读'),
+                                    if (entry.isRead) CNBadge(label: tr('已读')),
                                   ],
                                 ),
                                 const SizedBox(height: 4),
@@ -385,11 +389,13 @@ class _LightNovelLibraryPageState extends State<LightNovelLibraryPage> {
                                     FilledButton.tonal(
                                       onPressed: () => widget.onRead(entry),
                                       child: Text(
-                                        entry.hasResumePosition ? '继续阅读' : '阅读',
+                                        entry.hasResumePosition
+                                            ? tr('继续阅读')
+                                            : tr('阅读'),
                                       ),
                                     ),
                                     IconButton(
-                                      tooltip: '版本信息',
+                                      tooltip: tr('版本信息'),
                                       onPressed: () => editLightNovelEdition(
                                         context,
                                         widget.store,
@@ -419,7 +425,7 @@ class _LightNovelLibraryPageState extends State<LightNovelLibraryPage> {
           Padding(
             padding: const EdgeInsets.all(28),
             child: Text(
-              '没有匹配的卷册。',
+              tr('没有匹配的卷册。'),
               textAlign: TextAlign.center,
               style: TextStyle(color: palette.textSecondary),
             ),
@@ -458,11 +464,11 @@ class _LightNovelLibraryPageState extends State<LightNovelLibraryPage> {
                     size: 38,
                     color: palette.accent,
                   ),
-                  title: '开启轻小说书架',
+                  title: tr('开启轻小说书架'),
                   description: '启用后可导入 EPUB、管理译本并保存文字笔记。',
                   primaryAction: FilledButton(
                     onPressed: widget.onManageModule,
-                    child: const Text('启用轻小说模块'),
+                    child: Text(tr('启用轻小说模块')),
                   ),
                 ),
               ),
@@ -490,7 +496,7 @@ class _LightNovelLibraryPageState extends State<LightNovelLibraryPage> {
           .toList();
       final actions = [
         IconButton(
-          tooltip: '导入 EPUB',
+          tooltip: tr('导入 EPUB'),
           onPressed: widget.onImport,
           icon: const CNSystemSymbol(
             'plus',
@@ -499,7 +505,7 @@ class _LightNovelLibraryPageState extends State<LightNovelLibraryPage> {
           ),
         ),
         IconButton(
-          tooltip: '管理轻小说系列',
+          tooltip: tr('管理轻小说系列'),
           onPressed: _manageSeries,
           icon: const CNSystemSymbol(
             'text.badge.plus',
@@ -508,7 +514,7 @@ class _LightNovelLibraryPageState extends State<LightNovelLibraryPage> {
           ),
         ),
         IconButton(
-          tooltip: '轻小说模块设置',
+          tooltip: tr('轻小说模块设置'),
           onPressed: widget.onManageModule,
           icon: const CNSystemSymbol(
             'slider.horizontal.3',
@@ -521,7 +527,7 @@ class _LightNovelLibraryPageState extends State<LightNovelLibraryPage> {
         children: [
           if (series != null)
             IconButton(
-              tooltip: '返回轻小说系列',
+              tooltip: tr('返回轻小说系列'),
               onPressed: () => setState(() {
                 _selected = null;
                 _query = '';
@@ -582,9 +588,9 @@ class _LightNovelLibraryPageState extends State<LightNovelLibraryPage> {
                   segments: [
                     ButtonSegment(
                       value: false,
-                      label: Text(series == null ? '系列书架' : '卷册与版本'),
+                      label: Text(series == null ? tr('系列书架') : tr('卷册与版本')),
                     ),
-                    const ButtonSegment(value: true, label: Text('文字笔记')),
+                    ButtonSegment(value: true, label: Text(tr('文字笔记'))),
                   ],
                   selected: {_notes},
                   onSelectionChanged: (value) => setState(() {
@@ -595,7 +601,7 @@ class _LightNovelLibraryPageState extends State<LightNovelLibraryPage> {
                 if (widget.onOpenVocabulary != null)
                   IconButton(
                     key: const ValueKey('novel-vocabulary'),
-                    tooltip: '日语生词本',
+                    tooltip: tr('日语生词本'),
                     onPressed: widget.onOpenVocabulary,
                     icon: CNSystemSymbol(
                       'character.book.closed',
@@ -612,7 +618,7 @@ class _LightNovelLibraryPageState extends State<LightNovelLibraryPage> {
                     ),
                     decoration: cnSearchDecoration(
                       context,
-                      hint: _notes ? '搜索摘录、笔记和标签' : '搜索系列或版本',
+                      hint: _notes ? tr('搜索摘录、笔记和标签') : tr('搜索系列或版本'),
                       compact: true,
                     ),
                     onChanged: (value) => setState(() => _query = value),
@@ -658,7 +664,7 @@ class _SeriesPickerState extends State<_SeriesPicker> {
       widget.store.setSeriesIds(_selected);
       Navigator.pop(context);
     } catch (_) {
-      setState(() => _error = '系列分类未能保存，请重试。');
+      setState(() => _error = tr('系列分类未能保存，请重试。'));
     }
   }
 
@@ -674,7 +680,7 @@ class _SeriesPickerState extends State<_SeriesPicker> {
     return CNDialog(
       maxWidth: 500,
       scrollable: false,
-      title: const Text('管理轻小说系列'),
+      title: Text(tr('管理轻小说系列')),
       content: SizedBox(
         width: 500,
         height: 400,
@@ -682,7 +688,7 @@ class _SeriesPickerState extends State<_SeriesPicker> {
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
             Text(
-              '选择含 EPUB 的系列加入轻小说模块。取消选择只移除分类，版本与笔记会保留。',
+              tr('选择含 EPUB 的系列加入轻小说模块。取消选择只移除分类，版本与笔记会保留。'),
               style: CNTypography.bodySecondary.copyWith(
                 color: palette.textSecondary,
               ),
@@ -691,7 +697,7 @@ class _SeriesPickerState extends State<_SeriesPicker> {
             TextField(
               decoration: cnSearchDecoration(
                 context,
-                hint: '查找已有系列',
+                hint: tr('查找已有系列'),
                 compact: true,
               ),
               onChanged: (value) => setState(() => _query = value),
@@ -701,7 +707,7 @@ class _SeriesPickerState extends State<_SeriesPicker> {
               child: visible.isEmpty
                   ? Center(
                       child: Text(
-                        '书库中还没有可添加的 EPUB 系列。',
+                        tr('书库中还没有可添加的 EPUB 系列。'),
                         style: TextStyle(color: palette.textSecondary),
                       ),
                     )
@@ -713,7 +719,12 @@ class _SeriesPickerState extends State<_SeriesPicker> {
                           value: _selected.contains(series.series.id),
                           title: Text(series.series.title),
                           subtitle: Text(
-                            '${lightNovelVolumeGroups(series.documents).length} 卷 · ${series.documentCount} 个文件',
+                            trf('{documentsLength} 卷 · {documentCount} 个文件', {
+                              'documentsLength': lightNovelVolumeGroups(
+                                series.documents,
+                              ).length,
+                              'documentCount': series.documentCount,
+                            }),
                           ),
                           onChanged: (value) => setState(() {
                             value == true
@@ -735,9 +746,9 @@ class _SeriesPickerState extends State<_SeriesPicker> {
       actions: [
         TextButton(
           onPressed: () => Navigator.pop(context),
-          child: const Text('取消'),
+          child: Text(tr('取消')),
         ),
-        FilledButton(onPressed: _save, child: const Text('保存')),
+        FilledButton(onPressed: _save, child: Text(tr('保存'))),
       ],
     );
   }

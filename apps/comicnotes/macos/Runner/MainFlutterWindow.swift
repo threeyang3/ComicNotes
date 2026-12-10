@@ -448,11 +448,25 @@ class MainFlutterWindow: NSWindow, NSWindowDelegate, NSSharingServicePickerDeleg
       result(nil)
     }
     readerGestures = ManjianReaderGestures(messenger: flutterViewController.engine.binaryMessenger)
+    let localeChannel = FlutterMethodChannel(name: "comicnotes/locale", binaryMessenger: flutterViewController.engine.binaryMessenger)
+    localeChannel.setMethodCallHandler { [weak self] call, result in
+      guard call.method == "setLanguage" else { result(FlutterMethodNotImplemented); return }
+      guard let lang = call.arguments as? String else {
+        result(FlutterError(code: "invalid_language", message: ManjianLocale.text("无效的语言设置", "無効な言語設定です"), details: nil)); return
+      }
+      let isJapanese = lang == "ja"
+      (NSApp.delegate as? AppDelegate)?.applyLanguage(isJapanese: isJapanese)
+      self?.settingsWindow?.refreshLanguage()
+      if let self, self.title == "漫笺" || self.title == "漫箋" {
+        self.title = isJapanese ? "漫箋" : "漫笺"
+      }
+      result(nil)
+    }
     let appearanceChannel = FlutterMethodChannel(name: "comicnotes/appearance", binaryMessenger: flutterViewController.engine.binaryMessenger)
     appearanceChannel.setMethodCallHandler { call, result in
       guard call.method == "setTheme" else { result(FlutterMethodNotImplemented); return }
       guard let theme = call.arguments as? String else {
-        result(FlutterError(code: "invalid_theme", message: "无效的外观设置", details: nil)); return
+        result(FlutterError(code: "invalid_theme", message: ManjianLocale.text("无效的外观设置", "無効な外観設定です"), details: nil)); return
       }
       // Flutter's platform handler runs on the macOS main thread. This affects
       // only Manjian, including native menus, sheets and embedded controls.
@@ -461,7 +475,7 @@ class MainFlutterWindow: NSWindow, NSWindowDelegate, NSSharingServicePickerDeleg
       case "light": NSApp.appearance = NSAppearance(named: .aqua)
       case "dark": NSApp.appearance = NSAppearance(named: .darkAqua)
       default:
-        result(FlutterError(code: "invalid_theme", message: "不支持的外观设置", details: nil)); return
+        result(FlutterError(code: "invalid_theme", message: ManjianLocale.text("不支持的外观设置", "未対応の外観設定です"), details: nil)); return
       }
       result(nil)
     }

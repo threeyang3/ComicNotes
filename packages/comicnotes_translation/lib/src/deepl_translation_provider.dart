@@ -2,6 +2,8 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:comicnotes_l10n/comicnotes_l10n.dart';
+
 import 'chat_completions_provider.dart';
 import 'japanese_lookup.dart';
 import 'models.dart';
@@ -22,7 +24,7 @@ final class DeepLTranslationProvider implements TranslationProvider {
     if (!RegExp(r'^[\x21-\x7e]{1,4096}$').hasMatch(_apiKey) ||
         timeout <= Duration.zero ||
         timeout > const Duration(minutes: 2)) {
-      throw const TranslationFailure('configuration', '请填写有效的 DeepL API 密钥。');
+      throw TranslationFailure('configuration', tr('请填写有效的 DeepL API 密钥。'));
     }
   }
 
@@ -56,9 +58,9 @@ final class DeepLTranslationProvider implements TranslationProvider {
         endpoint.userInfo.isNotEmpty ||
         endpoint.hasQuery ||
         endpoint.hasFragment) {
-      throw const TranslationFailure(
+      throw TranslationFailure(
         'configuration',
-        '请选择 DeepL 官方标准 API 或 API Free 地址。',
+        tr('请选择 DeepL 官方标准 API 或 API Free 地址。'),
       );
     }
   }
@@ -81,12 +83,12 @@ final class DeepLTranslationProvider implements TranslationProvider {
     required TranslationCancellation cancellation,
   }) async {
     cancellation.throwIfCancelled();
-    if (_closed) throw const TranslationCancelled();
+    if (_closed) throw TranslationCancelled();
     if (_active != null) {
-      throw const TranslationFailure('busy', '请等待当前 DeepL 翻译完成，或先取消。');
+      throw TranslationFailure('busy', tr('请等待当前 DeepL 翻译完成，或先取消。'));
     }
     if (items.length > maximumPageItems) {
-      throw const TranslationFailure('input', '当前页文字过多，请改用框选翻译。');
+      throw TranslationFailure('input', tr('当前页文字过多，请改用框选翻译。'));
     }
     // Validate and snapshot every item before the first billed call. A caller
     // changing its list during I/O cannot change a later batch or its mapping.
@@ -99,11 +101,11 @@ final class DeepLTranslationProvider implements TranslationProvider {
           !ids.add(item.id) ||
           item.text.trim().isEmpty ||
           item.text.length > maximumItemCharacters) {
-        throw const TranslationFailure('input', '翻译条目为空、过长或编号无效，请缩小选区。');
+        throw TranslationFailure('input', tr('翻译条目为空、过长或编号无效，请缩小选区。'));
       }
     }
     if (characters > maximumPageCharacters) {
-      throw const TranslationFailure('input', '当前页文字过多，请改用框选翻译。');
+      throw TranslationFailure('input', tr('当前页文字过多，请改用框选翻译。'));
     }
     if (input.isEmpty) return const {};
     final batches = <({List<TranslationText> items, String body})>[];
@@ -117,7 +119,7 @@ final class DeepLTranslationProvider implements TranslationProvider {
         'target_lang': 'ZH-HANS',
       });
       if (utf8.encode(body).length > maximumRequestBytes) {
-        throw const TranslationFailure('input', 'DeepL 翻译请求过大，请缩小选区。');
+        throw TranslationFailure('input', tr('DeepL 翻译请求过大，请缩小选区。'));
       }
       batches.add((items: batch, body: body));
       batch = [];
@@ -171,25 +173,25 @@ final class DeepLTranslationProvider implements TranslationProvider {
           cancellation: attemptCancellation,
         ),
         attemptCancellation.whenCancelled.then<TranslationHttpResponse>(
-          (_) => throw const TranslationCancelled(),
+          (_) => throw TranslationCancelled(),
         ),
       ]).timeout(timeout);
     } on TimeoutException {
       // Stop only this attempt's I/O without signalling user cancellation or
       // permanently closing the provider so subsequent retries still work.
       attemptCancellation.cancel();
-      throw const TranslationFailure(
+      throw TranslationFailure(
         'timeout',
-        'DeepL 翻译请求超时，请手动重试。',
+        tr('DeepL 翻译请求超时，请手动重试。'),
         retryable: true,
       );
     } on TranslationFailure {
       rethrow;
     } on Object {
       cancellation.throwIfCancelled();
-      throw const TranslationFailure(
+      throw TranslationFailure(
         'network',
-        '无法连接 DeepL，请检查网络后重试。',
+        tr('无法连接 DeepL，请检查网络后重试。'),
         retryable: true,
       );
     } finally {
@@ -202,14 +204,14 @@ final class DeepLTranslationProvider implements TranslationProvider {
     throw TranslationFailure(
       'http_${response.statusCode}',
       switch (response.statusCode) {
-        301 || 302 || 307 || 308 => 'DeepL 返回了重定向，为保护密钥已中止，请检查接口地址。',
-        401 || 403 => 'DeepL 拒绝访问，请检查 API 密钥及其对应的标准 API / API Free 地址。',
-        413 => 'DeepL 翻译请求过大，请缩小选区。',
-        429 => 'DeepL 请求过快，请稍后手动重试。',
-        456 => 'DeepL 字符额度或费用上限已用尽，请检查账户额度。',
-        529 => 'DeepL 服务当前繁忙，请稍后手动重试。',
-        >= 500 => 'DeepL 暂时不可用，请稍后手动重试。',
-        _ => 'DeepL 未接受请求，请检查 API 设置。',
+        301 || 302 || 307 || 308 => tr('DeepL 返回了重定向，为保护密钥已中止，请检查接口地址。'),
+        401 || 403 => tr('DeepL 拒绝访问，请检查 API 密钥及其对应的标准 API / API Free 地址。'),
+        413 => tr('DeepL 翻译请求过大，请缩小选区。'),
+        429 => tr('DeepL 请求过快，请稍后手动重试。'),
+        456 => tr('DeepL 字符额度或费用上限已用尽，请检查账户额度。'),
+        529 => tr('DeepL 服务当前繁忙，请稍后手动重试。'),
+        >= 500 => tr('DeepL 暂时不可用，请稍后手动重试。'),
+        _ => tr('DeepL 未接受请求，请检查 API 设置。'),
       },
       retryable: response.statusCode == 429 || response.statusCode >= 500,
     );
@@ -246,7 +248,7 @@ final class DeepLTranslationProvider implements TranslationProvider {
       }
       return result;
     } on Object {
-      throw const TranslationFailure('protocol', 'DeepL 译文条目不完整、格式不正确或过长，未采用。');
+      throw TranslationFailure('protocol', tr('DeepL 译文条目不完整、格式不正确或过长，未采用。'));
     }
   }
 

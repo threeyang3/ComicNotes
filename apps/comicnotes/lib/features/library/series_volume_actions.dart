@@ -1,4 +1,5 @@
 import 'package:comicnotes_design/comicnotes_design.dart';
+import 'package:comicnotes_l10n/comicnotes_l10n.dart';
 import 'package:flutter/material.dart';
 
 import '../settings/app_preferences.dart';
@@ -57,16 +58,16 @@ class SeriesReadingRailMenu extends StatelessWidget {
   final ValueChanged<int> onGroupSelected;
 
   static String _label(SeriesReadingRailSize size) => switch (size) {
-    SeriesReadingRailSize.followPageSize => '跟随卷册分页',
-    SeriesReadingRailSize.ten => '每组 10 卷',
-    SeriesReadingRailSize.twenty => '每组 20 卷',
-    SeriesReadingRailSize.all => '全部显示',
+    SeriesReadingRailSize.followPageSize => tr('跟随卷册分页'),
+    SeriesReadingRailSize.ten => tr('每组 10 卷'),
+    SeriesReadingRailSize.twenty => tr('每组 20 卷'),
+    SeriesReadingRailSize.all => tr('全部显示'),
   };
 
   @override
   Widget build(BuildContext context) {
     return CNPopupMenuButton<VoidCallback>(
-      tooltip: '卷册数量与范围',
+      tooltip: tr('卷册数量与范围'),
       position: PopupMenuPosition.under,
       style: seriesReadingMenuStyle(context),
       onSelected: (select) => select(),
@@ -93,7 +94,7 @@ class SeriesReadingRailMenu extends StatelessWidget {
         children: [
           Flexible(
             child: Text(
-              groups.isEmpty ? '全部' : groups[activeGroup].label,
+              groups.isEmpty ? tr('全部') : groups[activeGroup].label,
               key: const ValueKey('series-cinematic-page-range'),
               maxLines: 1,
               overflow: TextOverflow.ellipsis,
@@ -133,7 +134,7 @@ class SeriesVolumeActions<T> extends StatelessWidget {
         if (sort != null)
           SeriesVolumeMenuButton<T>(
             key: const ValueKey('series-volume-sort-menu'),
-            tooltip: '卷册排序',
+            tooltip: tr('卷册排序'),
             symbol: 'arrow.up.arrow.down',
             icon: CupertinoIcons.arrow_up_arrow_down,
             itemBuilder: sortItems,
@@ -159,7 +160,7 @@ class SeriesChaptersButton extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     const key = ValueKey('series-chapters-action');
-    const label = '聚合目录';
+    final label = tr('聚合目录');
     const glyph = CNSystemSymbol(
       'list.bullet.rectangle',
       fallback: CupertinoIcons.list_bullet_below_rectangle,
@@ -171,7 +172,7 @@ class SeriesChaptersButton extends StatelessWidget {
         onPressed: onPressed,
         style: style ?? seriesReadingMenuStyle(context),
         icon: glyph,
-        label: const Text(label),
+        label: Text(label),
       );
     }
     final mac = usesDesktopLibraryChrome(context);

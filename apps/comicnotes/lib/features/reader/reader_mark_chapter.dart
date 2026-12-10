@@ -4,6 +4,7 @@ import 'package:comicnotes_database/comicnotes_database.dart';
 import 'package:comicnotes_design/comicnotes_design.dart';
 import 'package:comicnotes_documents/comicnotes_documents.dart';
 import 'package:comicnotes_editorial_native/comicnotes_editorial_native.dart';
+import 'package:comicnotes_l10n/comicnotes_l10n.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
@@ -23,7 +24,7 @@ Future<bool> markReaderChapter(
       final info = await document.loadComicInfoResult(retry: true);
       if (info.status == ComicInfoLoadStatus.failed ||
           info.status == ComicInfoLoadStatus.cancelled) {
-        throw StateError('现有目录暂时无法核对，请稍后重试。');
+        throw StateError(tr('现有目录暂时无法核对，请稍后重试。'));
       }
     }
     if (!context.mounted || route?.isCurrent == false) return false;
@@ -37,11 +38,11 @@ Future<bool> markReaderChapter(
     if (!session.canAnchorPages ||
         pageIndex < 0 ||
         pageIndex >= document.pageCount) {
-      throw StateError('当前页无法与书库记录核对。');
+      throw StateError(tr('当前页无法与书库记录核对。'));
     }
     if (session.state.hasConflicts ||
         catalog.editorialDraft(document.id) != null) {
-      throw StateError('此卷已有整理草稿或修订冲突，请在「章节与资料」中继续整理。');
+      throw StateError(tr('此卷已有整理草稿或修订冲突，请在「章节与资料」中继续整理。'));
     }
     final baseline = session.history.current;
     final page = document.pageAt(pageIndex);
@@ -49,7 +50,7 @@ Future<bool> markReaderChapter(
       (chapter) => chapter.pageIndex == pageIndex,
     );
     if (starts.length > 1) {
-      throw StateError('此页已有多个章节起点，请在「章节与资料」中选择要修改的章节。');
+      throw StateError(tr('此页已有多个章节起点，请在「章节与资料」中选择要修改的章节。'));
     }
     final previousMark = starts.singleOrNull;
     final saved = await showDialog<bool>(
@@ -90,10 +91,10 @@ Future<bool> markReaderChapter(
           if (!context.mounted ||
               route?.isActive == false ||
               !session.documentIsCurrent) {
-            throw StateError('阅读文件或书库版本已变化，请重新打开后再标记。');
+            throw StateError(tr('阅读文件或书库版本已变化，请重新打开后再标记。'));
           }
           if (catalog.editorialDraft(document.id) != null) {
-            throw StateError('此卷已有新的整理草稿，请在「章节与资料」中继续整理。');
+            throw StateError(tr('此卷已有新的整理草稿，请在「章节与资料」中继续整理。'));
           }
           catalog.saveEditorial(
             document.id,
@@ -108,7 +109,7 @@ Future<bool> markReaderChapter(
     if (saved == true && context.mounted) {
       cnShowNotice(
         context,
-        const CNNotice(title: '章节已保存到目录', kind: CNNoticeKind.success),
+        CNNotice(title: tr('章节已保存到目录'), kind: CNNoticeKind.success),
       );
     }
     return saved == true;
@@ -116,7 +117,11 @@ Future<bool> markReaderChapter(
     if (context.mounted && route?.isActive != false) {
       cnShowNotice(
         context,
-        CNNotice(title: '无法标记章节', detail: '$error', kind: CNNoticeKind.error),
+        CNNotice(
+          title: tr('无法标记章节'),
+          detail: '$error',
+          kind: CNNoticeKind.error,
+        ),
       );
     }
     return false;
@@ -133,12 +138,12 @@ String readerChapterSuggestion(List<EditorialChapter> chapters, int pageIndex) {
       .firstOrNull;
   final next = (number ?? earlier.length) + 1;
   return chapters.any((chapter) => _chapterNumber(chapter) == next)
-      ? '新章节'
-      : '第 $next 话';
+      ? tr('新章节')
+      : trf('第 {number} 话', {'number': next});
 }
 
 final _titleNumber = RegExp(
-  r'^(?:第\s*([0-9]+)\s*[话話章回卷]|(?:chapter|ch)\.?\s*([0-9]+)\b)',
+  r'^(?:第\s*([0-9]+)\s*[话話章回卷]|(?:chapter|ch)\.?\s*([0-9]+)\b)', // l10n-ignore
   caseSensitive: false,
 );
 final _wideDigit = RegExp(r'[０-９]');
@@ -201,7 +206,7 @@ class _MarkChapterDialogState extends State<_MarkChapterDialog> {
       if (mounted) {
         setState(() {
           _saving = false;
-          _error = '保存未完成：$error';
+          _error = trf('保存未完成：{error}', {'error': error});
         });
       }
     }
@@ -228,13 +233,13 @@ class _MarkChapterDialogState extends State<_MarkChapterDialog> {
   Widget build(BuildContext context) => PopScope(
     canPop: !_saving,
     child: CNDialog(
-      title: const Text('标记为章节'),
+      title: Text(tr('标记为章节')),
       maxWidth: 380,
       content: Column(
         mainAxisSize: MainAxisSize.min,
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          Text('文件第 ${widget.pageNumber} 页'),
+          Text(trf('文件第 {page} 页', {'page': widget.pageNumber})),
           const SizedBox(height: 8),
           Focus(
             canRequestFocus: false,
@@ -246,7 +251,7 @@ class _MarkChapterDialogState extends State<_MarkChapterDialog> {
               maxLength: 240,
               readOnly: _saving,
               decoration: InputDecoration(
-                labelText: '章节标题',
+                labelText: tr('章节标题'),
                 counterText: '',
                 errorText: _error,
               ),
@@ -260,11 +265,11 @@ class _MarkChapterDialogState extends State<_MarkChapterDialog> {
       actions: [
         TextButton(
           onPressed: _saving ? null : () => Navigator.pop(context),
-          child: const Text('取消'),
+          child: Text(tr('取消')),
         ),
         FilledButton(
           onPressed: _saving || _title.text.trim().isEmpty ? null : _save,
-          child: Text(_saving ? '正在保存…' : '保存章节'),
+          child: Text(_saving ? tr('正在保存…') : tr('保存章节')),
         ),
       ],
     ),

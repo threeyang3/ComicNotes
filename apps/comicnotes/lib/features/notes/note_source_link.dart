@@ -1,5 +1,6 @@
 import 'package:comicnotes_annotations/comicnotes_annotations.dart';
 import 'package:comicnotes_core/comicnotes_core.dart';
+import 'package:comicnotes_l10n/comicnotes_l10n.dart';
 
 /// Stable local identities only. No Eagle library, filesystem path, or token.
 class NoteSourceLink {
@@ -44,13 +45,13 @@ class NoteSourceLink {
         uri.queryParametersAll.length != keys.length ||
         uri.queryParametersAll.values.any((values) => values.length != 1) ||
         uri.queryParameters['v'] != '1') {
-      throw const FormatException('无法识别的漫笺来源链接');
+      throw FormatException(tr('无法识别的漫笺来源链接'));
     }
     String identity(String key) {
       final value = uri.queryParameters[key]!;
       if (value.trim().isEmpty ||
           value.runes.any((rune) => rune < 32 || rune == 127)) {
-        throw const FormatException('来源链接缺少有效的定位信息');
+        throw FormatException(tr('来源链接缺少有效的定位信息'));
       }
       return value;
     }

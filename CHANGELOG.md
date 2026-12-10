@@ -4,6 +4,20 @@ All notable changes to **Manjian (漫笺 / ComicNotes)** will be documented in t
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [1.0.3] - 2026-12-10
+
+### Added
+- **Japanese interface language (`日本語`)**: full Japanese UI localization (`packages/comicnotes_l10n`, 5,898 entries) with instant switching in **Settings → General → Appearance & Startup → Interface Language** (`跟随系统` / `简体中文` / `日本語`), Japanese font fallback (`Hiragino Sans` / `Yu Gothic UI`), and live macOS native menu bar, About panel, status bar menu, and native Settings window localization.
+- **Japanese publication & metadata sources**:
+  - Added Japanese Wikipedia (`ja.wikipedia.org`) as a publication source (`PublicationSource.japaneseWikipedia`) supporting `書誌情報` / `単行本` / `既刊一覧` lists, tables, and `漫画` infoboxes.
+  - Added `JapaneseWikipediaMetadataProvider` + `LocaleAwareMetadataProvider` (extracting native Japanese titles, authors, publishers, `あらすじ` synopses, genres, and openBD / NDL official Japanese covers).
+  - Default search & metadata sources automatically follow the interface language for newly added metadata while strictly preserving the original source of already-saved series records.
+
+## [1.0.2] - 2026-12-08
+
+### Added
+- Continuous reading loop, one-click metadata enrichment (Bangumi + Wikipedia + Moegirl), rapid chapter entry, and local library optimizations.
+
 ## [1.0.0] - 2026-12-07
 
 ### Added

@@ -39,10 +39,12 @@ extension _AgentLibraryChanges on AgentLibraryService {
         : _object(args['numberFormat']);
     final prefix = rule == null
         ? null
-        : _text(rule, 'prefix', max: 64, allowEmpty: true) ?? '第 ';
+        : _text(rule, 'prefix', max: 64, allowEmpty: true) ??
+              '第 '; // l10n-ignore
     final suffix = rule == null
         ? null
-        : _text(rule, 'suffix', max: 64, allowEmpty: true) ?? ' 卷';
+        : _text(rule, 'suffix', max: 64, allowEmpty: true) ??
+              ' 卷'; // l10n-ignore
     final digits = rule == null
         ? 1
         : _integer(rule, 'digits', min: 1, max: 6) ?? 1;

@@ -7,6 +7,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
 import '../privacy/privacy_space_scope.dart';
+import 'package:comicnotes_l10n/comicnotes_l10n.dart';
 
 Future<void> showVocabularyDialog(
   BuildContext context, {
@@ -108,7 +109,7 @@ class _VocabularyDialogState extends State<VocabularyDialog> {
       _hasMore = page.length > limit;
       _error = null;
     } catch (_) {
-      _error = '生词本未能读取，请重试。';
+      _error = tr('生词本未能读取，请重试。');
     }
   }
 
@@ -133,11 +134,11 @@ class _VocabularyDialogState extends State<VocabularyDialog> {
               )?.isPublicDocument(entry.documentId) ==
               false
           ? CNDialog(
-              title: const Text('词条暂不可用'),
+              title: Text(tr('词条暂不可用')),
               actions: [
                 TextButton(
                   onPressed: () => Navigator.of(context).pop(),
-                  child: const Text('关闭'),
+                  child: Text(tr('关闭')),
                 ),
               ],
             )
@@ -153,7 +154,7 @@ class _VocabularyDialogState extends State<VocabularyDialog> {
       if (mounted) {
         cnShowNotice(
           context,
-          const CNNotice(title: '已复制词句', kind: CNNoticeKind.success),
+          CNNotice(title: tr('已复制词句'), kind: CNNoticeKind.success),
         );
       }
     } catch (_) {
@@ -166,14 +167,14 @@ class _VocabularyDialogState extends State<VocabularyDialog> {
     try {
       final saved = widget.store.get(entry.id);
       if (saved?.textSource == null || saved?.documentId == null) {
-        setState(() => _error = '此词条的原文位置已不可用，释义和笔记仍然保留。');
+        setState(() => _error = tr('此词条的原文位置已不可用，释义和笔记仍然保留。'));
         return;
       }
       // Finish the modal before opening a reader, keeping the caller's route
       // (and any note draft beneath it) intact for the return journey.
       Navigator.of(context).pop(saved);
     } catch (_) {
-      setState(() => _error = '原文位置未能读取，请重试。');
+      setState(() => _error = tr('原文位置未能读取，请重试。'));
     }
   }
 
@@ -181,7 +182,7 @@ class _VocabularyDialogState extends State<VocabularyDialog> {
   Widget build(BuildContext context) {
     final palette = CNPalette.of(context);
     return CNDialog(
-      title: const Text('日语生词本'),
+      title: Text(tr('日语生词本')),
       maxWidth: 740,
       scrollable: false,
       content: SizedBox(
@@ -196,7 +197,7 @@ class _VocabularyDialogState extends State<VocabularyDialog> {
               maxLength: 2000,
               decoration: cnSearchDecoration(
                 context,
-                hint: '搜索词句、读音、释义或笔记',
+                hint: tr('搜索词句、读音、释义或笔记'),
                 compact: true,
                 onClear: _search.text.isEmpty
                     ? null
@@ -210,7 +211,7 @@ class _VocabularyDialogState extends State<VocabularyDialog> {
             ),
             const SizedBox(height: 10),
             Text(
-              '清理翻译缓存不会删除收藏。点开词条可修改释义和笔记；开启个人资料同步后也会同步收藏。',
+              tr('清理翻译缓存不会删除收藏。点开词条可修改释义和笔记；开启个人资料同步后也会同步收藏。'),
               style: TextStyle(fontSize: 12, color: palette.textSecondary),
             ),
             if (_error != null)
@@ -229,8 +230,10 @@ class _VocabularyDialogState extends State<VocabularyDialog> {
                     ? Center(
                         child: Text(
                           _search.text.trim().isEmpty
-                              ? '还没有收藏词句。在 EPUB 正文、OCR 文字或原译对照中选中日语，点击「加入生词本」。'
-                              : '没有匹配的词句。',
+                              ? tr(
+                                  '还没有收藏词句。在 EPUB 正文、OCR 文字或原译对照中选中日语，点击「加入生词本」。',
+                                )
+                              : tr('没有匹配的词句。'),
                           textAlign: TextAlign.center,
                         ),
                       )
@@ -246,7 +249,7 @@ class _VocabularyDialogState extends State<VocabularyDialog> {
                           if (index == _entries.length) {
                             return TextButton(
                               onPressed: () => _load(more: true),
-                              child: const Text('加载更多'),
+                              child: Text(tr('加载更多')),
                             );
                           }
                           final entry = _entries[index];
@@ -274,14 +277,14 @@ class _VocabularyDialogState extends State<VocabularyDialog> {
                                   ),
                                 Text(
                                   entry.translation.isEmpty
-                                      ? '尚未填写释义'
+                                      ? tr('尚未填写释义')
                                       : entry.translation,
                                   maxLines: 2,
                                   overflow: TextOverflow.ellipsis,
                                 ),
                                 if (entry.pageIndex case final page?)
                                   Text(
-                                    '来源第 ${page + 1} 页',
+                                    trf('来源第 {page} 页', {'page': page + 1}),
                                     style: const TextStyle(fontSize: 11),
                                   ),
                                 if (entry.textSource case final source?)
@@ -293,12 +296,14 @@ class _VocabularyDialogState extends State<VocabularyDialog> {
                                   ),
                                 if (duplicates > 0)
                                   Text(
-                                    '同一来源另有 $duplicates 条独立收藏，已分别保留。',
+                                    trf('同一来源另有 {duplicates} 条独立收藏，已分别保留。', {
+                                      'duplicates': duplicates,
+                                    }),
                                     style: const TextStyle(fontSize: 11),
                                   ),
                                 if (hasConflict)
                                   Text(
-                                    '有并发修改，请在同步设置核对版本。',
+                                    tr('有并发修改，请在同步设置核对版本。'),
                                     style: TextStyle(
                                       fontSize: 11,
                                       color: palette.warning,
@@ -316,7 +321,7 @@ class _VocabularyDialogState extends State<VocabularyDialog> {
                                     key: ValueKey(
                                       'vocabulary-source-${entry.id}',
                                     ),
-                                    tooltip: '回到 EPUB 原文',
+                                    tooltip: tr('回到 EPUB 原文'),
                                     onPressed: () => _openSource(entry),
                                     icon: const CNSystemSymbol(
                                       'book',
@@ -325,7 +330,7 @@ class _VocabularyDialogState extends State<VocabularyDialog> {
                                     ),
                                   ),
                                 IconButton(
-                                  tooltip: '复制词句',
+                                  tooltip: tr('复制词句'),
                                   onPressed: () => unawaited(_copy(entry)),
                                   icon: const CNSystemSymbol(
                                     'doc.on.doc',
@@ -346,7 +351,7 @@ class _VocabularyDialogState extends State<VocabularyDialog> {
       actions: [
         TextButton(
           onPressed: () => Navigator.of(context).pop(),
-          child: const Text('关闭'),
+          child: Text(tr('关闭')),
         ),
       ],
     );
@@ -408,7 +413,7 @@ class _VocabularyEditorState extends State<_VocabularyEditor> {
 
   void _save() {
     if (_term.text.trim().isEmpty) {
-      setState(() => _error = '词句不能为空。');
+      setState(() => _error = tr('词句不能为空。'));
       return;
     }
     try {
@@ -427,11 +432,15 @@ class _VocabularyEditorState extends State<_VocabularyEditor> {
       );
       Navigator.of(context).pop();
     } on PersonalDataConflictException catch (error) {
-      setState(() => _error = '${error.message} 当前草稿仍保留，可先复制后核对。');
+      setState(
+        () => _error = trf('{message} 当前草稿仍保留，可先复制后核对。', {
+          'message': error.message,
+        }),
+      );
     } on StateError {
-      setState(() => _error = '未能保存：相同来源的词句可能已经存在，请核对词句和上下文。');
+      setState(() => _error = tr('未能保存：相同来源的词句可能已经存在，请核对词句和上下文。'));
     } catch (_) {
-      setState(() => _error = '生词修改未能保存，请重试。');
+      setState(() => _error = tr('生词修改未能保存，请重试。'));
     }
   }
 
@@ -439,12 +448,12 @@ class _VocabularyEditorState extends State<_VocabularyEditor> {
     final confirmed = await showDialog<bool>(
       context: context,
       builder: (context) => CNDialog(
-        title: const Text('删除这个词条？'),
-        content: const Text('此词条的释义与个人笔记也会一并删除。'),
+        title: Text(tr('删除这个词条？')),
+        content: Text(tr('此词条的释义与个人笔记也会一并删除。')),
         actions: [
           TextButton(
             onPressed: () => Navigator.of(context).pop(false),
-            child: const Text('取消'),
+            child: Text(tr('取消')),
           ),
           FilledButton(
             style: FilledButton.styleFrom(
@@ -452,7 +461,7 @@ class _VocabularyEditorState extends State<_VocabularyEditor> {
               foregroundColor: Theme.of(context).colorScheme.onError,
             ),
             onPressed: () => Navigator.of(context).pop(true),
-            child: const Text('删除词条'),
+            child: Text(tr('删除词条')),
           ),
         ],
       ),
@@ -465,9 +474,11 @@ class _VocabularyEditorState extends State<_VocabularyEditor> {
       );
       Navigator.of(context).pop();
     } on PersonalDataConflictException catch (error) {
-      setState(() => _error = '${error.message} 当前草稿仍保留。');
+      setState(
+        () => _error = trf('{message} 当前草稿仍保留。', {'message': error.message}),
+      );
     } catch (_) {
-      setState(() => _error = '词条未能删除，请重试。');
+      setState(() => _error = tr('词条未能删除，请重试。'));
     }
   }
 
@@ -498,7 +509,7 @@ class _VocabularyEditorState extends State<_VocabularyEditor> {
 
   @override
   Widget build(BuildContext context) => CNDialog(
-    title: const Text('编辑生词'),
+    title: Text(tr('编辑生词')),
     maxWidth: 700,
     content: Column(
       mainAxisSize: MainAxisSize.min,
@@ -512,7 +523,7 @@ class _VocabularyEditorState extends State<_VocabularyEditor> {
               children: [
                 Text(_sourceLabel(source)),
                 const SizedBox(height: 6),
-                const Text('收藏时的原文（编辑词条不会改变定位）'),
+                Text(tr('收藏时的原文（编辑词条不会改变定位）')),
                 SelectableText(source.quote),
               ],
             ),
@@ -520,50 +531,50 @@ class _VocabularyEditorState extends State<_VocabularyEditor> {
         if (widget.entry.pageIndex case final page?)
           Padding(
             padding: const EdgeInsets.only(bottom: 12),
-            child: Text('收藏自第 ${page + 1} 页'),
+            child: Text(trf('收藏自第 {page} 页', {'page': page + 1})),
           ),
         _field(
           'vocabulary-term',
-          '日语词句',
+          tr('日语词句'),
           _term,
           maxLength: SqliteVocabularyStore.maximumTermLength,
         ),
-        _field('vocabulary-translation', '释义 / 译文', _translation),
-        _field('vocabulary-reading', '读音（假名）', _reading, maxLength: 4000),
-        _field('vocabulary-notes', '补充说明 / 我的笔记', _notes, maxLines: 6),
+        _field('vocabulary-translation', tr('释义 / 译文'), _translation),
+        _field('vocabulary-reading', tr('读音（假名）'), _reading, maxLength: 4000),
+        _field('vocabulary-notes', tr('补充说明 / 我的笔记'), _notes, maxLines: 6),
         ExpansionTile(
-          title: const Text('上下文与完整讲解'),
+          title: Text(tr('上下文与完整讲解')),
           tilePadding: EdgeInsets.zero,
           children: [
             _field(
               'vocabulary-context',
-              '原文上下文',
+              tr('原文上下文'),
               _context,
               maxLines: 6,
               maxLength: SqliteVocabularyStore.maximumContextLength,
             ),
             _field(
               'vocabulary-dictionary-form',
-              '辞书形 / 原形',
+              tr('辞书形 / 原形'),
               _dictionaryForm,
               maxLength: 4000,
             ),
             _field(
               'vocabulary-part-of-speech',
-              '词性 / 表达类型',
+              tr('词性 / 表达类型'),
               _partOfSpeech,
               maxLength: 1000,
             ),
             _field(
               'vocabulary-explanation',
-              '用法与语法讲解',
+              tr('用法与语法讲解'),
               _explanation,
               maxLines: 8,
               maxLength: 32000,
             ),
             _field(
               'vocabulary-example',
-              '例句',
+              tr('例句'),
               _example,
               maxLines: 6,
               maxLength: 16000,
@@ -578,15 +589,12 @@ class _VocabularyEditorState extends State<_VocabularyEditor> {
       ],
     ),
     actions: [
-      TextButton(
-        onPressed: () => unawaited(_delete()),
-        child: const Text('删除'),
-      ),
+      TextButton(onPressed: () => unawaited(_delete()), child: Text(tr('删除'))),
       TextButton(
         onPressed: () => Navigator.of(context).pop(),
-        child: const Text('取消'),
+        child: Text(tr('取消')),
       ),
-      FilledButton(onPressed: _save, child: const Text('保存修改')),
+      FilledButton(onPressed: _save, child: Text(tr('保存修改'))),
     ],
   );
 }

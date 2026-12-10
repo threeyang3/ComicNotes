@@ -1,6 +1,7 @@
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:comicnotes_l10n/comicnotes_l10n.dart';
 import 'package:path/path.dart' as p;
 
 class NotePublicationTarget {
@@ -74,7 +75,7 @@ class NotePublicationStore {
           (prior.id != target.id &&
               (prior.scopeKey == target.scopeKey ||
                   p.equals(prior.path, target.path)))) {
-        throw StateError('随记已与其他目标或来源范围关联');
+        throw StateError(tr('随记已与其他目标或来源范围关联'));
       }
     }
     final history = histories[target.id];

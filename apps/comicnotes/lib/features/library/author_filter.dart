@@ -1,4 +1,5 @@
 import 'package:comicnotes_core/comicnotes_core.dart';
+import 'package:comicnotes_l10n/comicnotes_l10n.dart';
 
 /// The catalog currently stores a credit line, not person identities. Keep
 /// combined credits intact: commas, slashes and role labels can be meaningful.
@@ -44,7 +45,7 @@ List<LibraryAuthorOption> libraryAuthorOptions(Iterable<Series> series) {
     labels.putIfAbsent(
       key,
       () => key.isEmpty
-          ? '未填写作者'
+          ? tr('未填写作者')
           : item.author!.trim().replaceAll(_authorWhitespace, ' '),
     );
     counts.update(key, (value) => value + 1, ifAbsent: () => 1);

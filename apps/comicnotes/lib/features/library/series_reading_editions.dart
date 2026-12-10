@@ -2,6 +2,7 @@ import 'dart:convert';
 
 import 'package:comicnotes_core/comicnotes_core.dart';
 import 'package:comicnotes_design/comicnotes_design.dart';
+import 'package:comicnotes_l10n/comicnotes_l10n.dart';
 import 'package:comicnotes_library/comicnotes_library.dart';
 import 'package:flutter/material.dart';
 
@@ -33,14 +34,18 @@ List<SeriesReadingEdition> seriesReadingEditions(
     final key = jsonEncode(labels);
     labelsByEdition[key] = labels;
     byEdition.putIfAbsent(key, () => []).add(entry);
-    if (markets.length == 1 && markets.single == '台版') taiwan.add(key);
+    // l10n-ignore
+    if (markets.length == 1 && markets.single == '台版') {
+      // l10n-ignore
+      taiwan.add(key); // l10n-ignore
+    }
   }
   final groups = [
     for (final group in byEdition.entries)
       SeriesReadingEdition._(
         group.key,
         labelsByEdition[group.key]!.isEmpty
-            ? '未标注版本'
+            ? tr('未标注版本')
             : labelsByEdition[group.key]!.join(' · '),
         taiwan.contains(group.key),
         List.unmodifiable(
@@ -71,7 +76,7 @@ String seriesReadingEditionKey(LibraryEntry entry) =>
   final labels = {
     ...metadata.identity.labels,
     ...markets,
-    ...metadata.labels.where(const {'简体版', '繁体版'}.contains),
+    ...metadata.labels.where(const {'简体版', '繁体版'}.contains), // l10n-ignore
   }.toList()..sort();
   return (labels: labels, markets: markets);
 }
@@ -105,7 +110,7 @@ class SeriesReadingEditionMenu extends StatelessWidget {
       value: selected?.label,
       child: CNPopupMenuButton<String>(
         key: const ValueKey('series-reading-edition-menu'),
-        tooltip: '切换阅读版本',
+        tooltip: tr('切换阅读版本'),
         position: PopupMenuPosition.under,
         style: seriesReadingMenuStyle(context),
         icon: const CNSystemSymbol(
@@ -118,7 +123,7 @@ class SeriesReadingEditionMenu extends StatelessWidget {
           CNCheckedMenuItem(
             value: 'automatic',
             checked: preferredKey == null,
-            child: const Text('自动选择（优先台版）'),
+            child: Text(tr('自动选择（优先台版）')),
           ),
           const PopupMenuDivider(),
           for (final edition in editions)
@@ -126,7 +131,12 @@ class SeriesReadingEditionMenu extends StatelessWidget {
               key: ValueKey('series-reading-edition-${edition.key}'),
               value: edition.key,
               checked: preferredKey == edition.key,
-              child: Text('${edition.label} · ${edition.documents.length} 个文件'),
+              child: Text(
+                trf('{label} · {count} 个文件', {
+                  'label': edition.label,
+                  'count': edition.documents.length,
+                }),
+              ),
             ),
         ],
       ),

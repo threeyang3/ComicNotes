@@ -62,6 +62,7 @@ import '../settings/app_preferences.dart';
 import '../settings/app_shortcuts.dart';
 import '../search/content_search_store.dart';
 import '../search/content_search_target.dart';
+import 'package:comicnotes_l10n/comicnotes_l10n.dart';
 
 class ReaderLauncher {
   const ReaderLauncher({
@@ -223,7 +224,7 @@ class ReaderLauncher {
             source: source,
           );
         } on FileSystemException {
-          throw const ReaderSourceUnavailable('无法读取所选漫画，请检查文件位置和访问权限。');
+          throw ReaderSourceUnavailable(tr('无法读取所选漫画，请检查文件位置和访问权限。'));
         }
       },
       isCurrent: isCurrent,
@@ -322,12 +323,12 @@ class ReaderLauncher {
         (entry == null || privacy?.canOpen(entry.series.id) != false);
     if (entry == null) {
       if (active() && targetTextAnchor != null) {
-        _message(context, '原书已不在当前资料库中，收藏的文字和笔记仍然保留。');
+        _message(context, tr('原书已不在当前资料库中，收藏的文字和笔记仍然保留。'));
       } else if (active() &&
           (targetPageId != null || targetAnnotation != null)) {
-        _message(context, '这则摘录对应的漫画不在当前资料库中。已保存的摘录仍可在 Eagle 查看。');
+        _message(context, tr('这则摘录对应的漫画不在当前资料库中。已保存的摘录仍可在 Eagle 查看。'));
       } else if (active() && targetPageIndex != null) {
-        _message(context, '这章所属的卷册已不在当前书库。');
+        _message(context, tr('这章所属的卷册已不在当前书库。'));
       } else if (active() && fromStart) {
         _message(context, '当前漫笺资料库中找不到链接指定的单本文件。');
       }
@@ -396,7 +397,7 @@ class ReaderLauncher {
       LibraryEntry? automaticTarget,
       ({LibraryEntry entry, Annotation annotation})? annotationTarget,
       List<ReaderVolumeTarget> volumes = const [],
-      String pickerTitle = '选择下一卷版本',
+      String? pickerTitle,
     }) async {
       if (switching ||
           !identical(volume, current) ||
@@ -452,7 +453,7 @@ class ReaderLauncher {
           candidate ??= await _chooseVersion(
             readerContext,
             selectedTarget,
-            pickerTitle,
+            pickerTitle ?? tr('选择下一卷版本'),
             current: current.entry,
           );
         }
@@ -463,7 +464,7 @@ class ReaderLauncher {
         }
         final latest = _entry(candidate.document.id);
         if (latest == null) {
-          _message(readerContext, '该文件已不在当前书库，可重新选择卷册。');
+          _message(readerContext, tr('该文件已不在当前书库，可重新选择卷册。'));
           return;
         }
         if (latest.document.id == current.entry.document.id) return;
@@ -500,7 +501,7 @@ class ReaderLauncher {
         final title = _volumeTitle(latest);
         final viewport = MediaQuery.sizeOf(readerContext);
         final devicePixelRatio = MediaQuery.devicePixelRatioOf(readerContext);
-        refresh(() => loadingLabel = '正在打开 $title…');
+        refresh(() => loadingLabel = trf('正在打开 {title}…', {'title': title}));
         try {
           prepared = await prepareWithRecovery(
             readerContext,
@@ -520,7 +521,9 @@ class ReaderLauncher {
             isActive: () =>
                 onReader(readerContext) && !operation.token.isCancelled,
             beforeRecovery: () => refresh(() => loadingLabel = null),
-            beforeRetry: () => refresh(() => loadingLabel = '正在打开 $title…'),
+            beforeRetry: () => refresh(
+              () => loadingLabel = trf('正在打开 {title}…', {'title': title}),
+            ),
           );
         } catch (error) {
           if (readerContext.mounted &&
@@ -549,7 +552,10 @@ class ReaderLauncher {
         if (automaticTarget != null && readerContext.mounted) {
           cnShowNotice(
             readerContext,
-            CNNotice(title: '已进入 $title', kind: CNNoticeKind.success),
+            CNNotice(
+              title: trf('已进入 {title}', {'title': title}),
+              kind: CNNoticeKind.success,
+            ),
             fallbackDuration: const Duration(seconds: 2),
           );
         }
@@ -581,7 +587,7 @@ class ReaderLauncher {
       if (annotation == null ||
           annotation.documentId != selection.documentId ||
           annotation.pageId != selection.pageId) {
-        _message(readerContext, '这则笔记或书签已更改，请重新打开阅读导航。');
+        _message(readerContext, tr('这则笔记或书签已更改，请重新打开阅读导航。'));
         return null;
       }
       final entry =
@@ -591,7 +597,7 @@ class ReaderLauncher {
             null => null,
           };
       if (entry == null || entry.series.id != current.entry.series.id) {
-        _message(readerContext, '这则笔记或书签对应的卷册已不在当前系列。');
+        _message(readerContext, tr('这则笔记或书签对应的卷册已不在当前系列。'));
         return null;
       }
       if (entry.document.id != current.entry.document.id) {
@@ -612,7 +618,7 @@ class ReaderLauncher {
           requireVerifiedLegacy: true,
           checkActive: () {
             if (!activeVolume() || switching) {
-              throw const ReaderSourceUnavailable('当前卷册已变更，请重新打开阅读导航。');
+              throw ReaderSourceUnavailable(tr('当前卷册已变更，请重新打开阅读导航。'));
             }
           },
         );
@@ -628,7 +634,7 @@ class ReaderLauncher {
             latest.region != annotation.region ||
             latest.spread != annotation.spread ||
             latest.point != annotation.point) {
-          _message(readerContext, '这则笔记或书签已更改，请重新打开阅读导航。');
+          _message(readerContext, tr('这则笔记或书签已更改，请重新打开阅读导航。'));
           return null;
         }
         return (
@@ -714,7 +720,7 @@ class ReaderLauncher {
               if (target.candidates.length == 1) {
                 return _volumeTitle(target.candidates.single);
               }
-              return '${target.title} · 选择版本';
+              return trf('{title} · 选择版本', {'title': target.title});
             }
 
             bool continueAutomatically() {
@@ -767,10 +773,14 @@ class ReaderLauncher {
               nextTitle: next == null ? null : label(next),
               nextWarning: switch (next?.gap) {
                 (first: final first, last: final last) when first == last =>
-                  '当前未登记第 $first 卷',
-                (first: final first, last: final last) =>
-                  '当前未登记第 $first–$last 卷',
-                null when sequence.hasAmbiguousNextOrder => '无法确定下一卷的卷序，请选择卷册。',
+                  trf('当前未登记第 {first} 卷', {'first': first}),
+                (first: final first, last: final last) => trf(
+                  '当前未登记第 {first}–{last} 卷',
+                  {'first': first, 'last': last},
+                ),
+                null when sequence.hasAmbiguousNextOrder => tr(
+                  '无法确定下一卷的卷序，请选择卷册。',
+                ),
                 null => null,
               },
               onAutomaticEndTurn:
@@ -785,7 +795,7 @@ class ReaderLauncher {
                         refresh,
                         current: current,
                         target: previous,
-                        pickerTitle: '选择上一卷版本',
+                        pickerTitle: tr('选择上一卷版本'),
                       ),
                     ),
               onNext: next == null
@@ -821,7 +831,7 @@ class ReaderLauncher {
                   ? null
                   : () {
                       pending?.cancel();
-                      refresh(() => loadingLabel = '正在取消换卷…');
+                      refresh(() => loadingLabel = tr('正在取消换卷…'));
                     },
             );
           },
@@ -875,7 +885,12 @@ class ReaderLauncher {
           return;
         }
         final message = _readerMessage(error);
-        _message(context, fromStart ? '无法查阅链接指定的单本。$message' : message);
+        _message(
+          context,
+          fromStart
+              ? trf('无法查阅链接指定的单本。{message}', {'message': message})
+              : message,
+        );
       }
     } finally {
       await fullscreen.close();
@@ -998,7 +1013,7 @@ class ReaderLauncher {
         info?.isManga == true ||
         language == 'ja' ||
         language == 'jpn' ||
-        fileEdition(entry) == '日版' ||
+        fileEdition(entry) == tr('日版') ||
         _kana.hasMatch(entry.series.originalTitle ?? '') ||
         _kana.hasMatch(entry.series.title);
     final automatic = ReaderPreferencesStore.automaticComicLayout(
@@ -1056,7 +1071,7 @@ class ReaderLauncher {
           ((!alias && targetAnnotation.documentId != id) ||
               (targetPageId != null &&
                   targetAnnotation.pageId != targetPageId))) {
-        throw const ReaderSourceUnavailable('摘录的文档或页面标识不匹配，未打开其他页面。');
+        throw ReaderSourceUnavailable(tr('摘录的文档或页面标识不匹配，未打开其他页面。'));
       }
       final openMobi = openMobiByPage;
       if (openMobi != null &&
@@ -1080,9 +1095,9 @@ class ReaderLauncher {
       ensureActive();
       if (document.id != id || document.pageCount == 0) {
         if (_isTemporary) {
-          throw const ReaderSourceUnavailable('文件没有可阅读的页面。');
+          throw ReaderSourceUnavailable(tr('文件没有可阅读的页面。'));
         }
-        throw const ReaderSourceUnavailable('打开的文件与书库记录不一致，或文件没有可阅读页面。');
+        throw ReaderSourceUnavailable(tr('打开的文件与书库记录不一致，或文件没有可阅读页面。'));
       }
       Uint8List? verifiedContentPage;
       if (targetContent != null) {
@@ -1106,7 +1121,7 @@ class ReaderLauncher {
           (targetAnnotation != null ||
               targetPageId != null ||
               targetPageIndex != null)) {
-        throw const ReaderSourceUnavailable('请使用原件打开这则摘录或指定页面。');
+        throw ReaderSourceUnavailable(tr('请使用原件打开这则摘录或指定页面。'));
       }
       final stableIndex = preview == null
           ? document.documentPages.indexWhere(
@@ -1128,13 +1143,13 @@ class ReaderLauncher {
           (p) => p.id == targetPageId,
         );
         if (targetIndex == -1) {
-          throw const ReaderSourceUnavailable('摘录对应的稳定页面已不可用，未跳到其他页。请检查原文件版本。');
+          throw ReaderSourceUnavailable(tr('摘录对应的稳定页面已不可用，未跳到其他页。请检查原文件版本。'));
         }
       } else {
         targetIndex = targetPageIndex;
         if (targetIndex != null &&
             (targetIndex < 0 || targetIndex >= document.pageCount)) {
-          throw const ReaderSourceUnavailable('目录中的页码已失效，请重新打开聚合目录。');
+          throw ReaderSourceUnavailable(tr('目录中的页码已失效，请重新打开聚合目录。'));
         }
       }
       final publication = document.epubPublication;
@@ -1142,7 +1157,7 @@ class ReaderLauncher {
           (targetTextAnchor.documentId != document.id ||
               targetTextAnchor.fingerprint != document.fingerprint ||
               publication == null)) {
-        throw const ReaderSourceUnavailable('收藏文字的原文件版本已变化。摘录仍保留，未跳到其他版本。');
+        throw ReaderSourceUnavailable(tr('收藏文字的原文件版本已变化。摘录仍保留，未跳到其他版本。'));
       }
       final firstChapter = publication == null
           ? 0
@@ -1356,15 +1371,15 @@ class ReaderLauncher {
       }
       checkActive();
       if (attachment.state == NoteAttachmentState.anchorMismatch) {
-        throw const ReaderSourceUnavailable('笔记附件与原始出处不一致，未跳转。请先在笔记工作区检查出处。');
+        throw ReaderSourceUnavailable(tr('笔记附件与原始出处不一致，未跳转。请先在笔记工作区检查出处。'));
       }
       final attachmentFingerprint = attachment.fingerprint;
       if (attachmentFingerprint != null && attachmentFingerprint.isNotEmpty) {
         if (capturedFingerprint != null &&
             capturedFingerprint.isNotEmpty &&
             capturedFingerprint != attachmentFingerprint) {
-          throw const ReaderSourceUnavailable(
-            '笔记与附件的原始版本记录不一致，未跳转。请先在笔记工作区检查出处，已保存的摘录仍保留。',
+          throw ReaderSourceUnavailable(
+            tr('笔记与附件的原始版本记录不一致，未跳转。请先在笔记工作区检查出处，已保存的摘录仍保留。'),
           );
         }
         capturedFingerprint = attachmentFingerprint;
@@ -1373,8 +1388,8 @@ class ReaderLauncher {
     if (capturedFingerprint != null &&
         capturedFingerprint.isNotEmpty &&
         capturedFingerprint != document.fingerprint) {
-      throw const ReaderSourceUnavailable(
-        '笔记来自其他文件版本，当前原作与收藏时的版本不一致，未跳转。已保存的摘录仍可在笔记工作区查看和导出。',
+      throw ReaderSourceUnavailable(
+        tr('笔记来自其他文件版本，当前原作与收藏时的版本不一致，未跳转。已保存的摘录仍可在笔记工作区查看和导出。'),
       );
     }
     final stable = alias
@@ -1390,7 +1405,7 @@ class ReaderLauncher {
       );
       if (page != null) return page;
       if (alias) {
-        throw const ReaderSourceUnavailable('无法核实这则笔记在本机副本中的页面，未跳转。');
+        throw ReaderSourceUnavailable(tr('无法核实这则笔记在本机副本中的页面，未跳转。'));
       }
     }
     if (!requireVerifiedLegacy) return notePageIndex(document, annotation);
@@ -1398,7 +1413,7 @@ class ReaderLauncher {
         ? resolveLegacyNotePage(annotation, document)?.pageIndex
         : null;
     if (legacy != null) return legacy;
-    throw const ReaderSourceUnavailable('摘录对应的稳定页面已不可用，未跳到其他页。请检查原文件版本。');
+    throw ReaderSourceUnavailable(tr('摘录对应的稳定页面已不可用，未跳到其他页。请检查原文件版本。'));
   }
 
   Annotation _highlightLocalAnnotation(
@@ -1419,7 +1434,7 @@ class ReaderLauncher {
         index = document.documentPages.indexWhere((p) => p.id == side.pageId);
       }
       if (index < 0 || index >= document.pageCount) {
-        throw const ReaderSourceUnavailable('无法核实这则笔记在本机副本中的双页画面，未跳转。');
+        throw ReaderSourceUnavailable(tr('无法核实这则笔记在本机副本中的双页画面，未跳转。'));
       }
       return {
         ...side.toJson(),
@@ -1471,18 +1486,18 @@ class ReaderLauncher {
     final libraryTools = !_isTemporary && preview == null;
     final savedPreferences = _isTemporary ? null : preferences;
     final previewLabel = preview?.format == DocumentFormat.mobi
-        ? '夸克 MOBI 按页读取'
-        : '夸克 PDF 预览';
+        ? tr('夸克 MOBI 按页读取')
+        : tr('夸克 PDF 预览');
     Future<void> useAsDefaults(ReaderPreferences value) async {
       try {
         await savedPreferences!.commitDefaults((_) => value);
         if (!context.mounted) return;
         cnShowNotice(
           context,
-          const CNNotice(title: '已设为全局默认', kind: CNNoticeKind.success),
+          CNNotice(title: tr('已设为全局默认'), kind: CNNoticeKind.success),
         );
       } catch (_) {
-        if (context.mounted) _message(context, '阅读设置未能保存，请检查本机存储权限。');
+        if (context.mounted) _message(context, tr('阅读设置未能保存，请检查本机存储权限。'));
       }
     }
 
@@ -1669,7 +1684,7 @@ class ReaderLauncher {
                     session.removeListener(publishOverlay);
                     session.dispose();
                     if (context.mounted && isCurrentVolume()) {
-                      _message(context, '无法打开翻译工具，请检查本机存储后重试。');
+                      _message(context, tr('无法打开翻译工具，请检查本机存储后重试。'));
                     }
                     return;
                   }
@@ -1737,7 +1752,10 @@ class ReaderLauncher {
                     return result?.pageIndex;
                   } catch (error) {
                     if (context.mounted) {
-                      _message(context, '无法打开整理工具：$error');
+                      _message(
+                        context,
+                        trf('无法打开整理工具：{error}', {'error': error}),
+                      );
                     }
                     return null;
                   }
@@ -1808,7 +1826,7 @@ class ReaderLauncher {
                   store.setContinueOnLocalVolumeEndTurn(value);
                 } on FileSystemException {
                   if (context.mounted) {
-                    _message(context, '阅读设置未能保存，请检查本机存储权限。');
+                    _message(context, tr('阅读设置未能保存，请检查本机存储权限。'));
                   }
                 }
               },
@@ -1823,7 +1841,7 @@ class ReaderLauncher {
               ? '$previewLabel · ${entry.series.title}'
               : entry.series.title,
           subtitle: _isTemporary
-              ? '临时阅读'
+              ? tr('临时阅读')
               : preview != null
               ? previewLabel
               : readerVolumeSuggestedNumber(entry) == null
@@ -2063,7 +2081,7 @@ class ReaderLauncher {
         actions: [
           TextButton(
             onPressed: () => Navigator.pop(context),
-            child: const Text('取消换卷'),
+            child: Text(tr('取消换卷')),
           ),
         ],
       ),
@@ -2075,18 +2093,21 @@ class ReaderLauncher {
     bool externalLink = false,
   }) => cnAlert<_SwitchDraft>(
     context,
-    title: externalLink ? '打开链接前处理笔记' : '切换卷册前处理笔记',
-    message: externalLink ? '当前有一则尚未保存的笔记。' : '放弃草稿会在目标卷成功打开后生效。',
+    title: externalLink ? tr('打开链接前处理笔记') : tr('切换卷册前处理笔记'),
+    message: externalLink ? tr('当前有一则尚未保存的笔记。') : tr('放弃草稿会在目标卷成功打开后生效。'),
     actions: [
-      CNAlertAction(label: externalLink ? '留在当前页' : '取消换卷', isCancel: true),
-      const CNAlertAction(
+      CNAlertAction(
+        label: externalLink ? tr('留在当前页') : tr('取消换卷'),
+        isCancel: true,
+      ),
+      CNAlertAction(
         value: _SwitchDraft.discard,
-        label: '放弃并继续',
+        label: tr('放弃并继续'),
         destructive: true,
       ),
-      const CNAlertAction(
+      CNAlertAction(
         value: _SwitchDraft.save,
-        label: '保存后继续',
+        label: tr('保存后继续'),
         isDefault: true,
       ),
     ],
@@ -2095,11 +2116,11 @@ class ReaderLauncher {
   Future<bool?> _restartChoice(BuildContext context, String title) =>
       cnAlert<bool>(
         context,
-        title: '$title 已读完',
-        actions: const [
-          CNAlertAction(label: '取消换卷', isCancel: true),
-          CNAlertAction(value: false, label: '从上次位置打开'),
-          CNAlertAction(value: true, label: '重新阅读', isDefault: true),
+        title: trf('{title} 已读完', {'title': title}),
+        actions: [
+          CNAlertAction(label: tr('取消换卷'), isCancel: true),
+          CNAlertAction(value: false, label: tr('从上次位置打开')),
+          CNAlertAction(value: true, label: tr('重新阅读'), isDefault: true),
         ],
       );
 
@@ -2135,7 +2156,7 @@ class ReaderLauncher {
       title: kind == AnnotationKind.pageNote
           ? ''
           : spread != null
-          ? '跨页截图 · ${capturedSpreadLabel(spread)}'
+          ? trf('跨页截图 · {spread}', {'spread': capturedSpreadLabel(spread)})
           : defaultCaptureTitle(
               kind: kind,
               pageIndex: pageIndex,
@@ -2336,7 +2357,9 @@ class _AnnotationPreviewState extends State<_AnnotationPreview> {
           );
         }
         return Center(
-          child: Text(snapshot.hasError ? '选区预览暂不可用，仍可重试保存' : '正在加载选区…'),
+          child: Text(
+            snapshot.hasError ? tr('选区预览暂不可用，仍可重试保存') : tr('正在加载选区…'),
+          ),
         );
       },
     ),

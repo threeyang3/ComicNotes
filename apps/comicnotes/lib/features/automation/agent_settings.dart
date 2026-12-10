@@ -3,6 +3,7 @@ import 'dart:convert';
 import 'dart:io';
 import 'dart:math';
 
+import 'package:comicnotes_l10n/comicnotes_l10n.dart';
 import 'package:comicnotes_sources/comicnotes_sources.dart';
 import 'package:flutter/foundation.dart';
 
@@ -54,7 +55,7 @@ class AgentSettings extends ChangeNotifier {
         if (await flag.exists()) await flag.delete();
         _configured = false;
       } on FileSystemException {
-        error = '本次接入已停止，但关闭设置未能保存；下次启动可能再次启用。请检查资料目录后重试。';
+        error = tr('本次接入已停止，但关闭设置未能保存；下次启动可能再次启用。请检查资料目录后重试。');
       }
     }
   });
@@ -66,8 +67,8 @@ class AgentSettings extends ChangeNotifier {
     if (saved == null && !createIfMissing) {
       // A restored enable flag is not permission to silently replace a missing
       // credential. Only an explicit enable or reauthorization may create one.
-      throw const AgentCredentialException(
-        '未找到本机 Agent 凭据。请重新授权并复制新配置；书库和网盘账号不受影响。',
+      throw AgentCredentialException(
+        tr('未找到本机 Agent 凭据。请重新授权并复制新配置；书库和网盘账号不受影响。'),
       );
     }
     _token = saved ?? await _newToken();
@@ -161,14 +162,16 @@ MANJIAN_AGENT_TOKEN = ${jsonEncode(token)}
       error = failure.message;
     } on AccountException catch (failure) {
       error = switch (failure.problem) {
-        AccountProblem.locked => '无法访问 Agent 凭据。请先解锁钥匙串后重试；升级后仍不可用时，可重新授权。',
-        AccountProblem.denied => '此版本未获准访问原 Agent 凭据。请重新授权并复制新配置；书库和网盘账号不受影响。',
-        _ => '无法读写 Agent 凭据。请检查钥匙串后重试，原有数据未删除。',
+        AccountProblem.locked => tr('无法访问 Agent 凭据。请先解锁钥匙串后重试；升级后仍不可用时，可重新授权。'),
+        AccountProblem.denied => tr(
+          '此版本未获准访问原 Agent 凭据。请重新授权并复制新配置；书库和网盘账号不受影响。',
+        ),
+        _ => tr('无法读写 Agent 凭据。请检查钥匙串后重试，原有数据未删除。'),
       };
     } on SocketException {
-      error = '无法监听本机端口。请关闭占用该端口的程序后重试。';
+      error = tr('无法监听本机端口。请关闭占用该端口的程序后重试。');
     } catch (_) {
-      error = '无法保存自动化设置。请检查本机钥匙串与资料目录后重试。';
+      error = tr('无法保存自动化设置。请检查本机钥匙串与资料目录后重试。');
     } finally {
       busy = false;
       if (!_closed) notifyListeners();

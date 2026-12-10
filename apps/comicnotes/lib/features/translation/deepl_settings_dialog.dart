@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import 'package:comicnotes_design/comicnotes_design.dart';
+import 'package:comicnotes_l10n/comicnotes_l10n.dart';
 import 'package:comicnotes_translation/comicnotes_translation.dart';
 import 'package:flutter/material.dart';
 
@@ -67,7 +68,7 @@ class _DeepLSettingsDialogState extends State<_DeepLSettingsDialog> {
       }
     } catch (_) {
       if (mounted && generation == _keyGeneration) {
-        setState(() => _error = '暂时无法读取密钥状态，请重试或重新填写。');
+        setState(() => _error = tr('暂时无法读取密钥状态，请重试或重新填写。'));
       }
     } finally {
       if (mounted && generation == _keyGeneration) {
@@ -120,7 +121,7 @@ class _DeepLSettingsDialogState extends State<_DeepLSettingsDialog> {
         setState(() {
           _error = error is TranslationFailure
               ? error.message
-              : 'DeepL 设置未能保存，请检查密钥和本机存储后重试。';
+              : tr('DeepL 设置未能保存，请检查密钥和本机存储后重试。');
         });
       }
     } finally {
@@ -141,7 +142,7 @@ class _DeepLSettingsDialogState extends State<_DeepLSettingsDialog> {
     return PopScope(
       canPop: !_saving,
       child: CNDialog(
-        title: const Text('DeepL 翻译设置'),
+        title: Text(tr('DeepL 翻译设置')),
         maxWidth: 540,
         content: Column(
           mainAxisSize: MainAxisSize.min,
@@ -152,7 +153,9 @@ class _DeepLSettingsDialogState extends State<_DeepLSettingsDialog> {
               const SizedBox(height: 10),
             ],
             Text(
-              '需要 DeepL API 密钥，额度与费用由 DeepL 账户决定。仅发送选定日文文字，不发送漫画图片、上下文或 AI 提示词。保存设置不会发起翻译，也不会切换当前服务。',
+              tr(
+                '需要 DeepL API 密钥，额度与费用由 DeepL 账户决定。仅发送选定日文文字，不发送漫画图片、上下文或 AI 提示词。保存设置不会发起翻译，也不会切换当前服务。',
+              ),
               style: TextStyle(
                 fontSize: 12,
                 height: 1.5,
@@ -164,16 +167,16 @@ class _DeepLSettingsDialogState extends State<_DeepLSettingsDialog> {
               key: const ValueKey('translation-deepl-endpoint'),
               initialValue: _endpoint,
               isExpanded: true,
-              decoration: const InputDecoration(
-                labelText: 'API 类型',
-                border: OutlineInputBorder(),
+              decoration: InputDecoration(
+                labelText: tr('API 类型'),
+                border: const OutlineInputBorder(),
               ),
-              items: const [
+              items: [
                 DropdownMenuItem(
                   value: DeepLTranslationProvider.apiEndpoint,
-                  child: Text('标准 API'),
+                  child: Text(tr('标准 API')),
                 ),
-                DropdownMenuItem(
+                const DropdownMenuItem(
                   value: DeepLTranslationProvider.freeApiEndpoint,
                   child: Text('API Free'),
                 ),
@@ -200,14 +203,14 @@ class _DeepLSettingsDialogState extends State<_DeepLSettingsDialog> {
               decoration: InputDecoration(
                 labelText: 'DeepL API Key',
                 helperText: _checkingKey
-                    ? '正在检查此 API 地址的密钥…'
+                    ? tr('正在检查此 API 地址的密钥…')
                     : _hasSavedKey
-                    ? '此地址已保存密钥；留空保留，填写则替换。'
-                    : '密钥单独保存在此设备的安全存储中。',
+                    ? tr('此地址已保存密钥；留空保留，填写则替换。')
+                    : tr('密钥单独保存在此设备的安全存储中。'),
                 helperMaxLines: 3,
                 border: const OutlineInputBorder(),
                 suffixIcon: IconButton(
-                  tooltip: _obscureKey ? '显示密钥' : '隐藏密钥',
+                  tooltip: _obscureKey ? tr('显示密钥') : tr('隐藏密钥'),
                   onPressed: () => setState(() => _obscureKey = !_obscureKey),
                   icon: Icon(
                     _obscureKey ? CupertinoIcons.eye : CupertinoIcons.eye_slash,
@@ -223,7 +226,7 @@ class _DeepLSettingsDialogState extends State<_DeepLSettingsDialog> {
                   onPressed: _saving || _checkingKey
                       ? null
                       : () => _save(deleteKey: true),
-                  child: const Text('删除此地址的密钥'),
+                  child: Text(tr('删除此地址的密钥')),
                 ),
               ),
             if (_error case final error?) ...[
@@ -242,11 +245,11 @@ class _DeepLSettingsDialogState extends State<_DeepLSettingsDialog> {
         actions: [
           TextButton(
             onPressed: _saving ? null : () => Navigator.of(context).pop(),
-            child: const Text('取消'),
+            child: Text(tr('取消')),
           ),
           FilledButton(
             onPressed: _saving || _checkingKey ? null : _save,
-            child: Text(_saving ? '正在保存…' : '保存配置'),
+            child: Text(_saving ? tr('正在保存…') : tr('保存配置')),
           ),
         ],
       ),

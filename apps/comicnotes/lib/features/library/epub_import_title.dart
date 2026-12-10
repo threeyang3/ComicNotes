@@ -1,3 +1,4 @@
+// l10n-ignore-file
 import 'package:comicnotes_documents/comicnotes_documents.dart';
 
 import 'import_title.dart';

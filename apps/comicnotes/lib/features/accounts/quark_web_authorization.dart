@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:comicnotes_source_quark/comicnotes_source_quark.dart';
 import 'package:comicnotes_sources/comicnotes_sources.dart';
 import 'package:flutter/services.dart';
+import 'package:comicnotes_l10n/comicnotes_l10n.dart';
 
 const _platform = MethodChannel('comicnotes/platform');
 const _authorization = MethodChannel('comicnotes/quark-authorization');
@@ -11,8 +12,8 @@ String? quarkAccountDiagnosticMessage(SourceException error) {
   final cause = error.cause;
   if (cause is! QuarkAccountDiagnostic) return null;
   return switch (cause.issue) {
-    QuarkAccountIssue.emptyProfile => '夸克未识别当前网页登录会话，请重新登录后再试。',
-    QuarkAccountIssue.missingUid => '夸克已识别网页登录，但未返回可核验的账号标识，暂时无法连接。',
+    QuarkAccountIssue.emptyProfile => tr('夸克未识别当前网页登录会话，请重新登录后再试。'),
+    QuarkAccountIssue.missingUid => tr('夸克已识别网页登录，但未返回可核验的账号标识，暂时无法连接。'),
     _ => null,
   };
 }
@@ -46,30 +47,30 @@ Future<void> authorizeQuarkInWebView({
       final diagnostic = quarkAccountDiagnosticMessage(error);
       if (diagnostic != null) return diagnostic;
       return switch (error.kind) {
-        SourceErrorKind.unauthorized => '夸克接口未接受当前网页会话。可以在此窗口重试。',
-        SourceErrorKind.forbidden => '夸克接口拒绝连接，请核对网盘权限。',
-        SourceErrorKind.protocol => '夸克接口未返回可核验的账号或目录信息。',
-        SourceErrorKind.offline => '暂时无法连接夸克，请检查网络后重试。',
-        SourceErrorKind.timeout => '夸克接口响应超时，请重试。',
-        SourceErrorKind.cancelled => '已取消连接。',
-        _ => '夸克网盘暂时无法连接，请重试。',
+        SourceErrorKind.unauthorized => tr('夸克接口未接受当前网页会话。可以在此窗口重试。'),
+        SourceErrorKind.forbidden => tr('夸克接口拒绝连接，请核对网盘权限。'),
+        SourceErrorKind.protocol => tr('夸克接口未返回可核验的账号或目录信息。'),
+        SourceErrorKind.offline => tr('暂时无法连接夸克，请检查网络后重试。'),
+        SourceErrorKind.timeout => tr('夸克接口响应超时，请重试。'),
+        SourceErrorKind.cancelled => tr('已取消连接。'),
+        _ => tr('夸克网盘暂时无法连接，请重试。'),
       };
     } on AccountException catch (error) {
       return switch (error.problem) {
         AccountProblem.accountMismatch =>
           confirmAccountManually
-              ? '昵称或连接密码与原来源不一致。请核对账号，或返回修改密码。'
-              : '当前网页账号与原连接不同，请登录原账号。',
+              ? tr('昵称或连接密码与原来源不一致。请核对账号，或返回修改密码。')
+              : tr('当前网页账号与原连接不同，请登录原账号。'),
         AccountProblem.missing ||
-        AccountProblem.corrupt => '未取得可核验的夸克网页会话，请重试。',
+        AccountProblem.corrupt => tr('未取得可核验的夸克网页会话，请重试。'),
         AccountProblem.locked ||
         AccountProblem.denied ||
-        AccountProblem.writeFailed => '无法保存登录信息，请解锁设备后重试。',
-        AccountProblem.cancelled => '已取消连接。',
-        _ => '夸克网盘暂时无法连接，请重试。',
+        AccountProblem.writeFailed => tr('无法保存登录信息，请解锁设备后重试。'),
+        AccountProblem.cancelled => tr('已取消连接。'),
+        _ => tr('夸克网盘暂时无法连接，请重试。'),
       };
     } catch (_) {
-      return '未能验证夸克会话，请重试。';
+      return tr('未能验证夸克会话，请重试。');
     }
   });
   try {

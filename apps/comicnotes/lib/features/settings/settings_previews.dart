@@ -1,5 +1,6 @@
 import 'package:comicnotes_design/comicnotes_design.dart'
     show CNPalette, CNPosterPlaceholder, CNSkin;
+import 'package:comicnotes_l10n/comicnotes_l10n.dart';
 import 'package:flutter/cupertino.dart' show CupertinoIcons;
 import 'package:flutter/material.dart';
 
@@ -31,7 +32,7 @@ class SkinSettingPreview extends StatelessWidget {
             ),
             if (!compact)
               Text(
-                dark ? '深色' : '浅色',
+                dark ? tr('深色') : tr('浅色'),
                 style: Theme.of(context).textTheme.labelSmall,
               ),
           ],
@@ -63,7 +64,7 @@ class LibrarySettingPreview extends StatelessWidget {
           fit: StackFit.expand,
           children: [
             CNPosterPlaceholder(
-              title: const ['月与海', '纸飞机', '星际旅人'][index % 3],
+              title: [tr('月与海'), tr('纸飞机'), tr('星际旅人')][index % 3],
               seed: 'settings-book-$index',
               showTitle: false,
             ),
@@ -74,7 +75,7 @@ class LibrarySettingPreview extends StatelessWidget {
                 child: ColoredBox(
                   color: palette.canvas,
                   child: Text(
-                    '连载中',
+                    tr('连载中'),
                     style: TextStyle(fontSize: 5, color: palette.accent),
                   ),
                 ),
@@ -97,7 +98,7 @@ class LibrarySettingPreview extends StatelessWidget {
         spacing: 4,
         children: [
           book(index, width),
-          Expanded(child: caption('第 ${index + 1} 卷')),
+          Expanded(child: caption(trf('第 {number} 卷', {'number': index + 1}))),
           if (reading)
             value == 'buttons'
                 ? Icon(
@@ -108,7 +109,7 @@ class LibrarySettingPreview extends StatelessWidget {
                     color: index == 0 ? palette.textTertiary : palette.success,
                   )
                 : caption(
-                    index == 0 ? '未读' : '已读',
+                    index == 0 ? tr('未读') : tr('已读'),
                     color: palette.textSecondary,
                   ),
         ],
@@ -170,18 +171,18 @@ class LibrarySettingPreview extends StatelessWidget {
                   Row(
                     mainAxisAlignment: MainAxisAlignment.spaceBetween,
                     children: [
-                      caption('第 1 卷'),
+                      caption(tr('第 1 卷')),
                       caption('64%', color: palette.accent),
                     ],
                   )
                 else ...[
-                  caption('第 1 卷'),
+                  caption(tr('第 1 卷')),
                   LinearProgressIndicator(
                     value: .64,
                     minHeight: 2,
                     color: palette.accent,
                   ),
-                  caption('第 64 / 100 页'),
+                  caption(tr('第 64 / 100 页')),
                 ],
               ],
             ),
@@ -203,7 +204,7 @@ class LibrarySettingPreview extends StatelessWidget {
                 ),
                 if (id == 'showHomeComicTitles' && value == true)
                   Text(
-                    const ['月与海', '纸飞机', '星际旅人'][i % 3],
+                    [tr('月与海'), tr('纸飞机'), tr('星际旅人')][i % 3],
                     style: const TextStyle(fontSize: 5.5),
                   ),
               ],

@@ -10,6 +10,7 @@ import 'package:crypto/crypto.dart';
 import 'package:path/path.dart' as p;
 import 'package:sqlite3/sqlite3.dart';
 import 'package:comicnotes_core/comicnotes_core.dart';
+import 'package:comicnotes_l10n/comicnotes_l10n.dart';
 import '../notes/note_publication_store.dart';
 import '../notes/saved_note_views.dart';
 import '../light_novel/light_novel_store.dart';
@@ -73,10 +74,10 @@ class LibraryBackup {
   void _requireProtectedAccess() {
     final store = PrivateLibraryStore(file: _privacyFile(dataDirectory));
     try {
-      if (store.unavailable) throw StateError('无法读取隐私空间设置');
+      if (store.unavailable) throw StateError(tr('无法读取隐私空间设置'));
       if (store.hiddenSeriesIds.isNotEmpty &&
           allowProtectedAccess?.call() != true) {
-        throw StateError('请先解锁隐私空间，再操作完整资料库');
+        throw StateError(tr('请先解锁隐私空间，再操作完整资料库'));
       }
     } finally {
       store.dispose();
@@ -87,7 +88,7 @@ class LibraryBackup {
     _requireProtectedAccess();
     if (p.equals(p.normalize(destination), p.normalize(dataDirectory)) ||
         p.isWithin(dataDirectory, destination)) {
-      throw StateError('请选择应用数据目录之外的备份位置');
+      throw StateError(tr('请选择应用数据目录之外的备份位置'));
     }
     await beforeCreate?.call();
     final stage = await Directory(destination).createTemp('.manjian-backup-');
@@ -107,7 +108,7 @@ class LibraryBackup {
                   .values
                   .single !=
               'delete') {
-            throw StateError('备份快照无法独立保存');
+            throw StateError(tr('备份快照无法独立保存'));
           }
           _validateDatabase(target);
         } finally {
@@ -184,13 +185,13 @@ class LibraryBackup {
     final type = await FileSystemEntity.type(root.path, followLinks: false);
     if (type == FileSystemEntityType.notFound) return;
     if (type != FileSystemEntityType.directory) {
-      throw StateError('作品背景目录不能包含链接');
+      throw StateError(tr('作品背景目录不能包含链接'));
     }
     await for (final series in root.list(followLinks: false)) {
       final key = p.basename(series.path);
       if (!_sha256.hasMatch(key)) continue;
       if (series is! Directory) {
-        throw StateError('作品背景目录格式无效');
+        throw StateError(tr('作品背景目录格式无效'));
       }
       final manifest = File(p.join(series.path, 'background.json'));
       final manifestType = await FileSystemEntity.type(
@@ -199,7 +200,7 @@ class LibraryBackup {
       );
       if (manifestType == FileSystemEntityType.notFound) continue;
       if (manifestType != FileSystemEntityType.file) {
-        throw StateError('作品背景设置不能包含链接');
+        throw StateError(tr('作品背景设置不能包含链接'));
       }
       if (await manifest.length() > SeriesBackgroundManifest.maxBytes) continue;
       late final List<int> selectionBytes;
@@ -230,7 +231,7 @@ class LibraryBackup {
         );
         if (assetType == FileSystemEntityType.notFound) continue;
         if (assetType != FileSystemEntityType.file) {
-          throw StateError('作品背景图片不能包含链接');
+          throw StateError(tr('作品背景图片不能包含链接'));
         }
         await _copy(asset.path, p.join(target, name));
       }
@@ -240,7 +241,7 @@ class LibraryBackup {
           currentBytes.indexed.any(
             (entry) => entry.$2 != selectionBytes[entry.$1],
           )) {
-        throw StateError('作品背景在备份时变化，请稍后重试');
+        throw StateError(tr('作品背景在备份时变化，请稍后重试'));
       }
       // Persist only validated appearance and public attribution. Unknown
       // fields and malformed source URLs must not enter a portable snapshot.
@@ -261,7 +262,7 @@ class LibraryBackup {
       final type = await FileSystemEntity.type(source.path, followLinks: false);
       if (type == FileSystemEntityType.notFound) continue;
       if (type != FileSystemEntityType.file) {
-        throw StateError('备份设置不是普通文件');
+        throw StateError(tr('备份设置不是普通文件'));
       }
       final target = File(p.join(stage, name));
       if (name == _agentFlag) {
@@ -305,7 +306,7 @@ class LibraryBackup {
           continue;
         }
       }
-      throw StateError('坚果云同步设置无效，无法安全备份');
+      throw StateError(tr('坚果云同步设置无效，无法安全备份'));
     }
   }
 
@@ -355,7 +356,7 @@ class LibraryBackup {
       await File(p.join(backup, 'backup.json')).readAsString(),
     );
     if (json is! Map<String, dynamic> || json['format'] != _format) {
-      throw const FormatException('无效的资料库备份格式');
+      throw FormatException(tr('无效的资料库备份格式'));
     }
     final files = switch (json['version']) {
       int v when v == 1 => _readFiles(json['files'], _v1Folders),
@@ -371,10 +372,10 @@ class LibraryBackup {
         includeSettings: true,
         includePrivacy: true,
       ),
-      _ => throw const FormatException('不支持的资料库备份版本'),
+      _ => throw FormatException(tr('不支持的资料库备份版本')),
     };
     if (!_matchesDataDirectory(json['dataDirectory'])) {
-      throw StateError('仅支持恢复原应用资料目录生成的备份');
+      throw StateError(tr('仅支持恢复原应用资料目录生成的备份'));
     }
     for (final entry in files.entries) {
       var current = backup;
@@ -382,18 +383,18 @@ class LibraryBackup {
         current = p.join(current, part);
         if (await FileSystemEntity.type(current, followLinks: false) ==
             FileSystemEntityType.link) {
-          throw StateError('备份不能包含链接');
+          throw StateError(tr('备份不能包含链接'));
         }
       }
       if ((await sha256.bind(File(current).openRead()).first).toString() !=
           entry.value) {
-        throw StateError('备份文件校验失败');
+        throw StateError(tr('备份文件校验失败'));
       }
     }
     if (files.containsKey(PrivateLibraryStore.fileName)) {
       final privacy = PrivateLibraryStore(file: _privacyFile(backup));
       try {
-        if (privacy.unavailable) throw StateError('备份中的隐私空间设置无法读取');
+        if (privacy.unavailable) throw StateError(tr('备份中的隐私空间设置无法读取'));
       } finally {
         privacy.dispose();
       }
@@ -411,7 +412,7 @@ class LibraryBackup {
     if (value is! Map<String, dynamic> ||
         !value.containsKey(_databaseFile) ||
         (includePrivacy && !value.containsKey(PrivateLibraryStore.fileName))) {
-      throw const FormatException('无效的备份文件清单');
+      throw FormatException(tr('无效的备份文件清单'));
     }
     final hashes = <String, String>{};
     final windowsNames = <String>{};
@@ -429,11 +430,11 @@ class LibraryBackup {
                       (parts.length == 3 &&
                           _sha256.hasMatch(parts[1]) &&
                           _isBackgroundFile(parts.last)))))) {
-        throw FormatException('备份包含不支持的路径: $name');
+        throw FormatException(trf('备份包含不支持的路径: {name}', {'name': name}));
       }
       final digest = entry.value;
       if (digest is! String || !_sha256.hasMatch(digest)) {
-        throw const FormatException('无效的备份文件校验值');
+        throw FormatException(tr('无效的备份文件校验值'));
       }
       hashes[name] = digest;
     }
@@ -461,7 +462,7 @@ class LibraryBackup {
   /// Copy into app-owned storage now; replace only on next launch, before DB open.
   Future<void> prepareRestore(String backup) async {
     _requireProtectedAccess();
-    if (await File(_request).exists()) throw StateError('已有待恢复任务，请重启完成或取消');
+    if (await File(_request).exists()) throw StateError(tr('已有待恢复任务，请重启完成或取消'));
     final manifest = await inspect(backup);
     final files = manifest['files'] as Map<String, String>;
     final id = generateUuidV4();
@@ -486,7 +487,7 @@ class LibraryBackup {
       try {
         if (db.select('PRAGMA journal_mode=DELETE').single.values.single !=
             'delete') {
-          throw StateError('恢复快照无法独立保存');
+          throw StateError(tr('恢复快照无法独立保存'));
         }
         SqlitePersonalDataStore.rotateWriterForRestore(db);
         rotateStoredEpubReaderWriter(db);
@@ -587,7 +588,7 @@ class LibraryBackup {
     if (await Directory(
       p.join(_parent, 'Manjian-before-restore-$id'),
     ).exists()) {
-      throw StateError('恢复已开始');
+      throw StateError(tr('恢复已开始'));
     }
     await File(_request).delete();
     if (await stage.exists()) await stage.delete(recursive: true);
@@ -609,15 +610,15 @@ class LibraryBackup {
         if (await current.list().isEmpty) {
           await current.delete();
         } else {
-          throw StateError('恢复中断：原资料保留，需检查目录');
+          throw StateError(tr('恢复中断：原资料保留，需检查目录'));
         }
       }
       await stage.rename(dataDirectory);
     } else if (!await previous.exists()) {
-      throw StateError('恢复暂存文件缺失，原资料未修改');
+      throw StateError(tr('恢复暂存文件缺失，原资料未修改'));
     } else if (!await current.exists()) {
       if (await previous.exists()) await previous.rename(dataDirectory);
-      throw StateError('恢复暂存文件缺失，已保留原资料');
+      throw StateError(tr('恢复暂存文件缺失，已保留原资料'));
     }
     // Credentials are not part of a library backup. Keep the currently active
     // reference, not one from an old snapshot, so restore cannot undo revocation.
@@ -649,7 +650,7 @@ class LibraryBackup {
         request['id'] is! String ||
         !RegExp(r'^[a-zA-Z0-9-]{1,64}$').hasMatch(request['id'] as String) ||
         !_matchesDataDirectory(request['dataDirectory'])) {
-      throw StateError('无效恢复请求');
+      throw StateError(tr('无效恢复请求'));
     }
     final files = switch (request['version']) {
       null when !request.containsKey('version') => null,
@@ -666,7 +667,7 @@ class LibraryBackup {
         includeSettings: true,
         includePrivacy: true,
       ),
-      _ => throw const FormatException('不支持的恢复请求版本'),
+      _ => throw FormatException(tr('不支持的恢复请求版本')),
     };
     return (id: request['id'] as String, files: files);
   }
@@ -716,7 +717,7 @@ class LibraryBackup {
         db.userVersion > comicNotesSchemaVersion ||
         db.select('PRAGMA integrity_check').single.values.single != 'ok' ||
         db.select('PRAGMA foreign_key_check').isNotEmpty) {
-      throw StateError('数据库版本或完整性校验失败');
+      throw StateError(tr('数据库版本或完整性校验失败'));
     }
   }
 
@@ -742,10 +743,10 @@ class LibraryBackup {
       await File(source).copy(target);
       final after = await File(source).stat();
       if (before.size != after.size || before.modified != after.modified) {
-        throw StateError('文件在备份时变化，请稍后重试');
+        throw StateError(tr('文件在备份时变化，请稍后重试'));
       }
     } else {
-      throw StateError('备份不支持链接或缺失文件');
+      throw StateError(tr('备份不支持链接或缺失文件'));
     }
   }
 
@@ -760,7 +761,7 @@ class LibraryBackup {
     final actual = await _hashes(root);
     if (actual.length != expected.length ||
         actual.entries.any((entry) => expected[entry.key] != entry.value)) {
-      throw StateError('恢复暂存文件校验失败，原资料未修改');
+      throw StateError(tr('恢复暂存文件校验失败，原资料未修改'));
     }
   }
 
@@ -773,7 +774,7 @@ class LibraryBackup {
         final key = p.split(p.relative(entry.path, from: root)).join('/');
         hashes[key] = (await sha256.bind(entry.openRead()).first).toString();
       } else if (entry is! Directory) {
-        throw StateError('备份不能包含链接');
+        throw StateError(tr('备份不能包含链接'));
       }
     }
     return _sortedHashes(hashes);

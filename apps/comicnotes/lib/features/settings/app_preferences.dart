@@ -2,6 +2,7 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:comicnotes_design/comicnotes_design.dart' show CNSkin;
+import 'package:comicnotes_l10n/comicnotes_l10n.dart';
 import 'package:flutter/foundation.dart' show listEquals, mapEquals, setEquals;
 import 'package:flutter/material.dart';
 
@@ -15,8 +16,9 @@ enum HomeLayout {
   readingFocus('续读优先'),
   compactList('紧凑列表');
 
-  const HomeLayout(this.label);
-  final String label;
+  const HomeLayout(this._label);
+  final String _label;
+  String get label => tr(_label);
 }
 
 enum HomeProgressStyle { bar, percentage }
@@ -37,8 +39,9 @@ enum ShelfGlyph {
   sparkles('闪光'),
   archive('档案');
 
-  const ShelfGlyph(this.label);
-  final String label;
+  const ShelfGlyph(this._label);
+  final String _label;
+  String get label => tr(_label);
 }
 
 enum SeriesRatingSource { community, personal }
@@ -55,16 +58,18 @@ enum MediaLibraryCardField {
   readingProgress('阅读进度'),
   wantToReadBookmark('欲读图标');
 
-  const MediaLibraryCardField(this.label);
-  final String label;
+  const MediaLibraryCardField(this._label);
+  final String _label;
+  String get label => tr(_label);
 }
 
 enum SeriesDetailStyle {
   classic('经典详情'),
   cinematic('沉浸详情');
 
-  const SeriesDetailStyle(this.label);
-  final String label;
+  const SeriesDetailStyle(this._label);
+  final String _label;
+  String get label => tr(_label);
 }
 
 enum SeriesReadingRailSize {
@@ -89,8 +94,9 @@ enum SeriesVolumeLayout {
   galleryMedium('画廊 · 中封面', 144),
   galleryLarge('画廊 · 大封面', 192);
 
-  const SeriesVolumeLayout(this.label, [this.galleryCoverWidth]);
-  final String label;
+  const SeriesVolumeLayout(this._label, [this.galleryCoverWidth]);
+  final String _label;
+  String get label => tr(_label);
   final double? galleryCoverWidth;
 }
 
@@ -98,8 +104,9 @@ enum SeriesVolumeCaptionLayout {
   aligned('卷册标题 · 对齐'),
   adaptive('卷册标题 · 自适应');
 
-  const SeriesVolumeCaptionLayout(this.label);
-  final String label;
+  const SeriesVolumeCaptionLayout(this._label);
+  final String _label;
+  String get label => tr(_label);
 }
 
 enum SeriesInfoPosition {
@@ -107,8 +114,9 @@ enum SeriesInfoPosition {
   belowVolumes('卷册列表下方'),
   hidden('隐藏');
 
-  const SeriesInfoPosition(this.label);
-  final String label;
+  const SeriesInfoPosition(this._label);
+  final String _label;
+  String get label => tr(_label);
 }
 
 enum NoteGalleryLayout {
@@ -117,8 +125,9 @@ enum NoteGalleryLayout {
   masonryHeight('瀑布流 · 等高'),
   list('列表');
 
-  const NoteGalleryLayout(this.label);
-  final String label;
+  const NoteGalleryLayout(this._label);
+  final String _label;
+  String get label => tr(_label);
 }
 
 typedef LibraryColumnStyle = ({String? title, String? template});
@@ -149,6 +158,7 @@ enum CommunityTagLimit {
 
 class AppPreferences {
   const AppPreferences({
+    this.language = AppLanguagePreference.system,
     this.theme = ThemeMode.system,
     this.skin = CNSkin.classic,
     this.liquidGlass = false,
@@ -210,6 +220,7 @@ class AppPreferences {
            ? seriesCinematicVolumeLayout
            : SeriesVolumeLayout.galleryLarge;
 
+  final AppLanguagePreference language;
   final ThemeMode theme;
   final CNSkin skin;
   final bool liquidGlass;
@@ -280,6 +291,7 @@ class AppPreferences {
   final Map<AppShortcut, String> shortcuts;
 
   AppPreferences copyWith({
+    AppLanguagePreference? language,
     ThemeMode? theme,
     CNSkin? skin,
     bool? liquidGlass,
@@ -329,6 +341,7 @@ class AppPreferences {
     int? automaticCacheLimitMiB,
     Map<AppShortcut, String>? shortcuts,
   }) => AppPreferences(
+    language: language ?? this.language,
     theme: theme ?? this.theme,
     skin: skin ?? this.skin,
     liquidGlass: liquidGlass ?? this.liquidGlass,
@@ -409,6 +422,7 @@ class AppPreferences {
     Map<String, LibraryColumnStyle>? styles,
     List<String>? order,
   ) => AppPreferences(
+    language: language,
     theme: theme,
     skin: skin,
     liquidGlass: liquidGlass,
@@ -488,6 +502,7 @@ class AppPreferences {
       reading: true,
     ),
     shortcuts: AppShortcut.fromJson(json['shortcuts']),
+    language: AppLanguagePreference.parse(json['language']),
     theme:
         ThemeMode.values
             .where((value) => value.name == json['theme'])
@@ -809,6 +824,7 @@ class AppPreferences {
   }
 
   Map<String, Object> toJson() => {
+    'language': language.name,
     'theme': theme.name,
     if (shortcuts.isNotEmpty)
       'shortcuts': shortcuts.map(
@@ -926,6 +942,8 @@ class AppPreferencesStore extends ChangeNotifier {
     ),
   );
 
+  void setLanguage(AppLanguagePreference value) =>
+      _save(_value.copyWith(language: value));
   void setTheme(ThemeMode value) => _save(_value.copyWith(theme: value));
   void setSkin(CNSkin value) => _save(_value.copyWith(skin: value));
   void setLiquidGlass(bool value) => _save(_value.copyWith(liquidGlass: value));
@@ -1143,7 +1161,8 @@ class AppPreferencesStore extends ChangeNotifier {
   }
 
   void _save(AppPreferences next) {
-    if (next.theme == _value.theme &&
+    if (next.language == _value.language &&
+        next.theme == _value.theme &&
         next.skin == _value.skin &&
         next.liquidGlass == _value.liquidGlass &&
         next.liquidGlassBackground == _value.liquidGlassBackground &&

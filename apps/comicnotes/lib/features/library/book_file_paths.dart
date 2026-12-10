@@ -1,5 +1,6 @@
 import 'package:comicnotes_application/comicnotes_application.dart';
 import 'package:comicnotes_core/comicnotes_core.dart';
+import 'package:comicnotes_l10n/comicnotes_l10n.dart';
 import 'package:comicnotes_library/comicnotes_library.dart';
 
 import '../../platform/local_file_access.dart';
@@ -38,11 +39,11 @@ List<BookFilePath> knownBookFilePaths(
       BookFilePath(
         remote
             ? source == null
-                  ? '网盘路径'
-                  : '网盘路径 · $source'
+                  ? tr('网盘路径')
+                  : trf('网盘路径 · {source}', {'source': source})
             : replica.kind == DocumentReplicaKind.managedLocal
-            ? '本机副本路径'
-            : '本地路径',
+            ? tr('本机副本路径')
+            : tr('本地路径'),
         path,
         isLocal: !remote,
       ),
@@ -52,7 +53,7 @@ List<BookFilePath> knownBookFilePaths(
     if (LocalFileAccess.isAndroidSelection(location)) continue;
     final path = _locatorPath(location);
     if (path != null && !result.any((value) => value.path == path)) {
-      result.add(BookFilePath('原始位置', path, isLocal: true));
+      result.add(BookFilePath(tr('原始位置'), path, isLocal: true));
     }
   }
   return result;
@@ -84,7 +85,7 @@ Future<List<BookFilePath>> loadBookFilePaths(
       if (stat.locator != replica.locator) continue;
       final path = _absolutePath(stat.path);
       if (path != null) {
-        final label = '网盘路径 · ${source.displayName}';
+        final label = trf('网盘路径 · {source}', {'source': source.displayName});
         if (!result.any(
           (value) => value.label == label && value.path == path,
         )) {

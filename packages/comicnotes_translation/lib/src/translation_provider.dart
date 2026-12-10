@@ -1,5 +1,7 @@
 import 'dart:async';
 
+import 'package:comicnotes_l10n/comicnotes_l10n.dart';
+
 import 'models.dart';
 
 final class TranslationText {
@@ -29,6 +31,9 @@ class TranslationFailure implements Exception {
 
 final class TranslationCancelled extends TranslationFailure {
   const TranslationCancelled() : super('cancelled', '翻译已取消。');
+
+  @override
+  String get message => tr(super.message);
 }
 
 /// Cancellation is also observable during connection setup, retry delays and
@@ -53,7 +58,7 @@ final class TranslationCancellation {
   }
 
   void throwIfCancelled() {
-    if (isCancelled) throw const TranslationCancelled();
+    if (isCancelled) throw TranslationCancelled();
   }
 
   /// Returns an unsubscribe callback. Registration after cancellation runs the

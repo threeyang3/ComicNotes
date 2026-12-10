@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import 'package:comicnotes_design/comicnotes_design.dart';
+import 'package:comicnotes_l10n/comicnotes_l10n.dart';
 import 'package:comicnotes_translation/comicnotes_translation.dart';
 import 'package:flutter/material.dart';
 
@@ -24,8 +25,9 @@ Future<void> showOnlineTranslationSettingsDialog(
   ),
 );
 
-String _operationError(Object error) =>
-    error is TranslationFailure ? error.message : '设置未能保存，请检查服务地址、密钥和本机存储后重试。';
+String _operationError(Object error) => error is TranslationFailure
+    ? error.message
+    : tr('设置未能保存，请检查服务地址、密钥和本机存储后重试。');
 
 class _OnlineTranslationSettingsDialog extends StatefulWidget {
   const _OnlineTranslationSettingsDialog({
@@ -82,7 +84,7 @@ class _OnlineTranslationSettingsDialogState
       }
     } catch (_) {
       if (mounted && generation == _keyGeneration) {
-        setState(() => _error = '暂时无法读取密钥状态，请重试或重新填写。');
+        setState(() => _error = tr('暂时无法读取密钥状态，请重试或重新填写。'));
       }
     } finally {
       if (mounted && generation == _keyGeneration) {
@@ -165,16 +167,16 @@ class _OnlineTranslationSettingsDialogState
   Widget build(BuildContext context) {
     final palette = CNPalette.of(context);
     final keyHint = _checkingKey
-        ? '正在检查已保存的密钥…'
+        ? tr('正在检查已保存的密钥…')
         : _endpointChanged
-        ? '修改服务地址后请重新填写密钥。'
+        ? tr('修改服务地址后请重新填写密钥。')
         : _hasSavedKey
-        ? '已保存密钥；留空保留，填写则替换。'
-        : '密钥将保存在此设备的安全存储中。';
+        ? tr('已保存密钥；留空保留，填写则替换。')
+        : tr('密钥将保存在此设备的安全存储中。');
     return PopScope(
       canPop: !_saving,
       child: CNDialog(
-        title: const Text('AI 翻译与讲解设置'),
+        title: Text(tr('AI 翻译与讲解设置')),
         maxWidth: 620,
         content: Column(
           mainAxisSize: MainAxisSize.min,
@@ -188,7 +190,9 @@ class _OnlineTranslationSettingsDialogState
               const SizedBox(height: 10),
             ],
             Text(
-              'DeepSeek 或兼容 Chat Completions 的 AI 服务。只发送选定文字、可编辑的上下文和提示词；服务可能收费。保存配置不会发起请求。',
+              tr(
+                'DeepSeek 或兼容 Chat Completions 的 AI 服务。只发送选定文字、可编辑的上下文和提示词；服务可能收费。保存配置不会发起请求。',
+              ),
               style: TextStyle(
                 fontSize: 12,
                 height: 1.5,
@@ -208,7 +212,7 @@ class _OnlineTranslationSettingsDialogState
                         _error = null;
                       }),
                 icon: const Icon(CupertinoIcons.sparkles, size: 16),
-                label: const Text('使用 DeepSeek 预设'),
+                label: Text(tr('使用 DeepSeek 预设')),
               ),
             ),
             const SizedBox(height: 16),
@@ -218,12 +222,12 @@ class _OnlineTranslationSettingsDialogState
               enabled: !_saving,
               autocorrect: false,
               keyboardType: TextInputType.url,
-              decoration: const InputDecoration(
-                labelText: '完整接口地址',
-                hintText: 'https://服务地址/v1/chat/completions',
-                helperText: '使用 HTTPS；本机服务可使用 localhost HTTP。',
+              decoration: InputDecoration(
+                labelText: tr('完整接口地址'),
+                hintText: tr('https://服务地址/v1/chat/completions'),
+                helperText: tr('使用 HTTPS；本机服务可使用 localhost HTTP。'),
                 helperMaxLines: 2,
-                border: OutlineInputBorder(),
+                border: const OutlineInputBorder(),
               ),
               onChanged: (_) => setState(() => _error = null),
             ),
@@ -234,10 +238,10 @@ class _OnlineTranslationSettingsDialogState
               enabled: !_saving,
               autocorrect: false,
               textInputAction: TextInputAction.next,
-              decoration: const InputDecoration(
-                labelText: '模型名称',
-                helperText: '填写服务提供方给出的模型标识。',
-                border: OutlineInputBorder(),
+              decoration: InputDecoration(
+                labelText: tr('模型名称'),
+                helperText: tr('填写服务提供方给出的模型标识。'),
+                border: const OutlineInputBorder(),
               ),
               onChanged: (_) => _clearError(),
             ),
@@ -256,7 +260,7 @@ class _OnlineTranslationSettingsDialogState
                 helperMaxLines: 3,
                 border: const OutlineInputBorder(),
                 suffixIcon: IconButton(
-                  tooltip: _obscureKey ? '显示密钥' : '隐藏密钥',
+                  tooltip: _obscureKey ? tr('显示密钥') : tr('隐藏密钥'),
                   onPressed: () => setState(() => _obscureKey = !_obscureKey),
                   icon: Icon(
                     _obscureKey ? CupertinoIcons.eye : CupertinoIcons.eye_slash,
@@ -271,15 +275,15 @@ class _OnlineTranslationSettingsDialogState
                 alignment: Alignment.centerLeft,
                 child: TextButton(
                   onPressed: _saving || _checkingKey ? null : _deleteSavedKey,
-                  child: const Text('删除已保存密钥'),
+                  child: Text(tr('删除已保存密钥')),
                 ),
               ),
             const SizedBox(height: 10),
             ExpansionTile(
               key: const ValueKey('translation-prompt-settings'),
               tilePadding: EdgeInsets.zero,
-              title: const Text('翻译与讲解提示词'),
-              subtitle: const Text('调整语气、翻译风格和讲解重点'),
+              title: Text(tr('翻译与讲解提示词')),
+              subtitle: Text(tr('调整语气、翻译风格和讲解重点')),
               children: [
                 TextField(
                   key: const ValueKey('translation-prompt'),
@@ -288,9 +292,9 @@ class _OnlineTranslationSettingsDialogState
                   minLines: 3,
                   maxLines: 6,
                   maxLength: TranslationPrompts.maximumCharacters,
-                  decoration: const InputDecoration(
-                    labelText: '翻译提示词',
-                    border: OutlineInputBorder(),
+                  decoration: InputDecoration(
+                    labelText: tr('翻译提示词'),
+                    border: const OutlineInputBorder(),
                   ),
                   onChanged: (_) => _clearError(),
                 ),
@@ -304,7 +308,7 @@ class _OnlineTranslationSettingsDialogState
                                 TranslationPrompts.defaultTranslation;
                             _clearError();
                           },
-                    child: const Text('恢复内置翻译提示词'),
+                    child: Text(tr('恢复内置翻译提示词')),
                   ),
                 ),
                 const SizedBox(height: 8),
@@ -315,9 +319,9 @@ class _OnlineTranslationSettingsDialogState
                   minLines: 3,
                   maxLines: 6,
                   maxLength: TranslationPrompts.maximumCharacters,
-                  decoration: const InputDecoration(
-                    labelText: '讲解提示词',
-                    border: OutlineInputBorder(),
+                  decoration: InputDecoration(
+                    labelText: tr('讲解提示词'),
+                    border: const OutlineInputBorder(),
                   ),
                   onChanged: (_) => _clearError(),
                 ),
@@ -331,10 +335,10 @@ class _OnlineTranslationSettingsDialogState
                                 TranslationPrompts.defaultExplanation;
                             _clearError();
                           },
-                    child: const Text('恢复内置讲解提示词'),
+                    child: Text(tr('恢复内置讲解提示词')),
                   ),
                 ),
-                const Text('修改提示词后，重新翻译或查询会使用新设置。人工修订和已收藏的生词不会被改写。'),
+                Text(tr('修改提示词后，重新翻译或查询会使用新设置。人工修订和已收藏的生词不会被改写。')),
                 const SizedBox(height: 10),
               ],
             ),
@@ -355,11 +359,11 @@ class _OnlineTranslationSettingsDialogState
         actions: [
           TextButton(
             onPressed: _saving ? null : () => Navigator.of(context).pop(),
-            child: const Text('取消'),
+            child: Text(tr('取消')),
           ),
           FilledButton(
             onPressed: _saving || _checkingKey ? null : _save,
-            child: Text(_saving ? '正在保存…' : '保存配置'),
+            child: Text(_saving ? tr('正在保存…') : tr('保存配置')),
           ),
         ],
       ),

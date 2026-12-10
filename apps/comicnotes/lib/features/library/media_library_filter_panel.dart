@@ -2,6 +2,7 @@ import 'dart:math' as math;
 
 import 'package:comicnotes_core/comicnotes_core.dart';
 import 'package:comicnotes_design/comicnotes_design.dart';
+import 'package:comicnotes_l10n/comicnotes_l10n.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
@@ -9,7 +10,8 @@ import 'library_window_toolbar.dart';
 import 'media_library_filter.dart';
 import 'publication_status.dart';
 
-String _filterLabel(int count) => count == 0 ? '筛选' : '筛选（$count）';
+String _filterLabel(int count) =>
+    count == 0 ? tr('筛选') : trf('筛选（{count}）', {'count': count});
 
 /// Bounded filter controls; searching and selection never access a source.
 class MediaLibraryFilterPanel extends StatelessWidget {
@@ -67,7 +69,7 @@ class MediaLibraryFilterPanel extends StatelessWidget {
       decoration:
           cnSearchDecoration(
             context,
-            hint: '搜索标题、作者或题材',
+            hint: tr('搜索标题、作者或题材'),
             compact: true,
             onClear: filter.query.isEmpty
                 ? null
@@ -261,7 +263,7 @@ class MediaLibrarySortMenu extends StatelessWidget {
   final ButtonStyle? style;
 
   String _label(MediaLibrarySort sort) => sort == MediaLibrarySort.rating
-      ? (preferPersonalRating ? '我的评分' : '评分')
+      ? (preferPersonalRating ? tr('我的评分') : tr('评分'))
       : sort.label;
 
   @override
@@ -269,7 +271,7 @@ class MediaLibrarySortMenu extends StatelessWidget {
     final palette = CNPalette.of(context);
     final height = labelHeight;
     return CNPopupMenuButton<MediaLibrarySort>(
-      tooltip: '排序方式：${_label(filter.sort)}',
+      tooltip: trf('排序方式：{sort}', {'sort': _label(filter.sort)}),
       style:
           style ??
           (height == null
@@ -429,10 +431,10 @@ class _MediaLibraryFilterPopoverState extends State<MediaLibraryFilterPopover> {
                       children: [
                         Row(
                           children: [
-                            const Expanded(
+                            Expanded(
                               child: Text(
-                                '筛选',
-                                style: TextStyle(
+                                tr('筛选'),
+                                style: const TextStyle(
                                   fontSize: 14,
                                   fontWeight: FontWeight.w600,
                                 ),
@@ -447,7 +449,7 @@ class _MediaLibraryFilterPopoverState extends State<MediaLibraryFilterPopover> {
                                 minimumSize: const Size(0, 30),
                                 tapTargetSize: MaterialTapTargetSize.shrinkWrap,
                               ),
-                              child: const Text('清除筛选'),
+                              child: Text(tr('清除筛选')),
                             ),
                           ],
                         ),
@@ -510,10 +512,10 @@ class _MediaLibraryFacetsState extends State<MediaLibraryFacets> {
       spacing: 8,
       children: [
         _MediaFilterRow(
-          label: '题材',
+          label: tr('题材'),
           children: [
             _MediaOption(
-              label: '全部',
+              label: tr('全部'),
               selected: filter.tag == null,
               onPressed: () => onChanged(filter.copyWith(clearTag: true)),
             ),
@@ -526,14 +528,14 @@ class _MediaLibraryFacetsState extends State<MediaLibraryFacets> {
               ),
             if (index.unlabelledTags > 0 || filter.tag == '')
               _MediaOption(
-                label: '未标注',
+                label: tr('未标注'),
                 selected: filter.tag == '',
                 onPressed: () => onChanged(filter.copyWith(tag: '')),
               ),
             if (index.tags.length > 8)
               _MediaOption(
                 key: const ValueKey('media-more-tags'),
-                label: _allTags ? '收起' : '更多…',
+                label: _allTags ? tr('收起') : tr('更多…'),
                 selected: false,
                 onPressed: widget.expandInline
                     ? () => setState(() => _allTags = !_allTags)
@@ -543,10 +545,10 @@ class _MediaLibraryFacetsState extends State<MediaLibraryFacets> {
         ),
         if (index.hasPublicationStatus || filter.status != null)
           _MediaFilterRow(
-            label: '连载',
+            label: tr('连载'),
             children: [
               _MediaOption(
-                label: '全部',
+                label: tr('全部'),
                 selected: filter.status == null,
                 onPressed: () => onChanged(filter.copyWith(clearStatus: true)),
               ),
@@ -558,7 +560,7 @@ class _MediaLibraryFacetsState extends State<MediaLibraryFacets> {
                 _MediaOption(
                   key: ValueKey('media-status-${status.name}'),
                   label: status == PublicationStatus.unknown
-                      ? '未标注'
+                      ? tr('未标注')
                       : status.label,
                   selected: filter.status == status,
                   onPressed: () => onChanged(filter.copyWith(status: status)),
@@ -566,10 +568,10 @@ class _MediaLibraryFacetsState extends State<MediaLibraryFacets> {
             ],
           ),
         _MediaFilterRow(
-          label: '年份',
+          label: tr('年份'),
           children: [
             _MediaOption(
-              label: '全部',
+              label: tr('全部'),
               selected: filter.year == null,
               onPressed: () => onChanged(filter.copyWith(clearYear: true)),
             ),
@@ -583,14 +585,14 @@ class _MediaLibraryFacetsState extends State<MediaLibraryFacets> {
             if (index.unlabelledYears > 0 || filter.year == 0)
               _MediaOption(
                 key: const ValueKey('media-year-unknown'),
-                label: '未标注',
+                label: tr('未标注'),
                 selected: filter.year == 0,
                 onPressed: () => onChanged(filter.copyWith(year: 0)),
               ),
             if (index.years.length > 6)
               _MediaOption(
                 key: const ValueKey('media-more-years'),
-                label: _allYears ? '收起' : '更多…',
+                label: _allYears ? tr('收起') : tr('更多…'),
                 selected: false,
                 onPressed: widget.expandInline
                     ? () => setState(() => _allYears = !_allYears)
@@ -605,7 +607,7 @@ class _MediaLibraryFacetsState extends State<MediaLibraryFacets> {
   Future<void> _chooseTag(BuildContext context) async {
     final tag = await _chooseFacet<String>(
       context,
-      title: '选择题材',
+      title: tr('选择题材'),
       values: index.tags,
       label: (value) => value,
       count: (value) => index.tagCounts[value]!,
@@ -617,7 +619,7 @@ class _MediaLibraryFacetsState extends State<MediaLibraryFacets> {
   Future<void> _chooseYear(BuildContext context) async {
     final year = await _chooseFacet<int>(
       context,
-      title: '选择出版年份',
+      title: tr('选择出版年份'),
       values: index.years,
       label: (value) => '$value',
       count: (value) => index.yearCounts[value]!,
@@ -743,7 +745,7 @@ Future<T?> _chooseFacet<T>(
           return ListTile(
             contentPadding: EdgeInsets.zero,
             title: Text(label(value)),
-            subtitle: Text('${count(value)} 部作品'),
+            subtitle: Text(trf('{count} 部作品', {'count': count(value)})),
             trailing: value == selected
                 ? const Icon(CupertinoIcons.check_mark, size: 18)
                 : null,
@@ -755,7 +757,7 @@ Future<T?> _chooseFacet<T>(
     actions: [
       TextButton(
         onPressed: () => Navigator.pop(context),
-        child: const Text('取消'),
+        child: Text(tr('取消')),
       ),
     ],
   ),

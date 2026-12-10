@@ -149,7 +149,7 @@ extension _AgentFileOperations on AgentLibraryService {
     if (notes.any((note) => note.deletedAt != null)) {
       throw _invalid('Restore recycled annotations before exporting them.');
     }
-    final title = _text(args, 'title', max: 300) ?? '漫画笔记';
+    final title = _text(args, 'title', max: 300) ?? '漫画笔记'; // l10n-ignore
     return _startFileJob('export_annotations', (job) async {
       final output = await files.directory(files.output);
       final sourceTitles = <String, String>{
@@ -542,7 +542,7 @@ extension _AgentFileOperations on AgentLibraryService {
           {
             'title': chapter.title,
             'pageIndex': chapter.pageIndex,
-            'evidence': 'EPUB 原生目录',
+            'evidence': 'EPUB 原生目录', // l10n-ignore
           },
         for (final chapter in scan?.chapters ?? const <AlignedChapter>[])
           {

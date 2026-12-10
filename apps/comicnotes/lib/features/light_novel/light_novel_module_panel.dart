@@ -2,11 +2,13 @@ import 'package:comicnotes_design/comicnotes_design.dart';
 import 'package:flutter/material.dart';
 
 import 'light_novel_store.dart';
+import 'package:comicnotes_l10n/comicnotes_l10n.dart';
 
-const _moduleDescription = '按系列与卷册整理轻小说，区分语言、译本和修订版，保存文字摘录与段落笔记。';
-const _installationDescription =
-    '这是随漫笺提供的内置可选模块，启用时完成本机配置，无需额外下载。'
-    '停用或移除入口会保留书籍、版本信息和笔记，重新启用后恢复。';
+final _moduleDescription = tr('按系列与卷册整理轻小说，区分语言、译本和修订版，保存文字摘录与段落笔记。');
+final _installationDescription = tr(
+  '这是随漫笺提供的内置可选模块，启用时完成本机配置，无需额外下载。'
+  '停用或移除入口会保留书籍、版本信息和笔记，重新启用后恢复。',
+);
 
 Future<void> showLightNovelModulePanel(
   BuildContext context,
@@ -21,24 +23,24 @@ Future<void> showLightNovelModulePanel(
       {'label': _moduleDescription},
       {'label': _installationDescription},
       {'label': _moduleStatus(store)},
-      if (store.loadError != null) {'label': '模块资料未能读取，已暂停写入以保留原文件。'},
+      if (store.loadError != null) {'label': tr('模块资料未能读取，已暂停写入以保留原文件。')},
       if (error != null) {'label': error},
       {
         'type': 'button',
         'id': store.enabled ? 'disable' : 'enable',
-        'label': store.enabled ? '停用模块' : '启用轻小说模块',
+        'label': store.enabled ? tr('停用模块') : '启用轻小说模块',
         'enabled': store.loadError == null,
       },
       if (store.installed)
         {
           'type': 'button',
           'id': 'uninstall',
-          'label': '移除模块入口，保留资料',
+          'label': tr('移除模块入口，保留资料'),
           'enabled': store.loadError == null,
         },
     ];
     panel = CNNativePanel(
-      title: '可选模块',
+      title: tr('可选模块'),
       parentSettings: true,
       items: items(),
       onAction: (id, _) async {
@@ -46,7 +48,7 @@ Future<void> showLightNovelModulePanel(
           _mutateModule(store, id);
           error = null;
         } catch (_) {
-          error = '模块设置未能保存，请检查本机存储权限。';
+          error = tr('模块设置未能保存，请检查本机存储权限。');
         }
         await panel.update(items());
       },
@@ -62,9 +64,9 @@ Future<void> showLightNovelModulePanel(
 }
 
 String _moduleStatus(LightNovelStore store) => store.enabled
-    ? '已启用 · 系列、卷册与文字笔记入口可用'
+    ? tr('已启用 · 系列、卷册与文字笔记入口可用')
     : store.installed
-    ? '已停用 · 阅读资料已保留'
+    ? tr('已停用 · 阅读资料已保留')
     : '未启用';
 
 void _mutateModule(LightNovelStore store, String action) {
@@ -94,7 +96,7 @@ class _ModuleDialogState extends State<_ModuleDialog> {
       _mutateModule(widget.store, action);
       setState(() => _error = null);
     } catch (_) {
-      setState(() => _error = '模块设置未能保存，请检查本机存储权限。');
+      setState(() => _error = tr('模块设置未能保存，请检查本机存储权限。'));
     }
   }
 
@@ -103,19 +105,19 @@ class _ModuleDialogState extends State<_ModuleDialog> {
     listenable: widget.store,
     builder: (context, _) => CNDialog(
       maxWidth: 460,
-      title: const Text('轻小说模块'),
+      title: Text(tr('轻小说模块')),
       content: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         mainAxisSize: MainAxisSize.min,
         children: [
-          const Text(_moduleDescription),
+          Text(_moduleDescription),
           const SizedBox(height: 16),
-          const Text(_installationDescription),
+          Text(_installationDescription),
           const SizedBox(height: 16),
           Text(_moduleStatus(widget.store)),
           if (widget.store.loadError != null) ...[
             const SizedBox(height: 12),
-            const Text('模块资料未能读取，已暂停写入以保留原文件。请检查或恢复完整备份。'),
+            Text(tr('模块资料未能读取，已暂停写入以保留原文件。请检查或恢复完整备份。')),
           ],
           if (_error != null) ...[
             const SizedBox(height: 12),
@@ -136,21 +138,21 @@ class _ModuleDialogState extends State<_ModuleDialog> {
                   : CupertinoIcons.book,
               size: 16,
             ),
-            label: Text(widget.store.enabled ? '停用模块' : '启用轻小说模块'),
+            label: Text(widget.store.enabled ? tr('停用模块') : '启用轻小说模块'),
           ),
           if (widget.store.installed)
             TextButton(
               onPressed: widget.store.loadError != null
                   ? null
                   : () => _change('uninstall'),
-              child: const Text('移除模块入口，保留资料'),
+              child: Text(tr('移除模块入口，保留资料')),
             ),
         ],
       ),
       actions: [
         TextButton(
           onPressed: () => Navigator.pop(context),
-          child: const Text('完成'),
+          child: Text(tr('完成')),
         ),
       ],
     ),

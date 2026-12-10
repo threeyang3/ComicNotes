@@ -1,3 +1,4 @@
+import 'package:comicnotes_l10n/comicnotes_l10n.dart';
 import 'package:comicnotes_library/comicnotes_library.dart';
 
 import 'series_volume_groups.dart';
@@ -10,8 +11,9 @@ enum SeriesVolumeSort {
   recentAdded('最近添加'),
   filename('文件名');
 
-  const SeriesVolumeSort(this.label);
-  final String label;
+  const SeriesVolumeSort(this._label);
+  final String _label;
+  String get label => tr(_label);
 
   bool get byNumber => this == numberAscending || this == numberDescending;
 }

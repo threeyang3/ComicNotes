@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:comicnotes_design/comicnotes_design.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import 'package:comicnotes_l10n/comicnotes_l10n.dart';
 
 /// Uses Flutter's native selection and copy shortcuts, with study actions for
 /// the exact selected substring. No operation sends text until it is tapped.
@@ -66,7 +67,7 @@ class _JapaneseSelectableTextState extends State<JapaneseSelectableText> {
     try {
       await operation(text);
     } catch (_) {
-      if (mounted) setState(() => _message = '未能打开词句操作，请重试。');
+      if (mounted) setState(() => _message = tr('未能打开词句操作，请重试。'));
     } finally {
       if (mounted) setState(() => _opening = false);
     }
@@ -77,7 +78,7 @@ class _JapaneseSelectableTextState extends State<JapaneseSelectableText> {
     if (selected.isEmpty) return;
     try {
       await Clipboard.setData(ClipboardData(text: selected));
-      if (mounted) setState(() => _message = '已复制所选文字');
+      if (mounted) setState(() => _message = tr('已复制所选文字'));
     } catch (_) {
       if (mounted) setState(() => _message = '未能复制，请重试。');
     }
@@ -109,14 +110,14 @@ class _JapaneseSelectableTextState extends State<JapaneseSelectableText> {
               ...editable.contextMenuButtonItems,
               if (canStudy) ...[
                 ContextMenuButtonItem(
-                  label: '查询词句',
+                  label: tr('查询词句'),
                   onPressed: () {
                     editable.hideToolbar();
                     unawaited(_open(widget.onLookup, selected));
                   },
                 ),
                 ContextMenuButtonItem(
-                  label: '加入生词本',
+                  label: tr('加入生词本'),
                   onPressed: () {
                     editable.hideToolbar();
                     unawaited(_open(widget.onAddVocabulary, selected));
@@ -143,7 +144,7 @@ class _JapaneseSelectableTextState extends State<JapaneseSelectableText> {
                 fallback: CupertinoIcons.doc_on_doc,
                 size: 14,
               ),
-              label: const Text('复制所选'),
+              label: Text(tr('复制所选')),
             ),
             TextButton.icon(
               key: const ValueKey('japanese-lookup'),
@@ -155,7 +156,7 @@ class _JapaneseSelectableTextState extends State<JapaneseSelectableText> {
                 fallback: CupertinoIcons.search,
                 size: 15,
               ),
-              label: const Text('查询词句'),
+              label: Text(tr('查询词句')),
             ),
             TextButton.icon(
               key: const ValueKey('japanese-add-vocabulary'),
@@ -167,7 +168,7 @@ class _JapaneseSelectableTextState extends State<JapaneseSelectableText> {
                 fallback: CupertinoIcons.bookmark,
                 size: 15,
               ),
-              label: const Text('加入生词本'),
+              label: Text(tr('加入生词本')),
             ),
           ],
         ),
@@ -176,7 +177,7 @@ class _JapaneseSelectableTextState extends State<JapaneseSelectableText> {
           alignment: Alignment.centerLeft,
           child: CNPopupMenuButton<String>(
             key: const ValueKey('japanese-text-menu'),
-            tooltip: '词句操作',
+            tooltip: tr('词句操作'),
             enabled: _enabled,
             child: Padding(
               padding: const EdgeInsets.symmetric(vertical: 6),
@@ -184,7 +185,7 @@ class _JapaneseSelectableTextState extends State<JapaneseSelectableText> {
                 mainAxisSize: MainAxisSize.min,
                 children: [
                   Text(
-                    '词句操作',
+                    tr('词句操作'),
                     style: TextStyle(
                       fontSize: 12,
                       color: CNPalette.of(context).textSecondary,
@@ -199,9 +200,9 @@ class _JapaneseSelectableTextState extends State<JapaneseSelectableText> {
                 ],
               ),
             ),
-            itemBuilder: (_) => const [
-              PopupMenuItem(value: 'lookup', child: Text('查询这段文字…')),
-              PopupMenuItem(value: 'save', child: Text('收藏这段文字…')),
+            itemBuilder: (_) => [
+              PopupMenuItem(value: 'lookup', child: Text(tr('查询这段文字…'))),
+              PopupMenuItem(value: 'save', child: Text(tr('收藏这段文字…'))),
             ],
             onSelected: (action) => unawaited(
               _open(

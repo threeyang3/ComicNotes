@@ -1,6 +1,7 @@
 import 'package:comicnotes_core/comicnotes_core.dart';
 import 'library_entry.dart';
 import 'remote_import.dart';
+import 'package:comicnotes_l10n/comicnotes_l10n.dart';
 
 typedef PublicationTitleChange = ({String title, String expectedTitle});
 typedef PublicationFullTitleChange = ({String? title, String? expectedTitle});
@@ -388,7 +389,7 @@ extension ShelfManagement on LibraryCatalog {
 
   void renameShelf(Shelf shelf, String title) {
     final clean = title.trim();
-    if (clean.isEmpty) throw ArgumentError('书架名称不能为空');
+    if (clean.isEmpty) throw ArgumentError(tr('书架名称不能为空'));
     saveShelf(
       Shelf(
         id: shelf.id,

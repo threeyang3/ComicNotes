@@ -7,20 +7,23 @@ import '../settings/sync_settings_status.dart';
 import 'icloud_drive_sync.dart';
 import 'personal_data_conflict_dialog.dart';
 import 'reading_data_conflict_dialog.dart';
+import 'package:comicnotes_l10n/comicnotes_l10n.dart';
 
-const _title = 'iCloud Drive 同步';
-const _description =
-    '在 Mac、iPhone 或 iPad 上选择 iCloud Drive 中的同一专用文件夹，就能同步书库资料、阅读进度、笔记、截图、'
-    '个人评分和短评、阅读时长、词汇收藏及人工翻译校正。'
-    '漫画原件仍需在每台设备分别导入或下载。';
+final _title = 'iCloud Drive 同步';
+final _description = tr(
+  '在 Mac、iPhone 或 iPad 上选择 iCloud Drive 中的同一专用文件夹，就能同步书库资料、阅读进度、笔记、截图、'
+  '个人评分和短评、阅读时长、词汇收藏及人工翻译校正。'
+  '漫画原件仍需在每台设备分别导入或下载。',
+);
 
 enum _Action {
   choose('选择 iCloud Drive 文件夹…'),
   sync('立即同步'),
   disable('停用同步');
 
-  const _Action(this.label);
-  final String label;
+  const _Action(this._label);
+  final String _label;
+  String get label => tr(_label);
 
   bool available(ICloudDriveSyncController model) => switch (this) {
     choose => model.canChooseFolder,
@@ -37,9 +40,9 @@ enum _Action {
 
 List<String> _statusLines(ICloudDriveSyncController model) => [
   if (model.folderName case final folder?)
-    if (model.enabled) '同步文件夹 $folder',
-  if (model.blockedByNutstore) '请先在「管理坚果云同步」中停用坚果云同步。',
-  if (model.syncing) '正在同步…' else if (model.enabled) '已启用' else '尚未启用',
+    if (model.enabled) trf('同步文件夹 {folder}', {'folder': folder}),
+  if (model.blockedByNutstore) tr('请先在「管理坚果云同步」中停用坚果云同步。'),
+  if (model.syncing) tr('正在同步…') else if (model.enabled) '已启用' else tr('尚未启用'),
   lastSyncSuccessText(model.lastSuccessfulSyncAt),
   ?model.message,
 ];
@@ -66,14 +69,14 @@ Future<void> showICloudDriveSyncPanel(
         {
           'type': 'button',
           'id': 'personalDataConflicts',
-          'label': '检查个人资料冲突…',
+          'label': tr('检查个人资料冲突…'),
           'enabled': !model.busy,
         },
       if (model.readingData?.conflicts.isNotEmpty == true)
         {
           'type': 'button',
           'id': 'readingDataConflicts',
-          'label': '检查 EPUB 书签与文字笔记冲突…',
+          'label': tr('检查 EPUB 书签与文字笔记冲突…'),
           'enabled': !model.busy,
         },
       for (final action in _actions(model))
@@ -143,7 +146,7 @@ Future<void> showICloudDriveSyncPanel(
     builder: (context) => ListenableBuilder(
       listenable: model,
       builder: (context, _) => CNDialog(
-        title: const Text(_title),
+        title: Text(_title),
         content: SizedBox(
           width: 420,
           child: SingleChildScrollView(
@@ -151,14 +154,14 @@ Future<void> showICloudDriveSyncPanel(
               mainAxisSize: MainAxisSize.min,
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                const Text(_description),
+                Text(_description),
                 if (model.personalData?.unavailableReason case final reason?)
                   Padding(
                     padding: const EdgeInsets.only(top: 8),
                     child: Text(reason),
                   ),
                 if ((model.personalData?.untrackedCorrections ?? 0) > 0)
-                  const Padding(
+                  Padding(
                     padding: EdgeInsets.only(top: 8),
                     child: Text(personalDataUntrackedCorrectionsNotice),
                   ),
@@ -181,7 +184,7 @@ Future<void> showICloudDriveSyncPanel(
                                   identical(model.personalData, data),
                             );
                           },
-                    child: const Text('检查个人资料冲突…'),
+                    child: Text(tr('检查个人资料冲突…')),
                   ),
                 if (model.readingData?.conflicts.isNotEmpty == true)
                   TextButton(
@@ -192,7 +195,7 @@ Future<void> showICloudDriveSyncPanel(
                             model.readingData!,
                             canResolve: () => !model.busy,
                           ),
-                    child: const Text('检查 EPUB 书签与文字笔记冲突…'),
+                    child: Text(tr('检查 EPUB 书签与文字笔记冲突…')),
                   ),
                 const Divider(height: 28),
                 Wrap(
@@ -215,7 +218,7 @@ Future<void> showICloudDriveSyncPanel(
         actions: [
           TextButton(
             onPressed: () => Navigator.of(context).pop(),
-            child: const Text('完成'),
+            child: Text(tr('完成')),
           ),
         ],
       ),

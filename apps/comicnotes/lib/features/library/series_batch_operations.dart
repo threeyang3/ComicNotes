@@ -1,5 +1,6 @@
 import 'package:comicnotes_core/comicnotes_core.dart';
 import 'package:comicnotes_design/comicnotes_design.dart';
+import 'package:comicnotes_l10n/comicnotes_l10n.dart';
 import 'package:comicnotes_library/comicnotes_library.dart';
 import 'package:flutter/material.dart';
 
@@ -24,7 +25,7 @@ Future<bool> transferSeriesVolumes(
         summary.series,
   ]..sort((a, b) => a.title.toLowerCase().compareTo(b.title.toLowerCase()));
   if (choices.isEmpty) {
-    _showBatchNotice(context, '当前书库没有可选的目标系列。', CNNoticeKind.info);
+    _showBatchNotice(context, tr('当前书库没有可选的目标系列。'), CNNoticeKind.info);
     return false;
   }
   final labels = seriesTargetLabels(choices);
@@ -33,7 +34,7 @@ Future<bool> transferSeriesVolumes(
     context: context,
     builder: (context) => StatefulBuilder(
       builder: (context, refresh) => CNDialog(
-        title: Text(merge ? '合并系列' : '移入其他系列'),
+        title: Text(merge ? tr('合并系列') : tr('移入其他系列')),
         maxWidth: 440,
         content: Column(
           mainAxisSize: MainAxisSize.min,
@@ -41,15 +42,18 @@ Future<bool> transferSeriesVolumes(
           children: [
             Text(
               merge
-                  ? '将《${source.title}》的全部 ${ids.length} 个卷册合并到目标系列。'
-                  : '移动所选的 ${ids.length} 个卷册及其所有版本。',
+                  ? trf('将《{title}》的全部 {count} 个卷册合并到目标系列。', {
+                      'title': source.title,
+                      'count': ids.length,
+                    })
+                  : trf('移动所选的 {count} 个卷册及其所有版本。', {'count': ids.length}),
             ),
-            if (merge) const Text('卷册版本、阅读进度和笔记会随卷册保留。'),
+            if (merge) Text(tr('卷册版本、阅读进度和笔记会随卷册保留。')),
             const SizedBox(height: 14),
             CNDropdownButtonFormField<SeriesId>(
               key: const ValueKey('series-transfer-target'),
               initialValue: target,
-              decoration: const InputDecoration(labelText: '目标系列'),
+              decoration: InputDecoration(labelText: tr('目标系列')),
               isExpanded: true,
               items: [
                 for (final choice in choices)
@@ -68,13 +72,13 @@ Future<bool> transferSeriesVolumes(
         actions: [
           TextButton(
             onPressed: () => Navigator.pop(context),
-            child: const Text('取消'),
+            child: Text(tr('取消')),
           ),
           FilledButton(
             onPressed: target == null
                 ? null
                 : () => Navigator.pop(context, target),
-            child: Text(merge ? '确认合并' : '移动所选卷册'),
+            child: Text(merge ? tr('确认合并') : tr('移动所选卷册')),
           ),
         ],
       ),
@@ -82,21 +86,23 @@ Future<bool> transferSeriesVolumes(
   );
   if (accepted == null || !context.mounted) return false;
   if (!isSeriesVisible(source.id) || !isSeriesVisible(accepted)) {
-    _showBatchNotice(context, '系列的访问范围已变化，请重新选择。', CNNoticeKind.warning);
+    _showBatchNotice(context, tr('系列的访问范围已变化，请重新选择。'), CNNoticeKind.warning);
     return false;
   }
   try {
     operations.moveSeriesPublications(source.id, accepted, ids, merge: merge);
     _showBatchNotice(
       context,
-      merge ? '已合并到《${labels[accepted]}》。' : '已移动 ${ids.length} 个卷册。',
+      merge
+          ? trf('已合并到《{title}》。', {'title': labels[accepted]})
+          : trf('已移动 {count} 个卷册。', {'count': ids.length}),
       CNNoticeKind.success,
     );
     return true;
   } catch (error) {
     _showBatchNotice(
       context,
-      error is StateError ? error.message.toString() : '所选卷册未能移动，请重试。',
+      error is StateError ? error.message.toString() : tr('所选卷册未能移动，请重试。'),
       CNNoticeKind.error,
     );
     return false;
@@ -115,10 +121,12 @@ Future<bool> removeSeriesLocalImports(
   if (ids.isEmpty) return false;
   final confirmed = await cnConfirm(
     context,
-    title: '删除本地副本？',
-    message:
-        '删除所选 ${ids.length} 个文件的漫笺管理副本，并解除已有的外部原文件引用。漫画原文件、书库记录、阅读进度和笔记会保留。',
-    confirm: '删除本地副本',
+    title: tr('删除本地副本？'),
+    message: trf(
+      '删除所选 {count} 个文件的漫笺管理副本，并解除已有的外部原文件引用。漫画原文件、书库记录、阅读进度和笔记会保留。',
+      {'count': ids.length},
+    ),
+    confirm: tr('删除本地副本'),
     destructive: true,
   );
   if (!confirmed || !context.mounted || !canRemove()) return false;
@@ -145,14 +153,14 @@ Future<bool> removeSeriesLocalImports(
   }
   if (context.mounted) {
     final message = [
-      if (deleted != 0) '已删除 $deleted 个本地副本。',
-      if (detached != 0) '已清除 $detached 条本地来源记录。',
-      if (failed != 0) '$failed 个文件的操作未完成。',
-      if (inUse) '请先关闭正在打开或阅读的卷册。',
+      if (deleted != 0) trf('已删除 {count} 个本地副本。', {'count': deleted}),
+      if (detached != 0) trf('已清除 {count} 条本地来源记录。', {'count': detached}),
+      if (failed != 0) trf('{count} 个文件的操作未完成。', {'count': failed}),
+      if (inUse) tr('请先关闭正在打开或阅读的卷册。'),
     ].join();
     _showBatchNotice(
       context,
-      message.isEmpty ? '所选文件的本地来源已移除。' : message,
+      message.isEmpty ? tr('所选文件的本地来源已移除。') : message,
       failed == 0 ? CNNoticeKind.success : CNNoticeKind.warning,
     );
   }

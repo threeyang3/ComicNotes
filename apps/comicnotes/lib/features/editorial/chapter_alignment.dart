@@ -2,6 +2,7 @@ import 'package:comicnotes_core/comicnotes_core.dart';
 import 'package:comicnotes_database/comicnotes_database.dart';
 import 'package:comicnotes_documents/comicnotes_documents.dart';
 import 'package:comicnotes_editorial_native/comicnotes_editorial_native.dart';
+import 'package:comicnotes_l10n/comicnotes_l10n.dart';
 
 import 'chapter_candidates.dart';
 
@@ -18,10 +19,12 @@ String _digits(String text) => String.fromCharCodes(
 String _word(String text) =>
     _digits(text).toLowerCase().replaceAll(_notWord, '');
 
-final _leadingBracket = RegExp(r'^[\[［【〔（(「『〈《|Iｌ]+\s*(?=第|番外|特[别別]篇)');
+final _leadingBracket = RegExp(
+  r'^[\[［【〔（(「『〈《|Iｌ]+\s*(?=第|番外|特[别別]篇)', // l10n-ignore
+);
 final _closingBracket = RegExp(r'^\s*[\]］】〕）)」』〉》|]+\s*');
 final _numberedHeading = RegExp(
-  r'^第\s*([\d一二三四五六七八九十百千〇零两]+(?:\.\d+)?)\s*([话話章回幕节節])',
+  r'^第\s*([\d一二三四五六七八九十百千〇零两]+(?:\.\d+)?)\s*([话話章回幕节節])', // l10n-ignore
 );
 
 String _chapterText(String text) {
@@ -30,8 +33,8 @@ String _chapterText(String text) {
   var unwrapped = clean.substring(opening?.end ?? 0);
   if (opening != null) {
     unwrapped = unwrapped.replaceFirstMapped(
-      RegExp(r'^(第\s*\d+\s*)[語语](?=\s*[\]］】〕」])'),
-      (match) => '${match[1]}話',
+      RegExp(r'^(第\s*\d+\s*)[語语](?=\s*[\]］】〕」])'), // l10n-ignore
+      (match) => '${match[1]}話', // l10n-ignore
     );
   }
   if (_numberedHeading.firstMatch(unwrapped) case final heading?) {
@@ -41,7 +44,7 @@ String _chapterText(String text) {
       rest = rest.replaceFirst(RegExp(r'^1(?=\s+\D)'), '');
     }
     rest = rest.replaceFirst(_closingBracket, '').trim();
-    return '第${heading[1]}${heading[2]}${rest.isEmpty ? '' : ' $rest'}';
+    return '第${heading[1]}${heading[2]}${rest.isEmpty ? '' : ' $rest'}'; // l10n-ignore
   }
   return unwrapped;
 }
@@ -142,7 +145,10 @@ bool _headingMatches(String title, String text) {
   if (expected == null || actual == null || _word(expected) != _word(actual)) {
     return false;
   }
+  // l10n-ignore
   if (!RegExp(r'\d|[一二三四五六七八九十百千〇零]').hasMatch(expected)) {
+    // l10n-ignore
+    // l10n-ignore
     // Several specials may carry the same generic heading. Require the title.
     return _word(title).length > _word(expected).length &&
         _word(text).contains(_word(title));
@@ -210,7 +216,7 @@ List<AlignedChapter> alignChapterToc(
           return AlignedChapter(
             entry,
             pageIndex: folios[row],
-            evidence: '识别到页边印刷页码',
+            evidence: tr('识别到页边印刷页码'),
           );
         }
         if (folios.containsKey(row)) return AlignedChapter(entry);
@@ -221,7 +227,7 @@ List<AlignedChapter> alignChapterToc(
           return AlignedChapter(
             entry,
             pageIndex: entry.printedPage + matches.single,
-            evidence: '本卷多个话首的页差一致',
+            evidence: tr('本卷多个话首的页差一致'),
           );
         }
         final before = consistent?.value
@@ -247,7 +253,7 @@ List<AlignedChapter> alignChapterToc(
           return AlignedChapter(
             entry,
             pageIndex: guessed,
-            evidence: '前后话首的页差一致',
+            evidence: tr('前后话首的页差一致'),
           );
         }
         return AlignedChapter(entry);
@@ -348,7 +354,7 @@ Future<ChapterTocScan> scanChapterToc({
   bool Function()? isCancelled,
 }) async {
   void check() {
-    if (isCancelled?.call() == true) throw StateError('目录扫描已取消。');
+    if (isCancelled?.call() == true) throw StateError(tr('目录扫描已取消。'));
   }
 
   Future<List<OcrLine>> read(int page) async {
@@ -410,7 +416,10 @@ EditorialChapter anchoredBatchChapter(
     source: source ?? (printedPage == null ? 'manual' : 'ocr-toc'),
     evidence: printedPage == null
         ? evidence
-        : '印刷第 $printedPage 页 · ${evidence ?? '人工核对'}',
+        : trf('印刷第 {page} 页 · {evidence}', {
+            'page': printedPage,
+            'evidence': evidence ?? tr('人工核对'),
+          }),
   );
 }
 

@@ -67,7 +67,7 @@ SourceException _accountProtocol(
   String? profileShape,
 }) => SourceException(
   kind: SourceErrorKind.protocol,
-  message: '夸克账号接口未返回可核验的账号信息。',
+  message: tr('夸克账号接口未返回可核验的账号信息。'),
   retryable: false,
   cause: (issue: issue, profileShape: profileShape),
 );
@@ -289,9 +289,9 @@ final class QuarkApi {
     cancellation.throwIfCancelled();
     final cookie = _cookies._header(uri);
     if (comparison && cookie == null) {
-      throw const SourceException(
+      throw SourceException(
         kind: SourceErrorKind.unavailable,
-        message: '当前夸克网页登录未授权此取链域名。',
+        message: tr('当前夸克网页登录未授权此取链域名。'),
         retryable: false,
       );
     }
@@ -675,9 +675,9 @@ final class QuarkApi {
         Future<void>.delayed(Duration(milliseconds: delayMs)),
       );
     }
-    throw const SourceException(
+    throw SourceException(
       kind: SourceErrorKind.timeout,
-      message: '夸克网盘暂未生成下载地址，请重试。',
+      message: tr('夸克网盘暂未生成下载地址，请重试。'),
       retryable: true,
     );
   }
@@ -983,21 +983,21 @@ String? _digest(Object? value) =>
 
 SourceException _statusError(int status) => switch (status) {
   401 => _reauth,
-  403 => const SourceException(
+  403 => SourceException(
     kind: SourceErrorKind.forbidden,
-    message: '当前账号没有读取此夸克网盘文件的权限。',
+    message: tr('当前账号没有读取此夸克网盘文件的权限。'),
     retryable: false,
   ),
   404 || 410 => _missing,
   412 => _changed,
-  408 || 504 => const SourceException(
+  408 || 504 => SourceException(
     kind: SourceErrorKind.timeout,
-    message: '夸克网盘响应超时，请重试。',
+    message: tr('夸克网盘响应超时，请重试。'),
     retryable: true,
   ),
-  429 || >= 500 => const SourceException(
+  429 || >= 500 => SourceException(
     kind: SourceErrorKind.unavailable,
-    message: '夸克网盘暂时不可用，请稍后重试。',
+    message: tr('夸克网盘暂时不可用，请稍后重试。'),
     retryable: true,
   ),
   _ => _badResponse,

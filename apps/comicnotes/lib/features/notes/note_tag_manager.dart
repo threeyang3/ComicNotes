@@ -1,4 +1,5 @@
 import 'package:comicnotes_design/comicnotes_design.dart';
+import 'package:comicnotes_l10n/comicnotes_l10n.dart';
 import 'package:flutter/material.dart';
 import 'note_editor.dart' show parseNoteTags;
 
@@ -29,7 +30,7 @@ class _NoteTagManagerState extends State<NoteTagManager> {
             .toList()
           ..sort();
     return CNDialog(
-      title: const Text('标签管理'),
+      title: Text(tr('标签管理')),
       scrollable: false,
       content: SizedBox(
         width: 420,
@@ -43,12 +44,12 @@ class _NoteTagManagerState extends State<NoteTagManager> {
                 controller: _search,
                 onChanged: (_) => setState(() {}),
                 decoration: InputDecoration(
-                  hintText: '搜索笔记标签',
+                  hintText: tr('搜索笔记标签'),
                   prefixIcon: const Icon(CupertinoIcons.search, size: 16),
                   suffixIcon: _search.text.isEmpty
                       ? null
                       : IconButton(
-                          tooltip: '清除笔记标签搜索',
+                          tooltip: tr('清除笔记标签搜索'),
                           onPressed: () => setState(_search.clear),
                           icon: const Icon(CupertinoIcons.xmark, size: 14),
                         ),
@@ -57,12 +58,12 @@ class _NoteTagManagerState extends State<NoteTagManager> {
               const SizedBox(height: 10),
               Text(
                 query.isEmpty
-                    ? '${widget.counts.length} 个笔记标签'
-                    : '${tags.length} 个匹配标签',
+                    ? trf('{count} 个笔记标签', {'count': widget.counts.length})
+                    : trf('{count} 个匹配标签', {'count': tags.length}),
                 style: Theme.of(context).textTheme.bodySmall,
               ),
               const SizedBox(height: 8),
-              if (tags.isEmpty) const Text('没有找到匹配的笔记标签'),
+              if (tags.isEmpty) Text(tr('没有找到匹配的笔记标签')),
               Wrap(
                 spacing: 6,
                 runSpacing: 6,
@@ -83,16 +84,16 @@ class _NoteTagManagerState extends State<NoteTagManager> {
               TextField(
                 key: const ValueKey('manage-tags-from'),
                 controller: _from,
-                decoration: const InputDecoration(labelText: '原标签（多个用逗号分隔）'),
+                decoration: InputDecoration(labelText: tr('原标签（多个用逗号分隔）')),
               ),
               const SizedBox(height: 12),
               TextField(
                 key: const ValueKey('manage-tags-to'),
                 controller: _to,
-                decoration: const InputDecoration(labelText: '目标标签'),
+                decoration: InputDecoration(labelText: tr('目标标签')),
               ),
               const SizedBox(height: 12),
-              const Text('一个原标签用于重命名，多个原标签合并为目标标签。其他标签保留。'),
+              Text(tr('一个原标签用于重命名，多个原标签合并为目标标签。其他标签保留。')),
             ],
           ),
         ),
@@ -100,11 +101,11 @@ class _NoteTagManagerState extends State<NoteTagManager> {
       actions: [
         TextButton(
           onPressed: () => Navigator.pop(context),
-          child: const Text('取消'),
+          child: Text(tr('取消')),
         ),
         FilledButton(
           onPressed: () => Navigator.pop(context, [_from.text, _to.text]),
-          child: const Text('应用'),
+          child: Text(tr('应用')),
         ),
       ],
     );

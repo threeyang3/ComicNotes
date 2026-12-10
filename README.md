@@ -10,7 +10,7 @@
 
 把文件夹和网盘中的漫画按系列收纳、管理和阅读，用聚合目录跨卷找章节。整理书目与版别，记下喜欢的分镜，再从笔记回到原页。也可以用 MCP 从 Agent 查询和管理本机书库。
 
-**漫笺 1.0.0（`1.0.0+58`）正式版已发布，提供 macOS（Universal）、Windows（x64）与 Android（arm64）安装包，可在 [GitHub Releases](https://github.com/threeyang3/ComicNotes/releases/tag/v1.0.0) 获取，也可按 [开发与构建说明](docs/development.md) 从源码自行构建。** [更新日志](CHANGELOG.md) · [安全政策](SECURITY.md)
+**漫笺 1.0.3（`1.0.3+61`）已发布，新增完整日语界面（日本語）与日语维基百科出版/元数据来源；提供 macOS（Universal）、Windows（x64）与 Android（arm64）安装包，可在 [GitHub Releases](https://github.com/threeyang3/ComicNotes/releases) 获取，也可按 [开发与构建说明](docs/development.md) 从源码自行构建。** [更新日志](CHANGELOG.md) · [安全政策](SECURITY.md)
 
 [在线说明网站](https://manjian.threeyang.top/) · [下载与安装](docs/guide/getting-started.md) · [完整说明目录](docs/README.md) · [当前开发状态](docs/project-status.md) · [日语阅读辅助](docs/guide/japanese-translation.md) · [MCP 接入](docs/manjian-agent.md)
 
@@ -29,6 +29,7 @@
 | 笔记越来越多，希望真正回顾起来 | 图库与列表、标签、待整理状态、保存筛选，以及跨分页连续回顾 |
 | 在 Obsidian 或 Eagle 中整理自己的资料 | 导出图片与文字，主动追加到作品随记，并保留回到原页的链接 |
 | 想读日文原版漫画或轻小说，同时顺手查词记生词 | 按需框选/整页 OCR 与对照翻译（Apple 翻译 / DeepL / AI 翻译），支持人工修订、短语解释与本机生词本 |
+| 习惯使用日语界面与日语书目资料 | 设置中一键切换简体中文 / 日本語（含 macOS 原生菜单与设置窗口），新增元数据时自动按界面语言选用日文维基百科与 openBD / NDL 封面，不覆盖已有资料 |
 | 想在 Codex 里查书库或批量整理卷册 | 启用本机 MCP，查询作品、版本、进度和笔记，预览导入或整理计划 |
 
 ## 按系列整理和阅读

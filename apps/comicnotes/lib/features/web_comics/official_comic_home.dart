@@ -205,9 +205,9 @@ class _OfficialHomeState extends State<_OfficialHome> {
                       onSubmitted: (_) => _search(),
                       decoration: InputDecoration(
                         isDense: true,
-                        hintText: home.hint.isEmpty ? '搜索作品' : home.hint,
+                        hintText: home.hint.isEmpty ? tr('搜索作品') : home.hint,
                         suffixIcon: IconButton(
-                          tooltip: '搜索',
+                          tooltip: tr('搜索'),
                           onPressed: _search,
                           icon: const Icon(CupertinoIcons.search, size: 18),
                         ),
@@ -231,9 +231,9 @@ class _OfficialHomeState extends State<_OfficialHome> {
               );
             }
             if (i > rows.length) {
-              const labels = {
-                'prev-all': '首页',
-                'next-all': '末页',
+              final labels = {
+                'prev-all': tr('首页'),
+                'next-all': tr('末页'),
                 'prev': '上一页',
                 'next': '下一页',
               };
@@ -258,7 +258,7 @@ class _OfficialHomeState extends State<_OfficialHome> {
             final row = rows[i - 1], section = row.group;
             if (section.books.isEmpty) {
               return CNEmptyState(
-                title: '没有找到相关作品',
+                title: tr('没有找到相关作品'),
                 description: section.title,
               );
             }

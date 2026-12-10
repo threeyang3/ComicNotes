@@ -6,6 +6,7 @@ import 'package:comicnotes_database/comicnotes_database.dart';
 import 'package:comicnotes_documents/comicnotes_documents.dart';
 import 'package:comicnotes_library/comicnotes_library.dart';
 import 'package:comicnotes_editorial_native/comicnotes_editorial_native.dart';
+import 'package:comicnotes_l10n/comicnotes_l10n.dart';
 import 'package:crypto/crypto.dart';
 import 'package:flutter/foundation.dart' show mapEquals;
 import 'package:path/path.dart' as p;
@@ -48,12 +49,12 @@ class EditorialSession {
         document.documentPages.any((page) => !page.locator.isArchive)) {
       // Archive chapter/sidecar exporters require physical entry metadata.
       // Reject at the common session boundary, including batch and Agent paths.
-      throw StateError('在线按页漫画暂不支持原文件整理和外挂资料。请在在线书库修改本机备注资料。');
+      throw StateError(tr('在线按页漫画暂不支持原文件整理和外挂资料。请在在线书库修改本机备注资料。'));
     }
     if (entry == null ||
         entry.document.fingerprint != document.fingerprint ||
         entry.document.pageCount != document.pageCount) {
-      throw StateError('打开的文件与书库版本不一致，未进入编辑。');
+      throw StateError(tr('打开的文件与书库版本不一致，未进入编辑。'));
     }
     initialEntry = entry;
     if (readable && !document.hasDeferredComicInfo) {
@@ -102,7 +103,7 @@ class EditorialSession {
   bool get dirty => jsonEncode(history.current.toJson()) != _initial;
   DocumentId get id => document.id;
   LibraryEntry get entry =>
-      catalog.browseDocument(id) ?? (throw StateError('书库记录已移除。'));
+      catalog.browseDocument(id) ?? (throw StateError(tr('书库记录已移除。')));
   bool get isReflowableEpub =>
       initialEntry.document.isReflowableEpub ||
       document.epubPublication != null;
@@ -156,7 +157,7 @@ class EditorialSession {
           pageId: document.pageAt(chapter.pageIndex).id.value,
           resource: document.pageAt(chapter.pageIndex).sourceName,
           source: 'native',
-          evidence: '文件或兼容侧车中的章节目录',
+          evidence: tr('文件或兼容侧车中的章节目录'),
         ),
   ];
 
@@ -173,7 +174,10 @@ class EditorialSession {
         ...history.current.metadata,
         field: normalizeEditorialValue(field, value),
       },
-      provenance: {...history.current.provenance, field: '用户手动编辑'},
+      provenance: {
+        ...history.current.provenance,
+        field: '用户手动编辑', // l10n-ignore
+      },
     ),
   );
   void useFileChapters() {
@@ -188,7 +192,7 @@ class EditorialSession {
 
   void _requirePageChapters() {
     if (isReflowableEpub) {
-      throw StateError('文字 EPUB 的目录按正文位置定位，暂不支持按漫画页码修改章节。');
+      throw StateError(tr('文字 EPUB 的目录按正文位置定位，暂不支持按漫画页码修改章节。'));
     }
   }
 
@@ -203,7 +207,7 @@ class EditorialSession {
     final draft = catalog.editorialDraft(id);
     if (draft == null) return false;
     if (draft.baseRevision != state.revision && !acceptStaleBase) {
-      throw StateError('草稿基于较早修订，请先比较差异并明确确认。');
+      throw StateError(tr('草稿基于较早修订，请先比较差异并明确确认。'));
     }
     history.push(draft.content);
     return true;
@@ -225,18 +229,18 @@ class EditorialSession {
     final current = entry;
     if (current.document.fingerprint != document.fingerprint ||
         current.document.pageCount != document.pageCount) {
-      throw StateError('保存期间文件版本变化；没有把旧章节绑定到新页面。');
+      throw StateError(tr('保存期间文件版本变化；没有把旧章节绑定到新页面。'));
     }
     if (proposedContent != null &&
         !mapEquals(catalog.libraryEditorialFields(id), libraryFields)) {
-      throw StateError('系列或卷册资料已变化，请重新载入后比较。');
+      throw StateError(tr('系列或卷册资料已变化，请重新载入后比较。'));
     }
     final changes = <EditorialField, String?>{
       for (final item in content.metadata.entries)
         if (item.key.hasLibraryField &&
             (item.key != EditorialField.edition ||
                 item.value != libraryFields[item.key] ||
-                content.provenance[item.key] == '用户手动编辑'))
+                content.provenance[item.key] == '用户手动编辑')) // l10n-ignore
           item.key: item.value,
     };
     state = catalog.saveEditorial(
@@ -279,7 +283,7 @@ class EditorialSession {
   /// Imported proposals are drafts, never trusted causal revisions or DB writes.
   ({String revision, EditorialContent content}) reviewProposal(String text) {
     if (utf8.encode(text).length > 8 * 1024 * 1024) {
-      throw const FormatException('JSON 提案超过 8 MiB。');
+      throw FormatException(tr('JSON 提案超过 8 MiB。'));
     }
     final raw = jsonDecode(text);
     if (raw is! Map<String, dynamic> ||
@@ -291,16 +295,16 @@ class EditorialSession {
         raw['pageCount'] != document.pageCount ||
         raw['baseRevision'] is! String ||
         !RegExp(r'^[a-f0-9]{64}$').hasMatch(raw['baseRevision'] as String)) {
-      throw const FormatException('提案不属于当前文档与内容版本，未按标题自动关联。');
+      throw FormatException(tr('提案不属于当前文档与内容版本，未按标题自动关联。'));
     }
     final content = EditorialContent.fromJson(raw['content']);
     if (isReflowableEpub &&
         (content.overridesChapters || content.chapters.isNotEmpty)) {
-      throw const FormatException('文字 EPUB 不接受按漫画页码定位的章节提案。');
+      throw FormatException(tr('文字 EPUB 不接受按漫画页码定位的章节提案。'));
     }
     for (final chapter in content.chapters) {
       if (resolveEditorialPage(chapter, document.documentPages) == null) {
-        throw const FormatException('提案有不能核实的页面锚点。请先修正，不会自动跳转到其他页。');
+        throw FormatException(tr('提案有不能核实的页面锚点。请先修正，不会自动跳转到其他页。'));
       }
     }
     return (revision: raw['baseRevision'] as String, content: content);
@@ -309,7 +313,7 @@ class EditorialSession {
   void loadProposal(String text, {bool acceptStaleBase = false}) {
     final proposal = reviewProposal(text);
     if (proposal.revision != state.revision && !acceptStaleBase) {
-      throw StateError('整理提案基于较早修订，请先比较差异并明确确认。');
+      throw StateError(tr('整理提案基于较早修订，请先比较差异并明确确认。'));
     }
     history.push(proposal.content);
   }
@@ -319,7 +323,7 @@ class EditorialSession {
   Future<String> mangaTagJSON({bool Function()? isCurrent}) async {
     final path = localPath;
     if (path == null) {
-      throw StateError('兼容侧车需要可校验的本地副本；远端书目可导出完整章节 JSON。');
+      throw StateError(tr('兼容侧车需要可校验的本地副本；远端书目可导出完整章节 JSON。'));
     }
     return _mangaTagAt(path, isCurrent);
   }
@@ -328,10 +332,10 @@ class EditorialSession {
     _ensureExportActive(isCurrent);
     final snapshot = _exportSnapshot();
     if (!await File(path).exists()) {
-      throw StateError('找不到可校验的本地文件，请检查原文件位置或读取权限。');
+      throw StateError(tr('找不到可校验的本地文件，请检查原文件位置或读取权限。'));
     }
     if (document.fingerprint.startsWith('pdf-range-v1:')) {
-      throw StateError('此 PDF 目前只有抽样内容指纹；兼容侧车需要完整内容核验。请先导出库内 JSON。');
+      throw StateError(tr('此 PDF 目前只有抽样内容指纹；兼容侧车需要完整内容核验。请先导出库内 JSON。'));
     }
     final before = await File(path).stat();
     final verified = await const LocalDocumentFactory().open(
@@ -342,7 +346,7 @@ class EditorialSession {
     try {
       if (verified.fingerprint != document.fingerprint ||
           verified.pageCount != document.pageCount) {
-        throw StateError('本地副本与当前内容版本不一致，未导出错误绑定的侧车。');
+        throw StateError(tr('本地副本与当前内容版本不一致，未导出错误绑定的侧车。'));
       }
     } finally {
       await verified.close();
@@ -362,7 +366,7 @@ class EditorialSession {
     if (before.size != after.size ||
         before.modified != after.modified ||
         before.changed != after.changed) {
-      throw StateError('计算摘要期间文件发生变化。');
+      throw StateError(tr('计算摘要期间文件发生变化。'));
     }
     _checkExportSnapshot(snapshot);
     _ensureExportActive(isCurrent);
@@ -376,7 +380,7 @@ class EditorialSession {
   }) async {
     final copy = localPath;
     if (copy == null || !p.isAbsolute(copy) || !readable) {
-      throw StateError('当前没有可以写入侧车的本地文件位置。');
+      throw StateError(tr('当前没有可以写入侧车的本地文件位置。'));
     }
     final origin =
         initialEntry.replica?.kind == DocumentReplicaKind.managedLocal
@@ -390,7 +394,7 @@ class EditorialSession {
     final destination = File('$path$mangaTagSidecarSuffix');
     if (await FileSystemEntity.type(destination.path, followLinks: false) !=
         FileSystemEntityType.notFound) {
-      throw StateError('原文件旁已有同名侧车。可使用“导出兼容侧车”另存。');
+      throw StateError(tr('原文件旁已有同名侧车。可使用“导出兼容侧车”另存。'));
     }
 
     final snapshot = _exportSnapshot();
@@ -406,7 +410,7 @@ class EditorialSession {
       if (before.size != after.size ||
           before.modified != after.modified ||
           before.changed != after.changed) {
-        throw StateError('原文件在校验后变化，未写入侧车。');
+        throw StateError(tr('原文件在校验后变化，未写入侧车。'));
       }
       // Exclusive reservation prevents replacing a sidecar independently
       // written by another window while the original was being verified.
@@ -482,7 +486,7 @@ class EditorialSession {
       ],
     });
     if (utf8.encode(text).length > mangaTagSidecarMaxBytes) {
-      throw const FormatException('兼容侧车超过 1 MiB，请使用完整章节 JSON。');
+      throw FormatException(tr('兼容侧车超过 1 MiB，请使用完整章节 JSON。'));
     }
     return text;
   }
@@ -534,11 +538,11 @@ class EditorialSession {
     _ensureExportActive(isCurrent);
     final path = localPath;
     if (!readable || path == null || !content.overridesChapters) {
-      throw StateError('导出带书签的 PDF 需要本机文件和已经核对的目录。');
+      throw StateError(tr('导出带书签的 PDF 需要本机文件和已经核对的目录。'));
     }
     final chapters = _resolvedChapters(content);
     if (chapters.any((chapter) => chapter.parentId != null)) {
-      throw const FormatException('批量导出使用平面书签，请先在单卷整理器核对目录层级。');
+      throw FormatException(tr('批量导出使用平面书签，请先在单卷整理器核对目录层级。'));
     }
     const prefix = 'pdf-sha256:';
     final fingerprint = document.fingerprint;
@@ -555,7 +559,7 @@ class EditorialSession {
       try {
         if (verified.fingerprint != fingerprint ||
             verified.pageCount != document.pageCount) {
-          throw StateError('下载副本与已审核的 PDF 版本不一致。');
+          throw StateError(tr('下载副本与已审核的 PDF 版本不一致。'));
         }
       } finally {
         await verified.close();
@@ -565,7 +569,7 @@ class EditorialSession {
       if (before.size != after.size ||
           before.modified != after.modified ||
           before.changed != after.changed) {
-        throw StateError('PDF 在核验期间变化，未导出。');
+        throw StateError(tr('PDF 在核验期间变化，未导出。'));
       }
     }
     _ensureExportActive(isCurrent);
@@ -584,15 +588,15 @@ class EditorialSession {
   _stageEpubCopy(EditorialContent content, {bool Function()? isCurrent}) async {
     _ensureExportActive(isCurrent);
     if (isReflowableEpub) {
-      throw StateError('文字 EPUB 的目录按正文位置定位，暂不支持按漫画页码重写目录。');
+      throw StateError(tr('文字 EPUB 的目录按正文位置定位，暂不支持按漫画页码重写目录。'));
     }
     final path = localPath;
     if (!readable || path == null || !content.overridesChapters) {
-      throw StateError('导出带原生目录的 EPUB 需要本机文件和已经核对的目录。');
+      throw StateError(tr('导出带原生目录的 EPUB 需要本机文件和已经核对的目录。'));
     }
     final reviewed = _resolvedChapters(content);
     if (reviewed.any((chapter) => chapter.parentId != null)) {
-      throw const FormatException('批量导出使用平面目录，请先核对目录层级。');
+      throw FormatException(tr('批量导出使用平面目录，请先核对目录层级。'));
     }
     final chapters = [
       for (final chapter in reviewed)
@@ -619,7 +623,7 @@ class EditorialSession {
     if (before.size != after.size ||
         before.modified != after.modified ||
         before.changed != after.changed) {
-      throw StateError('EPUB 在核验期间变化，未导出。');
+      throw StateError(tr('EPUB 在核验期间变化，未导出。'));
     }
     _ensureExportActive(isCurrent);
     final staged = await native.stageEPUB(
@@ -632,7 +636,7 @@ class EditorialSession {
       try {
         if (exported.pageCount != document.pageCount ||
             !exported.hasMatchingNativeNavigation(chapters)) {
-          throw StateError('新 EPUB 的页序或原生目录回读不一致。');
+          throw StateError(tr('新 EPUB 的页序或原生目录回读不一致。'));
         }
       } finally {
         await exported.close();
@@ -651,12 +655,12 @@ class EditorialSession {
     if (!readable ||
         entry.document.format != DocumentFormat.cbz ||
         path == null) {
-      throw StateError('此格式或来源目前只提供库内编辑与 JSON 侧车，不会覆盖远端原件。');
+      throw StateError(tr('此格式或来源目前只提供库内编辑与 JSON 侧车，不会覆盖远端原件。'));
     }
     final chapters = _resolvedChapters(snapshot.content);
     if (chapters.any((c) => c.parentId != null)) {
-      throw const FormatException(
-        'ComicInfo Bookmark 不能保留章节层级；请导出完整 JSON，或显式整理为平面目录。',
+      throw FormatException(
+        tr('ComicInfo Bookmark 不能保留章节层级；请导出完整 JSON，或显式整理为平面目录。'),
       );
     }
     // Pin the source again; a different replica must not receive this edit.
@@ -671,8 +675,8 @@ class EditorialSession {
     _ensureExportActive(isCurrent);
     final links = snapshot.content.metadata[EditorialField.sourceLinks];
     if (links != null && links.contains('\n')) {
-      throw const FormatException(
-        'ComicInfo Web 只写入一个来源链接；多个来源请保留在完整 JSON，或先明确选择单一链接。',
+      throw FormatException(
+        tr('ComicInfo Web 只写入一个来源链接；多个来源请保留在完整 JSON，或先明确选择单一链接。'),
       );
     }
     final fields = comicInfoWriteFields(snapshot.content.metadata);
@@ -705,10 +709,10 @@ class EditorialSession {
                   item.value.sourceName != after[item.key].sourceName ||
                   item.value.pageIndex != after[item.key].pageIndex,
             )) {
-          throw StateError('副本的稳定页面映射验证失败。');
+          throw StateError(tr('副本的稳定页面映射验证失败。'));
         }
         if (fields.isNotEmpty && checked.embeddedComicInfo == null) {
-          throw StateError('新副本缺少可读的 ComicInfo 资料。');
+          throw StateError(tr('新副本缺少可读的 ComicInfo 资料。'));
         }
         final readback = documentEditorialFields(checked);
         for (final field in snapshot.content.metadata.entries) {
@@ -717,7 +721,9 @@ class EditorialSession {
           if (comicInfoWriteFields({field.key: field.value}).isEmpty) continue;
           if (_comicInfoComparableValue(readback[field.key]) !=
               _comicInfoComparableValue(field.value)) {
-            throw StateError('新副本的“${field.key.label}”回读不一致。');
+            throw StateError(
+              trf('新副本的“{field}”回读不一致。', {'field': field.key.label}),
+            );
           }
         }
         if (snapshot.content.overridesChapters) {
@@ -731,7 +737,7 @@ class EditorialSession {
                     item.value.displayTitle != actual[item.key].title ||
                     item.value.pageIndex != actual[item.key].pageIndex,
               )) {
-            throw StateError('新副本目录回读不一致。');
+            throw StateError(tr('新副本目录回读不一致。'));
           }
         }
       } finally {
@@ -748,14 +754,14 @@ class EditorialSession {
 
   void _ensureExportActive(bool Function()? isCurrent) {
     if (isCurrent?.call() == false) {
-      throw StateError('已取消导出，未发布临时副本。');
+      throw StateError(tr('已取消导出，未发布临时副本。'));
     }
   }
 
   ({EditorialContent content, String revision, String draft})
   _exportSnapshot() {
     if (state.hasConflicts) {
-      throw StateError('请先比较并确认并发修订，再导出文件。');
+      throw StateError(tr('请先比较并确认并发修订，再导出文件。'));
     }
     final snapshot = (
       content: history.current,
@@ -778,7 +784,7 @@ class EditorialSession {
         expectedLibraryFields.entries.any(
           (field) => libraryFields[field.key] != field.value,
         )) {
-      throw StateError('导出期间文件或资料已变化，临时副本将丢弃。请重新核对预览。');
+      throw StateError(tr('导出期间文件或资料已变化，临时副本将丢弃。请重新核对预览。'));
     }
   }
 
@@ -789,7 +795,9 @@ class EditorialSession {
         (() {
           final index = resolver.resolve(chapter);
           if (index == null) {
-            throw StateError('章节“${chapter.title}”的页面锚点失效，请先修正。');
+            throw StateError(
+              trf('章节“{title}”的页面锚点失效，请先修正。', {'title': chapter.title}),
+            );
           }
           return chapter.copyWith(pageIndex: index);
         })(),
@@ -914,7 +922,10 @@ bool fillComicSourceMetadata(
   if (!entry.editionIsManual &&
       priorSourceEdition != null &&
       (sourceEdition == null ||
+          // l10n-ignore
           buildEditionLabels(sourceEdition).contains('民间'))) {
+    // l10n-ignore
+    // l10n-ignore
     final enriched = editionWithSourceTranslation(
       priorSourceEdition,
       fileName: null,

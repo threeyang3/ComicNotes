@@ -1,4 +1,5 @@
 import 'package:comicnotes_design/comicnotes_design.dart';
+import 'package:comicnotes_l10n/comicnotes_l10n.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 
@@ -11,7 +12,12 @@ typedef LibraryPageToolsBuilder = Widget Function(List<Widget> actions);
 
 typedef LibraryWindowCount = ({String label, String? semanticsLabel});
 
-const libraryCoverSizeLabels = ['小封面', '中封面', '大封面', '特大封面'];
+List<String> get libraryCoverSizeLabels => [
+  tr('小封面'),
+  tr('中封面'),
+  tr('大封面'),
+  tr('特大封面'),
+];
 
 class LibraryPageHeading extends StatefulWidget {
   const LibraryPageHeading({
@@ -91,7 +97,7 @@ class PhoneLibraryTools extends StatelessWidget {
     this.onCloseSearch,
     this.search,
     required this.actions,
-    this.importTooltip = '导入漫画',
+    this.importTooltip,
   });
 
   final VoidCallback? onSearch, onShelves, onStatistics, onCloseSearch;
@@ -101,7 +107,7 @@ class PhoneLibraryTools extends StatelessWidget {
   final VoidCallback? onAdd;
   final Widget? search;
   final List<Widget> actions;
-  final String importTooltip;
+  final String? importTooltip;
 
   double get _idealWidth =>
       8 +
@@ -124,7 +130,7 @@ class PhoneLibraryTools extends StatelessWidget {
             spacing: 4,
             children: [
               Expanded(child: field),
-              TextButton(onPressed: onCloseSearch, child: const Text('取消')),
+              TextButton(onPressed: onCloseSearch, child: Text(tr('取消'))),
             ],
           ),
           Align(
@@ -144,7 +150,7 @@ class PhoneLibraryTools extends StatelessWidget {
             ...actions,
             if (onStatistics != null)
               IconButton(
-                tooltip: '阅读统计',
+                tooltip: tr('阅读统计'),
                 style: style,
                 onPressed: onStatistics,
                 icon: const CNSystemSymbol(
@@ -155,7 +161,7 @@ class PhoneLibraryTools extends StatelessWidget {
               ),
             if (onShelves != null)
               IconButton(
-                tooltip: '书库分类',
+                tooltip: tr('书库分类'),
                 style: style,
                 onPressed: onShelves,
                 icon: const CNSystemSymbol(
@@ -167,7 +173,7 @@ class PhoneLibraryTools extends StatelessWidget {
             if (onSearch != null)
               IconButton(
                 key: const ValueKey('library-search-button'),
-                tooltip: '搜索',
+                tooltip: tr('搜索'),
                 style: style,
                 onPressed: onSearch,
                 icon: const CNSystemSymbol(
@@ -178,7 +184,7 @@ class PhoneLibraryTools extends StatelessWidget {
               ),
             if (onImport case final importFiles?)
               _importMenu(
-                tooltip: importTooltip,
+                tooltip: importTooltip ?? tr('导入漫画'),
                 onImport: importFiles,
                 onOpenLocal: onOpenLocal,
                 onImportFolder: onImportFolder,
@@ -222,7 +228,7 @@ class LibraryPageTools extends StatelessWidget {
     this.onReceiveFromComputer,
     this.search,
     this.destinations,
-    this.importTooltip = '导入漫画',
+    this.importTooltip,
   });
 
   final bool collapsed;
@@ -233,7 +239,7 @@ class LibraryPageTools extends StatelessWidget {
   final List<Widget> actions;
   final Widget? search;
   final LibraryToolbarDestinations? destinations;
-  final String importTooltip;
+  final String? importTooltip;
 
   static const _buttonExtent = 44.0;
   static const _padding = EdgeInsets.symmetric(horizontal: 3, vertical: 2);
@@ -269,7 +275,7 @@ class LibraryPageTools extends StatelessWidget {
         iconSize: 22,
       ),
       _importMenu(
-        tooltip: importTooltip,
+        tooltip: importTooltip ?? tr('导入漫画'),
         onImport: onImport,
         onOpenLocal: onOpenLocal,
         onImportFolder: onImportFolder,
@@ -305,7 +311,7 @@ class LibraryPageTools extends StatelessWidget {
                     if (onSearch != null)
                       IconButton(
                         key: const ValueKey('library-search-button'),
-                        tooltip: '搜索',
+                        tooltip: tr('搜索'),
                         onPressed: onSearch,
                         style: style,
                         icon: const CNSystemSymbol(
@@ -368,10 +374,10 @@ Widget _sidebarButton({
 }) => IconButton(
   key: ValueKey(compact || collapsed ? 'sidebar-expand' : 'sidebar-collapse'),
   tooltip: compact
-      ? '打开导航'
+      ? tr('打开导航')
       : collapsed
-      ? '展开侧栏'
-      : '收起侧栏',
+      ? tr('展开侧栏')
+      : tr('收起侧栏'),
   style: style,
   onPressed: onPressed,
   icon: CNSystemSymbol(
@@ -396,14 +402,16 @@ class LibraryToolbarDestinations {
 
   List<Widget> buttons(BuildContext context) {
     final touch = CNTheme.usesTouchLayout(context);
-    final current = selected.startsWith('tag:') ? '题材标签' : selected;
-    Widget item(String label, String symbol, IconData icon) {
-      final active = current == label;
+    final current = selected.startsWith('tag:')
+        ? '题材标签' // l10n-ignore
+        : selected;
+    Widget item(String id, String label, String symbol, IconData icon) {
+      final active = current == id;
       return IconButton(
-        key: ValueKey('library-destination-$label'),
+        key: ValueKey('library-destination-$id'),
         tooltip: label,
         isSelected: active,
-        onPressed: () => onSelected(label),
+        onPressed: () => onSelected(id),
         style: touch
             ? LibraryPageTools.buttonStyle(context).copyWith(
                 backgroundColor: WidgetStatePropertyAll(
@@ -416,10 +424,31 @@ class LibraryToolbarDestinations {
     }
 
     return [
-      item('媒体库', 'books.vertical', CupertinoIcons.rectangle_stack),
-      item('题材标签', 'tag', CupertinoIcons.tag),
-      item('阅读统计', 'chart.bar.xaxis', CupertinoIcons.chart_bar),
-      if (showSources) item('网盘来源', 'icloud', CupertinoIcons.cloud),
+      item(
+        '媒体库', // l10n-ignore
+        tr('媒体库'),
+        'books.vertical',
+        CupertinoIcons.rectangle_stack,
+      ),
+      item(
+        '题材标签', // l10n-ignore
+        tr('题材标签'),
+        'tag',
+        CupertinoIcons.tag,
+      ),
+      item(
+        '阅读统计', // l10n-ignore
+        tr('阅读统计'),
+        'chart.bar.xaxis',
+        CupertinoIcons.chart_bar,
+      ),
+      if (showSources)
+        item(
+          '网盘来源', // l10n-ignore
+          tr('网盘来源'),
+          'icloud',
+          CupertinoIcons.cloud,
+        ),
     ];
   }
 }
@@ -471,26 +500,26 @@ Widget _importMenu({
   },
   itemBuilder: (_) => [
     if (onOpenLocal != null)
-      const PopupMenuItem(value: 'openLocal', child: Text('临时打开本地漫画…')),
-    const PopupMenuItem(value: 'local', child: Text('导入本地文件…')),
+      PopupMenuItem(value: 'openLocal', child: Text(tr('临时打开本地漫画…'))),
+    PopupMenuItem(value: 'local', child: Text(tr('导入本地文件…'))),
     if (onImportFolder != null)
-      const PopupMenuItem(value: 'folder', child: Text('导入本地文件夹…')),
+      PopupMenuItem(value: 'folder', child: Text(tr('导入本地文件夹…'))),
     if (onRescanLocalFolder != null)
-      const PopupMenuItem(
+      PopupMenuItem(
         value: 'rescanLocalFolder',
-        child: Text('重新扫描上次导入的文件夹…'),
+        child: Text(tr('重新扫描上次导入的文件夹…')),
       ),
     if (onReceiveFromComputer != null)
-      const PopupMenuItem(value: 'computer', child: Text('从电脑接收…')),
+      PopupMenuItem(value: 'computer', child: Text(tr('从电脑接收…'))),
     if (onSources != null)
-      const PopupMenuItem(value: 'cloud', child: Text('浏览网盘漫画…')),
+      PopupMenuItem(value: 'cloud', child: Text(tr('浏览网盘漫画…'))),
     if (onWebComics != null)
-      const PopupMenuItem(value: 'webComics', child: Text('漫画网站…')),
+      PopupMenuItem(value: 'webComics', child: Text(tr('漫画网站…'))),
     if (onOnlineCatalogs != null)
-      const PopupMenuItem(value: 'opds', child: Text('在线书库（OPDS）…')),
+      PopupMenuItem(value: 'opds', child: Text(tr('在线书库（OPDS）…'))),
     if (onAdd != null) ...[
       const PopupMenuDivider(),
-      const PopupMenuItem(value: 'record', child: Text('手动创建条目…')),
+      PopupMenuItem(value: 'record', child: Text(tr('手动创建条目…'))),
     ],
   ],
 );
@@ -510,7 +539,7 @@ class LibraryUnitButton extends StatelessWidget {
     final touch = CNTheme.usesTouchLayout(context);
     return IconButton(
       key: const ValueKey('library-unit-toggle'),
-      tooltip: singleBooks ? '切换到系列' : '切换到单本',
+      tooltip: singleBooks ? tr('切换到系列') : tr('切换到单本'),
       style: touch
           ? LibraryPageTools.buttonStyle(context)
           : LibraryWindowToolbar.buttonStyle(context),
@@ -551,7 +580,7 @@ class LibraryWindowToolbar extends StatelessWidget
     this.trailing,
     this.destinations,
     this.quietDestinations = false,
-    this.importTooltip = '导入漫画',
+    this.importTooltip,
     this.windowsTitlebar,
     this.onWindowsDragRegionChanged,
   });
@@ -568,7 +597,7 @@ class LibraryWindowToolbar extends StatelessWidget
   final LibraryUnitButton? unitAction;
   final LibraryToolbarDestinations? destinations;
   final bool quietDestinations;
-  final String importTooltip;
+  final String? importTooltip;
   final WindowsLibraryTitlebarMetrics? windowsTitlebar;
   final ValueChanged<Rect>? onWindowsDragRegionChanged;
 
@@ -639,7 +668,7 @@ class LibraryWindowToolbar extends StatelessWidget
         ? null
         : IconButton(
             key: const ValueKey('library-search-button'),
-            tooltip: '搜索',
+            tooltip: tr('搜索'),
             onPressed: onSearch,
             style: style,
             icon: const CNSystemSymbol(
@@ -656,7 +685,7 @@ class LibraryWindowToolbar extends StatelessWidget
       iconSize: 19,
     );
     final importAction = _importMenu(
-      tooltip: importTooltip,
+      tooltip: importTooltip ?? tr('导入漫画'),
       onImport: onImport,
       onOpenLocal: onOpenLocal,
       onImportFolder: onImportFolder,
@@ -1022,10 +1051,10 @@ class _WindowToolbarActionsViewportState
             IconButton(
               key: const ValueKey('library-window-action-scroll-toggle'),
               tooltip: switch ((widget.pageActionsOnly, _showingPageActions)) {
-                (true, true) => '显示前面的页面操作',
-                (true, false) => '显示后面的页面操作',
-                (false, true) => '显示导航',
-                (false, false) => '显示页面操作',
+                (true, true) => tr('显示前面的页面操作'),
+                (true, false) => tr('显示后面的页面操作'),
+                (false, true) => tr('显示导航'),
+                (false, false) => tr('显示页面操作'),
               },
               style: LibraryWindowToolbar.buttonStyle(context),
               onPressed: _toggleVisibleEnd,

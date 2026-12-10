@@ -1,6 +1,7 @@
 import 'package:comicnotes_core/comicnotes_core.dart';
 import 'package:comicnotes_database/comicnotes_database.dart';
 import 'package:comicnotes_editorial_native/comicnotes_editorial_native.dart';
+import 'package:comicnotes_l10n/comicnotes_l10n.dart';
 import 'package:comicnotes_library/comicnotes_library.dart';
 import 'package:flutter/foundation.dart';
 
@@ -108,12 +109,12 @@ class BatchVolumeMetadata {
     final recommended = recommendedOnlineMetadataLookup(entry);
     try {
       if (entry.document.format == DocumentFormat.remotePages) {
-        throw StateError('在线按页卷册没有可整理的实体文件版本。');
+        throw StateError(tr('在线按页卷册没有可整理的实体文件版本。'));
       }
       final state = catalog.editorialState(entry.document.id);
-      if (state.hasConflicts) throw StateError('这卷有待处理的修订冲突。');
+      if (state.hasConflicts) throw StateError(tr('这卷有待处理的修订冲突。'));
       if (catalog.editorialDraft(entry.document.id) != null) {
-        throw StateError('这卷有未保存的人工草稿。');
+        throw StateError(tr('这卷有未保存的人工草稿。'));
       }
       return BatchVolumeMetadataTarget._(
         entry,
@@ -154,7 +155,7 @@ class BatchVolumeMetadata {
           editionLabelsForEntry(original).toSet(),
           editionLabelsForEntry(entry).toSet(),
         )) {
-      throw StateError('文件、卷号或版别已变化，请重新打开并核对。');
+      throw StateError(tr('文件、卷号或版别已变化，请重新打开并核对。'));
     }
     final live = _inspect(entry);
     if (live.unavailable case final message?) throw StateError(message);
@@ -163,7 +164,7 @@ class BatchVolumeMetadata {
         live.fields.any(
           (field) => live.value(field) != reviewed.value(field),
         )) {
-      throw StateError('卷册资料已发生变化，请重新打开并核对。');
+      throw StateError(tr('卷册资料已发生变化，请重新打开并核对。'));
     }
     return live;
   }
@@ -175,7 +176,7 @@ class BatchVolumeMetadata {
     if (!target.canSearch) {
       return BatchVolumeMetadataReview._(
         target,
-        message: target.unavailable ?? '已有资料或已明确清空',
+        message: target.unavailable ?? tr('已有资料或已明确清空'),
       );
     }
     _checkCurrent(target);
@@ -192,7 +193,7 @@ class BatchVolumeMetadata {
         ? await seriesArtworkTitleVariants(title)
         : const <String>[];
     if (cancelled?.call() == true) {
-      throw StateError('已取消检索。');
+      throw StateError(tr('已取消检索。'));
     }
     final lookupTitle = titleVariants.firstOrNull ?? title;
     final hints = OnlineMetadataHints(
@@ -236,7 +237,7 @@ class BatchVolumeMetadata {
       return BatchVolumeMetadataReview._(
         target,
         match: ranked.firstOrNull,
-        message: ranked.isEmpty ? '未找到书目' : '卷号、书名或出版版本待核对',
+        message: ranked.isEmpty ? tr('未找到书目') : tr('卷号、书名或出版版本待核对'),
       );
     }
     if (viable.skip(1).any((other) {
@@ -247,7 +248,7 @@ class BatchVolumeMetadata {
       return BatchVolumeMetadataReview._(
         target,
         match: best,
-        message: '找到资料不同的多个候选，请在单卷匹配中核对。',
+        message: tr('找到资料不同的多个候选，请在单卷匹配中核对。'),
       );
     }
     OnlineMetadataMatch top = best;
@@ -278,10 +279,10 @@ class BatchVolumeMetadata {
       match: top,
       additions: Map.unmodifiable(additions),
       message: additions.isEmpty
-          ? '候选没有可填入的缺项'
+          ? tr('候选没有可填入的缺项')
           : top.exactIsbn
-          ? 'ISBN 校验一致'
-          : '书名与卷号匹配',
+          ? tr('ISBN 校验一致')
+          : tr('书名与卷号匹配'),
     );
   }
 
@@ -313,11 +314,11 @@ class BatchVolumeMetadata {
 
   Future<void> save(BatchVolumeMetadataReview review) async {
     final match = review.match;
-    if (!review.canSave || match == null) throw StateError('没有可保存的缺项。');
+    if (!review.canSave || match == null) throw StateError(tr('没有可保存的缺项。'));
     final actor = await native.installationId();
     final target = _checkCurrent(review.target);
     if (!target.missing.containsAll(review.additions.keys)) {
-      throw StateError('待补全字段已变化，请重新打开并核对。');
+      throw StateError(tr('待补全字段已变化，请重新打开并核对。'));
     }
     final original = target.content!;
     final history = EditorialHistory(
@@ -347,17 +348,18 @@ class BatchVolumeMetadata {
 }
 
 String _titleKey(String value) => value.toLowerCase().replaceAll(
-  RegExp(r'[\s「」『』《》【】（）()\[\]・·:：._\-、，,]+'),
+  RegExp(r'[\s「」『』《》【】（）()\[\]・·:：._\-、，,]+'), // l10n-ignore
   '',
 );
 
 bool _sameWorkTitle(String candidate, String title, int number) {
   if (_titleKey(candidate) == _titleKey(title)) return true;
   if (ImportTitle.explicitSeriesVolume(candidate, title) == number) return true;
+  // l10n-ignore
   final suffix = RegExp(
     r'[\s.·・:：\-]+0*'
     '$number'
-    r'\s*[巻卷冊册]?$',
+    r'\s*[巻卷冊册]?$', // l10n-ignore
   );
   final stripped = candidate.replaceFirst(suffix, '');
   return _titleKey(stripped) == _titleKey(title);
@@ -369,7 +371,7 @@ bool _compatibleCatalogueEdition(
 ) {
   // A title match alone cannot distinguish re-numbered deluxe/reprint editions.
   final words = RegExp(
-    r'新[装裝]版|完全版|[愛爱][藏蔵]版|文庫版|[電电]子[版書书]|[紀纪]念版|[複复]刻版|合[訂订]本|豪[華华]版',
+    r'新[装裝]版|完全版|[愛爱][藏蔵]版|文庫版|[電电]子[版書书]|[紀纪]念版|[複复]刻版|合[訂订]本|豪[華华]版', // l10n-ignore
   );
   Set<String> editions(String label) => words
       .allMatches(label)

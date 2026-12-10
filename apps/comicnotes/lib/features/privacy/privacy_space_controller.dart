@@ -3,6 +3,7 @@ import 'package:flutter/foundation.dart';
 
 import '../../shared/pin_verifier.dart';
 import 'private_library_store.dart';
+import 'package:comicnotes_l10n/comicnotes_l10n.dart';
 
 final _pin = RegExp(r'^[0-9]{6,12}$');
 final _recoveryCode = RegExp(r'^[0-9a-f]{32}$');
@@ -63,7 +64,7 @@ class PrivacySpaceController extends ChangeNotifier {
   }
 
   void setHidden(SeriesId id, bool hidden) {
-    if (!unlocked) throw StateError('请先解锁隐私空间');
+    if (!unlocked) throw StateError(tr('请先解锁隐私空间'));
     _store.setHidden(id, hidden);
   }
 

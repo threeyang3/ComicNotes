@@ -12,6 +12,7 @@ import 'series_metadata_panel.dart';
 import 'wikipedia_publication.dart';
 import 'wikipedia_publication_client.dart';
 import 'wikipedia_publication_service.dart';
+import 'package:comicnotes_l10n/comicnotes_l10n.dart';
 
 Future<void> showSeriesPublicationReferenceDialog(
   BuildContext context, {
@@ -44,10 +45,10 @@ Future<void> showSeriesPublicationReferenceDialog(
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                const Text('日版发行'),
+                Text(tr('日版发行')),
                 const SizedBox(height: 4),
                 Text(
-                  '正篇普通单行本 · 出版参考',
+                  tr('正篇普通单行本 · 出版参考'),
                   style: type.bodySmall?.copyWith(color: palette.textSecondary),
                 ),
               ],
@@ -91,8 +92,8 @@ Future<void> showSeriesPublicationReferenceDialog(
                     ),
                   if (hasMoegirl)
                     _PublicationDisclosure(
-                      title: '补充链接',
-                      subtitle: '仅供查看原文，不计入已确认卷数',
+                      title: tr('补充链接'),
+                      subtitle: tr('仅供查看原文，不计入已确认卷数'),
                       child: _MoegirlPublicationLink(
                         model: model,
                         service: service,
@@ -108,7 +109,7 @@ Future<void> showSeriesPublicationReferenceDialog(
       actions: [
         TextButton(
           onPressed: () => Navigator.pop(context),
-          child: const Text('关闭'),
+          child: Text(tr('关闭')),
         ),
       ],
     );
@@ -143,14 +144,14 @@ class _PublicationEmptyState extends StatelessWidget {
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           Text(
-            '尚未关联出版来源',
+            tr('尚未关联出版来源'),
             style: Theme.of(
               context,
             ).textTheme.titleSmall?.copyWith(fontWeight: FontWeight.w600),
           ),
           const SizedBox(height: 6),
           Text(
-            '关联维基百科或萌娘百科，确认日版普通单行本的发行范围。',
+            tr('关联维基百科或萌娘百科，确认日版普通单行本的发行范围。'),
             style: TextStyle(
               fontSize: 13,
               height: 1.5,
@@ -162,7 +163,7 @@ class _PublicationEmptyState extends StatelessWidget {
             FilledButton.icon(
               onPressed: onAssociate,
               icon: const Icon(CupertinoIcons.link, size: 15),
-              label: const Text('关联出版来源…'),
+              label: Text(tr('关联出版来源…')),
             ),
           ],
         ],
@@ -289,7 +290,7 @@ class _PublicationSourcePanelState extends State<_PublicationSourcePanel> {
         );
         widget.onChanged();
       } catch (error) {
-        message = _failureMessage(error, '出版参考未能保存。');
+        message = _failureMessage(error, tr('出版参考未能保存。'));
       }
     }
     setState(() {
@@ -312,7 +313,7 @@ class _PublicationSourcePanelState extends State<_PublicationSourcePanel> {
         cancellation: request.token,
       );
     } catch (error) {
-      message = _failureMessage(error, '刷新失败，已保留上次结果。');
+      message = _failureMessage(error, tr('刷新失败，已保留上次结果。'));
     }
     if (!mounted || _refresh != request) return;
     if (message == null) widget.onChanged();
@@ -336,7 +337,7 @@ class _PublicationSourcePanelState extends State<_PublicationSourcePanel> {
     final confirmed = await showDialog<bool>(
       context: context,
       builder: (context) => CNDialog(
-        title: const Text('核对刷新差异'),
+        title: Text(tr('核对刷新差异')),
         scrollable: true,
         content: SizedBox(
           width: 440,
@@ -344,16 +345,18 @@ class _PublicationSourcePanelState extends State<_PublicationSourcePanel> {
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
               if (current.revision == candidate.revision)
-                const Text('正文修订相同，发行依据有变化。'),
+                Text(tr('正文修订相同，发行依据有变化。')),
               for (final (label, reference) in [
-                ('当前', current),
-                ('新结果', candidate),
+                (tr('当前'), current),
+                (tr('新结果'), candidate),
               ])
                 ExpansionTile(
                   tilePadding: EdgeInsets.zero,
                   expandedCrossAxisAlignment: CrossAxisAlignment.start,
                   title: Text('$label：${_volumeLabel(reference)}'),
-                  subtitle: Text('正文修订：${reference.revision}'),
+                  subtitle: Text(
+                    trf('正文修订：{revision}', {'revision': reference.revision}),
+                  ),
                   children: [
                     if (reference.range?.reportedCount case final evidence?)
                       Text('${evidence.field} · ${evidence.value}'),
@@ -367,11 +370,11 @@ class _PublicationSourcePanelState extends State<_PublicationSourcePanel> {
         actions: [
           TextButton(
             onPressed: () => Navigator.pop(context, false),
-            child: const Text('保留原值'),
+            child: Text(tr('保留原值')),
           ),
           FilledButton(
             onPressed: () => Navigator.pop(context, true),
-            child: const Text('采用新结果'),
+            child: Text(tr('采用新结果')),
           ),
         ],
       ),
@@ -386,7 +389,7 @@ class _PublicationSourcePanelState extends State<_PublicationSourcePanel> {
         widget.service.discardCorrection(widget.seriesId, candidate);
       }
     } catch (error) {
-      message = _failureMessage(error, '无法采用待确认的结果。');
+      message = _failureMessage(error, tr('无法采用待确认的结果。'));
     }
     setState(() {
       _dialogOpen = false;
@@ -399,8 +402,8 @@ class _PublicationSourcePanelState extends State<_PublicationSourcePanel> {
     setState(() => _dialogOpen = true);
     final confirmed = await cnConfirm(
       context,
-      title: '解除出版关联？',
-      message: '将移除这部作品当前的出版来源和已保存的出版参考。',
+      title: tr('解除出版关联？'),
+      message: tr('将移除这部作品当前的出版来源和已保存的出版参考。'),
       confirm: '解除关联',
       destructive: true,
     );
@@ -413,7 +416,7 @@ class _PublicationSourcePanelState extends State<_PublicationSourcePanel> {
         widget.service.remove(widget.seriesId);
         widget.onChanged();
       } catch (_) {
-        message = '未能解除出版关联。';
+        message = tr('未能解除出版关联。');
       }
     }
     setState(() {
@@ -444,7 +447,7 @@ class _PublicationSourcePanelState extends State<_PublicationSourcePanel> {
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
                 Text(
-                  count == null ? '发行卷数' : '已确认发行',
+                  count == null ? tr('发行卷数') : tr('已确认发行'),
                   style: TextStyle(fontSize: 12, color: palette.textSecondary),
                 ),
                 const SizedBox(height: 5),
@@ -473,14 +476,14 @@ class _PublicationSourcePanelState extends State<_PublicationSourcePanel> {
                   )
                 else ...[
                   Text(
-                    '待确认',
+                    tr('待确认'),
                     style: type.titleLarge?.copyWith(
                       fontWeight: FontWeight.w600,
                     ),
                   ),
                   const SizedBox(height: 6),
                   Text(
-                    '已关联原文，发行记录尚不足以确认日版普通单行本卷数。',
+                    tr('已关联原文，发行记录尚不足以确认日版普通单行本卷数。'),
                     style: TextStyle(
                       fontSize: 13,
                       height: 1.5,
@@ -492,7 +495,9 @@ class _PublicationSourcePanelState extends State<_PublicationSourcePanel> {
                 Divider(height: 1, color: palette.separator),
                 const SizedBox(height: 14),
                 Text(
-                  '当前来源：${reference.page.source.label}',
+                  trf('当前来源：{sourceLabel}', {
+                    'sourceLabel': reference.page.source.label,
+                  }),
                   style: TextStyle(fontSize: 12, color: palette.textSecondary),
                 ),
                 const SizedBox(height: 4),
@@ -514,18 +519,20 @@ class _PublicationSourcePanelState extends State<_PublicationSourcePanel> {
                             : CupertinoIcons.xmark,
                         size: 14,
                       ),
-                      label: Text(_refresh == null ? '手动刷新' : '取消刷新'),
+                      label: Text(_refresh == null ? tr('手动刷新') : tr('取消刷新')),
                     ),
                     TextButton.icon(
                       onPressed: () =>
                           _openPublicationSource(context, reference.sourceUri),
                       icon: const Icon(CupertinoIcons.arrow_up_right, size: 14),
                       label: Text(
-                        '查看${_shortSourceName(reference.page.source)}原文',
+                        trf('查看{source}原文', {
+                          'source': _shortSourceName(reference.page.source),
+                        }),
                       ),
                     ),
                     CNPopupMenuButton<_PublicationSourceAction>(
-                      tooltip: '来源管理',
+                      tooltip: tr('来源管理'),
                       enabled: !_dialogOpen && _refresh == null,
                       onSelected: (action) async {
                         switch (action) {
@@ -537,22 +544,22 @@ class _PublicationSourcePanelState extends State<_PublicationSourcePanel> {
                             await _unlink();
                         }
                       },
-                      itemBuilder: (_) => const [
+                      itemBuilder: (_) => [
                         PopupMenuItem(
                           value: _PublicationSourceAction.reconfirm,
-                          child: Text('重新确认…'),
+                          child: Text(tr('重新确认…')),
                         ),
                         PopupMenuItem(
                           value: _PublicationSourceAction.changeSource,
-                          child: Text('改选来源…'),
+                          child: Text(tr('改选来源…')),
                         ),
                         PopupMenuDivider(),
                         PopupMenuItem(
                           value: _PublicationSourceAction.unlink,
-                          child: Text('解除关联…'),
+                          child: Text(tr('解除关联…')),
                         ),
                       ],
-                      child: const Padding(
+                      child: Padding(
                         padding: EdgeInsets.symmetric(
                           horizontal: 10,
                           vertical: 10,
@@ -560,7 +567,7 @@ class _PublicationSourcePanelState extends State<_PublicationSourcePanel> {
                         child: Row(
                           mainAxisSize: MainAxisSize.min,
                           children: [
-                            Text('来源管理', style: TextStyle(fontSize: 13)),
+                            Text(tr('来源管理'), style: TextStyle(fontSize: 13)),
                             SizedBox(width: 5),
                             Icon(CupertinoIcons.chevron_down, size: 11),
                           ],
@@ -587,7 +594,10 @@ class _PublicationSourcePanelState extends State<_PublicationSourcePanel> {
                       size: 15,
                     ),
                     label: Text(
-                      '核对待确认差异：${_volumeLabel(reference)} → ${_volumeLabel(correction)}',
+                      trf('核对待确认差异：{reference} → {correction}', {
+                        'reference': _volumeLabel(reference),
+                        'correction': _volumeLabel(correction),
+                      }),
                     ),
                   ),
                 ],
@@ -610,8 +620,8 @@ class _PublicationSourcePanelState extends State<_PublicationSourcePanel> {
           ),
         if (legacy != null)
           _PublicationDisclosure(
-            title: '历史出版资料',
-            subtitle: '保留的旧记录，不计入当前日版卷数',
+            title: tr('历史出版资料'),
+            subtitle: tr('保留的旧记录，不计入当前日版卷数'),
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
@@ -621,7 +631,11 @@ class _PublicationSourcePanelState extends State<_PublicationSourcePanel> {
                   child: TextButton(
                     onPressed: () =>
                         _openPublicationSource(context, legacy.sourceUri),
-                    child: Text('查看${_shortSourceName(legacy.page.source)}原文'),
+                    child: Text(
+                      trf('查看{source}原文', {
+                        'source': _shortSourceName(legacy.page.source),
+                      }),
+                    ),
                   ),
                 ),
                 _SavedPublicationEvidence(reference: legacy),
@@ -645,8 +659,10 @@ class _SavedPublicationEvidence extends StatelessWidget {
       children: [
         if (range != null && range.records.isNotEmpty)
           _PublicationDisclosure(
-            title: '逐卷发行记录',
-            subtitle: '${range.records.length} 条保存记录',
+            title: tr('逐卷发行记录'),
+            subtitle: trf('{recordsLength} 条保存记录', {
+              'recordsLength': range.records.length,
+            }),
             child: Column(
               children: [
                 for (final record in range.records)
@@ -658,7 +674,7 @@ class _SavedPublicationEvidence extends StatelessWidget {
                         SizedBox(
                           width: 66,
                           child: Text(
-                            '第 ${record.volume} 卷',
+                            trf('第 {volume} 卷', {'volume': record.volume}),
                             style: const TextStyle(
                               fontSize: 13,
                               fontWeight: FontWeight.w500,
@@ -667,16 +683,16 @@ class _SavedPublicationEvidence extends StatelessWidget {
                         ),
                         Expanded(
                           child: Text(
-                            record.date ?? '日期未记录',
+                            record.date ?? tr('日期未记录'),
                             style: const TextStyle(fontSize: 13),
                           ),
                         ),
                         const SizedBox(width: 8),
                         Text(
                           switch (record.status) {
-                            WikipediaVolumeStatus.released => '已发行',
-                            WikipediaVolumeStatus.scheduled => '预定，待核对',
-                            WikipediaVolumeStatus.unknown => '待核对',
+                            WikipediaVolumeStatus.released => tr('已发行'),
+                            WikipediaVolumeStatus.scheduled => tr('预定，待核对'),
+                            WikipediaVolumeStatus.unknown => tr('待核对'),
                           },
                           style: TextStyle(
                             fontSize: 12,
@@ -690,49 +706,49 @@ class _SavedPublicationEvidence extends StatelessWidget {
             ),
           ),
         _PublicationDisclosure(
-          title: '资料详情',
-          subtitle: '发行范围、更新时间与备注',
+          title: tr('资料详情'),
+          subtitle: tr('发行范围、更新时间与备注'),
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
               if (range != null) ...[
                 _PublicationMetaRow(
-                  '发行范围',
+                  tr('发行范围'),
                   '${range.section.join(' → ')} · ${range.label}',
                 ),
                 if (range.japanesePublisher case final publisher?)
-                  _PublicationMetaRow('日文出版社', publisher),
+                  _PublicationMetaRow(tr('日文出版社'), publisher),
                 if (range.reportedCount case final evidence?)
                   _PublicationMetaRow(
-                    '卷数依据',
+                    tr('卷数依据'),
                     '${evidence.field} · ${evidence.value}',
                   ),
                 if (!range.isJapaneseOriginal)
-                  const _PublicationMetaRow('核对结果', '该范围不用于日版卷数。')
+                  _PublicationMetaRow(tr('核对结果'), tr('该范围不用于日版卷数。'))
                 else if (range.japaneseVolumeCount == null)
-                  const _PublicationMetaRow('核对结果', '记录尚不足以确认日版发行卷数。'),
+                  _PublicationMetaRow(tr('核对结果'), tr('记录尚不足以确认日版发行卷数。')),
               ] else
                 _PublicationMetaRow(
-                  '核对结果',
-                  reference.unsupportedReason ?? '暂不支持自动提取。',
+                  tr('核对结果'),
+                  reference.unsupportedReason ?? tr('暂不支持自动提取。'),
                 ),
               if (reference.serialization case final evidence?) ...[
-                _PublicationMetaRow('来源连载状态', evidence.label),
+                _PublicationMetaRow(tr('来源连载状态'), evidence.label),
                 _PublicationMetaRow(
-                  '状态依据',
+                  tr('状态依据'),
                   '${evidence.field} · ${evidence.value}',
                 ),
               ],
               if (reference.userLabel case final label?)
-                _PublicationMetaRow('备注', label),
+                _PublicationMetaRow(tr('备注'), label),
               _PublicationMetaRow(
-                '上次成功获取',
+                tr('上次成功获取'),
                 _timestamp(reference.fetchedAt.toLocal()),
               ),
               if (reference.adoptedAt case final adopted?
                   when adopted != reference.fetchedAt)
-                _PublicationMetaRow('采纳时间', _timestamp(adopted.toLocal())),
-              _PublicationMetaRow('正文修订', '${reference.revision}'),
+                _PublicationMetaRow(tr('采纳时间'), _timestamp(adopted.toLocal())),
+              _PublicationMetaRow(tr('正文修订'), '${reference.revision}'),
             ],
           ),
         ),
@@ -784,9 +800,9 @@ class _MoegirlPublicationLink extends StatelessWidget {
   final WikipediaPublicationService service;
   final String seriesId;
 
-  static const _title = '萌娘百科原文链接';
-  static const _fieldLabel = '萌娘百科条目链接';
-  static const _invalidLink = '请输入萌娘百科的官方条目链接。';
+  static final _title = tr('萌娘百科原文链接');
+  static final _fieldLabel = tr('萌娘百科条目链接');
+  static final _invalidLink = tr('请输入萌娘百科的官方条目链接。');
 
   Future<void> _edit(BuildContext context, Uri? previous) async {
     final link = await _promptForLink(context, previous?.toString() ?? '');
@@ -827,7 +843,7 @@ class _MoegirlPublicationLink extends StatelessWidget {
           cnShowNotice(
             context,
             CNNotice(
-              title: error.message ?? '无法打开链接编辑窗口。',
+              title: error.message ?? tr('无法打开链接编辑窗口。'),
               kind: CNNoticeKind.error,
             ),
           );
@@ -841,7 +857,7 @@ class _MoegirlPublicationLink extends StatelessWidget {
     return showDialog<Uri>(
       context: context,
       builder: (context) => CNDialog(
-        title: const Text(_title),
+        title: Text(_title),
         content: SizedBox(
           width: 440,
           child: Form(
@@ -850,7 +866,7 @@ class _MoegirlPublicationLink extends StatelessWidget {
               autofocus: true,
               initialValue: draft,
               keyboardType: TextInputType.url,
-              decoration: const InputDecoration(labelText: _fieldLabel),
+              decoration: InputDecoration(labelText: _fieldLabel),
               validator: (value) =>
                   parseMoegirlPublicationLink(value ?? '') == null
                   ? _invalidLink
@@ -863,7 +879,7 @@ class _MoegirlPublicationLink extends StatelessWidget {
         actions: [
           TextButton(
             onPressed: () => Navigator.pop(context),
-            child: const Text('取消'),
+            child: Text(tr('取消')),
           ),
           FilledButton(
             onPressed: () {
@@ -871,7 +887,7 @@ class _MoegirlPublicationLink extends StatelessWidget {
               form.currentState!.save();
               Navigator.pop(context, entered);
             },
-            child: const Text('保存'),
+            child: Text(tr('保存')),
           ),
         ],
       ),
@@ -889,7 +905,9 @@ class _MoegirlPublicationLink extends StatelessWidget {
         if (link != null)
           Padding(
             padding: const EdgeInsets.only(top: CNSpace.xs),
-            child: Text(moegirlSelected ? '萌娘百科补充链接 · 仅原文' : '萌娘百科 · 仅原文'),
+            child: Text(
+              moegirlSelected ? tr('萌娘百科补充链接 · 仅原文') : tr('萌娘百科 · 仅原文'),
+            ),
           ),
         Wrap(
           spacing: CNSpace.xxs,
@@ -897,11 +915,11 @@ class _MoegirlPublicationLink extends StatelessWidget {
             if (link != null)
               TextButton(
                 onPressed: () => _openPublicationSource(context, link),
-                child: Text(moegirlSelected ? '查看补充链接' : '查看萌娘百科原文'),
+                child: Text(moegirlSelected ? tr('查看补充链接') : tr('查看萌娘百科原文')),
               ),
             TextButton(
               onPressed: () => _edit(context, link),
-              child: Text(link == null ? '添加萌娘百科原文链接…' : '编辑萌娘百科链接…'),
+              child: Text(link == null ? tr('添加萌娘百科原文链接…') : tr('编辑萌娘百科链接…')),
             ),
             if (link != null)
               TextButton(
@@ -909,7 +927,7 @@ class _MoegirlPublicationLink extends StatelessWidget {
                   service.setMoegirlLink(seriesId, null);
                   model.changed();
                 },
-                child: const Text('解除萌娘百科关联'),
+                child: Text(tr('解除萌娘百科关联')),
               ),
           ],
         ),
@@ -947,12 +965,15 @@ class _PublicationAssociationDialog extends StatefulWidget {
 class _PublicationAssociationDialogState
     extends State<_PublicationAssociationDialog> {
   late PublicationSource _source = switch (widget.previous?.page.source) {
-    PublicationSource.wikipedia when widget.chooseSource =>
-      PublicationSource.moegirl,
-    PublicationSource.moegirl when widget.chooseSource =>
-      PublicationSource.wikipedia,
+    final previous? when widget.chooseSource =>
+      PublicationSource.searchOrderFor().firstWhere(
+        (candidate) => candidate != previous,
+        orElse: () => PublicationSource.values.firstWhere(
+          (candidate) => candidate != previous,
+        ),
+      ),
     final source? => source,
-    null => PublicationSource.wikipedia,
+    null => PublicationSource.defaultFor(),
   };
   late final _link = TextEditingController(text: _initialLink(_source));
   final _userLabel = TextEditingController();
@@ -995,7 +1016,7 @@ class _PublicationAssociationDialogState
     } catch (_) {
       result = PublicationSearchResult(
         candidates: const [],
-        unavailableSources: PublicationSource.values.toSet(),
+        unavailableSources: PublicationSource.searchOrderFor().toSet(),
       );
     }
     if (!mounted || _searchRequest != request) return;
@@ -1039,7 +1060,11 @@ class _PublicationAssociationDialogState
     final source = candidate?.source ?? _source;
     final article = _articleUri(link, source);
     if (article == null) {
-      setState(() => _error = '请输入${source.label}的官方条目链接。');
+      setState(
+        () => _error = trf('请输入{sourceLabel}的官方条目链接。', {
+          'sourceLabel': source.label,
+        }),
+      );
       return;
     }
     _searchRequest?.cancel();
@@ -1074,7 +1099,10 @@ class _PublicationAssociationDialogState
               cancellation: request.token,
             );
     } catch (failure) {
-      error = _failureMessage(failure, '无法获取${source.label}条目，请稍后重试。');
+      error = _failureMessage(
+        failure,
+        trf('无法获取{sourceLabel}条目，请稍后重试。', {'sourceLabel': source.label}),
+      );
       original = article;
     }
     if (!mounted || _request != request) return;
@@ -1110,7 +1138,7 @@ class _PublicationAssociationDialogState
     try {
       await _openPublicationSource(context, uri);
     } catch (_) {
-      if (mounted) setState(() => _error = '无法打开原文链接。');
+      if (mounted) setState(() => _error = tr('无法打开原文链接。'));
     }
   }
 
@@ -1120,7 +1148,7 @@ class _PublicationAssociationDialogState
     if (result == null && !searching) {
       return TextButton(
         onPressed: _request == null ? _search : null,
-        child: const Text('搜索出版条目'),
+        child: Text(tr('搜索出版条目')),
       );
     }
     final candidates =
@@ -1131,13 +1159,13 @@ class _PublicationAssociationDialogState
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
         if (searching) ...[
-          Text(candidates.isEmpty ? '正在搜索中文维基百科与萌娘百科…' : '仍在搜索其他出版条目…'),
+          Text(candidates.isEmpty ? tr('正在搜索中文维基百科与萌娘百科…') : tr('仍在搜索其他出版条目…')),
           const SizedBox(height: 8),
           const LinearProgressIndicator(minHeight: 2),
           const SizedBox(height: 12),
         ],
         if (candidates.isNotEmpty) ...[
-          Text('选择出版条目', style: Theme.of(context).textTheme.titleSmall),
+          Text(tr('选择出版条目'), style: Theme.of(context).textTheme.titleSmall),
           for (final candidate in candidates)
             ListTile(
               key: ValueKey((candidate.source, candidate.uri)),
@@ -1164,14 +1192,18 @@ class _PublicationAssociationDialogState
                   : null,
             ),
         ] else if (_searchComplete &&
-            unavailable.length < PublicationSource.values.length)
-          const Text('未找到候选条目。'),
+            unavailable.length < PublicationSource.searchOrderFor().length)
+          Text(tr('未找到候选条目。')),
         if (unavailable.isNotEmpty)
-          Text('${unavailable.map((source) => source.label).join('、')}搜索暂不可用。'),
+          Text(
+            trf('{join}搜索暂不可用。', {
+              'join': unavailable.map((source) => source.label).join('、'),
+            }),
+          ),
         if (!searching && (!_searchComplete || unavailable.isNotEmpty))
           TextButton(
             onPressed: _request == null ? _search : null,
-            child: Text(_searchComplete ? '重新搜索' : '搜索其他条目'),
+            child: Text(_searchComplete ? tr('重新搜索') : tr('搜索其他条目')),
           ),
       ],
     );
@@ -1191,10 +1223,10 @@ class _PublicationAssociationDialogState
     return CNDialog(
       title: Text(
         previous == null
-            ? '关联出版来源'
+            ? tr('关联出版来源')
             : widget.chooseSource
-            ? '改选出版来源'
-            : '重新确认出版来源',
+            ? tr('改选出版来源')
+            : tr('重新确认出版来源'),
       ),
       scrollable: true,
       content: SizedBox(
@@ -1207,18 +1239,18 @@ class _PublicationAssociationDialogState
                 onPressed: _request != null
                     ? null
                     : () => setState(() => _manual = true),
-                child: const Text('手动粘贴条目链接'),
+                child: Text(tr('手动粘贴条目链接')),
               ),
             if (_canSearch && preview != null)
               TextButton(
                 onPressed: () => setState(_clearPreview),
-                child: const Text('改选条目'),
+                child: Text(tr('改选条目')),
               ),
             if (showManual && widget.chooseSource)
               CNDropdownButtonFormField<PublicationSource>(
                 key: ValueKey(_source),
                 initialValue: _source,
-                decoration: const InputDecoration(labelText: '出版来源'),
+                decoration: InputDecoration(labelText: tr('出版来源')),
                 items: [
                   for (final source in PublicationSource.values)
                     DropdownMenuItem(value: source, child: Text(source.label)),
@@ -1240,7 +1272,11 @@ class _PublicationAssociationDialogState
                 controller: _link,
                 readOnly: _request != null,
                 keyboardType: TextInputType.url,
-                decoration: InputDecoration(labelText: '${_source.label}条目链接'),
+                decoration: InputDecoration(
+                  labelText: trf('{_sourceLabel}条目链接', {
+                    '_sourceLabel': _source.label,
+                  }),
+                ),
                 onSubmitted: (_) => _fetch(),
                 onTap: () => _manual = true,
                 onChanged: (_) => setState(() {
@@ -1248,13 +1284,13 @@ class _PublicationAssociationDialogState
                   _clearPreview();
                 }),
               ),
-            if (previous != null) const Text('确认保存后才会替换当前出版参考。'),
+            if (previous != null) Text(tr('确认保存后才会替换当前出版参考。')),
             if (showManual)
               TextButton(
                 onPressed: _request != null || _link.text.trim().isEmpty
                     ? null
                     : _fetch,
-                child: const Text('获取条目'),
+                child: Text(tr('获取条目')),
               ),
             if (_canSearch && preview == null) ...[
               const SizedBox(height: 8),
@@ -1269,29 +1305,43 @@ class _PublicationAssociationDialogState
             if (_original case final original?)
               TextButton(
                 onPressed: () => _openOriginal(original),
-                child: Text('查看${_shortSourceName(_source)}原文'),
+                child: Text(
+                  trf('查看{_source}原文', {'_source': _shortSourceName(_source)}),
+                ),
               ),
             if (preview != null) ...[
               const SizedBox(height: 8),
               Text(
-                '${_source == PublicationSource.wikipedia ? '维基' : _source.label}条目：${preview.page.title}',
+                trf('{_sourceLabel}条目：{title}', {
+                  '_sourceLabel': _shortSourceName(_source),
+                  'title': preview.page.title,
+                }),
                 style: Theme.of(context).textTheme.titleMedium,
               ),
-              const Text('确认这是要关联的漫画。'),
+              Text(tr('确认这是要关联的漫画。')),
               if (preview.result.serialization case final evidence?) ...[
-                Text('连载状态：${evidence.label}'),
-                Text('依据：${evidence.field} · ${evidence.value}'),
-                const Text('保存后用于作品状态；已手动设置的状态会保留。'),
+                Text(
+                  trf('连载状态：{evidenceLabel}', {
+                    'evidenceLabel': evidence.label,
+                  }),
+                ),
+                Text(
+                  trf('依据：{field} · {evidenceValue}', {
+                    'field': evidence.field,
+                    'evidenceValue': evidence.value,
+                  }),
+                ),
+                Text(tr('保存后用于作品状态；已手动设置的状态会保留。')),
               ],
               if (ranges.isEmpty) ...[
                 const SizedBox(height: 8),
-                const Text('暂不支持自动提取'),
+                Text(tr('暂不支持自动提取')),
                 if (preview.result.reasons.firstOrNull case final reason?)
                   Text(reason),
-                Text(keepPrevious ? '已保留上次结果。' : '可以只关联原文。'),
+                Text(keepPrevious ? tr('已保留上次结果。') : tr('可以只关联原文。')),
               ] else ...[
                 const SizedBox(height: 8),
-                const Text('确认日版普通单行本范围'),
+                Text(tr('确认日版普通单行本范围')),
                 RadioGroup<WikipediaPublicationRange>(
                   groupValue: range,
                   onChanged: (value) => setState(() {
@@ -1315,7 +1365,9 @@ class _PublicationAssociationDialogState
                               choice.section.join(' → '),
                               if (choice.japanesePublisher
                                   case final publisher?)
-                                '日文原作出版社：$publisher',
+                                trf('日文原作出版社：{publisher}', {
+                                  'publisher': publisher,
+                                }),
                             ].join(' · '),
                           ),
                         ),
@@ -1324,11 +1376,16 @@ class _PublicationAssociationDialogState
                 ),
                 if (range != null) ...[
                   Text(switch (range.japaneseVolumeCount) {
-                    final count? => '预览：$count 卷',
-                    null => '预览：记录尚不足以确认日版发行卷数。',
+                    final count? => trf('预览：{count} 卷', {'count': count}),
+                    null => tr('预览：记录尚不足以确认日版发行卷数。'),
                   }),
                   if (range.reportedCount case final evidence?)
-                    Text('卷数依据：${evidence.field} · ${evidence.value}'),
+                    Text(
+                      trf('卷数依据：{field} · {evidenceValue}', {
+                        'field': evidence.field,
+                        'evidenceValue': evidence.value,
+                      }),
+                    ),
                   for (final record in range.records.take(2))
                     Text(
                       _recordLabel(record),
@@ -1337,7 +1394,7 @@ class _PublicationAssociationDialogState
                   TextField(
                     controller: _userLabel,
                     maxLength: 24,
-                    decoration: const InputDecoration(labelText: '备注（可选）'),
+                    decoration: InputDecoration(labelText: tr('备注（可选）')),
                   ),
                 ],
               ],
@@ -1348,7 +1405,7 @@ class _PublicationAssociationDialogState
       actions: [
         TextButton(
           onPressed: () => Navigator.pop(context),
-          child: const Text('取消'),
+          child: Text(tr('取消')),
         ),
         FilledButton(
           onPressed:
@@ -1361,7 +1418,9 @@ class _PublicationAssociationDialogState
                   range: range,
                   userLabel: _userLabel.text,
                 )),
-          child: Text(preview != null && ranges.isEmpty ? '仅保存原文关联' : '确认并保存'),
+          child: Text(
+            preview != null && ranges.isEmpty ? tr('仅保存原文关联') : tr('确认并保存'),
+          ),
         ),
       ],
     );
@@ -1373,7 +1432,7 @@ Uri? _articleUri(String link, PublicationSource source) {
     return parseMoegirlPublicationLink(link);
   }
   try {
-    return WikipediaPublicationClient.articleUri(link);
+    return WikipediaPublicationClient.articleUri(link, source: source);
   } on WikipediaPublicationException {
     return null;
   }
@@ -1381,12 +1440,12 @@ Uri? _articleUri(String link, PublicationSource source) {
 
 String _volumeLabel(WikipediaPublicationReference reference) =>
     switch (reference.range?.japaneseVolumeCount) {
-      final count? => '$count 卷',
-      null => '卷数未确认',
+      final count? => trf('{count} 卷', {'count': count}),
+      null => tr('卷数未确认'),
     };
 
 String _shortSourceName(PublicationSource source) =>
-    source == PublicationSource.wikipedia ? '维基' : source.label;
+    source == PublicationSource.wikipedia ? tr('维基') : source.label;
 
 String _failureMessage(Object error, String fallback) =>
     error is WikipediaPublicationException ? error.message : fallback;
@@ -1403,18 +1462,22 @@ Future<void> _openPublicationSource(BuildContext context, Uri uri) async {
   if (!context.mounted) return;
   cnShowNotice(
     context,
-    const CNNotice(title: '已复制原文链接。', kind: CNNoticeKind.success),
+    CNNotice(title: tr('已复制原文链接。'), kind: CNNoticeKind.success),
     replaceCurrent: true,
   );
 }
 
 String _recordLabel(WikipediaVolumeRecord record) {
   final status = switch (record.status) {
-    WikipediaVolumeStatus.released => '页面发行记录',
-    WikipediaVolumeStatus.scheduled => '预定，待核对',
-    WikipediaVolumeStatus.unknown => '未记录或待核对',
+    WikipediaVolumeStatus.released => tr('页面发行记录'),
+    WikipediaVolumeStatus.scheduled => tr('预定，待核对'),
+    WikipediaVolumeStatus.unknown => tr('未记录或待核对'),
   };
-  return '第 ${record.volume} 卷 · ${record.date == null ? '' : '${record.date} · '}$status';
+  return trf('第 {volume} 卷 · {date}{status}', {
+    'volume': record.volume,
+    'date': record.date == null ? '' : '${record.date} · ',
+    'status': status,
+  });
 }
 
 String _timestamp(DateTime time) =>

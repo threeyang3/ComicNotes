@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:comicnotes_core/comicnotes_core.dart';
+import 'package:comicnotes_l10n/comicnotes_l10n.dart';
 import 'package:comicnotes_library/comicnotes_library.dart';
 import 'package:comicnotes_design/comicnotes_design.dart';
 
@@ -30,19 +31,19 @@ Future<({String? edition})?> chooseDocumentEdition(
 );
 
 const _publicationPresets = [
-  '陆版',
-  '台版',
-  '日版',
-  '港版',
-  '简体版',
-  '繁体版',
-  '民间',
-  '连载版',
-  '东立',
-  '尖端',
+  '陆版', // l10n-ignore
+  '台版', // l10n-ignore
+  '日版', // l10n-ignore
+  '港版', // l10n-ignore
+  '简体版', // l10n-ignore
+  '繁体版', // l10n-ignore
+  '民间', // l10n-ignore
+  '连载版', // l10n-ignore
+  '东立', // l10n-ignore
+  '尖端', // l10n-ignore
 ];
-const _filePresets = ['彩版', '黑白', '单页', '双页', '4K'];
-const _presetValues = {'黑白': '黑白版', '民间': '民间版'};
+const _filePresets = ['彩版', '黑白', '单页', '双页', '4K']; // l10n-ignore
+const _presetValues = {'黑白': '黑白版', '民间': '民间版'}; // l10n-ignore
 
 class _EditionEditor extends StatefulWidget {
   const _EditionEditor({
@@ -133,7 +134,7 @@ class _EditionEditorState extends State<_EditionEditor> {
         unchanged ? widget.current : fields.join(' · '),
       );
       if (edition == null && widget.requireChoice && !_clearRequested) {
-        setState(() => _error = '请选择或输入版本标签，或选择未指定。');
+        setState(() => _error = tr('请选择或输入版本标签，或选择未指定。'));
         return;
       }
       Navigator.pop(context, (edition: edition));
@@ -191,19 +192,20 @@ class _EditionEditorState extends State<_EditionEditor> {
                   style: TextStyle(color: palette.textSecondary),
                 ),
               ),
-            _presets('版本与出版方', _publicationPresets, headingStyle),
+            _presets(tr('版本与出版方'), _publicationPresets, headingStyle),
             const SizedBox(height: 14),
-            _presets('文件特征', _filePresets, headingStyle),
+            _presets(tr('文件特征'), _filePresets, headingStyle),
             const SizedBox(height: 14),
             TextField(
               key: const ValueKey('edition-custom-tags'),
               controller: _custom,
               decoration: InputDecoration(
-                labelText: '自定义标签',
-                hintText: '例：特装版 · 修订版',
-                helperText: _selected.contains('民间')
-                    ? '可填写翻译组名称，多个标签用间隔号或逗号分隔。'
-                    : '多个标签可用间隔号或逗号分隔。',
+                labelText: tr('自定义标签'),
+                hintText: tr('例：特装版 · 修订版'),
+                helperText:
+                    _selected.contains('民间') // l10n-ignore
+                    ? tr('可填写翻译组名称，多个标签用间隔号或逗号分隔。')
+                    : tr('多个标签可用间隔号或逗号分隔。'),
                 errorText: _error,
               ),
               onChanged: _customChanged,
@@ -211,7 +213,7 @@ class _EditionEditorState extends State<_EditionEditor> {
             const SizedBox(height: 8),
             EditionTag(
               key: const ValueKey('edition-clear'),
-              label: '未指定',
+              label: tr('未指定'),
               selected: _clearRequested,
               onPressed: _clear,
             ),
@@ -221,9 +223,9 @@ class _EditionEditorState extends State<_EditionEditor> {
       actions: [
         TextButton(
           onPressed: () => Navigator.pop(context),
-          child: const Text('取消'),
+          child: Text(tr('取消')),
         ),
-        FilledButton(onPressed: _save, child: const Text('保存')),
+        FilledButton(onPressed: _save, child: Text(tr('保存'))),
       ],
     );
   }
@@ -246,7 +248,7 @@ Future<bool> editDocumentEdition(
       : [?stored, ...extraLabels].join(' · ');
   final choice = await chooseDocumentEdition(
     context,
-    title: '设置文件版本',
+    title: tr('设置文件版本'),
     message: entry.document.title ?? entry.publication.title,
     current: initial,
   );

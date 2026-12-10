@@ -14,6 +14,7 @@ import '../../platform/keychain_credential_store.dart';
 import 'translation_configuration.dart';
 import 'translation_geometry.dart';
 import 'translation_settings.dart';
+import 'package:comicnotes_l10n/comicnotes_l10n.dart';
 
 enum ReaderTranslationStage {
   checking,
@@ -100,7 +101,7 @@ class ReaderTranslationSession extends ChangeNotifier {
       !(_cancellation?.isCancelled ?? false);
 
   void _check(int generation) {
-    if (!_valid(generation)) throw const TranslationCancelled();
+    if (!_valid(generation)) throw TranslationCancelled();
   }
 
   void _notify() {
@@ -113,7 +114,7 @@ class ReaderTranslationSession extends ChangeNotifier {
     try {
       final result = await Future.any([
         work,
-        token.whenCancelled.then<T>((_) => throw const TranslationCancelled()),
+        token.whenCancelled.then<T>((_) => throw TranslationCancelled()),
       ]);
       _check(generation);
       return result;
@@ -153,7 +154,7 @@ class ReaderTranslationSession extends ChangeNotifier {
     } on TranslationCancelled {
       if (!_disposed && generation == _generation) {
         stage = ReaderTranslationStage.cancelled;
-        message = '已取消。已保存的结果和人工修订仍保留。';
+        message = tr('已取消。已保存的结果和人工修订仍保留。');
       }
     } on Object catch (error) {
       if (error is TimeoutException) {
@@ -188,9 +189,9 @@ class ReaderTranslationSession extends ChangeNotifier {
       timing: 'page_read',
     );
     if (bytes.isEmpty || bytes.length > capabilities.maximumInputBytes) {
-      throw const TranslationFailure(
+      throw TranslationFailure(
         'image_size',
-        '页面图片为空或超过 32 MiB，暂时无法识别。请使用较小的页面副本。',
+        tr('页面图片为空或超过 32 MiB，暂时无法识别。请使用较小的页面副本。'),
       );
     }
     final japanese = capabilities.languages
@@ -221,8 +222,8 @@ class ReaderTranslationSession extends ChangeNotifier {
         entries = store.savedResults(key, engine: config.engine);
         stage = ReaderTranslationStage.unavailable;
         message = entries.isEmpty
-            ? '当前系统的文字识别不支持日文，请在支持日文识别的系统上使用此功能。'
-            : '当前系统的文字识别不支持日文。以下为以前保存的结果，可复制和定位；重新识别后可继续修订和翻译。';
+            ? tr('当前系统的文字识别不支持日文，请在支持日文识别的系统上使用此功能。')
+            : tr('当前系统的文字识别不支持日文。以下为以前保存的结果，可复制和定位；重新识别后可继续修订和翻译。');
         return;
       }
       stage = ReaderTranslationStage.recognizing;
@@ -246,7 +247,7 @@ class ReaderTranslationSession extends ChangeNotifier {
       if (result.engine != capabilities.engine ||
           result.revision != capabilities.revision ||
           result.configurationVersion != capabilities.configurationVersion) {
-        throw const FormatException('文字识别配置已改变，请重试。');
+        throw FormatException(tr('文字识别配置已改变，请重试。'));
       }
       blocks = translationBlocksFromOcr(result);
       store.saveOcr(key, blocks);
@@ -255,7 +256,7 @@ class ReaderTranslationSession extends ChangeNotifier {
     _reportRecognized();
     if (entries.isEmpty) {
       stage = ReaderTranslationStage.empty;
-      message = '没有识别到日文。可放大后框选更小区域，或调整页面旋转后重试。';
+      message = tr('没有识别到日文。可放大后框选更小区域，或调整页面旋转后重试。');
       return;
     }
     // Online requests always require the visible Translate action, including
@@ -266,12 +267,12 @@ class ReaderTranslationSession extends ChangeNotifier {
             ? ReaderTranslationStage.ready
             : ReaderTranslationStage.unconfigured;
         message = config.onlineConfigured
-            ? '点击“翻译”将识别文字发送到所配置的 AI 服务。'
-            : '请先配置 AI 文本翻译服务。';
+            ? tr('点击“翻译”将识别文字发送到所配置的 AI 服务。')
+            : tr('请先配置 AI 文本翻译服务。');
         return;
       case ReadingTranslationProvider.deepl:
         stage = ReaderTranslationStage.ready;
-        message = '点击“翻译”将识别文字发送到 DeepL；首次使用请先配置 API 密钥。';
+        message = tr('点击“翻译”将识别文字发送到 DeepL；首次使用请先配置 API 密钥。');
         return;
       case ReadingTranslationProvider.apple:
         await _translate(generation);
@@ -290,12 +291,12 @@ class ReaderTranslationSession extends ChangeNotifier {
     final key = _key;
     if (_historicalResults) {
       stage = ReaderTranslationStage.unavailable;
-      message = '当前显示以前保存的结果。需要重新识别成功后才能修订和翻译。';
+      message = tr('当前显示以前保存的结果。需要重新识别成功后才能修订和翻译。');
       return;
     }
     if (key == null) {
       stage = ReaderTranslationStage.unconfigured;
-      message = '请先识别当前页面。';
+      message = tr('请先识别当前页面。');
       return;
     }
     _refresh();
@@ -313,7 +314,7 @@ class ReaderTranslationSession extends ChangeNotifier {
       stage = entries.isEmpty
           ? ReaderTranslationStage.empty
           : ReaderTranslationStage.ready;
-      message = entries.isEmpty ? '请先识别当前页面。' : '已显示保存的译文。';
+      message = entries.isEmpty ? tr('请先识别当前页面。') : tr('已显示保存的译文。');
       return;
     }
     settings.reload();
@@ -340,7 +341,7 @@ class ReaderTranslationSession extends ChangeNotifier {
       case ReadingTranslationProvider.online:
         if (!value.onlineConfigured) {
           stage = ReaderTranslationStage.unconfigured;
-          message = '请先填写 AI 服务地址、模型和密钥。';
+          message = tr('请先填写 AI 服务地址、模型和密钥。');
           return;
         }
         final secret = await _wait(
@@ -349,7 +350,7 @@ class ReaderTranslationSession extends ChangeNotifier {
         );
         if (secret == null || secret.trim().isEmpty) {
           stage = ReaderTranslationStage.unconfigured;
-          message = '当前 AI 服务尚未保存密钥，请在翻译设置中填写。';
+          message = tr('当前 AI 服务尚未保存密钥，请在翻译设置中填写。');
           return;
         }
         _provider = onlineFactory(value, secret);
@@ -360,7 +361,7 @@ class ReaderTranslationSession extends ChangeNotifier {
         );
         if (secret == null || secret.trim().isEmpty) {
           stage = ReaderTranslationStage.unconfigured;
-          message = 'DeepL 尚未保存 API 密钥，请在 DeepL 设置中填写。';
+          message = tr('DeepL 尚未保存 API 密钥，请在 DeepL 设置中填写。');
           return;
         }
         _provider = deeplFactory(value, secret);
@@ -403,7 +404,7 @@ class ReaderTranslationSession extends ChangeNotifier {
       final updates = <String, ({int expectedSourceRevision, String text})>{};
       for (final entry in batch) {
         final text = translated[entry.block.id];
-        if (text == null) throw const FormatException('译文条目不完整，未采用。');
+        if (text == null) throw FormatException(tr('译文条目不完整，未采用。'));
         updates[entry.block.id] = (
           expectedSourceRevision: entry.sourceRevision,
           text: text,
@@ -421,14 +422,16 @@ class ReaderTranslationSession extends ChangeNotifier {
     }
     stage = ReaderTranslationStage.ready;
     message = superseded == 0
-        ? '翻译完成。文字顺序按位置整理，可框选小区域核对。'
-        : '$superseded 条原文在处理期间已改变，旧译文未采用。请核对后重新翻译。';
+        ? tr('翻译完成。文字顺序按位置整理，可框选小区域核对。')
+        : trf('{superseded} 条原文在处理期间已改变，旧译文未采用。请核对后重新翻译。', {
+            'superseded': superseded,
+          });
   }
 
   Future<void> prepareApple() => _run((generation) async {
     if (config.provider != ReadingTranslationProvider.apple) return;
     stage = ReaderTranslationStage.preparing;
-    message = '正在准备日文和中文语言资源。';
+    message = tr('正在准备日文和中文语言资源。');
     _notify();
     await _wait(apple.prepare(), generation);
     if (config.provider == ReadingTranslationProvider.apple) {
@@ -439,7 +442,7 @@ class ReaderTranslationSession extends ChangeNotifier {
       // never consent to a newly selected online request.
       _refresh();
       stage = ReaderTranslationStage.ready;
-      message = '系统语言资源已准备。翻译服务已改变，请点击“翻译”继续。';
+      message = tr('系统语言资源已准备。翻译服务已改变，请点击“翻译”继续。');
     }
   });
 
@@ -457,11 +460,11 @@ class ReaderTranslationSession extends ChangeNotifier {
     _refresh();
     stage = _stageForCurrentState();
     message = _historicalResults
-        ? '当前显示以前保存的结果。需要重新识别成功后才能修订和翻译。'
+        ? tr('当前显示以前保存的结果。需要重新识别成功后才能修订和翻译。')
         : switch (provider) {
-            ReadingTranslationProvider.apple => '点击“翻译”检查系统语言资源并继续。',
-            ReadingTranslationProvider.online => 'AI 服务只接收识别文字，点击“翻译”后发送。',
-            ReadingTranslationProvider.deepl => 'DeepL 只接收识别文字，点击“翻译”后发送。',
+            ReadingTranslationProvider.apple => tr('点击“翻译”检查系统语言资源并继续。'),
+            ReadingTranslationProvider.online => tr('AI 服务只接收识别文字，点击“翻译”后发送。'),
+            ReadingTranslationProvider.deepl => tr('DeepL 只接收识别文字，点击“翻译”后发送。'),
           };
     _notify();
   }
@@ -475,7 +478,7 @@ class ReaderTranslationSession extends ChangeNotifier {
     store.editSource(_key!, blockId, text, expectedToken: expectedToken);
     _refresh();
     _reportRecognized();
-    message = '原文修订已保存；旧译文会标记为待更新。';
+    message = tr('原文修订已保存；旧译文会标记为待更新。');
     _notify();
   }
 
@@ -502,13 +505,13 @@ class ReaderTranslationSession extends ChangeNotifier {
         _key == null ||
         _historicalResults ||
         !request.isCurrent()) {
-      throw const TranslationFailure(
+      throw TranslationFailure(
         'unavailable',
-        '当前页面暂时不能保存修订，请重新打开后核对；草稿仍保留。',
+        tr('当前页面暂时不能保存修订，请重新打开后核对；草稿仍保留。'),
       );
     }
     if (expectedToken != null && correctionToken(blockId) != expectedToken) {
-      throw const PersonalDataConflictException();
+      throw PersonalDataConflictException();
     }
     if (source) {
       _saveSource(blockId, text, expectedToken: expectedToken);
@@ -525,7 +528,7 @@ class ReaderTranslationSession extends ChangeNotifier {
   void _saveTranslation(String blockId, String? text, {String? expectedToken}) {
     store.editTranslation(_key!, blockId, text, expectedToken: expectedToken);
     _refresh();
-    message = text == null ? '已恢复显示机器译文。' : '人工译文已保存，重译不会覆盖。';
+    message = text == null ? tr('已恢复显示机器译文。') : tr('人工译文已保存，重译不会覆盖。');
     _notify();
   }
 
@@ -537,7 +540,7 @@ class ReaderTranslationSession extends ChangeNotifier {
     stage = entries.isEmpty
         ? ReaderTranslationStage.empty
         : ReaderTranslationStage.ready;
-    message = '本机识别与机器译文缓存已清理，人工修订仍保留。';
+    message = tr('本机识别与机器译文缓存已清理，人工修订仍保留。');
     _notify();
   }
 
@@ -567,19 +570,22 @@ class ReaderTranslationSession extends ChangeNotifier {
       );
       if (_disposed || busy || !request.isCurrent()) return;
       if (deleteKey) {
-        message = '所选 DeepL 服务的密钥已删除。';
+        message = tr('所选 DeepL 服务的密钥已删除。');
         _notify();
         return;
       }
       _refresh();
       stage = _stageForCurrentState();
       message = _historicalResults
-          ? '设置已保存。当前显示历史结果，需要重新识别成功后才能翻译。'
+          ? tr('设置已保存。当前显示历史结果，需要重新识别成功后才能翻译。')
           : switch (config.provider) {
-              ReadingTranslationProvider.apple => 'DeepL 设置已保存。页面仍使用系统翻译。',
-              ReadingTranslationProvider.online => 'DeepL 设置已保存。页面仍使用 AI 翻译。',
-              ReadingTranslationProvider.deepl =>
+              ReadingTranslationProvider.apple => tr('DeepL 设置已保存。页面仍使用系统翻译。'),
+              ReadingTranslationProvider.online => tr(
+                'DeepL 设置已保存。页面仍使用 AI 翻译。',
+              ),
+              ReadingTranslationProvider.deepl => tr(
                 'DeepL 设置已保存。点击“翻译”将文字发送到 DeepL。',
+              ),
             };
       _notify();
     } finally {
@@ -613,20 +619,24 @@ class ReaderTranslationSession extends ChangeNotifier {
       );
       if (_disposed || busy || !request.isCurrent()) return;
       if (deleteKey) {
-        message = '所选服务的密钥已删除。';
+        message = tr('所选服务的密钥已删除。');
         _notify();
         return;
       }
       _refresh();
       stage = _stageForCurrentState();
       message = _historicalResults
-          ? '设置已保存。当前显示历史结果，需要重新识别成功后才能翻译。'
+          ? tr('设置已保存。当前显示历史结果，需要重新识别成功后才能翻译。')
           : switch (config.provider) {
-              ReadingTranslationProvider.apple =>
+              ReadingTranslationProvider.apple => tr(
                 'AI 设置已保存。页面仍使用系统翻译；可在词句查询中按需使用 AI 讲解。',
-              ReadingTranslationProvider.online => 'AI 设置已保存。点击“翻译”将文字发送到此服务。',
-              ReadingTranslationProvider.deepl =>
+              ),
+              ReadingTranslationProvider.online => tr(
+                'AI 设置已保存。点击“翻译”将文字发送到此服务。',
+              ),
+              ReadingTranslationProvider.deepl => tr(
                 'AI 设置已保存。页面仍使用 DeepL；可在词句查询中按需使用 AI 讲解。',
+              ),
             };
       _notify();
     } finally {
@@ -663,7 +673,7 @@ class ReaderTranslationSession extends ChangeNotifier {
           );
       if (sourceChanged) _reportRecognized();
     } catch (_) {
-      message = '修订已保存，但当前页面未能刷新，请重新打开查看。';
+      message = tr('修订已保存，但当前页面未能刷新，请重新打开查看。');
     }
     _notify();
   }
@@ -697,17 +707,17 @@ class ReaderTranslationSession extends ChangeNotifier {
   static String _errorMessage(Object error) {
     if (error is TranslationFailure) return error.message;
     if (error is FormatException) return error.message;
-    if (error is TimeoutException) return '操作超时，请重试或缩小选区。';
+    if (error is TimeoutException) return tr('操作超时，请重试或缩小选区。');
     if (error is PlatformException) {
       return switch (error.code) {
-        'cancelled' => '操作已取消。',
-        'resources_not_ready' => '系统语言资源尚未准备好，请先下载语言。',
-        'unsupported' => '当前系统不支持此翻译方式，可手动选择在线文本服务。',
-        'busy' => '上一次识别或翻译仍在结束，请稍后重试。',
-        _ => '系统文字服务未能完成操作，请重试。',
+        'cancelled' => tr('操作已取消。'),
+        'resources_not_ready' => tr('系统语言资源尚未准备好，请先下载语言。'),
+        'unsupported' => tr('当前系统不支持此翻译方式，可手动选择在线文本服务。'),
+        'busy' => tr('上一次识别或翻译仍在结束，请稍后重试。'),
+        _ => tr('系统文字服务未能完成操作，请重试。'),
       };
     }
-    return '翻译未能完成，请检查本机存储、服务配置或网络后重试。';
+    return tr('翻译未能完成，请检查本机存储、服务配置或网络后重试。');
   }
 
   @override

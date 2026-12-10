@@ -3,6 +3,7 @@ import 'dart:io';
 
 import 'package:comicnotes_core/comicnotes_core.dart';
 import 'package:flutter/foundation.dart';
+import 'package:comicnotes_l10n/comicnotes_l10n.dart';
 
 typedef PrivateLibraryCredentials = ({
   String pinVerifier,
@@ -86,7 +87,7 @@ final class PrivateLibraryStore extends ChangeNotifier {
   void setHidden(SeriesId id, bool hidden) {
     _requireAvailable();
     _readSeriesId(id.value);
-    if (credentials == null) throw StateError('隐私空间尚未设置 PIN。');
+    if (credentials == null) throw StateError(tr('隐私空间尚未设置 PIN。'));
     final series = {..._state._series};
     var changed = false;
     for (final member in _aliases[id] ?? {id}) {
@@ -133,7 +134,7 @@ final class PrivateLibraryStore extends ChangeNotifier {
   }
 
   void _requireAvailable() {
-    if (unavailable) throw StateError('本机隐私空间资料无法读取。');
+    if (unavailable) throw StateError(tr('本机隐私空间资料无法读取。'));
   }
 
   void _commit(
@@ -156,7 +157,7 @@ final class PrivateLibraryStore extends ChangeNotifier {
         ],
     });
     if (utf8.encode(state).length > _maximumBytes) {
-      throw const FormatException('隐私空间同步资料过大。');
+      throw FormatException(tr('隐私空间同步资料过大。'));
     }
     if (target != null) {
       final stage = target.parent.createTempSync('.manjian-private-library-');

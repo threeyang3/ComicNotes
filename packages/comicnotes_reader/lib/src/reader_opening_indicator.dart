@@ -2,6 +2,7 @@ import 'dart:async';
 
 import 'package:comicnotes_design/comicnotes_design.dart';
 import 'package:flutter/material.dart';
+import 'package:comicnotes_l10n/comicnotes_l10n.dart';
 
 /// The same opening feedback in the library and while the first page renders.
 class ReaderOpeningIndicator extends StatelessWidget {
@@ -75,7 +76,7 @@ class ReaderOpeningIndicator extends StatelessWidget {
                               crossAxisAlignment: CrossAxisAlignment.start,
                               children: [
                                 Text(
-                                  '正在打开漫画…',
+                                  tr('正在打开漫画…'),
                                   style: TextStyle(
                                     color: palette.textPrimary,
                                     fontSize: 13,
@@ -101,7 +102,7 @@ class ReaderOpeningIndicator extends StatelessWidget {
                             TextButton(
                               key: const ValueKey('reader-cancel-opening'),
                               onPressed: onCancel,
-                              child: const Text('取消'),
+                              child: Text(tr('取消')),
                             ),
                           ],
                         ],

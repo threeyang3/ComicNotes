@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 
 import 'baozi_publisher_covers.dart';
+import 'package:comicnotes_l10n/comicnotes_l10n.dart';
 
 int webCoverDecodeWidth(Uri cover, double width, double pixelRatio) {
   // Twi4 publishes the same landscape PNG in every view. One bounded decode
@@ -16,12 +17,12 @@ int webCoverDecodeWidth(Uri cover, double width, double pixelRatio) {
 
 Widget publisherCoverImage(Uri cover, int pixels, Widget placeholder) =>
     Tooltip(
-      message: '封面来自快看漫画',
+      message: tr('封面来自快看漫画'),
       child: Image.network(
         cover.toString(),
         cacheWidth: pixels,
         fit: BoxFit.cover,
-        semanticLabel: '快看漫画封面',
+        semanticLabel: tr('快看漫画封面'),
         frameBuilder: (_, child, frame, _) =>
             frame == null ? placeholder : child,
         errorBuilder: (_, _, _) => placeholder,

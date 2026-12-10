@@ -1,4 +1,5 @@
 import 'package:comicnotes_design/comicnotes_design.dart';
+import 'package:comicnotes_l10n/comicnotes_l10n.dart';
 import 'package:flutter/material.dart';
 
 import 'edition_tags.dart';
@@ -130,20 +131,24 @@ Widget libraryTableCell(
       );
     }
   }
+  bool isLabel(String key) => value == tr(key) || value == key;
   final tone = switch (column) {
-    LibraryListColumn.publicationStatus => switch (value) {
-      '已完结' => _Tone.green,
-      '连载中' => _Tone.blue,
-      '暂停' || '休刊' || '停更' => _Tone.amber,
-      _ => _Tone.slate,
-    },
+    LibraryListColumn.publicationStatus =>
+      isLabel('已完结')
+          ? _Tone.green
+          : isLabel('连载中')
+          ? _Tone.blue
+          : isLabel('暂停') || isLabel('休刊') || isLabel('停更')
+          ? _Tone.amber
+          : _Tone.slate,
     LibraryListColumn.format => _Tone.violet,
-    LibraryListColumn.file => switch (value) {
-      '已下载' || '本机' || '本地导入' => _Tone.green,
-      '网盘' => _Tone.blue,
-      _ => _Tone.amber,
-    },
-    LibraryListColumn.progress => value == '已读完' ? _Tone.green : _Tone.slate,
+    LibraryListColumn.file =>
+      isLabel('已下载') || isLabel('本机') || isLabel('本地导入')
+          ? _Tone.green
+          : isLabel('网盘')
+          ? _Tone.blue
+          : _Tone.amber,
+    LibraryListColumn.progress => isLabel('已读完') ? _Tone.green : _Tone.slate,
     _ => null,
   };
   return tone == null

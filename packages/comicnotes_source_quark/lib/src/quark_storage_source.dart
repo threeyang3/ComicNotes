@@ -61,14 +61,14 @@ final class QuarkStorageSource
             _api._run(cancellation, (token) => _loadDirectory(parent, token)),
       );
 
-  static const rangeUnsupported = SourceException(
+  static final rangeUnsupported = SourceException(
     kind: SourceErrorKind.rangeUnsupported,
-    message: '此文件暂时无法在线读取，可以下载后阅读。',
+    message: tr('此文件暂时无法在线读取，可以下载后阅读。'),
     retryable: false,
   );
-  static const originalDownloadTooLarge = SourceException(
+  static final originalDownloadTooLarge = SourceException(
     kind: SourceErrorKind.protocol,
-    message: '夸克网页版因文件过大拒绝提供原件。请用夸克客户端下载后，在漫笺本地导入。',
+    message: tr('夸克网页版因文件过大拒绝提供原件。请用夸克客户端下载后，在漫笺本地导入。'),
     retryable: false,
     cause: (httpStatus: 400, providerCode: _originalDownloadSizeCode),
   );
@@ -493,9 +493,9 @@ final class _QuarkRandomAccess
         _api._validateContentResponse(response, () {
           if (response.statusCode == 200) {
             if (_preview == null) throw QuarkStorageSource.rangeUnsupported;
-            throw const SourceException(
+            throw SourceException(
               kind: SourceErrorKind.rangeUnsupported,
-              message: '夸克 PDF 预览暂时无法分段读取。',
+              message: tr('夸克 PDF 预览暂时无法分段读取。'),
               retryable: false,
             );
           }

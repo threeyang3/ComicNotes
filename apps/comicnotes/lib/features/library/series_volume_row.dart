@@ -22,6 +22,7 @@ import '../offline/download_queue_ui.dart';
 
 import 'package:comicnotes_core/comicnotes_core.dart';
 import 'package:comicnotes_documents/comicnotes_documents.dart';
+import 'package:comicnotes_l10n/comicnotes_l10n.dart';
 import 'package:comicnotes_library/comicnotes_library.dart';
 import 'package:comicnotes_design/comicnotes_design.dart';
 import 'package:flutter/material.dart';
@@ -138,31 +139,43 @@ class SeriesVolumeRow extends StatelessWidget {
     final unavailable = availability != LibraryFileAvailability.readable;
     final preparing = entry.document.needsPreparation && !unavailable;
     final pageCount = entry.document.pageCount;
-    final pageUnit = entry.document.isReflowableEpub ? '节' : '页';
+    final pageUnit = entry.document.isReflowableEpub ? tr('节') : tr('页');
     final tinted = readingStyle == VolumeReadingStyle.tinted;
     final readingStatus = entry.isRead
-        ? '已读'
+        ? tr('已读')
         : entry.isReading
-        ? '在读'
-        : '未读';
+        ? tr('在读')
+        : tr('未读');
     final savedPage = entry.progress?.pageIndex;
     final currentPage = !preparing && savedPage != null && pageCount > 0
         ? (savedPage + 1).clamp(1, pageCount)
         : null;
     late final cinematicPosition = unavailable
-        ? '暂不可读'
+        ? tr('暂不可读')
         : entry.isRead
-        ? '已读${pageCount > 0 ? ' · $pageCount $pageUnit' : ''}'
+        ? (pageCount > 0
+              ? trf('已读 · {count} {unit}', {
+                  'count': pageCount,
+                  'unit': pageUnit,
+                })
+              : tr('已读'))
         : entry.hasResumePosition && savedPage != null
         ? pageCount > 0
-              ? '第 ${(savedPage + 1).clamp(1, pageCount)} / $pageCount $pageUnit'
-              : '第 ${savedPage + 1} $pageUnit · 总数未知'
+              ? trf('第 {page} / {total} {unit}', {
+                  'page': (savedPage + 1).clamp(1, pageCount),
+                  'total': pageCount,
+                  'unit': pageUnit,
+                })
+              : trf('第 {page} {unit} · 总数未知', {
+                  'page': savedPage + 1,
+                  'unit': pageUnit,
+                })
         : pageCount > 0
-        ? '未读 · $pageCount $pageUnit'
-        : '未读 · 页数未知';
+        ? trf('未读 · {count} {unit}', {'count': pageCount, 'unit': pageUnit})
+        : tr('未读 · 页数未知');
     final details = [
       if (touch || tinted || readingOnly) readingStatus,
-      if (touch && !unavailable && (imported || downloaded)) '离线可读',
+      if (touch && !unavailable && (imported || downloaded)) tr('离线可读'),
       if (currentPage == null && pageCount > 0) '$pageCount $pageUnit',
     ].join(' · ');
     final readColor = Theme.of(context).brightness == Brightness.dark
@@ -175,7 +188,7 @@ class SeriesVolumeRow extends StatelessWidget {
         : entry.isReading
         ? palette.accent.withValues(alpha: palette.dark ? .12 : .08)
         : null;
-    final toggleReadLabel = entry.isRead ? '标为未读' : '标为已读';
+    final toggleReadLabel = entry.isRead ? tr('标为未读') : tr('标为已读');
     final compact = layout == SeriesVolumeLayout.compact;
     final comfortable = layout == SeriesVolumeLayout.comfortable;
     final coverHeight = compact
@@ -193,9 +206,9 @@ class SeriesVolumeRow extends StatelessWidget {
     final statusLabel = preparing
         ? (entry.document.preparationError == null
               ? (entry.document.format == DocumentFormat.pdf
-                    ? '正在缓存 PDF 并解析 · 点击打开'
-                    : '准备页数与封面 · 点击优先打开')
-              : '解析失败 · 点击重试')
+                    ? tr('正在缓存 PDF 并解析 · 点击打开')
+                    : tr('准备页数与封面 · 点击优先打开'))
+              : tr('解析失败 · 点击重试'))
         : null;
     const detailsSize = Size.square(22);
     ButtonStyle actionStyle({Color? foregroundColor}) {
@@ -223,7 +236,7 @@ class SeriesVolumeRow extends StatelessWidget {
         ? SizedBox.square(
             dimension: detailsSize.width,
             child: IconButton(
-              tooltip: '文件详情',
+              tooltip: tr('文件详情'),
               style: actionStyle().copyWith(
                 fixedSize: WidgetStatePropertyAll(detailsSize),
                 minimumSize: WidgetStatePropertyAll(detailsSize),
@@ -264,7 +277,7 @@ class SeriesVolumeRow extends StatelessWidget {
     } else if (showUpload) {
       storageAction = onUpload != null
           ? IconButton(
-              tooltip: '上传到百度网盘',
+              tooltip: tr('上传到百度网盘'),
               onPressed: onUpload,
               style: actionStyle(foregroundColor: palette.accent),
               icon: actionGlyph(
@@ -273,7 +286,7 @@ class SeriesVolumeRow extends StatelessWidget {
               ),
             )
           : Tooltip(
-              message: '尚未上传网盘',
+              message: tr('尚未上传网盘'),
               child: SizedBox.square(
                 dimension: 30,
                 child: Icon(
@@ -315,7 +328,7 @@ class SeriesVolumeRow extends StatelessWidget {
           );
     final localMark = imported
         ? Tooltip(
-            message: '本地导入',
+            message: tr('本地导入'),
             child: Icon(
               CupertinoIcons.desktopcomputer,
               size: 13,
@@ -362,7 +375,7 @@ class SeriesVolumeRow extends StatelessWidget {
         ? VolumeCardActions(
             horizontal: true,
             details: CNPopupMenuButton<LibraryMenuCommand>(
-              tooltip: '本卷更多操作',
+              tooltip: tr('本卷更多操作'),
               padding: EdgeInsets.zero,
               position: PopupMenuPosition.under,
               style: actionStyle(),
@@ -442,7 +455,7 @@ class SeriesVolumeRow extends StatelessWidget {
                   context,
                   title: title,
                   editions: editions,
-                  status: unavailable ? '暂不可读' : readingStatus,
+                  status: unavailable ? tr('暂不可读') : readingStatus,
                   storageAction: !showGalleryTitle && selected == null
                       ? storageAction
                       : null,
@@ -626,7 +639,7 @@ class SeriesVolumeRow extends StatelessWidget {
                                                 color: palette.accent,
                                                 backgroundColor:
                                                     palette.progressTrack,
-                                                semanticsLabel: '阅读进度',
+                                                semanticsLabel: tr('阅读进度'),
                                               ),
                                             ),
                                           ),
@@ -638,8 +651,14 @@ class SeriesVolumeRow extends StatelessWidget {
                                             alignment: Alignment.centerLeft,
                                             child: Text(
                                               '$currentPage / $pageCount',
-                                              semanticsLabel:
-                                                  '第 $currentPage / $pageCount $pageUnit',
+                                              semanticsLabel: trf(
+                                                '第 {page} / {total} {unit}',
+                                                {
+                                                  'page': currentPage,
+                                                  'total': pageCount,
+                                                  'unit': pageUnit,
+                                                },
+                                              ),
                                               maxLines: 1,
                                               style: detailStyle,
                                             ),
@@ -663,16 +682,19 @@ class SeriesVolumeRow extends StatelessWidget {
                                         availability ==
                                                 LibraryFileAvailability
                                                     .disconnected
-                                            ? '暂不可读 · 来源账号未连接'
+                                            ? tr('暂不可读 · 来源账号未连接')
                                             : touch
                                             ? (entry.isSyncedOnly
-                                                  ? '已同步 · 此设备暂不可读'
-                                                  : '此设备暂不可读')
+                                                  ? tr('已同步 · 此设备暂不可读')
+                                                  : tr('此设备暂不可读'))
                                             : entry.originLocations.isNotEmpty
-                                            ? '暂不可读 · ${entry.originLocations.first}'
+                                            ? trf('暂不可读 · {location}', {
+                                                'location':
+                                                    entry.originLocations.first,
+                                              })
                                             : entry.isSyncedOnly
-                                            ? '已同步 · 此 Mac 暂不可读'
-                                            : '此 Mac 暂不可读',
+                                            ? tr('已同步 · 此 Mac 暂不可读')
+                                            : tr('此 Mac 暂不可读'),
                                         maxLines: 1,
                                         overflow: TextOverflow.ellipsis,
                                         style: detailStyle,
@@ -680,7 +702,7 @@ class SeriesVolumeRow extends StatelessWidget {
                                     ),
                                   if (entry.baiduUpload != null &&
                                       !entry.isSyncedOnly)
-                                    Text('已关联百度网盘副本', style: detailStyle),
+                                    Text(tr('已关联百度网盘副本'), style: detailStyle),
                                 ],
                               ),
                               if (editions.isNotEmpty)
@@ -846,7 +868,7 @@ class SeriesVolumeRow extends StatelessWidget {
               minHeight: portraitCard ? 2 : 3,
               color: palette.accent,
               backgroundColor: palette.progressTrack,
-              semanticsLabel: '阅读进度',
+              semanticsLabel: tr('阅读进度'),
             ),
           ),
       ],
@@ -954,9 +976,9 @@ class SeriesVolumeRow extends StatelessWidget {
         LibraryBookAction.delete: ?onPermanentlyDelete,
       },
       labels: {
-        if (entry.isRead) LibraryBookAction.toggleRead: '标为未读',
+        if (entry.isRead) LibraryBookAction.toggleRead: tr('标为未读'),
         if (hasHiddenPublicationVersions)
-          LibraryBookAction.resetCover: '恢复原漫画封面（同卷版本共用）',
+          LibraryBookAction.resetCover: tr('恢复原漫画封面（同卷版本共用）'),
         if (relocation != null) LibraryBookAction.relocate: relocation.label,
       },
     );

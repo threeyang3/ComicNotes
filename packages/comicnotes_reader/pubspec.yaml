@@ -8,6 +8,8 @@ environment:
   flutter: '>=3.35.0'
 
 dependencies:
+  comicnotes_l10n:
+    path: ../comicnotes_l10n
   comicnotes_design:
     path: ../comicnotes_design
   comicnotes_core:

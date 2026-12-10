@@ -16,6 +16,7 @@ import 'japanese_text_selection.dart';
 import 'reading_study_dialog.dart';
 import 'vocabulary_dialog.dart';
 import 'deepl_settings_dialog.dart';
+import 'package:comicnotes_l10n/comicnotes_l10n.dart';
 
 /// The dialog owns the session. Waiting for the route's departing animation
 /// ensures cancellation and disposal happen before the reader reveals a box.
@@ -104,11 +105,14 @@ class _ReaderTranslationDialogState extends State<ReaderTranslationDialog> {
       if (!mounted) return;
       cnShowNotice(
         context,
-        CNNotice(title: '已复制$label', kind: CNNoticeKind.success),
+        CNNotice(
+          title: trf('已复制{label}', {'label': label}),
+          kind: CNNoticeKind.success,
+        ),
         fallbackDuration: const Duration(seconds: 2),
       );
     } catch (_) {
-      if (mounted) setState(() => _localError = '未能复制，请重新尝试。');
+      if (mounted) setState(() => _localError = tr('未能复制，请重新尝试。'));
     }
   }
 
@@ -217,7 +221,7 @@ class _ReaderTranslationDialogState extends State<ReaderTranslationDialog> {
       cnShowNotice(
         context,
         CNNotice(
-          title: translation ? '已复制全部译文' : '已复制全部原文',
+          title: translation ? tr('已复制全部译文') : tr('已复制全部原文'),
           kind: CNNoticeKind.success,
         ),
       );
@@ -225,19 +229,19 @@ class _ReaderTranslationDialogState extends State<ReaderTranslationDialog> {
   });
 
   String get _stageLabel => switch (session.stage) {
-    ReaderTranslationStage.checking => '正在检查日文识别与翻译能力…',
-    ReaderTranslationStage.recognizing => '正在识别所选页面的日文…',
-    ReaderTranslationStage.translating => '正在翻译日文…',
-    ReaderTranslationStage.preparing => '正在准备系统语言资源，请留意系统提示。',
-    ReaderTranslationStage.ready => '修订会自动保存到本机。',
-    ReaderTranslationStage.empty => '未识别到文字。请缩小框选范围后重试。',
-    ReaderTranslationStage.cancelled => '本次任务已取消，已有结果和人工修订仍然保留。',
-    ReaderTranslationStage.unavailable => '当前设备暂时无法完成这项操作。',
+    ReaderTranslationStage.checking => tr('正在检查日文识别与翻译能力…'),
+    ReaderTranslationStage.recognizing => tr('正在识别所选页面的日文…'),
+    ReaderTranslationStage.translating => tr('正在翻译日文…'),
+    ReaderTranslationStage.preparing => tr('正在准备系统语言资源，请留意系统提示。'),
+    ReaderTranslationStage.ready => tr('修订会自动保存到本机。'),
+    ReaderTranslationStage.empty => tr('未识别到文字。请缩小框选范围后重试。'),
+    ReaderTranslationStage.cancelled => tr('本次任务已取消，已有结果和人工修订仍然保留。'),
+    ReaderTranslationStage.unavailable => tr('当前设备暂时无法完成这项操作。'),
     ReaderTranslationStage.unconfigured =>
       session.config.provider == ReadingTranslationProvider.deepl
-          ? '请先配置 DeepL API 密钥，再点击翻译。'
-          : '请先配置在线文本服务，再点击翻译。',
-    ReaderTranslationStage.failed => '本次处理未完成，可以重试。',
+          ? tr('请先配置 DeepL API 密钥，再点击翻译。')
+          : tr('请先配置在线文本服务，再点击翻译。'),
+    ReaderTranslationStage.failed => tr('本次处理未完成，可以重试。'),
   };
 
   @override
@@ -258,11 +262,13 @@ class _ReaderTranslationDialogState extends State<ReaderTranslationDialog> {
       title: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          const Text('日文阅读翻译'),
+          Text(tr('日文阅读翻译')),
           const SizedBox(height: 5),
           Text(
-            '第 ${request.pageIndex + 1} 页 · '
-            '${request.wholePage ? '原始整页' : '框选区域'} · 日文 → 简体中文',
+            trf('第 {pageIndex} 页 · {wholePage} · 日文 → 简体中文', {
+              'pageIndex': request.pageIndex + 1,
+              'wholePage': request.wholePage ? '原始整页' : '框选区域',
+            }),
             key: const ValueKey('translation-source-page'),
             style: TextStyle(
               fontSize: 12,
@@ -291,8 +297,8 @@ class _ReaderTranslationDialogState extends State<ReaderTranslationDialog> {
                     ),
                     initialValue: session.config.provider,
                     isExpanded: true,
-                    decoration: const InputDecoration(
-                      labelText: '翻译服务',
+                    decoration: InputDecoration(
+                      labelText: tr('翻译服务'),
                       isDense: true,
                       border: OutlineInputBorder(),
                     ),
@@ -302,13 +308,13 @@ class _ReaderTranslationDialogState extends State<ReaderTranslationDialog> {
                           value: ReadingTranslationProvider.apple,
                           child: Text(localTranslationName),
                         ),
-                      const DropdownMenuItem(
+                      DropdownMenuItem(
                         value: ReadingTranslationProvider.deepl,
-                        child: Text('DeepL（在线文本翻译）'),
+                        child: Text(tr('DeepL（在线文本翻译）')),
                       ),
-                      const DropdownMenuItem(
+                      DropdownMenuItem(
                         value: ReadingTranslationProvider.online,
-                        child: Text('AI 翻译（在线文本服务）'),
+                        child: Text(tr('AI 翻译（在线文本服务）')),
                       ),
                     ],
                     onChanged: session.busy
@@ -325,7 +331,9 @@ class _ReaderTranslationDialogState extends State<ReaderTranslationDialog> {
                     onPressed: session.busy
                         ? null
                         : () => unawaited(_run(session.prepareApple)),
-                    child: Text(Platform.isAndroid ? '下载本机翻译语言包' : '准备系统语言资源'),
+                    child: Text(
+                      Platform.isAndroid ? tr('下载本机翻译语言包') : tr('准备系统语言资源'),
+                    ),
                   ),
                 if (session.stage == ReaderTranslationStage.unconfigured &&
                     (online || deepl))
@@ -335,17 +343,17 @@ class _ReaderTranslationDialogState extends State<ReaderTranslationDialog> {
                         : () => unawaited(
                             deepl ? _configureDeepL() : _configureOnline(),
                           ),
-                    child: Text(deepl ? '配置 DeepL' : '配置 AI 服务'),
+                    child: Text(deepl ? tr('配置 DeepL') : tr('配置 AI 服务')),
                   ),
               ],
             ),
             const SizedBox(height: 8),
             Text(
               deepl
-                  ? '仅将识别出的日文发送给 DeepL，使用你的 API 额度；不使用 AI 提示词。'
+                  ? tr('仅将识别出的日文发送给 DeepL，使用你的 API 额度；不使用 AI 提示词。')
                   : online
-                  ? '仅发送识别出的日文和必要翻译指令，费用由所选服务提供方收取。'
-                  : session.appleAvailability?.message ?? '识别和系统翻译在本机进行。',
+                  ? tr('仅发送识别出的日文和必要翻译指令，费用由所选服务提供方收取。')
+                  : session.appleAvailability?.message ?? tr('识别和系统翻译在本机进行。'),
               style: TextStyle(fontSize: 12, color: palette.textSecondary),
             ),
             const SizedBox(height: 10),
@@ -373,12 +381,12 @@ class _ReaderTranslationDialogState extends State<ReaderTranslationDialog> {
               ),
             if (session.ocrCacheHit && session.entries.isNotEmpty)
               Text(
-                '已复用本机识别结果',
+                tr('已复用本机识别结果'),
                 style: TextStyle(fontSize: 11, color: palette.textTertiary),
               ),
             if (request.wholePage && session.entries.length > 1)
               Text(
-                '条目按基础位置排列，可点“定位原文”核对阅读顺序。',
+                tr('条目按基础位置排列，可点“定位原文”核对阅读顺序。'),
                 style: TextStyle(fontSize: 11, color: palette.textTertiary),
               ),
             const SizedBox(height: 12),
@@ -398,7 +406,7 @@ class _ReaderTranslationDialogState extends State<ReaderTranslationDialog> {
       ),
       actions: [
         CNPopupMenuButton<String>(
-          tooltip: '阅读辅助操作',
+          tooltip: tr('阅读辅助操作'),
           enabled: !session.busy,
           icon: const CNSystemSymbol(
             'ellipsis',
@@ -406,26 +414,26 @@ class _ReaderTranslationDialogState extends State<ReaderTranslationDialog> {
             size: 18,
           ),
           itemBuilder: (_) => [
-            const PopupMenuItem(value: 'settings', child: Text('AI 服务与提示词…')),
-            const PopupMenuItem(value: 'deepl', child: Text('DeepL 设置…')),
+            PopupMenuItem(value: 'settings', child: Text(tr('AI 服务与提示词…'))),
+            PopupMenuItem(value: 'deepl', child: Text(tr('DeepL 设置…'))),
             if (session.vocabulary != null)
-              const PopupMenuItem(value: 'vocabulary', child: Text('生词本…')),
+              PopupMenuItem(value: 'vocabulary', child: Text(tr('生词本…'))),
             if (session.entries.isNotEmpty) ...[
               const PopupMenuDivider(),
-              const PopupMenuItem(value: 'copy_source', child: Text('复制全部原文')),
+              PopupMenuItem(value: 'copy_source', child: Text(tr('复制全部原文'))),
               if (session.entries.any(
                 (entry) => (entry.effectiveTranslation ?? '').trim().isNotEmpty,
               ))
-                const PopupMenuItem(
+                PopupMenuItem(
                   value: 'copy_translation',
-                  child: Text('复制全部译文'),
+                  child: Text(tr('复制全部译文')),
                 ),
             ],
             const PopupMenuDivider(),
-            const PopupMenuItem(value: 'recognize', child: Text('重新识别')),
-            const PopupMenuItem(
+            PopupMenuItem(value: 'recognize', child: Text(tr('重新识别'))),
+            PopupMenuItem(
               value: 'clear',
-              child: Text('清理机器缓存（保留人工修订和生词本）'),
+              child: Text(tr('清理机器缓存（保留人工修订和生词本）')),
             ),
           ],
           onSelected: (action) {
@@ -456,7 +464,7 @@ class _ReaderTranslationDialogState extends State<ReaderTranslationDialog> {
         ),
         if (request.requestNextSelection != null)
           Tooltip(
-            message: '关闭当前结果并框选下一处',
+            message: tr('关闭当前结果并框选下一处'),
             child: TextButton.icon(
               key: const ValueKey('translation-continue-selection'),
               onPressed: request.isCurrent() ? _continueSelection : null,
@@ -465,11 +473,11 @@ class _ReaderTranslationDialogState extends State<ReaderTranslationDialog> {
                 fallback: CupertinoIcons.viewfinder,
                 size: 16,
               ),
-              label: const Text('继续框选'),
+              label: Text(tr('继续框选')),
             ),
           ),
         if (session.busy)
-          OutlinedButton(onPressed: session.cancel, child: const Text('取消任务'))
+          OutlinedButton(onPressed: session.cancel, child: Text(tr('取消任务')))
         else if (session.entries.isEmpty &&
             (session.stage == ReaderTranslationStage.failed ||
                 session.stage == ReaderTranslationStage.empty ||
@@ -477,16 +485,18 @@ class _ReaderTranslationDialogState extends State<ReaderTranslationDialog> {
           FilledButton(
             onPressed: () =>
                 unawaited(_run(() => session.start(forceOcr: true))),
-            child: const Text('重试识别'),
+            child: Text(tr('重试识别')),
           )
         else
           FilledButton(
             onPressed: !session.entries.any((entry) => !entry.historicalResult)
                 ? null
                 : () => unawaited(_run(() => session.translate())),
-            child: Text(Platform.isAndroid && !online ? '用 Google 翻译' : '翻译'),
+            child: Text(
+              Platform.isAndroid && !online ? tr('用 Google 翻译') : tr('翻译'),
+            ),
           ),
-        TextButton(onPressed: _close, child: const Text('关闭')),
+        TextButton(onPressed: _close, child: Text(tr('关闭'))),
       ],
     );
   }
@@ -505,7 +515,7 @@ class _ReaderTranslationDialogState extends State<ReaderTranslationDialog> {
           ),
           const SizedBox(height: 12),
           Text(
-            session.busy ? '结果将在这里显示' : _stageLabel,
+            session.busy ? tr('结果将在这里显示') : _stageLabel,
             textAlign: TextAlign.center,
             style: TextStyle(color: palette.textSecondary),
           ),
@@ -539,12 +549,12 @@ class _ReaderTranslationDialogState extends State<ReaderTranslationDialog> {
               ),
               if (entry.retainedCorrection)
                 Text(
-                  '保留的人工修订',
+                  tr('保留的人工修订'),
                   style: TextStyle(fontSize: 12, color: palette.textSecondary),
                 ),
               if (entry.historicalResult)
                 Text(
-                  '以前保存的结果',
+                  tr('以前保存的结果'),
                   style: TextStyle(fontSize: 12, color: palette.textSecondary),
                 ),
               TextButton.icon(
@@ -556,7 +566,7 @@ class _ReaderTranslationDialogState extends State<ReaderTranslationDialog> {
                   fallback: CupertinoIcons.scope,
                   size: 15,
                 ),
-                label: const Text('定位原文'),
+                label: Text(tr('定位原文')),
               ),
               TextButton(
                 onPressed: session.busy || entry.historicalResult
@@ -569,7 +579,7 @@ class _ReaderTranslationDialogState extends State<ReaderTranslationDialog> {
                           ),
                         ),
                       ),
-                child: const Text('重译此条'),
+                child: Text(tr('重译此条')),
               ),
             ],
           ),
@@ -577,7 +587,7 @@ class _ReaderTranslationDialogState extends State<ReaderTranslationDialog> {
             Padding(
               padding: const EdgeInsets.only(bottom: 8),
               child: Text(
-                '此条有并发修订，请在同步设置核对保留的版本后再编辑。',
+                tr('此条有并发修订，请在同步设置核对保留的版本后再编辑。'),
                 style: TextStyle(fontSize: 12, color: palette.warning),
               ),
             ),
@@ -586,33 +596,37 @@ class _ReaderTranslationDialogState extends State<ReaderTranslationDialog> {
               padding: const EdgeInsets.only(bottom: 8),
               child: Text(
                 entry.historicalResult
-                    ? '保存时的译文已标记为待核对。'
+                    ? tr('保存时的译文已标记为待核对。')
                     : entry.translationCorrection != null
-                    ? '原文已修改，请核对人工译文；重译结果显示在下方。'
-                    : '原文已修改，旧译文需要更新。',
+                    ? tr('原文已修改，请核对人工译文；重译结果显示在下方。')
+                    : tr('原文已修改，旧译文需要更新。'),
                 style: TextStyle(fontSize: 12, color: palette.warning),
               ),
             ),
           LayoutBuilder(
             builder: (_, constraints) {
               final sourcePanel = _textPanel(
-                title: entry.sourceCorrection != null ? '日文 · 已修订' : '日文',
+                title: entry.sourceCorrection != null
+                    ? tr('日文 · 已修订')
+                    : tr('日文'),
                 text: entry.effectiveSource,
-                onCopy: () => unawaited(_copy(entry.effectiveSource, '原文')),
+                onCopy: () => unawaited(_copy(entry.effectiveSource, tr('原文'))),
                 onEdit: () => unawaited(_edit(entry, source: true)),
                 editable: !entry.historicalResult,
                 studyEntry: entry,
                 children: [
                   if (entry.sourceCorrection != null)
-                    _reference('原始识别', entry.block.text),
+                    _reference(tr('原始识别'), entry.block.text),
                 ],
               );
               final translatedPanel = _textPanel(
-                title: entry.translationCorrection != null ? '中文 · 人工译文' : '中文',
-                text: translation ?? '尚未翻译',
+                title: entry.translationCorrection != null
+                    ? tr('中文 · 人工译文')
+                    : tr('中文'),
+                text: translation ?? tr('尚未翻译'),
                 onCopy: translation == null
                     ? null
-                    : () => unawaited(_copy(translation, '译文')),
+                    : () => unawaited(_copy(translation, tr('译文'))),
                 onEdit: () => unawaited(_edit(entry, source: false)),
                 editable: !entry.historicalResult,
                 children: [
@@ -621,8 +635,8 @@ class _ReaderTranslationDialogState extends State<ReaderTranslationDialog> {
                       padding: const EdgeInsets.only(top: 8),
                       child: Text(
                         entry.historicalResult
-                            ? '此条为以前保存的结果，当前仅供查阅。'
-                            : '重译会保留这份人工译文。',
+                            ? tr('此条为以前保存的结果，当前仅供查阅。')
+                            : tr('重译会保留这份人工译文。'),
                         style: TextStyle(
                           fontSize: 11,
                           color: palette.textSecondary,
@@ -632,10 +646,10 @@ class _ReaderTranslationDialogState extends State<ReaderTranslationDialog> {
                     if (entry.machineTranslation case final machine?)
                       _reference(
                         entry.historicalResult
-                            ? '以前保存的机器译文'
+                            ? tr('以前保存的机器译文')
                             : entry.machineTranslationIsCurrent
-                            ? '机器译文（供对照）'
-                            : '旧机器译文（原文已修改）',
+                            ? tr('机器译文（供对照）')
+                            : tr('旧机器译文（原文已修改）'),
                         machine.text,
                       ),
                   ],
@@ -694,7 +708,7 @@ class _ReaderTranslationDialogState extends State<ReaderTranslationDialog> {
                 ),
               ),
               IconButton(
-                tooltip: '复制$title',
+                tooltip: trf('复制{title}', {'title': title}),
                 onPressed: onCopy,
                 icon: const CNSystemSymbol(
                   'doc.on.doc',
@@ -704,7 +718,7 @@ class _ReaderTranslationDialogState extends State<ReaderTranslationDialog> {
               ),
               TextButton(
                 onPressed: session.busy || !editable ? null : onEdit,
-                child: const Text('修订'),
+                child: Text(tr('修订')),
               ),
             ],
           ),
@@ -756,10 +770,12 @@ class _ReaderTranslationDialogState extends State<ReaderTranslationDialog> {
 }
 
 String _operationError(Object error) => switch (error) {
-  PersonalDataConflictException() => '${error.message} 当前草稿仍保留，可先复制后核对。',
+  PersonalDataConflictException() => trf('{message} 当前草稿仍保留，可先复制后核对。', {
+    'message': error.message,
+  }),
   TranslationFailure() => error.message,
   FormatException() => error.message,
-  _ => '操作未完成，请重试。已有结果和人工修订仍然保留。',
+  _ => tr('操作未完成，请重试。已有结果和人工修订仍然保留。'),
 };
 
 class _TranslationTextEditor extends StatefulWidget {
@@ -792,7 +808,7 @@ class _TranslationTextEditorState extends State<_TranslationTextEditor> {
     final value = _text.text.trim();
     final limit = widget.source ? 8000 : 16000;
     if (value.isEmpty || value.length > limit) {
-      setState(() => _error = '请输入 1–$limit 个字符。');
+      setState(() => _error = trf('请输入 1–{limit} 个字符。', {'limit': limit}));
       return;
     }
     _commit(value);
@@ -809,14 +825,16 @@ class _TranslationTextEditorState extends State<_TranslationTextEditor> {
 
   @override
   Widget build(BuildContext context) => CNDialog(
-    title: Text(widget.source ? '修订日文原文' : '修订中文译文'),
+    title: Text(widget.source ? tr('修订日文原文') : tr('修订中文译文')),
     maxWidth: 620,
     content: Column(
       mainAxisSize: MainAxisSize.min,
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
         Text(
-          widget.source ? '保存后，关联的旧译文会标记为待更新。' : '人工译文优先显示，重新翻译会另外保留机器结果供你对照。',
+          widget.source
+              ? tr('保存后，关联的旧译文会标记为待更新。')
+              : tr('人工译文优先显示，重新翻译会另外保留机器结果供你对照。'),
           style: TextStyle(
             fontSize: 12,
             color: CNPalette.of(context).textSecondary,
@@ -837,7 +855,7 @@ class _TranslationTextEditorState extends State<_TranslationTextEditor> {
             maxLines: 12,
             maxLength: widget.source ? 8000 : 16000,
             decoration: InputDecoration(
-              labelText: widget.source ? '日文原文' : '中文译文',
+              labelText: widget.source ? tr('日文原文') : tr('中文译文'),
               errorText: _error,
               border: const OutlineInputBorder(),
               alignLabelWithHint: true,
@@ -853,13 +871,13 @@ class _TranslationTextEditorState extends State<_TranslationTextEditor> {
       if (widget.hasCorrection)
         TextButton(
           onPressed: () => _commit(null),
-          child: Text(widget.source ? '恢复原始识别' : '恢复机器译文'),
+          child: Text(widget.source ? tr('恢复原始识别') : tr('恢复机器译文')),
         ),
       TextButton(
         onPressed: () => Navigator.of(context).pop(),
-        child: const Text('取消'),
+        child: Text(tr('取消')),
       ),
-      FilledButton(onPressed: _save, child: const Text('保存修订')),
+      FilledButton(onPressed: _save, child: Text(tr('保存修订'))),
     ],
   );
 }

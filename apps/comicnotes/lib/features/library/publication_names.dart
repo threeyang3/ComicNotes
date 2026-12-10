@@ -1,4 +1,5 @@
 import 'package:comicnotes_core/comicnotes_core.dart';
+import 'package:comicnotes_l10n/comicnotes_l10n.dart';
 import 'package:comicnotes_library/comicnotes_library.dart';
 import 'package:path/path.dart' as p;
 
@@ -9,12 +10,14 @@ String? originalVolumeFilename(LibraryEntry entry) {
   final stored = entry.document.originalFilename?.trim();
   if (stored != null && stored.isNotEmpty) return stored;
 
+  final originLabel = tr('原始位置');
+  final managedLabel = tr('本机副本路径');
   final paths = knownBookFilePaths(entry);
   for (final source in [
-    ...paths.where((source) => source.label == '原始位置'),
-    ...paths.where((source) => source.label != '原始位置'),
+    ...paths.where((source) => source.label == originLabel),
+    ...paths.where((source) => source.label != originLabel),
   ]) {
-    if (source.label == '本机副本路径') continue;
+    if (source.label == managedLabel) continue;
     final path = source.path;
     final name = path.contains(r'\')
         ? p.windows.basename(path)

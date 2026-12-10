@@ -1,3 +1,4 @@
+import 'package:comicnotes_l10n/comicnotes_l10n.dart';
 import 'package:comicnotes_translation/comicnotes_translation.dart';
 
 import '../../platform/keychain_credential_store.dart';
@@ -70,7 +71,7 @@ Future<void> configureTranslationService({
     if (endpoint.isNotEmpty) {
       final uri = Uri.tryParse(endpoint);
       if (uri == null) {
-        throw const TranslationFailure('configuration', '服务地址无效。');
+        throw TranslationFailure('configuration', tr('服务地址无效。'));
       }
       ChatCompletionsTranslationProvider.validateEndpoint(uri);
       await credentials.delete(
@@ -81,7 +82,7 @@ Future<void> configureTranslationService({
   }
   final uri = Uri.tryParse(edit.endpoint.trim());
   if (uri == null) {
-    throw const TranslationFailure('configuration', '服务地址无效。');
+    throw TranslationFailure('configuration', tr('服务地址无效。'));
   }
   ChatCompletionsTranslationProvider.validateEndpoint(uri);
   TranslationPrompts.validate(edit.translationPrompt);
@@ -93,18 +94,18 @@ Future<void> configureTranslationService({
     explanationPrompt: edit.explanationPrompt,
   );
   if (next.model.isEmpty || next.model.length > 256) {
-    throw const TranslationFailure('configuration', '请填写有效的模型名称。');
+    throw TranslationFailure('configuration', tr('请填写有效的模型名称。'));
   }
   final secret = edit.apiKey?.trim();
   if (secret != null && secret.isNotEmpty) {
     if (secret.length > 16384 ||
         secret.contains('\r') ||
         secret.contains('\n')) {
-      throw const TranslationFailure('configuration', '服务密钥格式无效。');
+      throw TranslationFailure('configuration', tr('服务密钥格式无效。'));
     }
     await credentials.writeSecret(next.credentialReference, secret);
   } else if (!await hasTranslationCredential(next, credentials)) {
-    throw const TranslationFailure('configuration', '此服务尚未保存密钥，请填写。');
+    throw TranslationFailure('configuration', tr('此服务尚未保存密钥，请填写。'));
   }
   // Merge only this form's AI fields into the latest settings. A DeepL edit or
   // explicit provider choice may have completed while Keychain was awaited.
@@ -142,11 +143,11 @@ Future<void> configureDeepLService({
   final secret = edit.apiKey?.trim();
   if (secret != null && secret.isNotEmpty) {
     if (!RegExp(r'^[\x21-\x7e]{1,4096}$').hasMatch(secret)) {
-      throw const TranslationFailure('configuration', 'DeepL 密钥格式无效。');
+      throw TranslationFailure('configuration', tr('DeepL 密钥格式无效。'));
     }
     await credentials.writeSecret(next.deeplCredentialReference, secret);
   } else if (!await hasDeepLCredential(next, credentials)) {
-    throw const TranslationFailure('configuration', '此 DeepL 服务尚未保存密钥，请填写。');
+    throw TranslationFailure('configuration', tr('此 DeepL 服务尚未保存密钥，请填写。'));
   }
   if (current()) {
     // Preserve AI fields and the user's latest explicit page provider choice.

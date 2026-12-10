@@ -2,6 +2,7 @@ import 'dart:convert';
 
 import 'package:comicnotes_core/comicnotes_core.dart';
 import 'package:comicnotes_database/comicnotes_database.dart';
+import 'package:comicnotes_l10n/comicnotes_l10n.dart';
 
 import 'companion_codec.dart';
 import 'companion_identity.dart';
@@ -30,7 +31,7 @@ final class ManjianCompanion {
     final ancestry = parents.toSet().toList()..sort();
     if (ancestry.length > companionMaxRevisions ||
         ancestry.any((value) => !companionShaPattern.hasMatch(value))) {
-      throw const FormatException('外挂资料修订关系无效。');
+      throw FormatException(tr('外挂资料修订关系无效。'));
     }
     final portable = _portableContent(content, identity.pageCount);
     final data = _payload(identity, documentHint, portable, ancestry);
@@ -42,7 +43,7 @@ final class ManjianCompanion {
       companionDigest(data),
     );
     if (utf8.encode(result.encode()).length > companionMaxBytes) {
-      throw const FormatException('外挂资料超过 8 MiB。');
+      throw FormatException(tr('外挂资料超过 8 MiB。'));
     }
     return result;
   }
@@ -75,7 +76,7 @@ final class ManjianCompanion {
 
   factory ManjianCompanion.decode(String text) {
     if (utf8.encode(text).length > companionMaxBytes) {
-      throw const FormatException('外挂资料超过 8 MiB。');
+      throw FormatException(tr('外挂资料超过 8 MiB。'));
     }
     final raw = companionObject(jsonDecode(text), {
       'schema',
@@ -88,20 +89,20 @@ final class ManjianCompanion {
     });
     if (raw['schema'] != 'manjian-sidecar' ||
         !const {1, 2}.contains(raw['version'])) {
-      throw const FormatException('外挂资料版本不受支持，未覆盖或降级写入。');
+      throw FormatException(tr('外挂资料版本不受支持，未覆盖或降级写入。'));
     }
     final identity = CompanionIdentity.fromJson(raw['identity']);
     if ((raw['version'] == 2) != identity.isSampled) {
-      throw const FormatException('外挂版本与核验证据类型不一致。');
+      throw FormatException(tr('外挂版本与核验证据类型不一致。'));
     }
     final hint = companionText(raw['documentHint'], limit: 128);
     if (raw['parents'] is! List ||
         (raw['parents'] as List).length > companionMaxRevisions) {
-      throw const FormatException('外挂资料修订关系无效。');
+      throw FormatException(tr('外挂资料修订关系无效。'));
     }
     final parents = (raw['parents'] as List).map(companionHash).toList();
     if (parents.toSet().length != parents.length) {
-      throw const FormatException('外挂资料父修订重复。');
+      throw FormatException(tr('外挂资料父修订重复。'));
     }
     final contentRaw = companionObject(raw['content'], {
       'overridesChapters',
@@ -111,7 +112,7 @@ final class ManjianCompanion {
     });
     if (contentRaw['chapters'] is! List ||
         (contentRaw['chapters'] as List).length > maximumEditorialChapters) {
-      throw const FormatException('外挂目录无效。');
+      throw FormatException(tr('外挂目录无效。'));
     }
     for (final chapter in contentRaw['chapters'] as List) {
       companionObject(chapter, {
@@ -129,12 +130,12 @@ final class ManjianCompanion {
     final revision = companionHash(raw['revision']);
     final payload = Map<String, Object?>.from(raw)..remove('revision');
     if (companionDigest(payload) != revision || parents.contains(revision)) {
-      throw const FormatException('外挂资料摘要或修订关系校验失败。');
+      throw FormatException(tr('外挂资料摘要或修订关系校验失败。'));
     }
     final portable = _portableContent(content, identity.pageCount);
     if (companionCanonical(portable.toJson()) !=
         companionCanonical(contentRaw)) {
-      throw const FormatException('外挂资料不是可移植的章节快照。');
+      throw FormatException(tr('外挂资料不是可移植的章节快照。'));
     }
     return ManjianCompanion._(
       identity,
@@ -148,7 +149,7 @@ final class ManjianCompanion {
   EditorialContent forPages(List<DocumentPage> pages) {
     if (pages.length != identity.pageCount ||
         companionDigest(companionPageMap(pages)) != identity.pageMapDigest) {
-      throw StateError('页面映射不符，未采用旧目录。');
+      throw StateError(tr('页面映射不符，未采用旧目录。'));
     }
     return content.copyWith(
       chapters: [
@@ -166,7 +167,7 @@ EditorialContent _portableContent(EditorialContent content, int count) {
   if (content.chapters.any(
     (chapter) => chapter.pageIndex < 0 || chapter.pageIndex >= count,
   )) {
-    throw const FormatException('外挂目录页码越界。');
+    throw FormatException(tr('外挂目录页码越界。'));
   }
   return content.copyWith(
     chapters: [
@@ -206,13 +207,13 @@ final class CompanionBundle {
   }) : records = List.unmodifiable(records),
        names = Map.unmodifiable(names) {
     if (this.records.length > companionMaxRevisions) {
-      throw StateError('外挂修订过多，请先人工整理；不会忽略较旧文件后覆盖。');
+      throw StateError(tr('外挂修订过多，请先人工整理；不会忽略较旧文件后覆盖。'));
     }
     final unique = <String, ManjianCompanion>{};
     for (final record in this.records) {
       final previous = unique[record.revision];
       if (previous != null && previous.encode() != record.encode()) {
-        throw StateError('同一外挂修订有不同内容。');
+        throw StateError(tr('同一外挂修订有不同内容。'));
       }
       unique[record.revision] = record;
     }
@@ -221,7 +222,7 @@ final class CompanionBundle {
       unique.values.where((record) => !parents.contains(record.revision)),
     );
     if (unique.isNotEmpty && heads.isEmpty) {
-      throw StateError('外挂资料修订存在循环。');
+      throw StateError(tr('外挂资料修订存在循环。'));
     }
   }
 
@@ -235,12 +236,14 @@ final class CompanionBundle {
     if (current.isSampled &&
         records.any((record) => !record.identity.isSampled)) {
       throw StateError(
-        '此位置包含旧版全文件校验快照。旧文件已保留；'
-        '抽样不能证明其 SHA-256，不会下载整本或静默转换旧证据。',
+        tr(
+          '此位置包含旧版全文件校验快照。旧文件已保留；'
+          '抽样不能证明其 SHA-256，不会下载整本或静默转换旧证据。',
+        ),
       );
     }
     if (records.any((record) => !record.identity.sameContent(current))) {
-      throw StateError('外挂资料与当前漫画的核验证据不符，已停止处理。');
+      throw StateError(tr('外挂资料与当前漫画的核验证据不符，已停止处理。'));
     }
   }
 }

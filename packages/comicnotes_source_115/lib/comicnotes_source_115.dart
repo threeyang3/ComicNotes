@@ -9,6 +9,7 @@ import 'dart:typed_data';
 import 'package:comicnotes_core/comicnotes_core.dart';
 import 'package:comicnotes_sources/comicnotes_sources.dart';
 import 'package:crypto/crypto.dart';
+import 'package:comicnotes_l10n/comicnotes_l10n.dart';
 
 part 'src/pan115_api.dart';
 part 'src/pan115_credentials.dart';
@@ -48,48 +49,48 @@ String? _id(Object? value) {
   return text is String && _decimalId.hasMatch(text) ? text : null;
 }
 
-const _protocol = SourceException(
+final _protocol = SourceException(
   kind: SourceErrorKind.protocol,
-  message: '115 返回了无法使用的数据。',
+  message: tr('115 返回了无法使用的数据。'),
   retryable: false,
 );
-const _changed = SourceException(
+final _changed = SourceException(
   kind: SourceErrorKind.integrity,
-  message: '115 文件内容已变化或校验失败。',
+  message: tr('115 文件内容已变化或校验失败。'),
   retryable: false,
 );
-const _notFound = SourceException(
+final _notFound = SourceException(
   kind: SourceErrorKind.notFound,
-  message: '115 文件或目录不存在。',
+  message: tr('115 文件或目录不存在。'),
   retryable: false,
 );
-const _forbidden = SourceException(
+final _forbidden = SourceException(
   kind: SourceErrorKind.forbidden,
-  message: '当前 115 授权无权访问此文件或目录。',
+  message: tr('当前 115 授权无权访问此文件或目录。'),
   retryable: false,
 );
-const _originalUnavailable = SourceException(
+final _originalUnavailable = SourceException(
   kind: SourceErrorKind.originalUnavailable,
-  message: '115 暂时不允许访问此文件的原件。',
+  message: tr('115 暂时不允许访问此文件的原件。'),
   retryable: false,
 );
-const _unauthorized = SourceException(
+final _unauthorized = SourceException(
   kind: SourceErrorKind.unauthorized,
-  message: '115 账号需要更新授权。',
+  message: tr('115 账号需要更新授权。'),
   retryable: false,
 );
-const _unavailable = SourceException(
+final _unavailable = SourceException(
   kind: SourceErrorKind.unavailable,
-  message: '115 服务暂时不可用，请稍后重试。',
+  message: tr('115 服务暂时不可用，请稍后重试。'),
   retryable: true,
 );
-const _timeout = SourceException(
+final _timeout = SourceException(
   kind: SourceErrorKind.timeout,
-  message: '等待 115 响应超时。',
+  message: tr('等待 115 响应超时。'),
   retryable: true,
 );
-const _offline = SourceException(
+final _offline = SourceException(
   kind: SourceErrorKind.offline,
-  message: '无法连接 115 服务，请检查网络。',
+  message: tr('无法连接 115 服务，请检查网络。'),
   retryable: true,
 );

@@ -1,4 +1,5 @@
 import 'package:comicnotes_design/comicnotes_design.dart';
+import 'package:comicnotes_l10n/comicnotes_l10n.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
@@ -63,7 +64,9 @@ class _ShortcutRecorderState extends State<_ShortcutRecorder> {
           width: 360,
           child: Text(
             _error ??
-                (chord == null ? '按下要使用的组合键。' : ShortcutChord.display(chord)),
+                (chord == null
+                    ? tr('按下要使用的组合键。')
+                    : ShortcutChord.display(chord)),
             style: TextStyle(
               color: _error == null
                   ? null
@@ -75,21 +78,21 @@ class _ShortcutRecorderState extends State<_ShortcutRecorder> {
       actions: [
         TextButton(
           onPressed: () => Navigator.pop(context, ShortcutChord.useDefaults),
-          child: const Text('恢复默认'),
+          child: Text(tr('恢复默认')),
         ),
         TextButton(
           onPressed: () => Navigator.pop(context, ShortcutChord.disabled),
-          child: const Text('停用'),
+          child: Text(tr('停用')),
         ),
         TextButton(
           onPressed: () => Navigator.pop(context),
-          child: const Text('取消'),
+          child: Text(tr('取消')),
         ),
         FilledButton(
           onPressed: chord == null
               ? null
               : () => Navigator.pop(context, _draft),
-          child: const Text('保存'),
+          child: Text(tr('保存')),
         ),
       ],
     );

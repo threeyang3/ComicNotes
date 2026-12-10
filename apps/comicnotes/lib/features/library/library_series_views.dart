@@ -17,6 +17,7 @@ import '../covers/cover_cache.dart';
 import '../covers/comic_cover.dart';
 
 import 'package:comicnotes_core/comicnotes_core.dart';
+import 'package:comicnotes_l10n/comicnotes_l10n.dart';
 import 'package:comicnotes_library/comicnotes_library.dart';
 import 'package:comicnotes_design/comicnotes_design.dart';
 import 'package:flutter/material.dart';
@@ -39,11 +40,11 @@ _latestSeriesReading(SeriesSummary summary, [SeriesSummary? selected]) {
     volume: volume != summary.series.title
         ? volume
         : reading.publicationCount == 1
-        ? '单本'
-        : '未分卷',
+        ? tr('单本')
+        : tr('未分卷'),
     position: entry.document.pageCount > 0
         ? '${(entry.progressFraction * 100).round()}%'
-        : '第 ${progress.pageIndex + 1} 页',
+        : trf('第 {page} 页', {'page': progress.pageIndex + 1}),
     editionEntry: hasOtherEdition ? entry : null,
   );
 }
@@ -177,12 +178,17 @@ class _PublicationTile extends StatelessWidget {
     final seriesPercent = '${(seriesProgress * 100).round()}%';
     final count = seriesVolumeCount(summary, volumeCountMode);
     final countLabel = seriesCollectionCountLabel(summary, volumeCountMode);
-    final volumeCount = '共 $countLabel';
+    final volumeCount = trf('共 {count}', {'count': countLabel});
     final progressLabel = recent == null
-        ? (seriesProgress == 0 ? '系列未读' : '系列 $seriesPercent')
+        ? (seriesProgress == 0
+              ? tr('系列未读')
+              : trf('系列 {percent}', {'percent': seriesPercent}))
         : count == 1 && recent.position == seriesPercent
-        ? '系列 · $countLabel'
-        : '系列 $seriesPercent · $countLabel';
+        ? trf('系列 · {count}', {'count': countLabel})
+        : trf('系列 {percent} · {count}', {
+            'percent': seriesPercent,
+            'count': countLabel,
+          });
     void showMenuAt(Offset point) => _showSeriesMenu(
       context,
       point,
@@ -245,15 +251,22 @@ class _PublicationTile extends StatelessWidget {
                 ),
           progress: seriesProgress,
           progressLabel: progressLabel,
-          progressSemanticLabel: '系列进度',
+          progressSemanticLabel: tr('系列进度'),
           placeholderSeed: summary.series.id.value,
           semanticLabel: [
             summary.series.title,
             if (title != summary.series.title) title,
             volumeCount,
             if (recent != null)
-              '最近读到 ${[recent.volume, recent.position, if (recent.editionEntry case final entry?) ...editionLabelsForEntry(entry)].join('，')}',
-          ].join('，'),
+              trf('最近读到 {detail}', {
+                'detail': [
+                  recent.volume,
+                  recent.position,
+                  if (recent.editionEntry case final entry?)
+                    ...editionLabelsForEntry(entry),
+                ].join(tr('，')),
+              }),
+          ].join(tr('，')),
           onTap: batchSelected == null ? onOpen : onToggleBatch,
         ),
       ),
@@ -354,10 +367,10 @@ class LibrarySeriesList extends StatelessWidget {
     final reading = _reading(summary);
     if (reading.publications.isEmpty ||
         reading.unreadCount == reading.publicationCount) {
-      return '未读';
+      return tr('未读');
     }
     if (reading.publications.every((entry) => entry.isRead)) {
-      return '已读完';
+      return tr('已读完');
     }
     return '${(reading.progress * 100).round()}%';
   }
@@ -398,7 +411,7 @@ class LibrarySeriesList extends StatelessWidget {
     itemId: (summary) => summary.series.id,
     batchSelection: batchSelection,
     onToggleBatchItem: onToggleBatchItem,
-    titleLabel: '作品',
+    titleLabel: tr('作品'),
     title: (summary) => summary.series.title,
     visibleColumns: visibleColumns,
     columnStyles: columnStyles,
@@ -431,7 +444,7 @@ class LibrarySeriesList extends StatelessWidget {
       ),
       LibraryTableColumn(
         column: LibraryListColumn.volumes,
-        label: artbooks ? '册数' : null,
+        label: artbooks ? tr('册数') : null,
         width: 64,
         minTableWidth: 366,
         value: (summary) => '${_volumeCount(summary)}',
@@ -480,7 +493,7 @@ class LibrarySeriesList extends StatelessWidget {
         value: _progress,
         sortValue: (summary) => _reading(summary).progress,
         fields: (summary) => {
-          '百分比': '${(_reading(summary).progress * 100).round()}',
+          '百分比': '${(_reading(summary).progress * 100).round()}', // l10n-ignore
         },
       ),
       LibraryTableColumn(
@@ -490,8 +503,8 @@ class LibrarySeriesList extends StatelessWidget {
         value: _local,
         sortValue: _localCount,
         fields: (summary) => {
-          '本机数': '${_localCount(summary)}',
-          '总数': '${summary.documentCount}',
+          '本机数': '${_localCount(summary)}', // l10n-ignore
+          '总数': '${summary.documentCount}', // l10n-ignore
         },
       ),
       LibraryTableColumn(
@@ -513,7 +526,7 @@ class LibrarySeriesList extends StatelessWidget {
       () => onToggleWantToRead(summary),
     ),
     menu: (context, summary) => CNPopupMenuButton<LibraryMenuCommand>(
-      tooltip: '更多操作',
+      tooltip: tr('更多操作'),
       padding: EdgeInsets.zero,
       icon: const Icon(CupertinoIcons.ellipsis, size: 16),
       itemBuilder: (_) => seriesOverviewMenuItems(
@@ -548,31 +561,28 @@ class LibrarySeriesList extends StatelessWidget {
         relatedLinks: buildRelatedLinks?.call(info.id),
         facts: [
           if (info.author case final author? when author.isNotEmpty)
-            ('作者', author),
+            (tr('作者'), author),
           (
-            artbooks ? '册数' : '馆藏',
+            artbooks ? tr('册数') : tr('馆藏'),
             seriesCollectionCountLabel(summary, volumeCountMode),
           ),
           if (!artbooks && summary.hasPublicationStatus)
-            ('连载状态', info.publicationStatus.label),
+            (tr('连载状态'), info.publicationStatus.label),
           if (_latestSeriesReading(summary, selectedReadingScope?.call(summary))
               case final recent?) ...[
-            ('最近读到', '${recent.volume} · ${recent.position}'),
+            (tr('最近读到'), '${recent.volume} · ${recent.position}'),
             if (recent.editionEntry case final entry?)
               if (editionLabelsForEntry(entry) case final tags
                   when tags.isNotEmpty)
-                ('版本', tags.join(' · ')),
+                (tr('版本'), tags.join(' · ')),
           ],
           (LibraryListColumn.progress.seriesLabel, _progress(summary)),
-          ('本机文件', _local(summary)),
-          if (tags.isNotEmpty) ('题材', tags),
+          (tr('本机文件'), _local(summary)),
+          if (tags.isNotEmpty) (tr('题材'), tags),
         ],
         actions: [
-          TextButton(
-            onPressed: () => onOpen(summary),
-            child: const Text('作品详情'),
-          ),
-          TextButton(onPressed: () => onRead(summary), child: const Text('阅读')),
+          TextButton(onPressed: () => onOpen(summary), child: Text(tr('作品详情'))),
+          TextButton(onPressed: () => onRead(summary), child: Text(tr('阅读'))),
         ],
       );
     },

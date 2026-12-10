@@ -2,8 +2,10 @@ import 'dart:async';
 
 import 'package:comicnotes_application/comicnotes_application.dart';
 import 'package:comicnotes_design/comicnotes_design.dart';
+import 'package:comicnotes_l10n/comicnotes_l10n.dart';
 import 'package:flutter/foundation.dart' show defaultTargetPlatform, kIsWeb;
 import 'package:flutter/material.dart';
+import 'package:flutter_localizations/flutter_localizations.dart';
 
 import 'library_startup.dart';
 
@@ -37,6 +39,11 @@ class _AppBootstrapState extends State<AppBootstrap> {
   @override
   void initState() {
     super.initState();
+    AppLocale.current = resolveDeviceLanguage(
+      WidgetsBinding.instance.platformDispatcher.locales.map(
+        (locale) => locale.toLanguageTag(),
+      ),
+    );
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (mounted) unawaited(_initialize());
     });
@@ -103,6 +110,17 @@ class _AppBootstrapState extends State<AppBootstrap> {
     final progress = _progress;
     final windows = !kIsWeb && defaultTargetPlatform == TargetPlatform.windows;
     return MaterialApp(
+      locale: AppLocale.isJapanese ? const Locale('ja') : null,
+      supportedLocales: const [
+        Locale('en', 'US'),
+        Locale('zh', 'CN'),
+        Locale('ja'),
+      ],
+      localizationsDelegates: const [
+        GlobalMaterialLocalizations.delegate,
+        GlobalWidgetsLocalizations.delegate,
+        GlobalCupertinoLocalizations.delegate,
+      ],
       debugShowCheckedModeBanner: false,
       theme: windows ? CNTheme.light() : null,
       darkTheme: windows ? CNTheme.dark() : null,
@@ -127,7 +145,7 @@ class _AppBootstrapState extends State<AppBootstrap> {
                               onPressed: _busy
                                   ? null
                                   : () => unawaited(_initialize()),
-                              child: const Text('重新尝试'),
+                              child: Text(tr('重新尝试')),
                             ),
                             if (_canCancelRestore)
                               OutlinedButton(
@@ -136,7 +154,7 @@ class _AppBootstrapState extends State<AppBootstrap> {
                                     : () => unawaited(
                                         _cancelPendingRestoreAndRetry(),
                                       ),
-                                child: const Text('取消待执行恢复并保留原资料'),
+                                child: Text(tr('取消待执行恢复并保留原资料')),
                               ),
                           ],
                         ),
@@ -145,7 +163,7 @@ class _AppBootstrapState extends State<AppBootstrap> {
                   : Column(
                       mainAxisSize: MainAxisSize.min,
                       children: [
-                        const Text('正在打开漫笺'),
+                        Text(tr('正在打开漫笺')),
                         const SizedBox(height: 20),
                         LinearProgressIndicator(
                           value: progress == null || progress.total == 0
@@ -155,14 +173,19 @@ class _AppBootstrapState extends State<AppBootstrap> {
                         const SizedBox(height: 12),
                         Text(
                           progress == null || progress.total == 0
-                              ? '正在准备资料库…'
-                              : '正在检查离线文件：${progress.completed} / ${progress.total}',
+                              ? tr('正在准备资料库…')
+                              : trf('正在检查离线文件：{completed} / {total}', {
+                                  'completed': progress.completed,
+                                  'total': progress.total,
+                                }),
                         ),
                         if (progress != null && progress.fileBytes > 0) ...[
                           const SizedBox(height: 8),
                           Text(
-                            '正在校验：${_megabytes(progress.verifiedBytes)} / '
-                            '${_megabytes(progress.fileBytes)} MB',
+                            trf('正在校验：{verified} / {total} MB', {
+                              'verified': _megabytes(progress.verifiedBytes),
+                              'total': _megabytes(progress.fileBytes),
+                            }),
                           ),
                         ],
                       ],

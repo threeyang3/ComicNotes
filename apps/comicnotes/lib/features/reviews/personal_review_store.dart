@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:convert';
 
 import 'package:comicnotes_database/comicnotes_database.dart';
+import 'package:comicnotes_l10n/comicnotes_l10n.dart';
 import 'package:flutter/foundation.dart';
 import 'package:sqlite3/sqlite3.dart';
 
@@ -89,7 +90,7 @@ class PersonalReviewStore extends ChangeNotifier {
     final data = personalData;
     final id = _syncId(target);
     if (data == null || data.token(syncKind, id) != expectedToken) {
-      throw const ReviewConflictException('评价冲突已更新，请重新核对后再选择。');
+      throw ReviewConflictException(tr('评价冲突已更新，请重新核对后再选择。'));
     }
     data.resolve(syncKind, id, selectedKey, expectedToken: expectedToken);
   }
@@ -186,10 +187,10 @@ class PersonalReviewStore extends ChangeNotifier {
     validatePersonalComment(comment);
     final previous = get(target);
     if ((previous?.revision ?? 0) != expectedRevision) {
-      throw const ReviewConflictException('评价已在别处修改，请重新打开后再保存。');
+      throw ReviewConflictException(tr('评价已在别处修改，请重新打开后再保存。'));
     }
     if (conflictFor(target) != null) {
-      throw const ReviewConflictException('评价存在同步冲突，请先核对保留的候选。');
+      throw ReviewConflictException(tr('评价存在同步冲突，请先核对保留的候选。'));
     }
     final now = _now().toUtc();
     final next = PersonalReview(
@@ -238,7 +239,7 @@ class PersonalReviewStore extends ChangeNotifier {
           );
         }
         if (db.updatedRows != 1) {
-          throw const ReviewConflictException('评价已在别处修改，请重新打开后再保存。');
+          throw ReviewConflictException(tr('评价已在别处修改，请重新打开后再保存。'));
         }
         personalData?.write(
           syncKind,
@@ -304,12 +305,12 @@ class PersonalReviewStore extends ChangeNotifier {
           value.provider == source.provider &&
           value.accountScope == source.accountScope,
     )) {
-      throw const ReviewConflictException('此账号已关联其他条目，请先解除旧关联。');
+      throw ReviewConflictException(tr('此账号已关联其他条目，请先解除旧关联。'));
     }
     final db = database;
     if (db == null) {
       if (_links.values.any((values) => values.contains(source))) {
-        throw const ReviewConflictException('这条来源评价已关联另一个单本或系列。');
+        throw ReviewConflictException(tr('这条来源评价已关联另一个单本或系列。'));
       }
       _links[target] = [...existing, source];
     } else {
@@ -319,7 +320,7 @@ class PersonalReviewStore extends ChangeNotifier {
         _identityValues(source),
       );
       if (assigned.isNotEmpty) {
-        throw const ReviewConflictException('这条来源评价已关联另一个单本或系列。');
+        throw ReviewConflictException(tr('这条来源评价已关联另一个单本或系列。'));
       }
       db.execute(
         'INSERT INTO personal_review_links '
@@ -380,7 +381,7 @@ class PersonalReviewStore extends ChangeNotifier {
     ReviewSourceSnapshot snapshot,
   ) {
     if (!linkedSources(target).contains(snapshot.source)) {
-      throw const ReviewConflictException('请先确认评价对应的来源条目。');
+      throw ReviewConflictException(tr('请先确认评价对应的来源条目。'));
     }
     final previous = sourceSnapshot(target, snapshot.source);
     if (previous != null && previous.acquiredAt.isAfter(snapshot.acquiredAt)) {
@@ -390,7 +391,7 @@ class PersonalReviewStore extends ChangeNotifier {
         previous.sourceRevision == snapshot.sourceRevision &&
         jsonEncode(_snapshotValue(previous)) !=
             jsonEncode(_snapshotValue(snapshot))) {
-      throw const ReviewConflictException('相同来源版本返回不同评价，请重新读取后核对。');
+      throw ReviewConflictException(tr('相同来源版本返回不同评价，请重新读取后核对。'));
     }
     final db = database;
     if (db == null) {
@@ -421,10 +422,10 @@ class PersonalReviewStore extends ChangeNotifier {
   }) {
     final snapshot = sourceSnapshot(target, source);
     if (snapshot == null || snapshot.sourceRevision != expectedSourceRevision) {
-      throw const ReviewConflictException('来源评价已更新，请重新核对后再采纳。');
+      throw ReviewConflictException(tr('来源评价已更新，请重新核对后再采纳。'));
     }
     if (!snapshot.deleted && !snapshot.hasRating && !snapshot.hasComment) {
-      throw const FormatException('来源未提供评分或短评。');
+      throw FormatException(tr('来源未提供评分或短评。'));
     }
     final current = get(target);
     return _save(

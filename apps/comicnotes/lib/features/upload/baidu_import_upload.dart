@@ -12,6 +12,7 @@ import 'package:crypto/crypto.dart';
 import 'package:flutter/foundation.dart';
 import 'package:path/path.dart' as p;
 import 'package:sqlite3/sqlite3.dart';
+import 'package:comicnotes_l10n/comicnotes_l10n.dart';
 
 enum BaiduImportUploadState { queued, uploading, failed }
 
@@ -66,7 +67,7 @@ class BaiduImportUploadController extends ChangeNotifier {
   }) : _send = send ?? _upload {
     database.execute(
       "UPDATE baidu_upload_jobs SET state='failed', error=? WHERE state='uploading'",
-      ['上次上传中断。可以重试，网盘上的同名文件会保留。'],
+      [tr('上次上传中断。可以重试，网盘上的同名文件会保留。')],
     );
     _sourceChanges = registry.changes.listen((_) {
       reconcile();
@@ -190,7 +191,11 @@ class BaiduImportUploadController extends ChangeNotifier {
         .convert(utf8.encode(id.value))
         .toString()
         .substring(0, 16);
-    final filename = '${name.isEmpty ? '漫画' : name} [漫笺-$suffix]$extension';
+    final filename = trf('{isEmptyName} [漫笺-{suffix}]{extension}', {
+      'isEmptyName': name.isEmpty ? '漫画' : name,
+      'suffix': suffix,
+      'extension': extension,
+    });
     final directory = destination.directory.replaceFirst(RegExp(r'/+$'), '');
     database.execute(
       "INSERT OR IGNORE INTO baidu_upload_jobs VALUES (?,?,?,?,?,'queued',NULL,?)",
@@ -302,7 +307,7 @@ class BaiduImportUploadController extends ChangeNotifier {
         _setState(
           job.documentId,
           BaiduImportUploadState.failed,
-          '此 Mac 的导入副本已移除。',
+          tr('此 Mac 的导入副本已移除。'),
         );
         return;
       }
@@ -312,7 +317,7 @@ class BaiduImportUploadController extends ChangeNotifier {
         _setState(
           job.documentId,
           BaiduImportUploadState.failed,
-          '找不到可上传的本机导入副本。',
+          tr('找不到可上传的本机导入副本。'),
         );
         return;
       }
@@ -336,7 +341,7 @@ class BaiduImportUploadController extends ChangeNotifier {
         _setState(
           job.documentId,
           BaiduImportUploadState.failed,
-          '漫画已上传，但无法关联到当前书库记录。',
+          tr('漫画已上传，但无法关联到当前书库记录。'),
         );
       }
     } catch (error) {
@@ -364,15 +369,17 @@ class BaiduImportUploadController extends ChangeNotifier {
   }
 
   static String _message(Object error) => switch (error) {
-    SourceException(kind: SourceErrorKind.unauthorized) =>
+    SourceException(kind: SourceErrorKind.unauthorized) => tr(
       '百度账号需要重新连接，或当前应用尚无写入权限。',
-    SourceException(kind: SourceErrorKind.forbidden) =>
+    ),
+    SourceException(kind: SourceErrorKind.forbidden) => tr(
       '当前百度应用无法写入此目录，请检查上传权限。',
-    SourceException(kind: SourceErrorKind.cancelled) => '连接已断开，可重新连接后重试。',
-    SourceException(kind: SourceErrorKind.offline) => '网络不可用，恢复连接后可重试。',
-    SourceException(kind: SourceErrorKind.timeout) => '百度网盘响应超时，可重试。',
-    FileSystemException() => '找不到可上传的本机导入副本。',
-    _ => '上传未完成。请检查百度网盘目录、写入权限和剩余空间。',
+    ),
+    SourceException(kind: SourceErrorKind.cancelled) => tr('连接已断开，可重新连接后重试。'),
+    SourceException(kind: SourceErrorKind.offline) => tr('网络不可用，恢复连接后可重试。'),
+    SourceException(kind: SourceErrorKind.timeout) => tr('百度网盘响应超时，可重试。'),
+    FileSystemException() => tr('找不到可上传的本机导入副本。'),
+    _ => tr('上传未完成。请检查百度网盘目录、写入权限和剩余空间。'),
   };
 
   static Future<BaiduFileMetadata> _upload(

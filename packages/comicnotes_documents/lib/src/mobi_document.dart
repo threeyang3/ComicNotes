@@ -5,6 +5,7 @@ import 'package:comicnotes_sources/comicnotes_sources.dart';
 import 'package:crypto/crypto.dart';
 import 'package:html/parser.dart' as html;
 import 'comic_document.dart';
+import 'package:comicnotes_l10n/comicnotes_l10n.dart';
 
 /// Unencrypted MOBI 6 image comics. Reads the classic HTML rendition in a
 /// dual-format file; KF8-only, HUFF/CDIC and flowing text are explicitly rejected.
@@ -26,7 +27,7 @@ class MobiComicDocument extends ComicDocument implements ComicPresentation {
         return ComicPage(
           id: PageId('${id.value}/mobi/$index'),
           index: index,
-          name: '第 ${index + 1} 页',
+          name: trf('第 {index} 页', {'index': index + 1}),
           size: _offsets[record + 1] - _offsets[record],
           locator: SourcePageLocator(
             entryName: 'mobi-record-$record',
@@ -122,7 +123,7 @@ class MobiComicDocument extends ComicDocument implements ComicPresentation {
       if (registeredFingerprint != null) {
         if (_fullFingerprint.matchAsPrefix(registeredFingerprint)?.end !=
             registeredFingerprint.length) {
-          throw const ComicDocumentException('MOBI 缺少已验证的文件指纹。');
+          throw ComicDocumentException(tr('MOBI 缺少已验证的文件指纹。'));
         }
         if (pageMap.isEmpty) throw _pageMapMismatch();
         registeredPageMap = List.unmodifiable(pageMap);
@@ -158,17 +159,17 @@ class MobiComicDocument extends ComicDocument implements ComicPresentation {
       if (headerLength < 116 || headerLength + 16 > first.length)
         throw _invalid();
       if (_u16(first, 12) != 0)
-        throw const ComicDocumentException('暂不支持加密 MOBI，请使用未加密文件。');
+        throw ComicDocumentException(tr('暂不支持加密 MOBI，请使用未加密文件。'));
       if (_u32(first, 36) != 6)
-        throw const ComicDocumentException(
-          '目前支持 MOBI 6 图片漫画，暂不支持 KF8-only / AZW3。',
+        throw ComicDocumentException(
+          tr('目前支持 MOBI 6 图片漫画，暂不支持 KF8-only / AZW3。'),
         );
       final compression = _u16(first, 0);
       if (compression != 1 && compression != 2)
-        throw const ComicDocumentException('暂不支持此 MOBI 压缩方式（HUFF/CDIC）。');
+        throw ComicDocumentException(tr('暂不支持此 MOBI 压缩方式（HUFF/CDIC）。'));
       final encoding = _u32(first, 28);
       if (encoding != 65001 && encoding != 1252)
-        throw const ComicDocumentException('暂不支持此 MOBI 文本编码。');
+        throw ComicDocumentException(tr('暂不支持此 MOBI 文本编码。'));
       final textLength = _u32(first, 4);
       final textCount = _u16(first, 8);
       final firstImage = _u32(first, 108);
@@ -196,10 +197,10 @@ class MobiComicDocument extends ComicDocument implements ComicPresentation {
       if (body == null ||
           body.text.trim().isNotEmpty ||
           body.querySelector('script,svg,canvas,video,audio,table') != null) {
-        throw const ComicDocumentException('此 MOBI 含正文或复合版面，当前仅支持图片漫画。');
+        throw ComicDocumentException(tr('此 MOBI 含正文或复合版面，当前仅支持图片漫画。'));
       }
       final images = body.querySelectorAll('img');
-      if (images.isEmpty) throw const ComicDocumentException('MOBI 中没有漫画图片。');
+      if (images.isEmpty) throw ComicDocumentException(tr('MOBI 中没有漫画图片。'));
       final records = <int>[];
       for (final image in images) {
         final reference = int.tryParse(image.attributes['recindex'] ?? '');
@@ -263,7 +264,7 @@ class MobiComicDocument extends ComicDocument implements ComicPresentation {
       }
       cancellation?.throwIfCancelled();
       if (expectedFingerprint != null && expectedFingerprint != fingerprint)
-        throw const ComicDocumentException('MOBI 内容已改变，请重新导入以保留原笔记的位置。');
+        throw ComicDocumentException(tr('MOBI 内容已改变，请重新导入以保留原笔记的位置。'));
       final book = MobiComicDocument._(
         source,
         id,
@@ -304,7 +305,7 @@ class MobiComicDocument extends ComicDocument implements ComicPresentation {
         // Preserve the error that prevented the document from opening.
       }
       if (error is ComicDocumentException || error is SourceException) rethrow;
-      throw const ComicDocumentException('无法解析 MOBI，文件可能损坏或不受支持。');
+      throw ComicDocumentException(tr('无法解析 MOBI，文件可能损坏或不受支持。'));
     }
   }
 
@@ -341,7 +342,7 @@ class MobiComicDocument extends ComicDocument implements ComicPresentation {
         bytes.length >= 6 &&
         ascii.decode(bytes.sublist(0, 3), allowInvalid: true) == 'GIF';
     if (!jpeg && !png && !gif)
-      throw const ComicDocumentException('MOBI 引用的图片格式暂不支持或已损坏。');
+      throw ComicDocumentException(tr('MOBI 引用的图片格式暂不支持或已损坏。'));
     return bytes;
   }
 
@@ -357,9 +358,9 @@ class MobiComicDocument extends ComicDocument implements ComicPresentation {
   }
 
   static ComicDocumentException _invalid() =>
-      const ComicDocumentException('MOBI 结构无效或不完整。');
+      ComicDocumentException(tr('MOBI 结构无效或不完整。'));
   static ComicDocumentException _pageMapMismatch() =>
-      const ComicDocumentException('MOBI 页映射不一致，原有笔记已保留。');
+      ComicDocumentException(tr('MOBI 页映射不一致，原有笔记已保留。'));
   static int _u16(Uint8List b, int p) => ByteData.sublistView(b).getUint16(p);
   static int _u32(Uint8List b, int p) => ByteData.sublistView(b).getUint32(p);
   static Future<Uint8List> _read(

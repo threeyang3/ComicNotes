@@ -2,6 +2,7 @@ import 'dart:async';
 
 import 'package:comicnotes_core/comicnotes_core.dart';
 import 'package:comicnotes_design/comicnotes_design.dart';
+import 'package:comicnotes_l10n/comicnotes_l10n.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
@@ -40,10 +41,12 @@ enum _LinkAction { edit, copy, remove, manage }
 typedef _LinkDraft = ({String url, String label});
 
 String _linkEditorTitle(SeriesRelatedLink? link) =>
-    link == null ? '添加网页书签' : '编辑网页书签';
+    link == null ? tr('添加网页书签') : tr('编辑网页书签');
 
 String? _webAddressError(String? input) =>
-    parseSeriesWebUrl(input ?? '') == null ? '请输入完整的 HTTP 或 HTTPS 网页地址。' : null;
+    parseSeriesWebUrl(input ?? '') == null
+    ? tr('请输入完整的 HTTP 或 HTTPS 网页地址。')
+    : null;
 
 class _SeriesRelatedLinksBarState extends State<SeriesRelatedLinksBar> {
   List<SeriesRelatedLink> get _links => widget.store.linksFor(widget.seriesId);
@@ -77,7 +80,7 @@ class _SeriesRelatedLinksBarState extends State<SeriesRelatedLinksBar> {
             ),
           ),
         _iconButton(
-          tooltip: '添加网页书签',
+          tooltip: tr('添加网页书签'),
           icon: Icon(
             CupertinoIcons.add,
             size: 17,
@@ -119,7 +122,7 @@ class _SeriesRelatedLinksBarState extends State<SeriesRelatedLinksBar> {
     final items = <_TableLink>[
       if (bangumiId != null)
         (
-          label: '打开 Bangumi 条目',
+          label: tr('打开 Bangumi 条目'),
           icon: const BangumiSubjectIcon(),
           open: () => openBangumiSubject(bangumiId),
         ),
@@ -150,7 +153,7 @@ class _SeriesRelatedLinksBarState extends State<SeriesRelatedLinksBar> {
               ),
             if (hidden.isNotEmpty && capacity > 0)
               CNPopupMenuButton<int>(
-                tooltip: '更多相关链接',
+                tooltip: tr('更多相关链接'),
                 style: IconButton.styleFrom(
                   fixedSize: const Size.square(buttonSize),
                   minimumSize: const Size.square(buttonSize),
@@ -230,10 +233,10 @@ class _SeriesRelatedLinksBarState extends State<SeriesRelatedLinksBar> {
     if (await openSeriesWebLink(link.url) || !mounted) return;
     if (CNTheme.usesTouchLayout(context)) {
       await Clipboard.setData(ClipboardData(text: link.url));
-      _notify('无法打开网页，已复制网址。', kind: CNNoticeKind.error);
+      _notify(tr('无法打开网页，已复制网址。'), kind: CNNoticeKind.error);
       return;
     }
-    _notify('无法打开网页。可从书签菜单复制网址。', kind: CNNoticeKind.error);
+    _notify(tr('无法打开网页。可从书签菜单复制网址。'), kind: CNNoticeKind.error);
   }
 
   void _notify(String message, {CNNoticeKind kind = CNNoticeKind.success}) {
@@ -253,16 +256,16 @@ class _SeriesRelatedLinksBarState extends State<SeriesRelatedLinksBar> {
           final values = await CNNativeForms.show(
             title: _linkEditorTitle(link),
             message: validation,
-            secondaryAction: canManage ? '管理书签…' : null,
+            secondaryAction: canManage ? tr('管理书签…') : null,
             fields: [
               {
                 'id': 'url',
-                'label': '网页地址',
+                'label': tr('网页地址'),
                 'placeholder': 'https://…',
                 'value': url,
                 'required': true,
               },
-              {'id': 'label', 'label': '名称／备注（可选）', 'value': label},
+              {'id': 'label', 'label': tr('名称／备注（可选）'), 'value': label},
             ],
           );
           if (values == null || !mounted) return null;
@@ -279,7 +282,7 @@ class _SeriesRelatedLinksBarState extends State<SeriesRelatedLinksBar> {
       } on MissingPluginException {
         // A preview or older host can still use the in-app editor.
       } on PlatformException catch (error) {
-        _notify(error.message ?? '书签编辑窗口未能打开。', kind: CNNoticeKind.error);
+        _notify(error.message ?? tr('书签编辑窗口未能打开。'), kind: CNNoticeKind.error);
         return null;
       }
     }
@@ -312,7 +315,7 @@ class _SeriesRelatedLinksBarState extends State<SeriesRelatedLinksBar> {
       setState(() {});
       if (saved.url != link?.url) unawaited(_fetchIcon(saved.uri));
     } catch (_) {
-      _notify('书签未能保存。', kind: CNNoticeKind.error);
+      _notify(tr('书签未能保存。'), kind: CNNoticeKind.error);
     }
   }
 
@@ -336,13 +339,13 @@ class _SeriesRelatedLinksBarState extends State<SeriesRelatedLinksBar> {
         await _edit(link);
       case _LinkAction.copy:
         await Clipboard.setData(ClipboardData(text: link.url));
-        _notify('已复制网址。');
+        _notify(tr('已复制网址。'));
       case _LinkAction.remove:
         final confirmed = await cnConfirm(
           context,
-          title: '删除书签？',
+          title: tr('删除书签？'),
           message: link.label ?? link.uri.host,
-          confirm: '删除',
+          confirm: tr('删除'),
           destructive: true,
         );
         if (mounted && confirmed == true) {
@@ -358,7 +361,7 @@ class _SeriesRelatedLinksBarState extends State<SeriesRelatedLinksBar> {
       operation();
       setState(() {});
     } catch (_) {
-      _notify('书签未能更新。', kind: CNNoticeKind.error);
+      _notify(tr('书签未能更新。'), kind: CNNoticeKind.error);
     }
   }
 
@@ -368,7 +371,7 @@ class _SeriesRelatedLinksBarState extends State<SeriesRelatedLinksBar> {
       builder: (context, refresh) {
         final links = _links;
         return CNDialog(
-          title: const Text('管理网页书签'),
+          title: Text(tr('管理网页书签')),
           scrollable: true,
           content: SizedBox(
             width: 460,
@@ -388,8 +391,8 @@ class _SeriesRelatedLinksBarState extends State<SeriesRelatedLinksBar> {
                       mainAxisSize: MainAxisSize.min,
                       children: [
                         for (final (offset, label, icon) in [
-                          (-1, '上移', CupertinoIcons.chevron_up),
-                          (1, '下移', CupertinoIcons.chevron_down),
+                          (-1, tr('上移'), CupertinoIcons.chevron_up),
+                          (1, tr('下移'), CupertinoIcons.chevron_down),
                         ])
                           IconButton(
                             tooltip: label,
@@ -410,7 +413,7 @@ class _SeriesRelatedLinksBarState extends State<SeriesRelatedLinksBar> {
                                   },
                           ),
                         CNPopupMenuButton<_LinkAction>(
-                          tooltip: '书签操作',
+                          tooltip: tr('书签操作'),
                           itemBuilder: (_) => _linkActions(),
                           onSelected: (action) async {
                             await _perform(action, link);
@@ -426,7 +429,7 @@ class _SeriesRelatedLinksBarState extends State<SeriesRelatedLinksBar> {
           actions: [
             TextButton(
               onPressed: () => Navigator.pop(context),
-              child: const Text('完成'),
+              child: Text(tr('完成')),
             ),
           ],
         );
@@ -437,11 +440,11 @@ class _SeriesRelatedLinksBarState extends State<SeriesRelatedLinksBar> {
 
 List<PopupMenuEntry<_LinkAction>> _linkActions({bool includeManage = false}) =>
     [
-      const PopupMenuItem(value: _LinkAction.edit, child: Text('编辑书签…')),
-      const PopupMenuItem(value: _LinkAction.copy, child: Text('复制网址')),
-      const PopupMenuItem(value: _LinkAction.remove, child: Text('删除书签…')),
+      PopupMenuItem(value: _LinkAction.edit, child: Text(tr('编辑书签…'))),
+      PopupMenuItem(value: _LinkAction.copy, child: Text(tr('复制网址'))),
+      PopupMenuItem(value: _LinkAction.remove, child: Text(tr('删除书签…'))),
       if (includeManage)
-        const PopupMenuItem(value: _LinkAction.manage, child: Text('管理书签…')),
+        PopupMenuItem(value: _LinkAction.manage, child: Text(tr('管理书签…'))),
     ];
 
 class _LinkEditor extends StatefulWidget {
@@ -488,8 +491,8 @@ class _LinkEditorState extends State<_LinkEditor> {
               autofocus: true,
               keyboardType: TextInputType.url,
               textInputAction: TextInputAction.next,
-              decoration: const InputDecoration(
-                labelText: '网页地址',
+              decoration: InputDecoration(
+                labelText: tr('网页地址'),
                 hintText: 'https://…',
               ),
               validator: _webAddressError,
@@ -497,7 +500,7 @@ class _LinkEditorState extends State<_LinkEditor> {
             const SizedBox(height: 8),
             TextField(
               controller: _label,
-              decoration: const InputDecoration(labelText: '名称／备注（可选）'),
+              decoration: InputDecoration(labelText: tr('名称／备注（可选）')),
               onSubmitted: (_) => _save(),
             ),
           ],
@@ -508,13 +511,13 @@ class _LinkEditorState extends State<_LinkEditor> {
       if (widget.canManage)
         TextButton(
           onPressed: () => Navigator.pop(context, _LinkAction.manage),
-          child: const Text('管理书签…'),
+          child: Text(tr('管理书签…')),
         ),
       TextButton(
         onPressed: () => Navigator.pop(context),
-        child: const Text('取消'),
+        child: Text(tr('取消')),
       ),
-      FilledButton(onPressed: _save, child: const Text('保存')),
+      FilledButton(onPressed: _save, child: Text(tr('保存'))),
     ],
   );
 }

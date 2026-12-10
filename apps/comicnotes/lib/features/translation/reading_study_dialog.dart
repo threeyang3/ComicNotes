@@ -8,6 +8,7 @@ import 'japanese_lookup_dialog.dart';
 import 'japanese_reading_service.dart';
 import 'translation_settings.dart';
 import 'translation_settings_actions.dart';
+import 'package:comicnotes_l10n/comicnotes_l10n.dart';
 
 /// Shared selection workflow for EPUB, the image reader and editorial OCR.
 /// Page/EPUB provenance accompanies an explicitly saved vocabulary entry. It is
@@ -56,9 +57,9 @@ Future<void> showReadingStudyDialog(
           ? null
           : (request, explanation) async {
               if (!(isCurrent?.call() ?? true)) {
-                throw const TranslationFailure(
+                throw TranslationFailure(
                   'cancelled',
-                  '原页面已关闭，请重新打开后保存文字笔记。',
+                  tr('原页面已关闭，请重新打开后保存文字笔记。'),
                 );
               }
               return await onSaveNote(request, explanation);
@@ -94,7 +95,7 @@ Future<void> showReadingStudyDialog(
       },
       onSave: (request, explanation) {
         if (!(isCurrent?.call() ?? true)) {
-          throw const TranslationFailure('cancelled', '原页面已关闭，请重新打开后收藏。');
+          throw TranslationFailure('cancelled', tr('原页面已关闭，请重新打开后收藏。'));
         }
         final existing = vocabulary.findMatching(
           term: request.text,
@@ -123,8 +124,8 @@ Future<void> showReadingStudyDialog(
           textSource: textSource,
         );
         return existing == null
-            ? '已加入生词本，可从笔记管理或阅读辅助工具打开。'
-            : '此词句已收藏，保留原有释义和笔记。可在生词本中编辑。';
+            ? tr('已加入生词本，可从笔记管理或阅读辅助工具打开。')
+            : tr('此词句已收藏，保留原有释义和笔记。可在生词本中编辑。');
       },
     );
   } finally {

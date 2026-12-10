@@ -1,4 +1,5 @@
 import 'package:comicnotes_design/comicnotes_design.dart';
+import 'package:comicnotes_l10n/comicnotes_l10n.dart';
 import 'package:comicnotes_library/comicnotes_library.dart';
 import 'package:flutter/material.dart';
 
@@ -33,16 +34,16 @@ class SeriesResourceOverviewPanel extends StatelessWidget {
           crossAxisAlignment: WrapCrossAlignment.center,
           children: [
             Tooltip(
-              message: '已入库 ${scope.fileCount} 个文件',
+              message: trf('已入库 {count} 个文件', {'count': scope.fileCount}),
               child: Text(
-                '${scope.fileCount} 个文件',
+                trf('{count} 个文件', {'count': scope.fileCount}),
                 style: CNTypography.caption,
               ),
             ),
             Tooltip(
-              message: '本机可读 ${scope.localFileCount} 个文件',
+              message: trf('本机可读 {count} 个文件', {'count': scope.localFileCount}),
               child: Text(
-                '本机可读 ${scope.localFileCount}',
+                trf('本机可读 {count}', {'count': scope.localFileCount}),
                 style: CNTypography.caption.copyWith(
                   color: palette.textSecondary,
                 ),
@@ -50,7 +51,9 @@ class SeriesResourceOverviewPanel extends StatelessWidget {
             ),
             if (scope.gaps.isNotEmpty)
               Tooltip(
-                message: '第 ${_rangeText(scope.gaps)} 卷未登记',
+                message: trf('第 {range} 卷未登记', {
+                  'range': _rangeText(scope.gaps),
+                }),
                 child: Icon(
                   CupertinoIcons.exclamationmark_circle,
                   size: 15,
@@ -69,7 +72,7 @@ class SeriesResourceOverviewPanel extends StatelessWidget {
               onPressed: () => showDialog<void>(
                 context: context,
                 builder: (context) => CNDialog(
-                  title: const Text('文件清单'),
+                  title: Text(tr('文件清单')),
                   maxWidth: 640,
                   scrollable: false,
                   content: SizedBox(
@@ -82,13 +85,13 @@ class SeriesResourceOverviewPanel extends StatelessWidget {
                   actions: [
                     TextButton(
                       onPressed: () => Navigator.pop(context),
-                      child: const Text('关闭'),
+                      child: Text(tr('关闭')),
                     ),
                   ],
                 ),
               ),
               icon: const Icon(CupertinoIcons.list_bullet, size: 15),
-              label: const Text('查看文件'),
+              label: Text(tr('查看文件')),
             ),
           ],
         ),
@@ -127,10 +130,16 @@ class _ResourceFiles extends StatelessWidget {
           mainAxisSize: MainAxisSize.min,
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
-            Text('$scopeLabel · ${edition.fileCount} 个文件', style: muted),
+            Text(
+              trf('{label} · {count} 个文件', {
+                'label': scopeLabel,
+                'count': edition.fileCount,
+              }),
+              style: muted,
+            ),
             if (edition.gaps.isNotEmpty)
               Text(
-                '第 ${_rangeText(edition.gaps)} 卷未登记',
+                trf('第 {range} 卷未登记', {'range': _rangeText(edition.gaps)}),
                 style: muted.copyWith(color: palette.warning),
               ),
             const SizedBox(height: CNSpace.xs),
@@ -143,7 +152,10 @@ class _ResourceFiles extends StatelessWidget {
                   if (index == volumes.length) {
                     return Padding(
                       padding: const EdgeInsets.symmetric(vertical: CNSpace.xs),
-                      child: Text('特殊或待核对（${others.length}）', style: muted),
+                      child: Text(
+                        trf('特殊或待核对（{count}）', {'count': others.length}),
+                        style: muted,
+                      ),
                     );
                   }
                   final special = index > volumes.length;
@@ -218,7 +230,7 @@ class _ResourceFileRow extends StatelessWidget {
         ),
         const SizedBox(width: 4),
         Text(
-          hasLocalCopy ? '有本机副本' : '无本机副本',
+          hasLocalCopy ? tr('有本机副本') : tr('无本机副本'),
           style: secondary.copyWith(color: statusColor),
         ),
       ],
@@ -261,7 +273,7 @@ class _ResourceFileRow extends StatelessWidget {
                       style: secondary,
                     ),
                   ),
-                if (needsPreparation) Text('页数待解析', style: secondary),
+                if (needsPreparation) Text(tr('页数待解析'), style: secondary),
                 if (compact)
                   Padding(
                     padding: const EdgeInsets.only(top: 4),

@@ -10,6 +10,7 @@ import '../reader/reader_volume_picker.dart' show ReaderVolumeSelection;
 import '../reader/reader_volume_sequence.dart';
 import 'light_novel_edition_editor.dart';
 import 'light_novel_store.dart';
+import 'package:comicnotes_l10n/comicnotes_l10n.dart';
 
 /// Different files remain distinct editions within the same confirmed volume.
 /// Unnumbered extras keep their own publication identity.
@@ -90,8 +91,9 @@ Future<ReaderVolumeSelection?> showLightNovelVolumePicker(
   LightNovelStore store,
   List<ReaderVolumeTarget> volumes,
   LibraryEntry current, {
-  String title = '选择轻小说卷册与版本',
+  String? title,
 }) {
+  final effectiveTitle = title ?? tr('选择轻小说卷册与版本');
   final choices = [
     for (final target in volumes)
       for (final entry in target.candidates)
@@ -105,7 +107,7 @@ Future<ReaderVolumeSelection?> showLightNovelVolumePicker(
       return CNDialog(
         maxWidth: 480,
         scrollable: false,
-        title: Text(title),
+        title: Text(effectiveTitle),
         content: SizedBox(
           width: 480,
           height: (MediaQuery.sizeOf(context).height * .6).clamp(120, 480),
@@ -137,7 +139,7 @@ Future<ReaderVolumeSelection?> showLightNovelVolumePicker(
                         choice.entry.publication.title,
                   ].join('\n'),
                 ),
-                trailing: isCurrent ? const CNBadge(label: '当前阅读') : null,
+                trailing: isCurrent ? CNBadge(label: tr('当前阅读')) : null,
                 onTap: isCurrent ? null : () => Navigator.pop(context, choice),
               );
             },
@@ -146,7 +148,7 @@ Future<ReaderVolumeSelection?> showLightNovelVolumePicker(
         actions: [
           TextButton(
             onPressed: () => Navigator.pop(context),
-            child: const Text('取消换卷'),
+            child: Text(tr('取消换卷')),
           ),
         ],
       );

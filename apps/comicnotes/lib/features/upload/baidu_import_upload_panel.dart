@@ -7,21 +7,24 @@ import 'package:flutter/material.dart';
 import '../settings/remote_folder_picker.dart';
 import '../sources/sources_controller.dart';
 import 'baidu_import_upload.dart';
+import 'package:comicnotes_l10n/comicnotes_l10n.dart';
 
 const _title = '百度网盘上传';
-const _help = '选择存放漫画的百度网盘文件夹。导入本地漫画时，可以选择是否上传。';
+final _help = tr('选择存放漫画的百度网盘文件夹。导入本地漫画时，可以选择是否上传。');
 
 String _jobStatus(
   BaiduImportUploadController model,
   BaiduImportUploadJob job,
 ) => switch (job.state) {
   BaiduImportUploadState.queued =>
-    model.accountReady(job) ? '等待上传' : '等待连接原百度账号',
+    model.accountReady(job) ? tr('等待上传') : tr('等待连接原百度账号'),
   BaiduImportUploadState.uploading =>
     model.total <= 0
-        ? '正在准备上传…'
-        : '正在上传 ${(model.sent / model.total * 100).round()}%',
-  BaiduImportUploadState.failed => job.error ?? '上传失败',
+        ? tr('正在准备上传…')
+        : trf('正在上传 {round}%', {
+            'round': (model.sent / model.total * 100).round(),
+          }),
+  BaiduImportUploadState.failed => job.error ?? tr('上传失败'),
 };
 
 Future<void> showBaiduImportUploadPanel(
@@ -36,7 +39,7 @@ Future<void> showBaiduImportUploadPanel(
     final destination = await chooseRemoteFolder(
       context,
       sources: sources,
-      title: '选择上传目录',
+      title: tr('选择上传目录'),
       provider: '百度网盘',
       accepts: model.canChooseFolder,
       parentSettings: parentSettings,
@@ -44,9 +47,11 @@ Future<void> showBaiduImportUploadPanel(
     if (destination == null || !context.mounted) continue;
     final confirmed = await cnConfirm(
       context,
-      title: '使用此目录上传？',
-      message: '导入本地漫画时，可选择上传到「${destination.displayPath}」。',
-      confirm: '设为上传目录',
+      title: tr('使用此目录上传？'),
+      message: trf('导入本地漫画时，可选择上传到「{displayPath}」。', {
+        'displayPath': destination.displayPath,
+      }),
+      confirm: tr('设为上传目录'),
       parentSettings: parentSettings,
     );
     if (!confirmed || !context.mounted) continue;
@@ -60,7 +65,7 @@ Future<void> showBaiduImportUploadPanel(
       if (context.mounted) {
         cnShowNotice(
           context,
-          const CNNotice(title: '设置未完成，请检查百度网盘连接。', kind: CNNoticeKind.warning),
+          CNNotice(title: tr('设置未完成，请检查百度网盘连接。'), kind: CNNoticeKind.warning),
           replaceCurrent: true,
         );
       }
@@ -84,16 +89,16 @@ Future<bool> _showOptions(
           {
             'type': 'toggle',
             'id': 'enabled',
-            'label': '导入时询问是否上传',
+            'label': tr('导入时询问是否上传'),
             'value': target.enabled,
           },
         ],
         {
           'type': 'button',
           'id': 'choose',
-          'label': target == null ? '选择上传目录…' : '更改上传目录…',
+          'label': target == null ? tr('选择上传目录…') : tr('更改上传目录…'),
         },
-        if (model.jobs.isNotEmpty) {'type': 'heading', 'label': '上传任务'},
+        if (model.jobs.isNotEmpty) {'type': 'heading', 'label': tr('上传任务')},
         for (final job in model.jobs) ...[
           {'label': job.remotePath},
           {'label': _jobStatus(model, job)},
@@ -107,7 +112,7 @@ Future<bool> _showOptions(
             {
               'type': 'button',
               'id': 'remove:${job.documentId.value}',
-              'label': '移出队列',
+              'label': tr('移出队列'),
             },
         ],
       ];
@@ -153,11 +158,11 @@ Future<bool> _showOptions(
               mainAxisSize: MainAxisSize.min,
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                const Text(_help),
+                Text(_help),
                 if (target != null) ...[
                   const SizedBox(height: 12),
                   CNSwitchListTile(
-                    title: const Text('导入时询问是否上传'),
+                    title: Text(tr('导入时询问是否上传')),
                     subtitle: Text(
                       '${model.accountLabel(target.sourceId)} · ${target.directory}',
                     ),
@@ -177,11 +182,11 @@ Future<bool> _showOptions(
                               if (job.state == BaiduImportUploadState.failed)
                                 TextButton(
                                   onPressed: () => model.retry(job.documentId),
-                                  child: const Text('重试'),
+                                  child: Text(tr('重试')),
                                 ),
                               TextButton(
                                 onPressed: () => model.remove(job.documentId),
-                                child: const Text('移出队列'),
+                                child: Text(tr('移出队列')),
                               ),
                             ],
                           ),
@@ -192,11 +197,11 @@ Future<bool> _showOptions(
           actions: [
             TextButton(
               onPressed: () => Navigator.pop(context),
-              child: const Text('完成'),
+              child: Text(tr('完成')),
             ),
             FilledButton(
               onPressed: () => Navigator.pop(context, true),
-              child: Text(target == null ? '选择上传目录…' : '更改上传目录…'),
+              child: Text(target == null ? tr('选择上传目录…') : tr('更改上传目录…')),
             ),
           ],
         );
@@ -214,26 +219,31 @@ Future<bool?> chooseUploadForImport(
 }) => showDialog<bool>(
   context: context,
   builder: (context) => CNDialog(
-    title: const Text('导入漫画'),
+    title: Text(tr('导入漫画')),
     content: Column(
       mainAxisSize: MainAxisSize.min,
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
         Text(name),
         const SizedBox(height: 12),
-        Text('上传目标：$account · $directory'),
+        Text(
+          trf('上传目标：{account} · {directory}', {
+            'account': account,
+            'directory': directory,
+          }),
+        ),
         const SizedBox(height: 8),
-        const Text('导入后会在后台上传副本。开启 iCloud 书库同步的其他 Mac 登录同一个百度账号后，即可在线阅读。'),
+        Text(tr('导入后会在后台上传副本。开启 iCloud 书库同步的其他 Mac 登录同一个百度账号后，即可在线阅读。')),
       ],
     ),
     actions: [
       TextButton(
         onPressed: () => Navigator.pop(context, false),
-        child: const Text('仅导入本机'),
+        child: Text(tr('仅导入本机')),
       ),
       FilledButton(
         onPressed: () => Navigator.pop(context, true),
-        child: const Text('导入并上传'),
+        child: Text(tr('导入并上传')),
       ),
     ],
   ),

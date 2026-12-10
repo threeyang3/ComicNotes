@@ -1,6 +1,7 @@
 import 'package:comicnotes_database/comicnotes_database.dart';
 import 'package:comicnotes_design/comicnotes_design.dart';
 import 'package:comicnotes_editorial_native/comicnotes_editorial_native.dart';
+import 'package:comicnotes_l10n/comicnotes_l10n.dart';
 import 'package:comicnotes_library/comicnotes_library.dart';
 import 'package:flutter/material.dart';
 
@@ -106,14 +107,20 @@ class _BatchVolumeMetadataDialogState extends State<BatchVolumeMetadataDialog> {
         row.error = null;
       } catch (error) {
         if (cancelled()) return;
-        row.error = _errorMessage(error, '检索失败');
+        row.error = _errorMessage(error, tr('检索失败'));
       }
       setState(() => _done++);
     }
     setState(() {
       _searching = false;
       final failed = pending.where((row) => row.error != null).length;
-      _message = '已检索 $_done/$_total 卷${failed == 0 ? '' : '，$failed 卷检索失败'}';
+      _message = failed == 0
+          ? trf('已检索 {done}/{total} 卷', {'done': _done, 'total': _total})
+          : trf('已检索 {done}/{total} 卷，{failed} 卷检索失败', {
+              'done': _done,
+              'total': _total,
+              'failed': failed,
+            });
     });
   }
 
@@ -123,7 +130,7 @@ class _BatchVolumeMetadataDialogState extends State<BatchVolumeMetadataDialog> {
     _ownedClient = null;
     setState(() {
       _searching = false;
-      _message = '已停止检索，保留 $_done 卷的结果';
+      _message = trf('已停止检索，保留 {done} 卷的结果', {'done': _done});
     });
   }
 
@@ -153,7 +160,7 @@ class _BatchVolumeMetadataDialogState extends State<BatchVolumeMetadataDialog> {
           row.saved = true;
           saved++;
         } catch (error) {
-          row.error = _errorMessage(error, '保存失败');
+          row.error = _errorMessage(error, tr('保存失败'));
         }
         row.selected = false;
         if (mounted) setState(() => _done++);
@@ -163,7 +170,12 @@ class _BatchVolumeMetadataDialogState extends State<BatchVolumeMetadataDialog> {
         setState(() {
           _saving = false;
           final failed = selected.length - saved;
-          _message = '已保存 $saved 卷${failed == 0 ? '' : '，$failed 卷未保存'}';
+          _message = failed == 0
+              ? trf('已保存 {saved} 卷', {'saved': saved})
+              : trf('已保存 {saved} 卷，{failed} 卷未保存', {
+                  'saved': saved,
+                  'failed': failed,
+                });
         });
       }
       if (saved > 0) onSaved?.call();
@@ -174,7 +186,7 @@ class _BatchVolumeMetadataDialogState extends State<BatchVolumeMetadataDialog> {
       ? error.message.toString()
       : error is FormatException
       ? error.message
-      : '$action，请重试。';
+      : trf('{action}，请重试。', {'action': action});
 
   Widget _row(_BatchVolumeRow row) {
     final review = row.review;
@@ -183,13 +195,18 @@ class _BatchVolumeMetadataDialogState extends State<BatchVolumeMetadataDialog> {
     final proposals = match?.proposals(target.scope) ?? const {};
     String fieldValue(EditorialField field) {
       final value = target.value(field);
-      if (target.isCleared(field)) return '保留清空';
-      if (value != null && value.isNotEmpty) return '$value（保留）';
+      if (target.isCleared(field)) return tr('保留清空');
+      if (value != null && value.isNotEmpty) {
+        return trf('{value}（保留）', {'value': value});
+      }
       if (review?.additions[field] case final update?) return update;
-      if (proposals[field] case final candidate?) return '$candidate（待核对）';
+      if (proposals[field] case final candidate?) {
+        return trf('{value}（待核对）', {'value': candidate});
+      }
       return '—';
     }
 
+    final fieldLabels = [tr('出版社'), 'ISBN', tr('发行日期')];
     return CheckboxListTile(
       key: ValueKey('batch-volume-metadata:${target.id.value}'),
       controlAffinity: ListTileControlAffinity.leading,
@@ -207,16 +224,14 @@ class _BatchVolumeMetadataDialogState extends State<BatchVolumeMetadataDialog> {
               target.source.label,
               row.error ??
                   (row.saved
-                      ? '已保存'
+                      ? tr('已保存')
                       : review?.message ??
                             target.unavailable ??
-                            (target.canSearch ? '待检索' : '无待补全字段')),
+                            (target.canSearch ? tr('待检索') : tr('无待补全字段'))),
             ].join(' · '),
           ),
           for (final (index, field) in target.fields.indexed)
-            Text(
-              "${const ['出版社', 'ISBN', '发行日期'][index]} ${fieldValue(field)}",
-            ),
+            Text('${fieldLabels[index]} ${fieldValue(field)}'),
           if (match?.warnings case final warnings? when warnings.isNotEmpty)
             Text(warnings.join(' · ')),
         ],
@@ -231,7 +246,7 @@ class _BatchVolumeMetadataDialogState extends State<BatchVolumeMetadataDialog> {
     return PopScope(
       canPop: !_working,
       child: CNDialog(
-        title: const Text('批量补全卷册资料'),
+        title: Text(tr('批量补全卷册资料')),
         maxWidth: 720,
         scrollable: false,
         content: SizedBox(
@@ -241,7 +256,17 @@ class _BatchVolumeMetadataDialogState extends State<BatchVolumeMetadataDialog> {
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
               if (_working) ...[
-                Text('${_searching ? '检索' : '保存'} $_done/$_total 卷'),
+                Text(
+                  _searching
+                      ? trf('检索 {done}/{total} 卷', {
+                          'done': _done,
+                          'total': _total,
+                        })
+                      : trf('保存 {done}/{total} 卷', {
+                          'done': _done,
+                          'total': _total,
+                        }),
+                ),
                 const SizedBox(height: 6),
                 LinearProgressIndicator(value: _done / _total),
               ] else if (_message case final message?) ...[
@@ -250,7 +275,7 @@ class _BatchVolumeMetadataDialogState extends State<BatchVolumeMetadataDialog> {
               ],
               Expanded(
                 child: _rows.isEmpty
-                    ? const Center(child: Text('当前版别没有带卷号的卷册。'))
+                    ? Center(child: Text(tr('当前版别没有带卷号的卷册。')))
                     : ListView.separated(
                         itemCount: _rows.length,
                         itemBuilder: (context, index) => _row(_rows[index]),
@@ -267,21 +292,21 @@ class _BatchVolumeMetadataDialogState extends State<BatchVolumeMetadataDialog> {
                 : _searching
                 ? _cancel
                 : () => Navigator.pop(context),
-            child: Text(_searching ? '取消检索' : '关闭'),
+            child: Text(_searching ? tr('取消检索') : tr('关闭')),
           ),
           TextButton(
             onPressed: !_working && _rows.any((row) => row.pending)
                 ? _search
                 : null,
-            child: const Text('检索缺项'),
+            child: Text(tr('检索缺项')),
           ),
           TextButton(
             onPressed: !_working && selectable > selected ? _selectAll : null,
-            child: const Text('勾选全部无冲突项'),
+            child: Text(tr('勾选全部无冲突项')),
           ),
           FilledButton(
             onPressed: !_working && selected > 0 ? _save : null,
-            child: const Text('保存到书库'),
+            child: Text(tr('保存到书库')),
           ),
         ],
       ),

@@ -1,6 +1,7 @@
 import 'dart:math' as math;
 import 'dart:ui' as ui;
 
+import 'package:comicnotes_l10n/comicnotes_l10n.dart';
 import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 
@@ -124,7 +125,12 @@ class _CropPreviewState extends State<CoverCropPreview> {
                   width: handleSize,
                   height: handleSize,
                   child: Semantics(
-                    label: '调整${fromTop ? '上' : '下'}${fromLeft ? '左' : '右'}角',
+                    label: switch ((fromTop, fromLeft)) {
+                      (true, true) => tr('调整上左角'),
+                      (true, false) => tr('调整上右角'),
+                      (false, true) => tr('调整下左角'),
+                      (false, false) => tr('调整下右角'),
+                    },
                     child: MouseRegion(
                       cursor: fromLeft == fromTop
                           ? SystemMouseCursors.resizeUpLeftDownRight

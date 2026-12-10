@@ -8,6 +8,7 @@ import '../library/library_window_toolbar.dart'
     show LibraryPageHeading, LibraryPageTools, LibraryPageToolsBuilder;
 import '../privacy/privacy_space_controller.dart';
 import 'reading_statistics_store.dart';
+import 'package:comicnotes_l10n/comicnotes_l10n.dart';
 
 ReadingStatisticsVisibility _statisticsVisibility(
   PrivacySpaceController? privacy,
@@ -37,18 +38,20 @@ Future<void> _showStatisticsHelp(BuildContext context) => showDialog<void>(
   context: context,
   builder: (context) => CNDialog(
     maxWidth: 440,
-    title: const Text('统计说明'),
-    content: const Text(
-      '仅统计前台阅读时间；切到后台、菜单或编辑界面时暂停。连续 5 分钟无操作后暂停，翻页或操作后继续。'
-      '\n\n按本机日期统计，每周从周一开始。已有阅读进度不会换算成阅读时间。'
-      '\n\n日视图展示当天实际记录的系列或卷册时长；可打开当天卷册明细。'
-      '\n\n年度活动可横向滚动；点击日期查看系列与卷册明细。颜色越深，当天阅读越久。'
-      '\n\n系列列表按阅读时间显示前 50 项；也可从作品详情打开完整系列统计。',
+    title: Text(tr('统计说明')),
+    content: Text(
+      tr(
+        '仅统计前台阅读时间；切到后台、菜单或编辑界面时暂停。连续 5 分钟无操作后暂停，翻页或操作后继续。'
+        '\n\n按本机日期统计，每周从周一开始。已有阅读进度不会换算成阅读时间。'
+        '\n\n日视图展示当天实际记录的系列或卷册时长；可打开当天卷册明细。'
+        '\n\n年度活动可横向滚动；点击日期查看系列与卷册明细。颜色越深，当天阅读越久。'
+        '\n\n系列列表按阅读时间显示前 50 项；也可从作品详情打开完整系列统计。',
+      ),
     ),
     actions: [
       TextButton(
         onPressed: () => Navigator.pop(context),
-        child: const Text('知道了'),
+        child: Text(tr('知道了')),
       ),
     ],
   ),
@@ -61,7 +64,7 @@ class ReadingStatisticsHelpButton extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) => IconButton(
-    tooltip: '统计说明',
+    tooltip: tr('统计说明'),
     style: style,
     onPressed: () => _showStatisticsHelp(context),
     icon: const CNSystemSymbol(
@@ -103,8 +106,11 @@ class _ReadingStatisticsPageState extends State<ReadingStatisticsPage> {
   late DateTime _anchor = widget.initialAnchor ?? widget.now ?? DateTime.now();
   late int _activityYear = _anchor.year;
 
-  String get _title =>
-      widget.seriesId == null ? '阅读统计' : '${widget.seriesTitle ?? '系列'} · 阅读统计';
+  String get _title => widget.seriesId == null
+      ? '阅读统计'
+      : trf('{seriesTitle} · 阅读统计', {
+          'seriesTitle': widget.seriesTitle ?? '系列',
+        });
 
   void _showDay(DateTime day) => Navigator.of(context).push(
     MaterialPageRoute<void>(
@@ -124,8 +130,8 @@ class _ReadingStatisticsPageState extends State<ReadingStatisticsPage> {
       final visibility = _statisticsVisibility(widget.privacy);
       if (widget.seriesId case final id? when !visibility.includes(id)) {
         return Scaffold(
-          appBar: _statisticsAppBar(context, title: '阅读统计'),
-          body: const Center(child: Text('没有可查看的阅读记录。')),
+          appBar: _statisticsAppBar(context, title: tr('阅读统计')),
+          body: Center(child: Text(tr('没有可查看的阅读记录。'))),
         );
       }
       return _statisticsPage(context, visibility);
@@ -216,7 +222,7 @@ class _ReadingStatisticsPageState extends State<ReadingStatisticsPage> {
                         ),
                         TextButton(
                           onPressed: widget.store.retryCheckpoints,
-                          child: const Text('重试保存'),
+                          child: Text(tr('重试保存')),
                         ),
                       ],
                     ),
@@ -237,7 +243,9 @@ class _ReadingStatisticsPageState extends State<ReadingStatisticsPage> {
                         Row(
                           children: [
                             IconButton(
-                              tooltip: '上一$_periodUnit',
+                              tooltip: trf('上一{_periodUnit}', {
+                                '_periodUnit': _periodUnit,
+                              }),
                               onPressed: () => setState(
                                 () => _anchor = _period.move(_anchor, -1),
                               ),
@@ -257,7 +265,7 @@ class _ReadingStatisticsPageState extends State<ReadingStatisticsPage> {
                             if (_period == ReadingStatisticsPeriod.day)
                               IconButton(
                                 key: const ValueKey('reading-day-details'),
-                                tooltip: '当天卷册明细',
+                                tooltip: tr('当天卷册明细'),
                                 onPressed: () => _showDay(_anchor),
                                 icon: CNSystemSymbol(
                                   'list.bullet.rectangle',
@@ -267,7 +275,9 @@ class _ReadingStatisticsPageState extends State<ReadingStatisticsPage> {
                                 ),
                               ),
                             IconButton(
-                              tooltip: '下一$_periodUnit',
+                              tooltip: trf('下一{_periodUnit}', {
+                                '_periodUnit': _periodUnit,
+                              }),
                               onPressed: canAdvance
                                   ? () => setState(
                                       () => _anchor = _period.move(_anchor, 1),
@@ -283,7 +293,7 @@ class _ReadingStatisticsPageState extends State<ReadingStatisticsPage> {
                         )
                       else
                         Text(
-                          '全部记录',
+                          tr('全部记录'),
                           textAlign: TextAlign.center,
                           style: Theme.of(context).textTheme.titleSmall,
                         ),
@@ -295,7 +305,7 @@ class _ReadingStatisticsPageState extends State<ReadingStatisticsPage> {
                         style: Theme.of(context).textTheme.headlineSmall,
                       ),
                       Text(
-                        '阅读时间',
+                        tr('阅读时间'),
                         textAlign: TextAlign.center,
                         style: Theme.of(context).textTheme.bodySmall?.copyWith(
                           color: palette.textSecondary,
@@ -306,7 +316,7 @@ class _ReadingStatisticsPageState extends State<ReadingStatisticsPage> {
                         Padding(
                           padding: const EdgeInsets.symmetric(vertical: 16),
                           child: Text(
-                            '这段时间没有阅读记录。',
+                            tr('这段时间没有阅读记录。'),
                             textAlign: TextAlign.center,
                             style: TextStyle(color: palette.textSecondary),
                           ),
@@ -336,11 +346,11 @@ class _ReadingStatisticsPageState extends State<ReadingStatisticsPage> {
                 const SizedBox(height: 16),
                 _MetricsStrip(
                   items: [
-                    ('今日', summary.today),
-                    ('本周', summary.week),
-                    ('本月', summary.month),
-                    ('本年', summary.year),
-                    ('累计', summary.total),
+                    (tr('今日'), summary.today),
+                    (tr('本周'), summary.week),
+                    (tr('本月'), summary.month),
+                    (tr('本年'), summary.year),
+                    (tr('累计'), summary.total),
                   ],
                 ),
                 if (_period != ReadingStatisticsPeriod.day &&
@@ -350,7 +360,7 @@ class _ReadingStatisticsPageState extends State<ReadingStatisticsPage> {
                   Padding(
                     padding: const EdgeInsets.only(bottom: 8),
                     child: Text(
-                      '系列阅读时间',
+                      tr('系列阅读时间'),
                       style: Theme.of(context).textTheme.titleMedium,
                     ),
                   ),
@@ -494,23 +504,29 @@ class _ReadingStatisticsPageState extends State<ReadingStatisticsPage> {
   );
 
   String get _periodUnit => switch (_period) {
-    ReadingStatisticsPeriod.day => '天',
-    ReadingStatisticsPeriod.week => '周',
-    ReadingStatisticsPeriod.month => '月',
-    ReadingStatisticsPeriod.year => '年',
+    ReadingStatisticsPeriod.day => tr('天'),
+    ReadingStatisticsPeriod.week => tr('周'),
+    ReadingStatisticsPeriod.month => tr('月'),
+    ReadingStatisticsPeriod.year => tr('年'),
     ReadingStatisticsPeriod.all => '',
   };
 
   String _rangeLabel(({DateTime? start, DateTime? end}) range) {
     final first = range.start!;
     return switch (_period) {
-      ReadingStatisticsPeriod.day =>
-        '${first.year} 年 ${first.month} 月 ${first.day} 日',
+      ReadingStatisticsPeriod.day => trf('{year} 年 {month} 月 {day} 日', {
+        'year': first.year,
+        'month': first.month,
+        'day': first.day,
+      }),
       ReadingStatisticsPeriod.week =>
         '${first.year}/${first.month}/${first.day}—${range.end!.subtract(const Duration(days: 1)).month}/${range.end!.subtract(const Duration(days: 1)).day}',
-      ReadingStatisticsPeriod.month => '${first.year} 年 ${first.month} 月',
-      ReadingStatisticsPeriod.year => '${first.year} 年',
-      ReadingStatisticsPeriod.all => '全部记录',
+      ReadingStatisticsPeriod.month => trf('{year} 年 {month} 月', {
+        'year': first.year,
+        'month': first.month,
+      }),
+      ReadingStatisticsPeriod.year => trf('{year} 年', {'year': first.year}),
+      ReadingStatisticsPeriod.all => tr('全部记录'),
     };
   }
 }
@@ -641,8 +657,8 @@ class _StatisticsPeriodTabs extends StatelessWidget {
 
   Widget _label(ReadingStatisticsPeriod value, {required bool touch}) {
     final description = value == ReadingStatisticsPeriod.all
-        ? '累计阅读统计'
-        : '按${value.label}查看阅读统计';
+        ? tr('累计阅读统计')
+        : trf('按{valueLabel}查看阅读统计', {'valueLabel': value.label});
     return ConstrainedBox(
       // The shared Cupertino control adds 16×10 pt around the label.
       constraints: BoxConstraints(
@@ -746,7 +762,7 @@ class _DayReadingBars extends StatelessWidget {
           ),
         if (rows.length > 10)
           Text(
-            '显示阅读时间最多的 10 项；当天卷册明细包含全部记录。',
+            tr('显示阅读时间最多的 10 项；当天卷册明细包含全部记录。'),
             style: Theme.of(
               context,
             ).textTheme.bodySmall?.copyWith(color: palette.textSecondary),
@@ -792,8 +808,12 @@ class _TimeBars extends StatelessWidget {
                       message:
                           '${bucket.key} · ${formatReadingTime(bucket.milliseconds)}',
                       child: Semantics(
-                        label:
-                            '${bucket.key}，阅读${formatReadingTime(bucket.milliseconds)}',
+                        label: trf('{key}，阅读{milliseconds}', {
+                          'key': bucket.key,
+                          'milliseconds': formatReadingTime(
+                            bucket.milliseconds,
+                          ),
+                        }),
                         child: InkWell(
                           key: ValueKey('statistics-bar-${bucket.key}'),
                           borderRadius: CNRadius.card,
@@ -902,12 +922,15 @@ class _YearActivity extends StatelessWidget {
             spacing: 8,
             runSpacing: 4,
             children: [
-              Text('年度阅读活动', style: Theme.of(context).textTheme.titleMedium),
+              Text(
+                tr('年度阅读活动'),
+                style: Theme.of(context).textTheme.titleMedium,
+              ),
               Row(
                 mainAxisSize: MainAxisSize.min,
                 children: [
                   IconButton(
-                    tooltip: '上一活动年',
+                    tooltip: tr('上一活动年'),
                     onPressed: () => onYearChanged(year - 1),
                     icon: const CNSystemSymbol(
                       'chevron.left',
@@ -917,7 +940,7 @@ class _YearActivity extends StatelessWidget {
                   ),
                   Flexible(
                     child: Text(
-                      '$year 年',
+                      trf('{year} 年', {'year': year}),
                       textAlign: TextAlign.center,
                       style: CNTypography.bodySecondary.copyWith(
                         color: palette.textPrimary,
@@ -926,7 +949,7 @@ class _YearActivity extends StatelessWidget {
                     ),
                   ),
                   IconButton(
-                    tooltip: '下一活动年',
+                    tooltip: tr('下一活动年'),
                     onPressed: year < today.year
                         ? () => onYearChanged(year + 1)
                         : null,
@@ -983,8 +1006,12 @@ class _YearActivity extends StatelessWidget {
                             builder: (context) {
                               final day = days[column * 7 + row - offset];
                               final enabled = day.key.compareTo(todayKey) <= 0;
-                              final label =
-                                  '${day.key}，阅读${formatReadingTime(day.milliseconds)}';
+                              final label = trf('{key}，阅读{milliseconds}', {
+                                'key': day.key,
+                                'milliseconds': formatReadingTime(
+                                  day.milliseconds,
+                                ),
+                              });
                               return Semantics(
                                 label: label,
                                 button: enabled,
@@ -1040,12 +1067,12 @@ class _YearActivity extends StatelessWidget {
           Align(
             alignment: Alignment.centerRight,
             child: Tooltip(
-              message: '颜色越深，阅读越久；点击日期查看明细',
+              message: tr('颜色越深，阅读越久；点击日期查看明细'),
               child: Row(
                 mainAxisSize: MainAxisSize.min,
                 children: [
                   Text(
-                    '少',
+                    tr('少'),
                     style: Theme.of(context).textTheme.labelSmall?.copyWith(
                       color: palette.textSecondary,
                     ),
@@ -1064,7 +1091,7 @@ class _YearActivity extends StatelessWidget {
                     ),
                   const SizedBox(width: 4),
                   Text(
-                    '多',
+                    tr('多'),
                     style: Theme.of(context).textTheme.labelSmall?.copyWith(
                       color: palette.textSecondary,
                     ),
@@ -1103,7 +1130,10 @@ class _ReadingDayPage extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) => Scaffold(
-    appBar: _statisticsAppBar(context, title: '${readingLocalDay(day)} · 阅读明细'),
+    appBar: _statisticsAppBar(
+      context,
+      title: trf('{day} · 阅读明细', {'day': readingLocalDay(day)}),
+    ),
     body: AnimatedBuilder(
       animation: Listenable.merge([store, privacy]),
       builder: (context, _) {
@@ -1112,7 +1142,7 @@ class _ReadingDayPage extends StatelessWidget {
           seriesId: seriesId,
           visibility: _statisticsVisibility(privacy),
         );
-        if (volumes.isEmpty) return const Center(child: Text('这一天没有阅读记录。'));
+        if (volumes.isEmpty) return Center(child: Text(tr('这一天没有阅读记录。')));
         final groups = <String, List<ReadingVolumeTime>>{};
         final totals = <String, int>{};
         for (final volume in volumes) {
@@ -1169,7 +1199,7 @@ class _ReadingDayPage extends StatelessWidget {
                       header: true,
                       child: Text.rich(
                         TextSpan(
-                          text: '当天阅读 ',
+                          text: tr('当天阅读 '),
                           children: [
                             TextSpan(
                               text: formatReadingTime(total),
@@ -1177,7 +1207,11 @@ class _ReadingDayPage extends StatelessWidget {
                                 color: palette.textPrimary,
                               ),
                             ),
-                            TextSpan(text: ' · ${volumes.length} 卷'),
+                            TextSpan(
+                              text: trf(' · {volumesLength} 卷', {
+                                'volumesLength': volumes.length,
+                              }),
+                            ),
                           ],
                         ),
                         style: secondary,

@@ -1,6 +1,7 @@
 import 'dart:math' as math;
 
 import 'package:comicnotes_design/comicnotes_design.dart';
+import 'package:comicnotes_l10n/comicnotes_l10n.dart';
 import 'package:flutter/cupertino.dart' show CupertinoSlidingSegmentedControl;
 import 'package:flutter/material.dart';
 
@@ -11,12 +12,14 @@ enum SeriesWorkspacePage {
   activity('笔记与记录', '笔记', 'note.text', CupertinoIcons.doc_text);
 
   const SeriesWorkspacePage(
-    this.label,
-    this.shortLabel,
+    this._label,
+    this._shortLabel,
     this.symbol,
     this.icon,
   );
-  final String label, shortLabel, symbol;
+  final String _label, _shortLabel, symbol;
+  String get label => tr(_label);
+  String get shortLabel => tr(_shortLabel);
   final IconData icon;
 }
 
@@ -140,7 +143,7 @@ class _SeriesWorkspaceShellState extends State<SeriesWorkspaceShell> {
         : palette.separator;
     final toggle = IconButton(
       key: const ValueKey('series-workspace-sidebar-toggle'),
-      tooltip: _collapsed ? '展开作品侧栏' : '收起作品侧栏',
+      tooltip: _collapsed ? tr('展开作品侧栏') : tr('收起作品侧栏'),
       onPressed: () => setState(() => _collapsed = !_collapsed),
       style: IconButton.styleFrom(
         foregroundColor: palette.textSecondary,
@@ -270,7 +273,7 @@ class _SeriesWorkspaceShellState extends State<SeriesWorkspaceShell> {
     final palette = CNPalette.of(context);
     final back = CNGlassCapsule(
       child: IconButton(
-        tooltip: '返回',
+        tooltip: tr('返回'),
         onPressed: () => Navigator.maybePop(context),
         style: IconButton.styleFrom(
           fixedSize: const Size.square(44),

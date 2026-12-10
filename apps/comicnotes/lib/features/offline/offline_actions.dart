@@ -6,6 +6,7 @@ import 'package:comicnotes_library/comicnotes_library.dart';
 
 import 'download_queue.dart';
 import 'download_queue_ui.dart';
+import 'package:comicnotes_l10n/comicnotes_l10n.dart';
 
 /// Removes only the coordinator-owned download after explicit confirmation.
 /// The caller presents failures; cancelling leaves every file and record intact.
@@ -41,12 +42,15 @@ Future<bool> confirmRemoveDownloadedCopies(
   final single = ids.length == 1;
   return cnConfirm(
     context,
-    title: single ? '移除下载？' : '移除 ${ids.length} 个下载？',
+    title: single
+        ? tr('移除下载？')
+        : trf('移除 {idsLength} 个下载？', {'idsLength': ids.length}),
     message: [
-      '仅移除此设备上的下载文件，保留漫画条目、阅读进度和笔记。之后阅读需要可用的其他副本或网络。',
-      if (hasLastCopy) single ? '这是最后一个可用副本，移除后暂时无法阅读。' : '部分卷册将暂时没有可用副本。',
+      tr('仅移除此设备上的下载文件，保留漫画条目、阅读进度和笔记。之后阅读需要可用的其他副本或网络。'),
+      if (hasLastCopy)
+        single ? tr('这是最后一个可用副本，移除后暂时无法阅读。') : tr('部分卷册将暂时没有可用副本。'),
     ].join('\n'),
-    confirm: '仅移除下载',
+    confirm: tr('仅移除下载'),
     destructive: true,
   );
 }
@@ -85,15 +89,15 @@ class _OfflineActionsState extends State<OfflineActions> {
         setState(
           () => message = e is OfflineException
               ? switch (e.code) {
-                  'busy' => '已有下载或清理操作，请稍后重试',
-                  'inUse' => '请先关闭正在打开或阅读的文档',
-                  'alreadyLocal' => '已有本地副本，可以本地阅读',
+                  'busy' => tr('已有下载或清理操作，请稍后重试'),
+                  'inUse' => tr('请先关闭正在打开或阅读的文档'),
+                  'alreadyLocal' => tr('已有本地副本，可以本地阅读'),
                   'queueStorage' ||
                   'storageUnavailable' ||
                   'storageUnsupported' => downloadQueueReason(e.code),
-                  _ => '操作未完成，请检查来源或本地文件',
+                  _ => tr('操作未完成，请检查来源或本地文件'),
                 }
-              : '操作未完成，请稍后重试',
+              : tr('操作未完成，请稍后重试'),
         );
       }
     }
@@ -182,34 +186,40 @@ class _OfflineActionsState extends State<OfflineActions> {
       if (widget.compact) {
         return Align(
           alignment: Alignment.centerRight,
-          child: compactStatus('已在此设备 · 离线可读', CupertinoIcons.device_laptop),
+          child: compactStatus(
+            tr('已在此设备 · 离线可读'),
+            CupertinoIcons.device_laptop,
+          ),
         );
       }
       return Padding(
         padding: widget.compact
             ? EdgeInsets.zero
             : const EdgeInsets.symmetric(horizontal: 28, vertical: 8),
-        child: const Text('已在此设备 · 离线可读'),
+        child: Text(tr('已在此设备 · 离线可读')),
       );
     }
     final phase = status?.phase;
     final label = switch (item?.state) {
       DownloadQueueState.active => activeDownloadLabel(transfer),
       DownloadQueueState.waiting =>
-        item?.reason == null ? '已加入队列' : downloadQueueReason(item!.reason),
+        item?.reason == null ? tr('已加入队列') : downloadQueueReason(item!.reason),
       DownloadQueueState.cancelled => '已取消',
-      DownloadQueueState.needsAttention =>
-        '待处理 · ${downloadQueueReason(item!.reason)}',
+      DownloadQueueState.needsAttention => trf('待处理 · {reason}', {
+        'reason': downloadQueueReason(item!.reason),
+      }),
       _ => switch (phase) {
-        OfflinePhase.completed when local => '已下载 · 离线可读',
+        OfflinePhase.completed when local => tr('已下载 · 离线可读'),
         OfflinePhase.cancelled => '已取消',
-        OfflinePhase.failed => '下载失败 · ${downloadQueueReason(status!.error)}',
-        OfflinePhase.interrupted => '下载已中断',
+        OfflinePhase.failed => trf('下载失败 · {error}', {
+          'error': downloadQueueReason(status!.error),
+        }),
+        OfflinePhase.interrupted => tr('下载已中断'),
         OfflinePhase.cleanupRequired ||
         OfflinePhase.deleting => downloadQueueReason(phase?.name),
-        OfflinePhase.quarantined => '下载文件待检查，已保留，可手动删除',
-        OfflinePhase.missing => '下载文件丢失',
-        _ => local ? '已在此设备 · 离线可读' : '尚未下载',
+        OfflinePhase.quarantined => tr('下载文件待检查，已保留，可手动删除'),
+        OfflinePhase.missing => tr('下载文件丢失'),
+        _ => local ? tr('已在此设备 · 离线可读') : tr('尚未下载'),
       },
     };
     final downloadAllowed =
@@ -225,7 +235,7 @@ class _OfflineActionsState extends State<OfflineActions> {
       retryable,
     )) {
       (true, _, _, _) => (
-        '取消当前下载',
+        tr('取消当前下载'),
         CupertinoIcons.xmark_circle,
         queue!.cancelCurrent,
       ),
@@ -235,11 +245,11 @@ class _OfflineActionsState extends State<OfflineActions> {
         widget.showRemoveAction ? remove : null,
       ),
       (_, _, true, true) => (
-        item!.reason == 'chooseSource' ? '选择下载来源' : '重试',
+        item!.reason == 'chooseSource' ? tr('选择下载来源') : '重试',
         CupertinoIcons.arrow_clockwise,
         () => retry(item),
       ),
-      (_, _, true, _) => ('加入队列', CupertinoIcons.cloud_download, enqueue),
+      (_, _, true, _) => (tr('加入队列'), CupertinoIcons.cloud_download, enqueue),
       _ => ('', CupertinoIcons.cloud_download, null),
     };
     if (widget.compact) {

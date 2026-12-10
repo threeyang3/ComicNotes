@@ -4,6 +4,7 @@ import 'package:comicnotes_reader/comicnotes_reader.dart';
 import 'package:path/path.dart' as p;
 
 import '../../platform/local_file_access.dart';
+import 'package:comicnotes_l10n/comicnotes_l10n.dart';
 
 /// A directory identity, not its display name. Remote locators remain opaque;
 /// ancestry comes from successful source listings, never string prefix guesses.
@@ -18,7 +19,7 @@ class FolderLocation {
   });
 
   factory FolderLocation.local(String path) {
-    if (!p.isAbsolute(path)) throw ArgumentError('本地文件夹必须使用绝对路径');
+    if (!p.isAbsolute(path)) throw ArgumentError(tr('本地文件夹必须使用绝对路径'));
     final normalized = p.normalize(path);
     final ancestors = <String>[];
     var parent = p.dirname(normalized);
@@ -50,7 +51,7 @@ class FolderLocation {
         provider == 'local' ||
         accountId.isEmpty ||
         locator.isEmpty) {
-      throw ArgumentError('网盘文件夹需要来源、账号和目录标识');
+      throw ArgumentError(tr('网盘文件夹需要来源、账号和目录标识'));
     }
     return FolderLocation._(
       provider: provider,
@@ -151,8 +152,9 @@ enum FolderCoverPolicy {
   leftHalf('封面左半页'),
   rightHalf('封面右半页');
 
-  const FolderCoverPolicy(this.label);
-  final String label;
+  const FolderCoverPolicy(this._label);
+  final String _label;
+  String get label => tr(_label);
 }
 
 /// Null fields inherit independently from the nearest configured ancestor.

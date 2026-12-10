@@ -9,12 +9,13 @@ import 'package:html/parser.dart' as html;
 import 'moegirl_publication_link.dart';
 import 'publication_search_candidate.dart';
 import 'wikipedia_publication_client.dart';
+import 'package:comicnotes_l10n/comicnotes_l10n.dart';
 
-const _badLink = WikipediaPublicationException('请输入萌娘百科的官方条目链接。');
-const _badArticle = WikipediaPublicationException('萌娘百科未返回可识别的条目正文。');
-const _badIdentity = WikipediaPublicationException('无法核对萌娘百科条目身份。');
-const _badSearch = WikipediaPublicationException('萌娘百科未返回可识别的搜索结果。');
-const _rateLimited = WikipediaPublicationException('萌娘百科请求受限，请稍后重试。');
+final _badLink = WikipediaPublicationException(tr('请输入萌娘百科的官方条目链接。'));
+final _badArticle = WikipediaPublicationException(tr('萌娘百科未返回可识别的条目正文。'));
+final _badIdentity = WikipediaPublicationException(tr('无法核对萌娘百科条目身份。'));
+final _badSearch = WikipediaPublicationException(tr('萌娘百科未返回可识别的搜索结果。'));
+final _rateLimited = WikipediaPublicationException(tr('萌娘百科请求受限，请稍后重试。'));
 const _desktopHost = 'zh.moegirl.org.cn';
 const _mobileHost = 'mzh.moegirl.org.cn';
 const _redirects = {301, 302, 303, 307, 308};
@@ -132,13 +133,13 @@ class MoegirlPublicationClient {
         return await _attempt(retry, cancellation);
       }
     } on TimeoutException {
-      throw const WikipediaPublicationException('萌娘百科请求超时，请检查网络后重试。');
+      throw WikipediaPublicationException(tr('萌娘百科请求超时，请检查网络后重试。'));
     } on SocketException {
-      throw const WikipediaPublicationException('无法连接萌娘百科，请检查网络后重试。');
+      throw WikipediaPublicationException(tr('无法连接萌娘百科，请检查网络后重试。'));
     } on HandshakeException {
-      throw const WikipediaPublicationException('无法建立到萌娘百科的安全连接。');
+      throw WikipediaPublicationException(tr('无法建立到萌娘百科的安全连接。'));
     } on HttpException {
-      throw const WikipediaPublicationException('萌娘百科网络请求失败，请稍后重试。');
+      throw WikipediaPublicationException(tr('萌娘百科网络请求失败，请稍后重试。'));
     } on FormatException {
       throw invalidResponse;
     }
@@ -285,7 +286,7 @@ class MoegirlPublicationClient {
       },
     } when id == page.identity.pageId && latest > 0) {
       if (latest > page.revision) {
-        throw const WikipediaPublicationException('萌娘百科正文来自旧修订，请稍后再试。');
+        throw WikipediaPublicationException(tr('萌娘百科正文来自旧修订，请稍后再试。'));
       }
       return;
     }
@@ -321,12 +322,14 @@ class MoegirlPublicationClient {
     }
     if (response.statusCode != 200) {
       throw WikipediaPublicationException(
-        '萌娘百科暂不可用（HTTP ${response.statusCode}）。',
+        trf('萌娘百科暂不可用（HTTP {statusCode}）。', {
+          'statusCode': response.statusCode,
+        }),
       );
     }
 
     const maxBytes = 2 * 1024 * 1024;
-    const tooLarge = WikipediaPublicationException('萌娘百科正文超过大小限制。');
+    final tooLarge = WikipediaPublicationException(tr('萌娘百科正文超过大小限制。'));
     if (response.contentLength > maxBytes) throw tooLarge;
     final bytes = BytesBuilder(copy: false);
     final chunks = allowRedirect

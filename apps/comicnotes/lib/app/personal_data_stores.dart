@@ -2,15 +2,17 @@ import 'dart:async';
 import 'dart:io';
 
 import 'package:comicnotes_database/comicnotes_database.dart';
+import 'package:comicnotes_l10n/comicnotes_l10n.dart';
 import 'package:sqlite3/sqlite3.dart';
 
 import '../features/reading_stats/reading_statistics_store.dart';
 import '../features/reviews/personal_review_store.dart';
 import '../features/sync/personal_data_sync_data.dart';
 
-const _capacityMessage =
-    '个人资料超过同步容量，已暂停个人资料同步。本机资料及后续修改均保留；'
-    '恢复同步前需要核对这些修改，当前不会上传旧记录。';
+String get _capacityMessage => tr(
+  '个人资料超过同步容量，已暂停个人资料同步。本机资料及后续修改均保留；'
+  '恢复同步前需要核对这些修改，当前不会上传旧记录。',
+);
 
 /// Builds the four personal-data owners before any transport can start. A
 /// capacity failure rolls back the entire initial backfill and leaves reading

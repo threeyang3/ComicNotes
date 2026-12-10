@@ -1,3 +1,5 @@
+import 'package:comicnotes_l10n/comicnotes_l10n.dart';
+
 import 'translation_provider.dart';
 
 /// Editable reading preferences. Wire-format instructions are supplied by the
@@ -5,22 +7,24 @@ import 'translation_provider.dart';
 abstract final class TranslationPrompts {
   static const maximumCharacters = 8000;
 
+  // l10n-ignore
   static const defaultTranslation =
-      '请把日语漫画或轻小说文字忠实、自然地译为简体中文。保留人物口吻、敬语层次、'
-      '人名和有意义的拟声词，不补写原文中未提供的信息。遇到 OCR 错字或残句，'
-      '只在有充分依据时还原；不能确定时保留疑义，不编造剧情。';
+      '请把日语漫画或轻小说文字忠实、自然地译为简体中文。保留人物口吻、敬语层次、' // l10n-ignore
+      '人名和有意义的拟声词，不补写原文中未提供的信息。遇到 OCR 错字或残句，' // l10n-ignore
+      '只在有充分依据时还原；不能确定时保留疑义，不编造剧情。'; // l10n-ignore
 
+  // l10n-ignore
   static const defaultExplanation =
-      '你是帮助中文读者阅读日语漫画和轻小说的学习助手。请结合所提供的上下文，'
-      '用简体中文解释选中的日语词语或句子。给出自然译文、适用的假名读音、'
-      '辞书形和词性，简明讲解活用、助词、语气、省略与语境中的含义。'
-      '适合时给出一个短日语例句及中文译文；例句应明确是学习示例。'
-      '不能确定的专名读音、OCR 误识别或多义用法应说明不确定性，'
-      '不要假装查阅过词典，不编造出处或未提供的剧情。不适用的字段留空。';
+      '你是帮助中文读者阅读日语漫画和轻小说的学习助手。请结合所提供的上下文，' // l10n-ignore
+      '用简体中文解释选中的日语词语或句子。给出自然译文、适用的假名读音、' // l10n-ignore
+      '辞书形和词性，简明讲解活用、助词、语气、省略与语境中的含义。' // l10n-ignore
+      '适合时给出一个短日语例句及中文译文；例句应明确是学习示例。' // l10n-ignore
+      '不能确定的专名读音、OCR 误识别或多义用法应说明不确定性，' // l10n-ignore
+      '不要假装查阅过词典，不编造出处或未提供的剧情。不适用的字段留空。'; // l10n-ignore
 
   static void validate(String prompt) {
     if (prompt.trim().isEmpty || prompt.length > maximumCharacters) {
-      throw const TranslationFailure('configuration', '提示词不能为空，且不能超过 8000 字。');
+      throw TranslationFailure('configuration', tr('提示词不能为空，且不能超过 8000 字。'));
     }
   }
 }
@@ -48,9 +52,9 @@ final class JapaneseLookupRequest {
     if (text.trim().isEmpty ||
         text.length > maximumTextCharacters ||
         context.length > maximumContextCharacters) {
-      throw const TranslationFailure(
+      throw TranslationFailure(
         'input',
-        '请选择不超过 1000 字的词句，相关上下文不能超过 8000 字。',
+        tr('请选择不超过 1000 字的词句，相关上下文不能超过 8000 字。'),
       );
     }
   }
@@ -62,9 +66,9 @@ final class JapaneseLookupRequest {
     if (text.trim().isEmpty ||
         text.length > maximumTranslationCharacters ||
         context.length > maximumContextCharacters) {
-      throw const TranslationFailure(
+      throw TranslationFailure(
         'input',
-        '请选择不超过 8192 字的正文，上下文最多 8000 字。原文不会被自动截断。',
+        tr('请选择不超过 8192 字的正文，上下文最多 8000 字。原文不会被自动截断。'),
       );
     }
   }

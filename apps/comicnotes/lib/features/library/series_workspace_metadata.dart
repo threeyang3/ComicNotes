@@ -2,6 +2,7 @@ import 'dart:io';
 
 import 'package:comicnotes_core/comicnotes_core.dart';
 import 'package:comicnotes_design/comicnotes_design.dart';
+import 'package:comicnotes_l10n/comicnotes_l10n.dart';
 import 'package:comicnotes_library/comicnotes_library.dart';
 import 'package:flutter/material.dart';
 
@@ -81,10 +82,10 @@ class _SeriesWorkspaceMetadataState extends State<SeriesWorkspaceMetadata> {
       builder: (context, constraints) {
         final twoColumns = constraints.maxWidth >= 900 * scale.clamp(1.0, 1.5);
         final fields = [
-          _MetadataField(label: '名称', value: series.title),
-          _MetadataField(label: '原名', value: series.originalTitle),
+          _MetadataField(label: tr('名称'), value: series.title),
+          _MetadataField(label: tr('原名'), value: series.originalTitle),
           _MetadataField(
-            label: '作者',
+            label: tr('作者'),
             value: series.author,
             trailingAction:
                 widget.onBrowseAuthor == null ||
@@ -111,19 +112,19 @@ class _SeriesWorkspaceMetadataState extends State<SeriesWorkspaceMetadata> {
                     ),
                     onPressed: () =>
                         widget.onBrowseAuthor!(series.author!.trim()),
-                    child: const Row(
+                    child: Row(
                       mainAxisSize: MainAxisSize.min,
                       spacing: 3,
                       children: [
-                        Text('查看作者作品'),
-                        Icon(CupertinoIcons.chevron_right, size: 11),
+                        Text(tr('查看作者作品')),
+                        const Icon(CupertinoIcons.chevron_right, size: 11),
                       ],
                     ),
                   ),
           ),
           if (widget.summary.hasPublicationStatus)
             _MetadataField(
-              label: '连载状态',
+              label: tr('连载状态'),
               value: series.publicationStatus == PublicationStatus.unknown
                   ? null
                   : series.publicationStatus.label,
@@ -132,14 +133,14 @@ class _SeriesWorkspaceMetadataState extends State<SeriesWorkspaceMetadata> {
                   : PublicationStatusBadge(status: series.publicationStatus),
             ),
           _MetadataField(
-            label: '简介',
+            label: tr('简介'),
             value: series.description,
             paragraph: true,
           ),
         ];
         final local = _MetadataGroup(
           key: const ValueKey('series-metadata-local'),
-          title: '本机资料',
+          title: tr('本机资料'),
           icon: CupertinoIcons.doc_text,
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -183,7 +184,7 @@ class _SeriesWorkspaceMetadataState extends State<SeriesWorkspaceMetadata> {
                   size: 16,
                   color: palette.accent,
                 ),
-                label: const Text('管理封面'),
+                label: Text(tr('管理封面')),
               ),
             if (widget.onManageBackground != null)
               OutlinedButton.icon(
@@ -203,12 +204,12 @@ class _SeriesWorkspaceMetadataState extends State<SeriesWorkspaceMetadata> {
                   size: 16,
                   color: palette.accent,
                 ),
-                label: const Text('设置作品背景'),
+                label: Text(tr('设置作品背景')),
               ),
             Padding(
               padding: const EdgeInsets.only(top: 2),
               child: Text(
-                '作品背景用于阅读首页，支持横图。',
+                tr('作品背景用于阅读首页，支持横图。'),
                 style: CNTypography.caption.copyWith(
                   color: palette.textTertiary,
                   height: 1.45,
@@ -222,7 +223,7 @@ class _SeriesWorkspaceMetadataState extends State<SeriesWorkspaceMetadata> {
           children: [
             _MetadataGroup(
               key: const ValueKey('series-metadata-artwork'),
-              title: '封面与背景',
+              title: tr('封面与背景'),
               icon: CupertinoIcons.photo_on_rectangle,
               padded: true,
               child: LayoutBuilder(
@@ -248,7 +249,7 @@ class _SeriesWorkspaceMetadataState extends State<SeriesWorkspaceMetadata> {
               const SizedBox(height: 20),
               _MetadataGroup(
                 key: const ValueKey('series-metadata-references'),
-                title: '来源资料',
+                title: tr('来源资料'),
                 icon: CupertinoIcons.globe,
                 padded: true,
                 child: Column(
@@ -256,7 +257,7 @@ class _SeriesWorkspaceMetadataState extends State<SeriesWorkspaceMetadata> {
                   children: [
                     if (widget.discovery case final model?) ...[
                       Text(
-                        'Bangumi · 评分与标签',
+                        tr('Bangumi · 评分与标签'),
                         style: CNTypography.label.copyWith(
                           color: palette.textSecondary,
                         ),
@@ -328,7 +329,7 @@ class _SeriesWorkspaceMetadataState extends State<SeriesWorkspaceMetadata> {
                                   size: 14,
                                   color: palette.accent,
                                 ),
-                                label: const Text('出版参考'),
+                                label: Text(tr('出版参考')),
                               ),
                             ?widget.sourceActions,
                           ],
@@ -373,7 +374,7 @@ class _SeriesWorkspaceMetadataState extends State<SeriesWorkspaceMetadata> {
                       crossAxisAlignment: CrossAxisAlignment.stretch,
                       children: [
                         SeriesWorkspaceHeading(
-                          title: '作品资料',
+                          title: tr('作品资料'),
                           trailing: widget.headingTrailing,
                           action: OutlinedButton.icon(
                             key: const ValueKey('series-metadata-edit'),
@@ -398,7 +399,7 @@ class _SeriesWorkspaceMetadataState extends State<SeriesWorkspaceMetadata> {
                               ),
                             ),
                             icon: const Icon(CupertinoIcons.pencil, size: 14),
-                            label: const Text('编辑资料'),
+                            label: Text(tr('编辑资料')),
                           ),
                         ),
                         if (widget.discovery case final model?) ...[
@@ -523,7 +524,7 @@ class _MetadataField extends StatelessWidget {
             child: badge,
           )
         : SelectableText(
-            text.isEmpty ? '未填写' : text,
+            text.isEmpty ? tr('未填写') : text,
             key: ValueKey('series-metadata-field-$label'),
             style: CNTypography.body.copyWith(
               color: text.isEmpty ? palette.textTertiary : palette.textPrimary,
@@ -640,7 +641,7 @@ class _MetadataCoverPreview extends StatelessWidget {
       }
     }
     return Semantics(
-      label: '作品封面',
+      label: tr('作品封面'),
       image: true,
       child: SizedBox(
         width: 132,
@@ -719,7 +720,7 @@ class _SavedSourceTagsState extends State<_SavedSourceTags> {
               _requestedAccount = account;
               _requestedProfile = account.profile;
             }),
-            child: const Text('加载我的 Bangumi 标签与阅读状态'),
+            child: Text(tr('加载我的 Bangumi 标签与阅读状态')),
           ),
         ],
       );

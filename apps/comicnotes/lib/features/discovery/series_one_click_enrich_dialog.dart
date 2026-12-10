@@ -13,6 +13,7 @@ import 'series_metadata.dart';
 import 'series_one_click_enrichment.dart';
 import 'wikipedia_publication_client.dart';
 import 'wikipedia_publication_service.dart';
+import 'package:comicnotes_l10n/comicnotes_l10n.dart';
 
 class SeriesOneClickEnrichButton extends StatelessWidget {
   const SeriesOneClickEnrichButton({
@@ -30,7 +31,7 @@ class SeriesOneClickEnrichButton extends StatelessWidget {
     onPressed: () =>
         showSeriesOneClickEnrichDialog(context, model: model, series: series),
     icon: const Icon(Icons.auto_awesome_outlined, size: 17),
-    label: const Text('一键补全资料'),
+    label: Text(tr('一键补全资料')),
   );
 }
 
@@ -121,7 +122,7 @@ class _SeriesOneClickEnrichDialogState
       });
     } catch (_) {
       if (mounted && identical(_request, request)) {
-        setState(() => _error = '在线检索未完成，可重试。');
+        setState(() => _error = tr('在线检索未完成，可重试。'));
       }
     } finally {
       if (mounted && identical(_request, request)) {
@@ -150,7 +151,7 @@ class _SeriesOneClickEnrichDialogState
       });
     } catch (_) {
       if (mounted && identical(_request, request)) {
-        setState(() => _error = '未能读取这篇出版参考。');
+        setState(() => _error = tr('未能读取这篇出版参考。'));
       }
     } finally {
       if (mounted && identical(_request, request)) {
@@ -183,7 +184,7 @@ class _SeriesOneClickEnrichDialogState
         _error = switch (error) {
           SeriesEnrichmentException(:final message) => message,
           WikipediaPublicationException(:final message) => message,
-          _ => '保存未完成，可核对选择后重试。',
+          _ => tr('保存未完成，可核对选择后重试。'),
         };
       });
     }
@@ -207,7 +208,7 @@ class _SeriesOneClickEnrichDialogState
     return PopScope(
       canPop: !_saving,
       child: CNDialog(
-        title: const Text('一键补全资料'),
+        title: Text(tr('一键补全资料')),
         maxWidth: 660,
         content: SizedBox(
           width: 580,
@@ -220,7 +221,11 @@ class _SeriesOneClickEnrichDialogState
                 Text(_service.series.title, style: CNTypography.headline),
                 if (busy) const LinearProgressIndicator(),
                 if (results == null && _request != null)
-                  const Text('正在检索 Bangumi、维基百科和萌娘百科…'),
+                  Text(
+                    AppLocale.isJapanese
+                        ? tr('正在检索日文维基百科与出版资料…')
+                        : tr('正在检索 Bangumi、维基百科和萌娘百科…'),
+                  ),
                 if (results != null)
                   Card(
                     margin: EdgeInsets.zero,
@@ -231,12 +236,22 @@ class _SeriesOneClickEnrichDialogState
                         crossAxisAlignment: CrossAxisAlignment.stretch,
                         children: [
                           if (results.bangumi.isEmpty)
-                            const Text('Bangumi · 未找到漫画条目')
+                            Text(
+                              trf('{source} · 未找到漫画条目', {
+                                'source': AppLocale.isJapanese
+                                    ? tr('日文维基百科')
+                                    : 'Bangumi',
+                              }),
+                            )
                           else ...[
                             DropdownButton<SeriesMetadata>(
                               isExpanded: true,
                               value: selected,
-                              hint: const Text('选择 Bangumi 条目'),
+                              hint: Text(
+                                AppLocale.isJapanese
+                                    ? tr('选择在线作品条目')
+                                    : tr('选择 Bangumi 条目'),
+                              ),
                               items: [
                                 for (final match in results.bangumi)
                                   DropdownMenuItem(
@@ -256,11 +271,19 @@ class _SeriesOneClickEnrichDialogState
                             if (selected != null)
                               CheckboxListTile(
                                 key: const ValueKey('enrich-bangumi'),
-                                title: const Text('关联 Bangumi'),
+                                title: Text(
+                                  trf('关联 {source}', {
+                                    'source': selected.providerLabel,
+                                  }),
+                                ),
                                 subtitle: currentBangumi == null
                                     ? null
                                     : Text(
-                                        '当前 · ${SeriesMetadata(currentBangumi).title}',
+                                        trf('当前 · {title}', {
+                                          'title': SeriesMetadata(
+                                            currentBangumi,
+                                          ).title,
+                                        }),
                                       ),
                                 value: _bind,
                                 onChanged: busy
@@ -275,8 +298,17 @@ class _SeriesOneClickEnrichDialogState
                                   dense: true,
                                   title: Text('${key.label} · Bangumi'),
                                   subtitle: Text(
-                                    '当前 · ${_fieldValue(key, value.current, locked: value.locked)}\n'
-                                    '建议 · ${_fieldValue(key, value.proposed)}',
+                                    trf('当前 · {locked}\n建议 · {proposed}', {
+                                      'locked': _fieldValue(
+                                        key,
+                                        value.current,
+                                        locked: value.locked,
+                                      ),
+                                      'proposed': _fieldValue(
+                                        key,
+                                        value.proposed,
+                                      ),
+                                    }),
                                     maxLines: 4,
                                     overflow: TextOverflow.ellipsis,
                                   ),
@@ -299,7 +331,7 @@ class _SeriesOneClickEnrichDialogState
                                 isExpanded: true,
                                 value: _articleChoice,
                                 hint: Text(
-                                  article?.page.title ?? '选择出版参考来源',
+                                  article?.page.title ?? tr('选择出版参考来源'),
                                   overflow: TextOverflow.ellipsis,
                                 ),
                                 items: [
@@ -324,11 +356,28 @@ class _SeriesOneClickEnrichDialogState
                               CheckboxListTile(
                                 key: const ValueKey('enrich-publication'),
                                 title: Text(
-                                  '日版出版参考 · ${article.page.source.label}',
+                                  trf('日版出版参考 · {sourceLabel}', {
+                                    'sourceLabel': article.page.source.label,
+                                  }),
                                 ),
                                 subtitle: Text(
-                                  '当前 · ${_publicationValue(currentArticle?.range?.japaneseVolumeCount, statusLabel)}\n'
-                                  '建议 · ${_publicationValue(enrichmentRange(article)?.japaneseVolumeCount, article.result.serialization?.label)}',
+                                  trf(
+                                    '当前 · {statusLabel}\n建议 · {serializationLabel}',
+                                    {
+                                      'statusLabel': _publicationValue(
+                                        currentArticle
+                                            ?.range
+                                            ?.japaneseVolumeCount,
+                                        statusLabel,
+                                      ),
+                                      'serializationLabel': _publicationValue(
+                                        enrichmentRange(
+                                          article,
+                                        )?.japaneseVolumeCount,
+                                        article.result.serialization?.label,
+                                      ),
+                                    },
+                                  ),
                                 ),
                                 value: _adoptArticle,
                                 onChanged: !eligible || busy
@@ -338,14 +387,18 @@ class _SeriesOneClickEnrichDialogState
                                       ),
                               )
                             else if (results.articles.isEmpty)
-                              const Text('日版出版参考 · 未找到匹配文章'),
+                              Text(tr('日版出版参考 · 未找到匹配文章')),
                           ],
                         ],
                       ),
                     ),
                   ),
                 if (results?.unavailable.isNotEmpty == true)
-                  Text('暂时无法访问 ${results!.unavailable.join('、')}'),
+                  Text(
+                    trf('暂时无法访问 {join}', {
+                      'join': results!.unavailable.join('、'),
+                    }),
+                  ),
                 if (_error case final error?)
                   Text(
                     error,
@@ -360,16 +413,13 @@ class _SeriesOneClickEnrichDialogState
         actions: [
           TextButton(
             onPressed: _saving ? null : () => Navigator.pop(context),
-            child: const Text('取消'),
+            child: Text(tr('取消')),
           ),
-          TextButton(
-            onPressed: busy ? null : _search,
-            child: const Text('重新检索'),
-          ),
+          TextButton(onPressed: busy ? null : _search, child: Text(tr('重新检索'))),
           FilledButton(
             key: const ValueKey('enrich-save'),
             onPressed: busy || (!_bind && !_adoptArticle) ? null : _save,
-            child: const Text('采用并保存资料'),
+            child: Text(tr('采用并保存资料')),
           ),
         ],
       ),
@@ -384,11 +434,11 @@ String _fieldValue(
 }) {
   final text = switch (value) {
     final String value when value.trim().isNotEmpty =>
-      field == SeriesMetadataField.cover ? '有封面' : value,
+      field == SeriesMetadataField.cover ? tr('有封面') : value,
     final List values when values.isNotEmpty => values.join('、'),
-    _ => '空白',
+    _ => tr('空白'),
   };
-  return locked ? '$text（手工设置）' : text;
+  return locked ? trf('{text}（手工设置）', {'text': text}) : text;
 }
 
 bool _hasValue(Object? value) => switch (value) {
@@ -398,7 +448,7 @@ bool _hasValue(Object? value) => switch (value) {
 };
 
 String _publicationValue(int? count, String? status) => [
-  if (count != null) '已出版 $count 卷',
+  if (count != null) trf('已出版 {count} 卷', {'count': count}),
   ?status,
-  if (count == null && status == null) '暂无已确认资料',
+  if (count == null && status == null) tr('暂无已确认资料'),
 ].join(' · ');

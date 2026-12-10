@@ -2,16 +2,23 @@ part of 'web_favorites.dart';
 
 String _offlineLabel(List<WebOfflineVolume> volumes) {
   final linked = volumes.where((v) => !v.legacy);
-  if (linked.isEmpty) return '同名本地下载 · ${volumes.first.file.title}';
+  if (linked.isEmpty) {
+    return trf('同名本地下载 · {title}', {'title': volumes.first.file.title});
+  }
   final chapters = {
     for (final volume in linked)
       for (final part in volume.parts)
         if (part.start == part.chapterStart) part.origin.episode: part.chapter,
   };
-  if (chapters.isEmpty) return '已下载 · ${linked.first.file.title}';
+  if (chapters.isEmpty) {
+    return trf('已下载 · {title}', {'title': linked.first.file.title});
+  }
   return chapters.length == 1
-      ? '已下载 · ${chapters.values.first}'
-      : '已下载 ${chapters.length} 章 · ${chapters.values.first} 等';
+      ? trf('已下载 · {first}', {'first': chapters.values.first})
+      : trf('已下载 {chaptersLength} 章 · {first} 等', {
+          'chaptersLength': chapters.length,
+          'first': chapters.values.first,
+        });
 }
 
 typedef _OfflineChoice = ({
@@ -46,7 +53,7 @@ Future<void> chooseOfflineWebChapter(
           context: context,
           builder: (context) => CNDialog(
             scrollable: false,
-            title: const Text('离线阅读'),
+            title: Text(tr('离线阅读')),
             content: SizedBox(
               width: 420,
               height: (choices.length * 72.0).clamp(
@@ -62,9 +69,11 @@ Future<void> chooseOfflineWebChapter(
                     title: Text(choice.chapter.title),
                     subtitle: Text(
                       [
-                        if (volume.legacy) '同名本地下载',
+                        if (volume.legacy) tr('同名本地下载'),
                         volume.file.title,
-                        '第 ${choice.chapter.pageIndex + 1} 页',
+                        trf('第 {pageIndex} 页', {
+                          'pageIndex': choice.chapter.pageIndex + 1,
+                        }),
                       ].join(' · '),
                     ),
                     onTap: () => Navigator.pop(context, choice),
@@ -75,7 +84,7 @@ Future<void> chooseOfflineWebChapter(
             actions: [
               TextButton(
                 onPressed: () => Navigator.pop(context),
-                child: const Text('取消'),
+                child: Text(tr('取消')),
               ),
             ],
           ),

@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
 import 'privacy_space_controller.dart';
+import 'package:comicnotes_l10n/comicnotes_l10n.dart';
 
 Future<bool> unlockPrivacySpace(
   BuildContext context,
@@ -59,11 +60,11 @@ class _PrivacyDialogState extends State<_PrivacyDialog> {
     final settingUp = !privacy.configured;
     if (_busy || privacy.unavailable) return;
     if (!isPrivacyPin(pin)) {
-      setState(() => _error = '请输入 6 到 12 位数字。');
+      setState(() => _error = tr('请输入 6 到 12 位数字。'));
       return;
     }
     if ((settingUp || _recovering) && pin != _confirm.text) {
-      setState(() => _error = '两次输入的 PIN 不一致。');
+      setState(() => _error = tr('两次输入的 PIN 不一致。'));
       return;
     }
     if (settingUp && _newRecoveryCode == null) {
@@ -74,7 +75,7 @@ class _PrivacyDialogState extends State<_PrivacyDialog> {
       return;
     }
     if (privacy.retryDelay > Duration.zero) {
-      setState(() => _error = '尝试次数过多，请稍后再试。');
+      setState(() => _error = tr('尝试次数过多，请稍后再试。'));
       return;
     }
     setState(() {
@@ -95,12 +96,12 @@ class _PrivacyDialogState extends State<_PrivacyDialog> {
       setState(() {
         _busy = false;
         _error = privacy.retryDelay > Duration.zero
-            ? '尝试次数过多，请稍后再试。'
+            ? tr('尝试次数过多，请稍后再试。')
             : settingUp
-            ? '未能启用隐私空间，请重新打开后再试。'
+            ? tr('未能启用隐私空间，请重新打开后再试。')
             : _recovering
-            ? '无法用此恢复码重设 PIN。'
-            : '无法用此 PIN 解锁。';
+            ? tr('无法用此恢复码重设 PIN。')
+            : tr('无法用此 PIN 解锁。');
       });
     } on Exception {
       if (mounted) _showSaveError();
@@ -112,7 +113,7 @@ class _PrivacyDialogState extends State<_PrivacyDialog> {
   void _showSaveError() {
     setState(() {
       _busy = false;
-      _error = '无法保存隐私空间设置，请稍后再试。';
+      _error = tr('无法保存隐私空间设置，请稍后再试。');
     });
   }
 
@@ -148,12 +149,12 @@ class _PrivacyDialogState extends State<_PrivacyDialog> {
       final recoveryCode = settingUp ? _newRecoveryCode : null;
       if (privacy.unavailable) {
         return CNDialog(
-          title: const Text('隐私空间'),
-          content: const Text('暂时无法读取隐私设置。请重新打开漫笺后再试。'),
+          title: Text(tr('隐私空间')),
+          content: Text(tr('暂时无法读取隐私设置。请重新打开漫笺后再试。')),
           actions: [
             TextButton(
               onPressed: () => Navigator.of(context).pop(false),
-              child: const Text('关闭'),
+              child: Text(tr('关闭')),
             ),
           ],
         );
@@ -164,11 +165,11 @@ class _PrivacyDialogState extends State<_PrivacyDialog> {
           title: Text(
             settingUp
                 ? recoveryCode == null
-                      ? '设置隐私空间'
-                      : '保存恢复码'
+                      ? tr('设置隐私空间')
+                      : tr('保存恢复码')
                 : _recovering
-                ? '重设隐私空间 PIN'
-                : '解锁隐私空间',
+                ? tr('重设隐私空间 PIN')
+                : tr('解锁隐私空间'),
           ),
           maxWidth: 420,
           content: Column(
@@ -177,7 +178,7 @@ class _PrivacyDialogState extends State<_PrivacyDialog> {
             spacing: 12,
             children: [
               if (recoveryCode != null) ...[
-                const Text('请妥善保存恢复码。忘记 PIN 时，可凭恢复码重设 PIN。'),
+                Text(tr('请妥善保存恢复码。忘记 PIN 时，可凭恢复码重设 PIN。')),
                 DecoratedBox(
                   decoration: BoxDecoration(
                     color: palette.canvas,
@@ -201,7 +202,7 @@ class _PrivacyDialogState extends State<_PrivacyDialog> {
                   ),
                 ),
               ] else ...[
-                if (settingUp) const Text('设置 6 到 12 位数字作为漫笺的独立 PIN。'),
+                if (settingUp) Text(tr('设置 6 到 12 位数字作为漫笺的独立 PIN。')),
                 if (_recovering)
                   TextField(
                     controller: _recovery,
@@ -210,16 +211,16 @@ class _PrivacyDialogState extends State<_PrivacyDialog> {
                     enableSuggestions: false,
                     autocorrect: false,
                     textInputAction: TextInputAction.next,
-                    decoration: const InputDecoration(labelText: '恢复码'),
+                    decoration: InputDecoration(labelText: tr('恢复码')),
                   ),
                 _pinField(
                   _pin,
-                  _recovering ? '新 PIN' : 'PIN',
+                  _recovering ? tr('新 PIN') : 'PIN',
                   autofocus: !_recovering,
                   submit: !settingUp && !_recovering,
                 ),
                 if (settingUp || _recovering)
-                  _pinField(_confirm, '再次输入 PIN', submit: true),
+                  _pinField(_confirm, tr('再次输入 PIN'), submit: true),
               ],
               if (_error case final error?)
                 Semantics(
@@ -237,24 +238,24 @@ class _PrivacyDialogState extends State<_PrivacyDialog> {
             if (!settingUp)
               TextButton(
                 onPressed: _busy ? null : _changeMode,
-                child: Text(_recovering ? '返回解锁' : '忘记 PIN'),
+                child: Text(_recovering ? tr('返回解锁') : tr('忘记 PIN')),
               ),
             TextButton(
               onPressed: _busy ? null : () => Navigator.of(context).pop(false),
-              child: const Text('取消'),
+              child: Text(tr('取消')),
             ),
             FilledButton(
               onPressed: _busy ? null : _submit,
               child: Text(
                 _busy
-                    ? '处理中…'
+                    ? tr('处理中…')
                     : recoveryCode != null
-                    ? '我已保存，启用'
+                    ? tr('我已保存，启用')
                     : settingUp
                     ? '继续'
                     : _recovering
-                    ? '重设 PIN'
-                    : '解锁',
+                    ? tr('重设 PIN')
+                    : tr('解锁'),
               ),
             ),
           ],

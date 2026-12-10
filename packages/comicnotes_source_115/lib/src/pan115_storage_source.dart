@@ -23,7 +23,7 @@ final class Pan115StorageSource
   }
 
   /// Original content may be restricted even when listing and metadata work.
-  static const originalUnavailable = _originalUnavailable;
+  static final originalUnavailable = _originalUnavailable;
 
   @override
   final SourceId id;
@@ -277,9 +277,9 @@ final class Pan115StorageSource
   }
 }
 
-const _listingChanged = SourceException(
+final _listingChanged = SourceException(
   kind: SourceErrorKind.unavailable,
-  message: '115 目录未能完整读取，请重新浏览。',
+  message: tr('115 目录未能完整读取，请重新浏览。'),
   retryable: true,
 );
 
@@ -349,9 +349,9 @@ final class _Pan115Reader
         if (bounds != null && int.tryParse(bounds[1]!) != size) throw _changed;
       }
       if (response.status == 200 || response.status == 416) {
-        throw const SourceException(
+        throw SourceException(
           kind: SourceErrorKind.rangeUnsupported,
-          message: '115 未提供分段读取，可以选择下载后阅读。',
+          message: tr('115 未提供分段读取，可以选择下载后阅读。'),
           retryable: false,
         );
       }

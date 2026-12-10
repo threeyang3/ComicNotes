@@ -4,6 +4,7 @@ import 'package:comicnotes_annotations/comicnotes_annotations.dart';
 import 'package:comicnotes_core/comicnotes_core.dart';
 import 'package:comicnotes_database/comicnotes_database.dart';
 import 'package:comicnotes_design/comicnotes_design.dart';
+import 'package:comicnotes_l10n/comicnotes_l10n.dart';
 import 'package:comicnotes_library/comicnotes_library.dart';
 import 'package:flutter/cupertino.dart' show CupertinoSlidingSegmentedControl;
 import 'package:flutter/foundation.dart' show mapEquals;
@@ -96,9 +97,9 @@ class GlobalSearchField extends StatelessWidget {
       onSubmitted: onSubmitted,
       decoration: cnSearchDecoration(
         context,
-        hint: '搜索书库与笔记',
+        hint: tr('搜索书库与笔记'),
         compact: compact,
-        clearLabel: value.text.isEmpty ? '退出搜索' : '清除搜索',
+        clearLabel: value.text.isEmpty ? tr('退出搜索') : tr('清除搜索'),
         onClear: value.text.isEmpty ? onClear : onClear ?? controller.clear,
       ),
     ),
@@ -369,7 +370,7 @@ class _GlobalSearchPageState extends State<GlobalSearchPage> {
           final identities = _contentIdentities();
           if (onlyContent) _coverage ??= index.coverage(identities);
           if (query.length > 1000) {
-            contentError = '正文搜索请使用 1000 字以内的关键词。';
+            contentError = tr('正文搜索请使用 1000 字以内的关键词。');
           } else if (query.isNotEmpty) {
             content = index.search(
               query,
@@ -387,7 +388,7 @@ class _GlobalSearchPageState extends State<GlobalSearchPage> {
             }
           }
         } catch (_) {
-          contentError = '本机正文索引暂不可用，书库与笔记搜索仍可使用。';
+          contentError = tr('本机正文索引暂不可用，书库与笔记搜索仍可使用。');
         }
       }
       setState(() {
@@ -406,7 +407,7 @@ class _GlobalSearchPageState extends State<GlobalSearchPage> {
     } catch (_) {
       setState(() {
         _searching = false;
-        _error = '暂时无法搜索。请重试，或检查资料库是否可用。';
+        _error = tr('暂时无法搜索。请重试，或检查资料库是否可用。');
       });
     }
   }
@@ -433,7 +434,7 @@ class _GlobalSearchPageState extends State<GlobalSearchPage> {
       opened = true;
     } catch (_) {
       if (mounted) {
-        setState(() => _error = '未能打开所选内容，请检查来源后重试。');
+        setState(() => _error = tr('未能打开所选内容，请检查来源后重试。'));
       }
     } finally {
       if (mounted) {
@@ -450,22 +451,22 @@ class _GlobalSearchPageState extends State<GlobalSearchPage> {
     final scopeTabs = CupertinoSlidingSegmentedControl<GlobalSearchScope>(
       groupValue: controller.scope,
       children: {
-        GlobalSearchScope.all: const Padding(
-          padding: EdgeInsets.symmetric(horizontal: 12),
-          child: Text('全部'),
+        GlobalSearchScope.all: Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 12),
+          child: Text(tr('全部')),
         ),
-        GlobalSearchScope.library: const Padding(
-          padding: EdgeInsets.symmetric(horizontal: 12),
-          child: Text('书库'),
+        GlobalSearchScope.library: Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 12),
+          child: Text(tr('书库')),
         ),
-        GlobalSearchScope.notes: const Padding(
-          padding: EdgeInsets.symmetric(horizontal: 12),
-          child: Text('笔记'),
+        GlobalSearchScope.notes: Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 12),
+          child: Text(tr('笔记')),
         ),
         if (widget.contentSearch != null)
-          GlobalSearchScope.content: const Padding(
-            padding: EdgeInsets.symmetric(horizontal: 12),
-            child: Text('正文'),
+          GlobalSearchScope.content: Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 12),
+            child: Text(tr('正文')),
           ),
       },
       onValueChanged: (scope) {
@@ -495,7 +496,7 @@ class _GlobalSearchPageState extends State<GlobalSearchPage> {
                 children: [
                   if (!widget.embedded) ...[
                     Text(
-                      '搜索',
+                      tr('搜索'),
                       style: Theme.of(context).textTheme.displaySmall!.copyWith(
                         fontSize: 28,
                         fontWeight: FontWeight.w700,
@@ -534,15 +535,15 @@ class _GlobalSearchPageState extends State<GlobalSearchPage> {
       return _message(
         CupertinoIcons.exclamationmark_circle,
         error,
-        action: TextButton(onPressed: _load, child: const Text('重试')),
+        action: TextButton(onPressed: _load, child: Text(tr('重试'))),
       );
     }
     final onlyContent = controller.scope == GlobalSearchScope.content;
     if (_loadedQuery.isEmpty && !onlyContent) {
       return _message(
         CupertinoIcons.search,
-        '查找书库与笔记',
-        detail: '输入作品、卷册、作者、标签，或笔记中的文字。',
+        tr('查找书库与笔记'),
+        detail: tr('输入作品、卷册、作者、标签，或笔记中的文字。'),
       );
     }
     final showBooks =
@@ -560,10 +561,10 @@ class _GlobalSearchPageState extends State<GlobalSearchPage> {
         !onlyContent) {
       return _message(
         CupertinoIcons.search,
-        '没有找到匹配的内容',
+        tr('没有找到匹配的内容'),
         detail: showContent
-            ? '试试其他关键词。正文仅搜索已收录的章节和识别页面，可在“正文”查看范围。'
-            : '试试其他关键词，或切换搜索范围。',
+            ? tr('试试其他关键词。正文仅搜索已收录的章节和识别页面，可在“正文”查看范围。')
+            : tr('试试其他关键词，或切换搜索范围。'),
       );
     }
     final bookPageCount = (_books.length / _pageSize).ceil().clamp(1, 1 << 30);
@@ -582,32 +583,45 @@ class _GlobalSearchPageState extends State<GlobalSearchPage> {
       children: [
         if (onlyContent) _contentControls(),
         if (showBooks) ...[
-          _heading('书库', '${_books.length} 本漫画'),
-          if (_books.isEmpty) _groupEmpty('没有匹配的漫画'),
+          _heading(tr('书库'), trf('{count} 本漫画', {'count': _books.length})),
+          if (_books.isEmpty) _groupEmpty(tr('没有匹配的漫画')),
           for (final entry in _books.skip(bookPage * _pageSize).take(_pageSize))
             _book(entry),
           if (bookPageCount > 1)
-            _pagination('漫画', bookPage, bookPageCount, controller.setBookPage),
+            _pagination(
+              tr('漫画'),
+              bookPage,
+              bookPageCount,
+              controller.setBookPage,
+            ),
         ],
         if (showBooks && showNotes) const SizedBox(height: 24),
         if (showNotes) ...[
-          _heading('笔记', '$_noteCount 则笔记'),
-          if (_noteCount == 0) _groupEmpty('没有匹配的笔记'),
+          _heading(tr('笔记'), trf('{count} 则笔记', {'count': _noteCount})),
+          if (_noteCount == 0) _groupEmpty(tr('没有匹配的笔记')),
           for (final note in _notes) _note(note),
           if (notePageCount > 1)
-            _pagination('笔记', notePage, notePageCount, controller.setNotePage),
+            _pagination(
+              tr('笔记'),
+              notePage,
+              notePageCount,
+              controller.setNotePage,
+            ),
         ],
         if (showContent && (onlyContent || _contentResults.total > 0)) ...[
-          _heading('已收录正文', '${_contentResults.total} 处结果'),
+          _heading(
+            tr('已收录正文'),
+            trf('{count} 处结果', {'count': _contentResults.total}),
+          ),
           if (_contentError != null) _groupEmpty(_contentError!),
           if (_loadedQuery.isEmpty)
-            _groupEmpty('输入原文关键词，查找已收录的章节或 OCR 页面。')
+            _groupEmpty(tr('输入原文关键词，查找已收录的章节或 OCR 页面。'))
           else if (_contentResults.total == 0)
-            _groupEmpty('已收录范围内没有匹配；未收录内容尚未搜索。'),
+            _groupEmpty(tr('已收录范围内没有匹配；未收录内容尚未搜索。')),
           for (final hit in _contentResults.hits) _contentHit(hit),
           if (contentPageCount > 1)
             _pagination(
-              '正文',
+              tr('正文'),
               contentPage,
               contentPageCount,
               controller.setContentPage,
@@ -619,7 +633,7 @@ class _GlobalSearchPageState extends State<GlobalSearchPage> {
 
   Widget _contentControls() {
     final index = widget.contentSearch;
-    if (index == null) return _groupEmpty('本机正文索引暂不可用。');
+    if (index == null) return _groupEmpty(tr('本机正文索引暂不可用。'));
     final coverage = _coverage ?? const ContentSearchCoverage();
     return Padding(
       padding: const EdgeInsets.only(top: 8),
@@ -631,24 +645,31 @@ class _GlobalSearchPageState extends State<GlobalSearchPage> {
             SwitchListTile.adaptive(
               key: const ValueKey('content-search-enabled'),
               contentPadding: const EdgeInsets.symmetric(horizontal: 8),
-              title: const Text('收录已打开内容'),
-              subtitle: const Text('开启后收录已加载的 EPUB 章节和主动识别的 OCR 页面；暂停后保留已有索引。'),
+              title: Text(tr('收录已打开内容')),
+              subtitle: Text(tr('开启后收录已加载的 EPUB 章节和主动识别的 OCR 页面；暂停后保留已有索引。')),
               value: index.enabled,
               onChanged: (value) {
                 try {
                   index.setEnabled(value);
                 } catch (_) {
-                  setState(() => _contentError = '正文索引设置未能保存，请检查本机存储。');
+                  setState(() => _contentError = tr('正文索引设置未能保存，请检查本机存储。'));
                 }
               },
             ),
             Padding(
               padding: const EdgeInsets.symmetric(horizontal: 8),
               child: Text(
-                '当前馆藏已收录 ${coverage.documents} 个文件 · ${coverage.epubChapters} 章正文 · ${coverage.ocrPages} 页识别文字。\n'
-                '这里只搜索已收录内容，不会扫描整本书或自动识别其他页面。OCR 仅包含已识别区域，结果可能有误。\n'
-                '最多保留 2000 个章节或页面、8 MiB 正文；超出时移除较早收录的内容。'
-                '${index.usesTrigram ? '' : '\n本机使用有界逐字搜索；支持中日韩短词，内容较多时可能稍慢。'}',
+                trf(
+                      '当前馆藏已收录 {documents} 个文件 · {chapters} 章正文 · {pages} 页识别文字。\n这里只搜索已收录内容，不会扫描整本书或自动识别其他页面。OCR 仅包含已识别区域，结果可能有误。\n最多保留 2000 个章节或页面、8 MiB 正文；超出时移除较早收录的内容。',
+                      {
+                        'documents': coverage.documents,
+                        'chapters': coverage.epubChapters,
+                        'pages': coverage.ocrPages,
+                      },
+                    ) +
+                    (index.usesTrigram
+                        ? ''
+                        : '\n${tr('本机使用有界逐字搜索；支持中日韩短词，内容较多时可能稍慢。')}'), // l10n-ignore
                 style: Theme.of(context).textTheme.bodySmall,
               ),
             ),
@@ -659,10 +680,10 @@ class _GlobalSearchPageState extends State<GlobalSearchPage> {
                 try {
                   index.clear();
                 } catch (_) {
-                  setState(() => _contentError = '正文索引未能清空，请检查本机存储。');
+                  setState(() => _contentError = tr('正文索引未能清空，请检查本机存储。'));
                 }
               },
-              child: const Text('清空本机正文索引'),
+              child: Text(tr('清空本机正文索引')),
             ),
           ],
         ),
@@ -672,14 +693,21 @@ class _GlobalSearchPageState extends State<GlobalSearchPage> {
 
   Widget _contentHit(ContentSearchHit hit) {
     final entry = _entries[DocumentId(hit.documentId)];
+    final version = hit.fingerprint.length <= 24
+        ? hit.fingerprint
+        : '${hit.fingerprint.substring(0, 10)}…${hit.fingerprint.substring(hit.fingerprint.length - 10)}';
     return _row(
       key: ValueKey('search-content-${hit.id}'),
       leading: const Icon(CupertinoIcons.doc_text, size: 22),
       title: hit.title,
-      subtitle:
-          '${entry?.series.title ?? '原作不可用'} · ${entry?.publication.title ?? ''}\n'
-          '${hit.kind == ContentSearchKind.epub ? 'EPUB 原文' : 'OCR 原文'} · 原文件版本 '
-          '${hit.fingerprint.length <= 24 ? hit.fingerprint : '${hit.fingerprint.substring(0, 10)}…${hit.fingerprint.substring(hit.fingerprint.length - 10)}'}',
+      subtitle: trf('{tr} · {title}\n{OCR} · {version}', {
+        'tr': entry?.series.title ?? tr('原作不可用'),
+        'title': entry?.publication.title ?? '',
+        'OCR': hit.kind == ContentSearchKind.epub
+            ? tr('EPUB 原文')
+            : tr('OCR 原文'),
+        'version': trf('原文件版本 {version}', {'version': version}),
+      }),
       detail: hit.snippet,
       onTap: _opening == null && entry != null && widget.onOpenContent != null
           ? () {
@@ -742,7 +770,11 @@ class _GlobalSearchPageState extends State<GlobalSearchPage> {
   Widget _note(Annotation note) {
     final entry = _entries[note.documentId];
     final source = entry == null
-        ? '${note.source?.seriesTitle ?? '原作不可用'} · ${note.source?.publicationTitle ?? note.documentId.value}'
+        ? trf('{tr} · {documentIdValue}', {
+            'tr': note.source?.seriesTitle ?? tr('原作不可用'),
+            'documentIdValue':
+                note.source?.publicationTitle ?? note.documentId.value,
+          })
         : '${entry.series.title} · ${entry.publication.title}';
     return _row(
       key: ValueKey('search-note-${note.id.value}'),
@@ -756,8 +788,13 @@ class _GlobalSearchPageState extends State<GlobalSearchPage> {
         color: CNPalette.of(context).textSecondary,
       ),
       title: noteTitle(note),
-      subtitle:
-          '${note.point == null ? '' : '点批注 · '}$source${note.pageIndex == null ? '' : ' · 第 ${note.pageIndex! + 1} 页'}${entry == null ? ' · 原作不可用' : ''}',
+      subtitle: [
+        if (note.point != null) tr('点批注'),
+        source,
+        if (note.pageIndex != null)
+          trf('第 {page} 页', {'page': note.pageIndex! + 1}),
+        if (entry == null) tr('原作不可用'),
+      ].join(' · '),
       detail: note.title.trim().isNotEmpty && note.body.trim().isNotEmpty
           ? note.body
           : note.tags.join('、'),
@@ -846,7 +883,7 @@ class _GlobalSearchPageState extends State<GlobalSearchPage> {
       mainAxisAlignment: MainAxisAlignment.center,
       children: [
         IconButton(
-          tooltip: '上一页$label结果',
+          tooltip: trf('上一页{label}结果', {'label': label}),
           onPressed: page == 0 ? null : () => change(page - 1),
           icon: const Icon(CupertinoIcons.chevron_left, size: 16),
         ),
@@ -855,7 +892,7 @@ class _GlobalSearchPageState extends State<GlobalSearchPage> {
           style: Theme.of(context).textTheme.bodySmall,
         ),
         IconButton(
-          tooltip: '下一页$label结果',
+          tooltip: trf('下一页{label}结果', {'label': label}),
           onPressed: page + 1 >= count ? null : () => change(page + 1),
           icon: const Icon(CupertinoIcons.chevron_right, size: 16),
         ),

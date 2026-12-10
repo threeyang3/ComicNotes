@@ -9,6 +9,7 @@ import 'package:mailer/smtp_server.dart';
 import '../../platform/keychain_credential_store.dart';
 import 'kindle_epub.dart';
 import 'kindle_options.dart';
+import 'package:comicnotes_l10n/comicnotes_l10n.dart';
 
 class KindleMailSettings {
   const KindleMailSettings({
@@ -45,19 +46,19 @@ class KindleMailSettings {
         : code;
     final limit = int.tryParse(field('messageLimitMb'));
     if (!RegExp(r'^[A-Za-z0-9][A-Za-z0-9._+-]*@qq\.com$').hasMatch(sender)) {
-      throw const KindleMailException('请输入完整的 QQ 邮箱地址。');
+      throw KindleMailException(tr('请输入完整的 QQ 邮箱地址。'));
     }
     if (!RegExp(
       r'^[A-Za-z0-9][A-Za-z0-9._+-]*@kindle\.com$',
       caseSensitive: false,
     ).hasMatch(recipient)) {
-      throw const KindleMailException('请输入 Amazon 分配的 @kindle.com 收件地址。');
+      throw KindleMailException(tr('请输入 Amazon 分配的 @kindle.com 收件地址。'));
     }
     if (authorizationCode.isEmpty) {
-      throw const KindleMailException('请输入 QQ 邮箱生成的 SMTP 授权码。');
+      throw KindleMailException(tr('请输入 QQ 邮箱生成的 SMTP 授权码。'));
     }
     if (limit == null || limit < 5 || limit > 100) {
-      throw const KindleMailException('邮件大小上限请输入 5 到 100 MB 的整数。');
+      throw KindleMailException(tr('邮件大小上限请输入 5 到 100 MB 的整数。'));
     }
     return KindleMailSettings(
       sender: sender,
@@ -121,7 +122,7 @@ class KindleMail {
   ) async {
     final length = await attachment.length();
     if (length == 0 || length > settings.attachmentBudget) {
-      throw const KindleMailException('EPUB 附件超过当前邮件大小上限或为空。');
+      throw KindleMailException(tr('EPUB 附件超过当前邮件大小上限或为空。'));
     }
     final subject = title.replaceAll(RegExp(r'[\x00-\x1f\x7f]+'), ' ').trim();
     final message = mail.Message()
@@ -146,19 +147,19 @@ Future<void> _smtp(Future<void> Function() operation) async {
   try {
     await operation();
   } on mail.SmtpClientAuthenticationException {
-    throw const KindleMailException('QQ 邮箱授权失败。请确认已开启 SMTP 服务，并检查授权码。');
+    throw KindleMailException(tr('QQ 邮箱授权失败。请确认已开启 SMTP 服务，并检查授权码。'));
   } on HandshakeException {
-    throw const KindleMailException('无法与 QQ 邮箱建立加密连接。');
+    throw KindleMailException(tr('无法与 QQ 邮箱建立加密连接。'));
   } on mail.SmtpUnsecureException {
-    throw const KindleMailException('无法与 QQ 邮箱建立加密连接。');
+    throw KindleMailException(tr('无法与 QQ 邮箱建立加密连接。'));
   } on TimeoutException {
-    throw const KindleMailException('QQ 邮箱连接或发送超时。若已开始发送，请先检查邮箱。');
+    throw KindleMailException(tr('QQ 邮箱连接或发送超时。若已开始发送，请先检查邮箱。'));
   } on SocketException {
-    throw const KindleMailException('连接 QQ 邮箱失败，请检查网络。若已开始发送，请先检查邮箱。');
+    throw KindleMailException(tr('连接 QQ 邮箱失败，请检查网络。若已开始发送，请先检查邮箱。'));
   } on mail.MailerException catch (error) {
     if (RegExp(r'\b552\b|\b5\.3\.4\b').hasMatch(error.message)) {
-      throw const KindleMailException('发件服务器拒绝了邮件大小，请调低邮件大小上限后重试。');
+      throw KindleMailException(tr('发件服务器拒绝了邮件大小，请调低邮件大小上限后重试。'));
     }
-    throw const KindleMailException('QQ 邮箱未确认发送。请检查发件箱、授权状态及邮件大小上限。');
+    throw KindleMailException(tr('QQ 邮箱未确认发送。请检查发件箱、授权状态及邮件大小上限。'));
   }
 }

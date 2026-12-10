@@ -1,5 +1,6 @@
 import 'package:comicnotes_core/comicnotes_core.dart';
 import 'package:comicnotes_design/comicnotes_design.dart';
+import 'package:comicnotes_l10n/comicnotes_l10n.dart';
 import 'package:comicnotes_library/comicnotes_library.dart';
 import 'package:flutter/material.dart';
 
@@ -18,8 +19,9 @@ enum _ShelfAddSort {
   recentAdded('最近导入'),
   recentRead('最近阅读');
 
-  const _ShelfAddSort(this.label);
-  final String label;
+  const _ShelfAddSort(this._label);
+  final String _label;
+  String get label => tr(_label);
 }
 
 /// Select from the whole library while keeping the destination shelf fixed.
@@ -174,7 +176,7 @@ class _ShelfAddScreenState extends State<ShelfAddScreen> {
       if (mounted) {
         setState(() {
           _busy = false;
-          _error = '添加未完成，请重试。已选项目仍然保留。';
+          _error = tr('添加未完成，请重试。已选项目仍然保留。');
         });
       }
     }
@@ -186,7 +188,7 @@ class _ShelfAddScreenState extends State<ShelfAddScreen> {
     final available = rows.where((row) => !_alreadyIncluded(row)).toList();
     final allSelected = available.isNotEmpty && available.every(_isSelected);
     final hiddenSelection = _selectedCount - rows.where(_isSelected).length;
-    final title = '添加到「${widget.shelf.title}」';
+    final title = trf('添加到「{shelf}」', {'shelf': widget.shelf.title});
     return Scaffold(
       appBar: CNCompactWindowToolbar.usesCompactLayout(context)
           ? LibraryCompactWindowToolbar(
@@ -211,9 +213,9 @@ class _ShelfAddScreenState extends State<ShelfAddScreen> {
                       crossAxisAlignment: WrapCrossAlignment.center,
                       children: [
                         CNSegmentedButton<bool>(
-                          segments: const [
-                            ButtonSegment(value: false, label: Text('系列')),
-                            ButtonSegment(value: true, label: Text('单本')),
+                          segments: [
+                            ButtonSegment(value: false, label: Text(tr('系列'))),
+                            ButtonSegment(value: true, label: Text(tr('单本'))),
                           ],
                           selected: {_singleBooks},
                           onSelectionChanged: _busy
@@ -226,9 +228,9 @@ class _ShelfAddScreenState extends State<ShelfAddScreen> {
                           child: TextField(
                             key: const ValueKey('shelf-add-search'),
                             enabled: !_busy,
-                            decoration: const InputDecoration(
-                              labelText: '搜索书名、卷名或作者',
-                              prefixIcon: Icon(CupertinoIcons.search),
+                            decoration: InputDecoration(
+                              labelText: tr('搜索书名、卷名或作者'),
+                              prefixIcon: const Icon(CupertinoIcons.search),
                             ),
                             onChanged: (value) =>
                                 setState(() => _query = value),
@@ -251,11 +253,11 @@ class _ShelfAddScreenState extends State<ShelfAddScreen> {
                                   ),
                                   initialValue: _sectionFilter,
                                   isExpanded: true,
-                                  decoration: const InputDecoration(
-                                    labelText: '卷册分类',
+                                  decoration: InputDecoration(
+                                    labelText: tr('卷册分类'),
                                   ),
                                   items: [
-                                    const DropdownMenuItem(child: Text('全部类别')),
+                                    DropdownMenuItem(child: Text(tr('全部类别'))),
                                     for (final value
                                         in PublicationSection.values)
                                       DropdownMenuItem(
@@ -281,8 +283,8 @@ class _ShelfAddScreenState extends State<ShelfAddScreen> {
                                     'shelf-add-publication-filter',
                                   ),
                                   initialValue: _publication,
-                                  decoration: const InputDecoration(
-                                    labelText: '连载状态',
+                                  decoration: InputDecoration(
+                                    labelText: tr('连载状态'),
                                   ),
                                   items: [
                                     for (final value
@@ -309,8 +311,8 @@ class _ShelfAddScreenState extends State<ShelfAddScreen> {
                               CNDropdownButtonFormField<LibraryReadingFilter>(
                                 key: const ValueKey('shelf-add-reading-filter'),
                                 initialValue: _reading,
-                                decoration: const InputDecoration(
-                                  labelText: '阅读状态',
+                                decoration: InputDecoration(
+                                  labelText: tr('阅读状态'),
                                 ),
                                 items: [
                                   for (final value
@@ -334,7 +336,7 @@ class _ShelfAddScreenState extends State<ShelfAddScreen> {
                           child: CNDropdownButtonFormField<_ShelfAddSort>(
                             key: const ValueKey('shelf-add-sort'),
                             initialValue: _sort,
-                            decoration: const InputDecoration(labelText: '排序'),
+                            decoration: InputDecoration(labelText: tr('排序')),
                             items: [
                               for (final value in _ShelfAddSort.values)
                                 DropdownMenuItem(
@@ -360,8 +362,8 @@ class _ShelfAddScreenState extends State<ShelfAddScreen> {
                     padding: const EdgeInsets.symmetric(horizontal: 20),
                     child: Text(
                       _singleBooks
-                          ? '从整个书库选择单本，只加入所选文件。'
-                          : '从整个书库选择系列。整系列加入后，现有卷册及后续新卷都会收录。',
+                          ? tr('从整个书库选择单本，只加入所选文件。')
+                          : tr('从整个书库选择系列。整系列加入后，现有卷册及后续新卷都会收录。'),
                     ),
                   ),
                 ),
@@ -383,11 +385,29 @@ class _ShelfAddScreenState extends State<ShelfAddScreen> {
                                     _select(row, !allSelected);
                                   }
                                 }),
-                          child: Text(allSelected ? '取消选择当前结果' : '选择当前结果'),
+                          child: Text(
+                            allSelected ? tr('取消选择当前结果') : tr('选择当前结果'),
+                          ),
                         ),
                         Text(
-                          '显示 ${rows.length} 项 · 已选 ${_seriesSelection.length} 个系列、${_bookSelection.length} 本'
-                          '${hiddenSelection > 0 ? '（含 $hiddenSelection 项被筛选隐藏）' : ''}',
+                          hiddenSelection > 0
+                              ? trf(
+                                  '显示 {shown} 项 · 已选 {series} 个系列、{books} 本（含 {hidden} 项被筛选隐藏）',
+                                  {
+                                    'shown': rows.length,
+                                    'series': _seriesSelection.length,
+                                    'books': _bookSelection.length,
+                                    'hidden': hiddenSelection,
+                                  },
+                                )
+                              : trf(
+                                  '显示 {shown} 项 · 已选 {series} 个系列、{books} 本',
+                                  {
+                                    'shown': rows.length,
+                                    'series': _seriesSelection.length,
+                                    'books': _bookSelection.length,
+                                  },
+                                ),
                         ),
                         if (_selectedCount > 0)
                           TextButton(
@@ -397,16 +417,16 @@ class _ShelfAddScreenState extends State<ShelfAddScreen> {
                                     _bookSelection.clear();
                                     _seriesSelection.clear();
                                   }),
-                            child: const Text('清空选择'),
+                            child: Text(tr('清空选择')),
                           ),
                       ],
                     ),
                   ),
                 ),
                 if (rows.isEmpty)
-                  const SliverFillRemaining(
+                  SliverFillRemaining(
                     hasScrollBody: false,
-                    child: Center(child: Text('没有符合条件的作品，请调整筛选或搜索。')),
+                    child: Center(child: Text(tr('没有符合条件的作品，请调整筛选或搜索。'))),
                   )
                 else
                   SliverList.builder(
@@ -424,11 +444,12 @@ class _ShelfAddScreenState extends State<ShelfAddScreen> {
                           ? editionLabelsForEntry(row.entries.single)
                           : const <String>[];
                       final caption = [
-                        if (!_singleBooks) '${row.entries.length} 个文件',
+                        if (!_singleBooks)
+                          trf('{count} 个文件', {'count': row.entries.length}),
                         if (included)
-                          '已在书架'
+                          tr('已在书架')
                         else if (count > 0)
-                          '已有 $count 个文件在书架',
+                          trf('已有 {count} 个文件在书架', {'count': count}),
                       ].join(' · ');
                       return CNCheckboxListTile(
                         key: ValueKey(
@@ -477,13 +498,15 @@ class _ShelfAddScreenState extends State<ShelfAddScreen> {
                 children: [
                   TextButton(
                     onPressed: _busy ? null : () => Navigator.pop(context),
-                    child: const Text('取消'),
+                    child: Text(tr('取消')),
                   ),
                   const SizedBox(width: 12),
                   FilledButton(
                     key: const ValueKey('shelf-add-confirm'),
                     onPressed: _busy || _selectedCount == 0 ? null : _apply,
-                    child: Text('加入书架（$_selectedCount）'),
+                    child: Text(
+                      trf('加入书架（{count}）', {'count': _selectedCount}),
+                    ),
                   ),
                 ],
               ),

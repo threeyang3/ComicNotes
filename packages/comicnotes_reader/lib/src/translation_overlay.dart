@@ -5,6 +5,7 @@ import 'package:flutter/cupertino.dart';
 import 'package:flutter/material.dart';
 
 import 'reader_translation.dart';
+import 'package:comicnotes_l10n/comicnotes_l10n.dart';
 
 typedef PositionedTranslationOverlay = ({
   ReaderTranslationOverlayEntry entry,
@@ -100,7 +101,7 @@ class ReaderTranslationOverlay extends StatelessWidget {
         left: left,
         top: top,
         child: Tooltip(
-          message: '显示第 $label 条译文',
+          message: trf('显示第 {label} 条译文', {'label': label}),
           child: GestureDetector(
             key: ValueKey('translation-bubble-expand-${entry.id}'),
             behavior: HitTestBehavior.opaque,
@@ -392,8 +393,10 @@ class _ExpandedTranslationBubbleState
           Positioned.fill(
             child: Tooltip(
               message: layout.foldedSource
-                  ? '原文：${widget.sourceText}\n点击隐藏此条译文'
-                  : '点击隐藏此条译文',
+                  ? trf('原文：{sourceText}\n点击隐藏此条译文', {
+                      'sourceText': widget.sourceText,
+                    })
+                  : tr('点击隐藏此条译文'),
               child: GestureDetector(
                 key: ValueKey('translation-bubble-${entry.id}'),
                 behavior: HitTestBehavior.opaque,
@@ -468,7 +471,9 @@ class _ExpandedTranslationBubbleState
                 children: [
                   if (layout.foldedSource)
                     Tooltip(
-                      message: '原文已折叠：${widget.sourceText}',
+                      message: trf('原文已折叠：{sourceText}', {
+                        'sourceText': widget.sourceText,
+                      }),
                       child: Container(
                         margin: const EdgeInsets.only(right: 2),
                         padding: const EdgeInsets.symmetric(
@@ -494,7 +499,9 @@ class _ExpandedTranslationBubbleState
                       ),
                     ),
                   Tooltip(
-                    message: '隐藏第 ${widget.label} 条译文',
+                    message: trf('隐藏第 {widgetLabel} 条译文', {
+                      'widgetLabel': widget.label,
+                    }),
                     child: GestureDetector(
                       key: ValueKey('translation-bubble-hide-${entry.id}'),
                       behavior: HitTestBehavior.opaque,

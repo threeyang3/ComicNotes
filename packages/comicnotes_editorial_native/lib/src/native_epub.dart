@@ -3,6 +3,7 @@ import 'dart:convert';
 import 'dart:io';
 import 'dart:math';
 
+import 'package:comicnotes_l10n/comicnotes_l10n.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
@@ -161,7 +162,7 @@ class _NativeEpubViewState extends State<NativeEpubView> {
   void initState() {
     super.initState();
     if (widget.controller._disposed || widget.controller._view != null) {
-      throw StateError('EPUB 控制器已关闭或正在被另一阅读器使用。');
+      throw StateError(tr('EPUB 控制器已关闭或正在被另一阅读器使用。'));
     }
     _controller = widget.controller;
     _controller._view = this;
@@ -180,7 +181,7 @@ class _NativeEpubViewState extends State<NativeEpubView> {
     } else if (!NativeEpubView.supported) {
       WidgetsBinding.instance.addPostFrameCallback((_) {
         if (mounted && !_closed) {
-          widget.onError?.call('当前平台不支持文字 EPUB 阅读。');
+          widget.onError?.call(tr('当前平台不支持文字 EPUB 阅读。'));
         }
       });
     }
@@ -192,7 +193,7 @@ class _NativeEpubViewState extends State<NativeEpubView> {
     if (oldWidget.controller != widget.controller ||
         oldWidget.packagePath != widget.packagePath) {
       unawaited(_shutdown());
-      widget.onError?.call('书籍已变更，请重新打开阅读器。');
+      widget.onError?.call(tr('书籍已变更，请重新打开阅读器。'));
       return;
     }
     _loader.readResource = widget.readResource;
@@ -201,7 +202,7 @@ class _NativeEpubViewState extends State<NativeEpubView> {
         widget.controller.updateSettings(widget.settings).catchError((
           Object e,
         ) {
-          if (mounted && !_closed) widget.onError?.call('阅读设置未能应用，请重试。');
+          if (mounted && !_closed) widget.onError?.call(tr('阅读设置未能应用，请重试。'));
         }),
       );
     }
@@ -218,11 +219,11 @@ class _NativeEpubViewState extends State<NativeEpubView> {
       await _attach(_session, windows: true);
     } on PlatformException catch (error) {
       if (mounted && !_closed) {
-        widget.onError?.call(error.message ?? 'EPUB 阅读器未能启动。');
+        widget.onError?.call(error.message ?? tr('EPUB 阅读器未能启动。'));
       }
     } on MissingPluginException {
       if (mounted && !_closed) {
-        widget.onError?.call('EPUB 阅读器未能启动，请重新打开应用。');
+        widget.onError?.call(tr('EPUB 阅读器未能启动，请重新打开应用。'));
       }
     }
   }
@@ -256,11 +257,11 @@ class _NativeEpubViewState extends State<NativeEpubView> {
       );
     } on PlatformException catch (error) {
       if (mounted && !_closed) {
-        widget.onError?.call(error.message ?? 'EPUB 阅读器未能启动。');
+        widget.onError?.call(error.message ?? tr('EPUB 阅读器未能启动。'));
       }
     } on MissingPluginException {
       if (mounted && !_closed) {
-        widget.onError?.call('EPUB 阅读器未能启动，请重新打开应用。');
+        widget.onError?.call(tr('EPUB 阅读器未能启动，请重新打开应用。'));
       }
     }
   }
@@ -281,7 +282,7 @@ class _NativeEpubViewState extends State<NativeEpubView> {
         } catch (_) {
           throw PlatformException(
             code: 'epub_resource_unavailable',
-            message: '书籍资源读取失败，请检查文件或网络后重试。',
+            message: tr('书籍资源读取失败，请检查文件或网络后重试。'),
           );
         }
       case 'location':
@@ -302,7 +303,8 @@ class _NativeEpubViewState extends State<NativeEpubView> {
         if (pendingSettings != null) {
           unawaited(
             _command('settings', pendingSettings).catchError((Object _) {
-              if (mounted && !_closed) widget.onError?.call('阅读设置未能应用，请重试。');
+              if (mounted && !_closed)
+                widget.onError?.call(tr('阅读设置未能应用，请重试。'));
               return null;
             }),
           );
@@ -312,7 +314,7 @@ class _NativeEpubViewState extends State<NativeEpubView> {
         widget.onError?.call(
           call.arguments is String
               ? call.arguments as String
-              : 'EPUB 页面显示失败，请重新打开。',
+              : tr('EPUB 页面显示失败，请重新打开。'),
         );
       default:
         throw MissingPluginException('Unknown EPUB event: ${call.method}');
@@ -336,7 +338,7 @@ class _NativeEpubViewState extends State<NativeEpubView> {
     if (_windowsCommands.length >= 32) {
       throw PlatformException(
         code: 'epub_command_busy',
-        message: 'EPUB 操作过多，请稍后重试。',
+        message: tr('EPUB 操作过多，请稍后重试。'),
       );
     }
     final id = '${++_nextCommand}';
@@ -351,7 +353,7 @@ class _NativeEpubViewState extends State<NativeEpubView> {
           const Duration(seconds: 30),
           onTimeout: () => throw PlatformException(
             code: 'epub_command_timeout',
-            message: 'EPUB 阅读操作超时，请重试。',
+            message: tr('EPUB 阅读操作超时，请重试。'),
           ),
         ),
       ], eagerError: true);
@@ -385,7 +387,7 @@ class _NativeEpubViewState extends State<NativeEpubView> {
         pending.completeError(
           PlatformException(
             code: 'epub_command_failed',
-            message: 'EPUB 阅读操作未完成，请重试。',
+            message: tr('EPUB 阅读操作未完成，请重试。'),
           ),
         );
       } else {
@@ -436,7 +438,7 @@ class _NativeEpubViewState extends State<NativeEpubView> {
       // Geometry can follow the native session's disposal.
     } on PlatformException catch (error) {
       if (mounted && !_closed) {
-        widget.onError?.call(error.message ?? 'EPUB 页面无法调整大小。');
+        widget.onError?.call(error.message ?? tr('EPUB 页面无法调整大小。'));
       }
     }
   }
@@ -522,7 +524,7 @@ class _NativeEpubViewState extends State<NativeEpubView> {
         creationParamsCodec: const StandardMessageCodec(),
         onPlatformViewCreated: _created,
       ),
-      _ => const Center(child: Text('当前平台不支持文字 EPUB 阅读。')),
+      _ => Center(child: Text(tr('当前平台不支持文字 EPUB 阅读。'))),
     };
   }
 }

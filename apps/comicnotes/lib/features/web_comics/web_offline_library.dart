@@ -7,6 +7,7 @@ import 'package:comicnotes_library/comicnotes_library.dart';
 
 import 'web_comic_download.dart';
 import 'web_comic_store.dart';
+import 'package:comicnotes_l10n/comicnotes_l10n.dart';
 
 typedef OfflineChapter = ({String title, int pageIndex});
 typedef WebWorkKey = (String, String);
@@ -140,7 +141,7 @@ class WebOfflineLibrary {
         !visible(entry.series.id) ||
         entry.document.fingerprint != file.fingerprint ||
         !await File(file.path).exists()) {
-      throw const FormatException('本地文件已不可用，请重新下载。');
+      throw FormatException(tr('本地文件已不可用，请重新下载。'));
     }
     if (!active()) return;
     final local = entry.progress;

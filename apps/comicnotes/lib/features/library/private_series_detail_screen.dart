@@ -1,6 +1,7 @@
 import 'dart:math' as math;
 
 import 'package:comicnotes_design/comicnotes_design.dart';
+import 'package:comicnotes_l10n/comicnotes_l10n.dart';
 import 'package:comicnotes_library/comicnotes_library.dart';
 import 'package:flutter/material.dart';
 
@@ -24,7 +25,7 @@ List<Widget> privateSeriesActions(
   required VoidCallback onLock,
 }) => [
   CNPopupMenuButton<LibraryMenuCommand>(
-    tooltip: '作品操作',
+    tooltip: tr('作品操作'),
     icon: const Icon(CupertinoIcons.ellipsis),
     style: IconButton.styleFrom(
       minimumSize: Size.square(CNTheme.usesTouchLayout(context) ? 44 : 32),
@@ -35,7 +36,7 @@ List<Widget> privateSeriesActions(
     position: PopupMenuPosition.under,
     itemBuilder: (context) => [
       LibraryMenuCommand(
-        '移出隐私空间',
+        tr('移出隐私空间'),
         CupertinoIcons.arrow_right_square,
         onRemove,
       ).item(context),
@@ -51,7 +52,7 @@ Widget privacySpaceLockButton(
 }) {
   final touch = CNTheme.usesTouchLayout(context);
   return Tooltip(
-    message: '锁定隐私空间',
+    message: tr('锁定隐私空间'),
     child: FilledButton.tonalIcon(
       onPressed: onLock,
       style: FilledButton.styleFrom(
@@ -60,7 +61,7 @@ Widget privacySpaceLockButton(
         visualDensity: VisualDensity.standard,
       ),
       icon: const Icon(CupertinoIcons.lock_fill, size: 15),
-      label: const Text('锁定'),
+      label: Text(tr('锁定')),
     ),
   );
 }
@@ -91,7 +92,7 @@ class PrivateSeriesDetailScreen extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    const title = Text('隐私空间');
+    final title = Text(tr('隐私空间'));
     final palette = CNPalette.of(context);
     final touch = CNTheme.usesTouchLayout(context);
     final actions = [
@@ -124,7 +125,7 @@ class PrivateSeriesDetailScreen extends StatelessWidget {
       readingActionLabel: resume?.actionLabel,
       readingPositionLabel:
           resume?.nextVolumeLabel ??
-          (resume?.canContinue == false ? '上次阅读已结束' : null),
+          (resume?.canContinue == false ? tr('上次阅读已结束') : null),
       onStart: summary.publications.isEmpty
           ? null
           : () => onOpen(firstSeriesEntry(summary)),
@@ -205,7 +206,7 @@ class PrivateSeriesDetailScreen extends StatelessWidget {
                               child: Semantics(
                                 header: true,
                                 child: Text(
-                                  '卷册列表',
+                                  tr('卷册列表'),
                                   style: CNTypography.headline.copyWith(
                                     color: palette.textPrimary,
                                   ),

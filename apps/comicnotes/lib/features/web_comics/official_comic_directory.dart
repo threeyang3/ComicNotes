@@ -51,7 +51,7 @@ class _WebsiteDirectory {
       metadata.any(OfficialComicSite.isJapaneseCategory) ||
           metadata.any(
             (s) =>
-                (s.startsWith('別名') || s.startsWith('别名')) &&
+                (s.startsWith('別名') || s.startsWith('别名')) && // l10n-ignore
                 webComicReadsRightToLeft(site.sourceKey, s),
           ),
     );
@@ -168,7 +168,10 @@ class _OfficialDirectoryState extends State<_OfficialDirectory> {
       current: resume?.chapter,
       progress: resume == null
           ? null
-          : '${resume.chapter.title} · 第 ${resume.page + 1} 页',
+          : trf('{title} · 第 {page} 页', {
+              'title': resume.chapter.title,
+              'page': resume.page + 1,
+            }),
       onOpen: (row) => _open(Uri.parse(row.id!)),
       onRead: () {
         if (resume == null) {

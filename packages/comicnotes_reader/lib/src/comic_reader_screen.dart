@@ -40,6 +40,7 @@ import 'reader_super_resolution.dart';
 import 'reader_translation.dart';
 import 'reader_wheel_paging.dart';
 import 'translation_overlay.dart';
+import 'package:comicnotes_l10n/comicnotes_l10n.dart';
 
 /// Owns fullscreen for a reading route, including its in-place volume changes.
 class ReaderFullscreenSession {
@@ -642,16 +643,16 @@ class _ComicReaderScreenState extends State<ComicReaderScreen>
       _supportsSpreadCapture && _pagesFor(_page).length == 2;
   String get _captureHint {
     if (_translationPickPage) {
-      return '点按要翻译的那一页 · 识别原始整页';
+      return tr('点按要翻译的那一页 · 识别原始整页');
     }
     if (_translationSelection) {
-      return '拖动框选日文 · 选区限于起始页 · 按 Esc 取消';
+      return tr('拖动框选日文 · 选区限于起始页 · 按 Esc 取消');
     }
-    if (_pointCapture) return '点按画面选择批注位置 · 按 Esc 取消';
-    final target = _showsSpreadCapture ? '框选单页或跨两页的画面' : '框选画面';
+    if (_pointCapture) return tr('点按画面选择批注位置 · 按 Esc 取消');
+    final target = _showsSpreadCapture ? tr('框选单页或跨两页的画面') : tr('框选画面');
     return _selectionCapture == _ReaderCapture.quick
-        ? '拖动${target}后直接收藏 · 按 Esc 取消选区'
-        : '拖动$target，在侧栏记录笔记 · 按 Esc 取消选区';
+        ? trf('拖动{target}后直接收藏 · 按 Esc 取消选区', {'target': target})
+        : trf('拖动{target}，在侧栏记录笔记 · 按 Esc 取消选区', {'target': target});
   }
 
   bool get _hasVolumeEnd =>
@@ -789,7 +790,7 @@ class _ComicReaderScreenState extends State<ComicReaderScreen>
       setState(() => _savingCapture = false);
       cnShowNotice(
         context,
-        const CNNotice(title: '未能保存，已保留选区。请在侧栏重试。', kind: CNNoticeKind.error),
+        CNNotice(title: tr('未能保存，已保留选区。请在侧栏重试。'), kind: CNNoticeKind.error),
       );
       return;
     }
@@ -969,7 +970,7 @@ class _ComicReaderScreenState extends State<ComicReaderScreen>
 
   void _showSpreadCaptureError() => cnShowNotice(
     context,
-    const CNNotice(title: '未能获取双页画面，请等页面加载后重试。', kind: CNNoticeKind.error),
+    CNNotice(title: tr('未能获取双页画面，请等页面加载后重试。'), kind: CNNoticeKind.error),
   );
 
   void _savedAnnotation(Annotation note) {
@@ -1419,8 +1420,8 @@ class _ComicReaderScreenState extends State<ComicReaderScreen>
     });
   }
 
-  static const _navigatorTitle = '导航';
-  static const _translationTitle = '翻译';
+  static final _navigatorTitle = tr('导航');
+  static final _translationTitle = tr('翻译');
   static const _nativeEditorialDestination = 'editDocument';
   static const _annotationActionPrefix = 'annotation:';
   bool _editorialOpen = false;
@@ -1548,9 +1549,9 @@ class _ComicReaderScreenState extends State<ComicReaderScreen>
           region: region ?? NormalizedRect(0, 0, 1, 1),
           wholePage: region == null,
           readPage: () async {
-            if (!isCurrent()) throw StateError('翻译来源页已关闭或改变。');
+            if (!isCurrent()) throw StateError(tr('翻译来源页已关闭或改变。'));
             final bytes = await _bytesForPage(page);
-            if (!isCurrent()) throw StateError('翻译来源页已关闭或改变。');
+            if (!isCurrent()) throw StateError(tr('翻译来源页已关闭或改变。'));
             return bytes;
           },
           revealRegion: (source) async {
@@ -1589,7 +1590,7 @@ class _ComicReaderScreenState extends State<ComicReaderScreen>
       if (isCurrent()) {
         cnShowNotice(
           context,
-          const CNNotice(title: '翻译未完成，请重新打开翻译面板。', kind: CNNoticeKind.error),
+          CNNotice(title: tr('翻译未完成，请重新打开翻译面板。'), kind: CNNoticeKind.error),
         );
       }
     } finally {
@@ -1619,7 +1620,7 @@ class _ComicReaderScreenState extends State<ComicReaderScreen>
     final action = await _showReaderDialog<_ReaderTranslationAction>(
       (dialogContext) => _readerControlPanel(
         key: const ValueKey('reader-translation-tools'),
-        title: '日文阅读辅助',
+        title: tr('日文阅读辅助'),
         dialogContext: dialogContext,
         children: [
           for (final action in _ReaderTranslationAction.values)
@@ -1735,9 +1736,9 @@ class _ComicReaderScreenState extends State<ComicReaderScreen>
 
   String get _translationBubbleBadgeLabel =>
       switch (_translationBubbleBadgeMode) {
-        ReaderTranslationBubbleBadgeMode.onHover => '角标：悬停',
-        ReaderTranslationBubbleBadgeMode.always => '角标：常驻',
-        ReaderTranslationBubbleBadgeMode.hidden => '角标：隐藏',
+        ReaderTranslationBubbleBadgeMode.onHover => tr('角标：悬停'),
+        ReaderTranslationBubbleBadgeMode.always => tr('角标：常驻'),
+        ReaderTranslationBubbleBadgeMode.hidden => tr('角标：隐藏'),
       };
 
   void _expandAllTranslationBubblesOnVisiblePages() {
@@ -1774,8 +1775,8 @@ class _ComicReaderScreenState extends State<ComicReaderScreen>
             children: [
               Tooltip(
                 message: _translationShortcutAvailable(shift: false)
-                    ? '框选翻译 · T'
-                    : '框选翻译',
+                    ? tr('框选翻译 · T')
+                    : tr('框选翻译'),
                 child: TextButton.icon(
                   key: const ValueKey('reader-translation-region'),
                   onPressed: _canCapture
@@ -1787,13 +1788,13 @@ class _ComicReaderScreenState extends State<ComicReaderScreen>
                     fallback: CupertinoIcons.viewfinder,
                     size: 16,
                   ),
-                  label: const Text('框选翻译'),
+                  label: Text(tr('框选翻译')),
                 ),
               ),
               Tooltip(
                 message: _translationShortcutAvailable(shift: true)
-                    ? '翻译当前页（原始整页）· Shift+T'
-                    : '翻译当前页（原始整页）',
+                    ? tr('翻译当前页（原始整页）· Shift+T')
+                    : tr('翻译当前页（原始整页）'),
                 child: TextButton.icon(
                   key: const ValueKey('reader-translation-page'),
                   onPressed: _canCapture
@@ -1804,11 +1805,13 @@ class _ComicReaderScreenState extends State<ComicReaderScreen>
                     fallback: CupertinoIcons.doc_text,
                     size: 16,
                   ),
-                  label: const Text('当前页'),
+                  label: Text(tr('当前页')),
                 ),
               ),
               Tooltip(
-                message: _canReopenTranslation ? '重新打开本页上次翻译' : '本页尚无可重新打开的翻译',
+                message: _canReopenTranslation
+                    ? tr('重新打开本页上次翻译')
+                    : tr('本页尚无可重新打开的翻译'),
                 child: TextButton.icon(
                   key: const ValueKey('reader-translation-reopen'),
                   onPressed: _canCapture && _canReopenTranslation
@@ -1820,11 +1823,13 @@ class _ComicReaderScreenState extends State<ComicReaderScreen>
                     fallback: CupertinoIcons.clock,
                     size: 16,
                   ),
-                  label: const Text('上次结果'),
+                  label: Text(tr('上次结果')),
                 ),
               ),
               Tooltip(
-                message: overlayVisible ? '隐藏本页全部页内译文气泡' : '在漫画页面上显示译文气泡',
+                message: overlayVisible
+                    ? tr('隐藏本页全部页内译文气泡')
+                    : tr('在漫画页面上显示译文气泡'),
                 child: TextButton.icon(
                   key: const ValueKey('reader-translation-overlay-toggle'),
                   onPressed: _toggleTranslationOverlayVisibility,
@@ -1838,11 +1843,11 @@ class _ComicReaderScreenState extends State<ComicReaderScreen>
                         : CupertinoIcons.eye_slash,
                     size: 15,
                   ),
-                  label: Text(overlayVisible ? '页内译文' : '已隐藏译文'),
+                  label: Text(overlayVisible ? tr('页内译文') : tr('已隐藏译文')),
                 ),
               ),
               Tooltip(
-                message: bilingual ? '切换为仅显示译文' : '切换为日汉双语对照显示',
+                message: bilingual ? tr('切换为仅显示译文') : tr('切换为日汉双语对照显示'),
                 child: TextButton.icon(
                   key: const ValueKey('reader-translation-overlay-bilingual'),
                   onPressed: _toggleTranslationOverlayBilingual,
@@ -1854,12 +1859,12 @@ class _ComicReaderScreenState extends State<ComicReaderScreen>
                     fallback: CupertinoIcons.textformat_abc,
                     size: 15,
                   ),
-                  label: Text(bilingual ? '双语对照' : '仅译文'),
+                  label: Text(bilingual ? tr('双语对照') : tr('仅译文')),
                 ),
               ),
               if (overlayVisible)
                 Tooltip(
-                  message: '切换气泡角标显示方式：悬停浮现 / 常驻 / 隐藏',
+                  message: tr('切换气泡角标显示方式：悬停浮现 / 常驻 / 隐藏'),
                   child: TextButton(
                     key: const ValueKey(
                       'reader-translation-overlay-badge-mode',
@@ -1870,18 +1875,18 @@ class _ComicReaderScreenState extends State<ComicReaderScreen>
                 ),
               if (overlayVisible && hasCollapsed)
                 Tooltip(
-                  message: '展开本页被单独隐藏的气泡',
+                  message: tr('展开本页被单独隐藏的气泡'),
                   child: TextButton(
                     key: const ValueKey(
                       'reader-translation-overlay-expand-all',
                     ),
                     onPressed: _expandAllTranslationBubblesOnVisiblePages,
-                    child: const Text('全部展开'),
+                    child: Text(tr('全部展开')),
                   ),
                 ),
               IconButton(
                 key: const ValueKey('reader-translation-disable'),
-                tooltip: '关闭翻译辅助',
+                tooltip: tr('关闭翻译辅助'),
                 onPressed: _disableTranslationTools,
                 icon: const CNSystemSymbol(
                   'xmark',
@@ -1967,8 +1972,8 @@ class _ComicReaderScreenState extends State<ComicReaderScreen>
       document.embeddedComicInfo?.chapters ??
       const [];
 
-  static const _chaptersLoading = '正在加载章节目录…';
-  static const _chaptersUnavailable = '暂时无法加载章节目录';
+  static final _chaptersLoading = tr('正在加载章节目录…');
+  static final _chaptersUnavailable = tr('暂时无法加载章节目录');
   static const _retryChaptersAction = 'retryChapters';
 
   Future<void> _openNavigator() async {
@@ -2772,7 +2777,7 @@ class _ComicReaderScreenState extends State<ComicReaderScreen>
     if (painter != null) {
       setState(() => _linePainter = painter);
     } else {
-      cnShowNotice(context, const CNNotice(title: '线条增强暂时不可用'));
+      cnShowNotice(context, CNNotice(title: tr('线条增强暂时不可用')));
     }
   }
 
@@ -2825,7 +2830,7 @@ class _ComicReaderScreenState extends State<ComicReaderScreen>
       if (mounted && !_leavingReader) {
         cnShowNotice(
           context,
-          const CNNotice(title: '超分模型下载或准备失败，请重试。', kind: CNNoticeKind.error),
+          CNNotice(title: tr('超分模型下载或准备失败，请重试。'), kind: CNNoticeKind.error),
         );
       }
     }
@@ -2838,7 +2843,7 @@ class _ComicReaderScreenState extends State<ComicReaderScreen>
       if (mounted && !_leavingReader) {
         cnShowNotice(
           context,
-          const CNNotice(title: '超分模型未能移除，请重试。', kind: CNNoticeKind.error),
+          CNNotice(title: tr('超分模型未能移除，请重试。'), kind: CNNoticeKind.error),
         );
       }
     }
@@ -2971,7 +2976,7 @@ class _ComicReaderScreenState extends State<ComicReaderScreen>
     actions: [
       TextButton(
         onPressed: () => Navigator.pop(dialogContext),
-        child: const Text('完成'),
+        child: Text(tr('完成')),
       ),
     ],
   );
@@ -3064,10 +3069,10 @@ class _ComicReaderScreenState extends State<ComicReaderScreen>
 
           return _readerControlPanel(
             key: const ValueKey('reader-reading-panel'),
-            title: '阅读',
+            title: tr('阅读'),
             dialogContext: context,
             children: [
-              _controlHeading(context, '阅读预设'),
+              _controlHeading(context, tr('阅读预设')),
               Wrap(
                 spacing: 8,
                 runSpacing: 2,
@@ -3085,36 +3090,36 @@ class _ComicReaderScreenState extends State<ComicReaderScreen>
                 ],
               ),
               _controlChoice(
-                title: '翻页方式',
+                title: tr('翻页方式'),
                 values: ReaderLayout.values,
                 selected: _layout,
                 label: (value) => switch (value) {
-                  ReaderLayout.horizontal => '水平翻页',
-                  ReaderLayout.vertical => '垂直翻页',
+                  ReaderLayout.horizontal => tr('水平翻页'),
+                  ReaderLayout.vertical => tr('垂直翻页'),
                   ReaderLayout.continuous => '连续滚动',
                 },
                 onChanged: (value) => change(() => _layout = value),
               ),
               _controlChoice(
-                title: '阅读方向',
+                title: tr('阅读方向'),
                 values: ComicReadingDirection.values,
                 selected: _direction,
                 label: (value) => value == ComicReadingDirection.leftToRight
                     ? '从左向右'
-                    : '从右向左',
+                    : tr('从右向左'),
                 onChanged: (value) => change(() => _direction = value),
               ),
               if (_layout != ReaderLayout.continuous)
                 _controlChoice(
-                  title: '页面显示',
+                  title: tr('页面显示'),
                   values: const [false, true],
                   selected: _doublePage,
-                  label: (value) => value ? '双页' : '单页',
+                  label: (value) => value ? tr('双页') : tr('单页'),
                   onChanged: (value) => change(() => _doublePage = value),
                 ),
               if (_layout != ReaderLayout.continuous) ...[
                 _controlChoice<ReaderTurnEffect>(
-                  title: '翻页动画',
+                  title: tr('翻页动画'),
                   values: ReaderTurnEffect.values,
                   selected: _turnEffect,
                   label: (value) => value.label,
@@ -3126,7 +3131,9 @@ class _ComicReaderScreenState extends State<ComicReaderScreen>
                   },
                 ),
                 Text(
-                  _reducePageMotion ? '系统已启用减少动态效果。' : _turnEffect.description,
+                  _reducePageMotion
+                      ? tr('系统已启用减少动态效果。')
+                      : _turnEffect.description,
                   style: Theme.of(context).textTheme.bodySmall,
                 ),
               ],
@@ -3140,10 +3147,10 @@ class _ComicReaderScreenState extends State<ComicReaderScreen>
                   },
                 ),
               const Divider(height: 28),
-              _controlHeading(context, '跨页设置'),
+              _controlHeading(context, tr('跨页设置')),
               if (_usesSpreads) ...[
                 _controlSwitch(
-                  '双页时封面独立',
+                  tr('双页时封面独立'),
                   _coverAlone,
                   (value) => change(() => _coverAlone = value),
                 ),
@@ -3153,34 +3160,34 @@ class _ComicReaderScreenState extends State<ComicReaderScreen>
                       onPressed: _spreadStart(_page) > 0
                           ? () => change(() => _shiftPair(-1))
                           : null,
-                      child: const Text('双页配对前移一页'),
+                      child: Text(tr('双页配对前移一页')),
                     ),
                     TextButton(
                       onPressed:
                           _spreadStart(_page) + 1 < widget.document.pageCount
                           ? () => change(() => _shiftPair(1))
                           : null,
-                      child: const Text('双页配对后移一页'),
+                      child: Text(tr('双页配对后移一页')),
                     ),
                   ],
                 ),
               ],
               if (_layout != ReaderLayout.continuous) ...[
                 _controlSwitch(
-                  '宽页分半阅读',
+                  tr('宽页分半阅读'),
                   _splitWidePages,
                   (value) => change(() => _splitWidePages = value),
-                  subtitle: _usesSpreads ? '双页模式整页显示，切回单页后应用此设置' : null,
+                  subtitle: _usesSpreads ? tr('双页模式整页显示，切回单页后应用此设置') : null,
                 ),
                 if (_splitWidePages)
                   _controlSwitch(
-                    '调换宽页两半顺序',
+                    tr('调换宽页两半顺序'),
                     _swapSplitHalves,
                     (value) => change(() => _swapSplitHalves = value),
                   ),
               ],
               _controlAction(
-                '跨页白缝…',
+                tr('跨页白缝…'),
                 _canCapture && !_annotationMode
                     ? () =>
                           Navigator.pop(context, _ReaderPanelDestination.gutter)
@@ -3190,9 +3197,9 @@ class _ComicReaderScreenState extends State<ComicReaderScreen>
               if (widget.onSetDefaults != null ||
                   widget.onResetPreferences != null) ...[
                 const Divider(height: 28),
-                _controlHeading(context, '偏好保存范围'),
+                _controlHeading(context, tr('偏好保存范围')),
                 if (widget.onPreferencesChanged != null)
-                  const Text('阅读调整自动应用于当前系列。'),
+                  Text(tr('阅读调整自动应用于当前系列。')),
                 Wrap(
                   children: [
                     if (widget.onSetDefaults != null)
@@ -3201,7 +3208,7 @@ class _ComicReaderScreenState extends State<ComicReaderScreen>
                           context,
                           _ReaderPanelDestination.setDefaults,
                         ),
-                        child: const Text('设为全局默认'),
+                        child: Text(tr('设为全局默认')),
                       ),
                     if (widget.onResetPreferences != null)
                       TextButton(
@@ -3214,7 +3221,7 @@ class _ComicReaderScreenState extends State<ComicReaderScreen>
                           );
                           refresh(() {});
                         },
-                        child: const Text('本系列恢复继承设置'),
+                        child: Text(tr('本系列恢复继承设置')),
                       ),
                   ],
                 ),
@@ -3222,7 +3229,7 @@ class _ComicReaderScreenState extends State<ComicReaderScreen>
               if (widget.onTranslate != null) ...[
                 const Divider(height: 28),
                 _controlAction(
-                  '日文阅读辅助…',
+                  tr('日文阅读辅助…'),
                   _canCapture
                       ? () => Navigator.pop(
                           context,
@@ -3336,14 +3343,14 @@ class _ComicReaderScreenState extends State<ComicReaderScreen>
                       child: Semantics(
                         header: true,
                         child: Text(
-                          '画面',
+                          tr('画面'),
                           style: Theme.of(context).textTheme.titleMedium,
                         ),
                       ),
                     ),
                     TextButton(
                       onPressed: () => _setPictureToolsOpen(false),
-                      child: const Text('完成'),
+                      child: Text(tr('完成')),
                     ),
                   ],
                 ),
@@ -3375,7 +3382,7 @@ class _ComicReaderScreenState extends State<ComicReaderScreen>
   List<Widget> _pictureControls(BuildContext context) => [
     _controlChoice(
       key: const ValueKey('reader-line-enhancement'),
-      title: '线条增强',
+      title: tr('线条增强'),
       values: ReaderLineEnhancement.values,
       selected: _lineEnhancement,
       label: (value) => value.label,
@@ -3384,7 +3391,7 @@ class _ComicReaderScreenState extends State<ComicReaderScreen>
     if (_superResolution.status != ReaderSuperResolutionStatus.unavailable)
       ..._superResolutionControls(context),
     _controlChoice<ReaderFit>(
-      title: '页面适配',
+      title: tr('页面适配'),
       values: ReaderFit.values,
       selected: _fit,
       label: (value) => value.label,
@@ -3392,7 +3399,7 @@ class _ComicReaderScreenState extends State<ComicReaderScreen>
     ),
     if (_layout == ReaderLayout.continuous)
       Text(
-        '连续滚动适合宽度，选择将在翻页模式中生效。',
+        tr('连续滚动适合宽度，选择将在翻页模式中生效。'),
         style: Theme.of(context).textTheme.bodySmall,
       ),
     ValueListenableBuilder<double>(
@@ -3400,10 +3407,10 @@ class _ComicReaderScreenState extends State<ComicReaderScreen>
       builder: (context, zoomScale, _) => Wrap(
         crossAxisAlignment: WrapCrossAlignment.center,
         children: [
-          const Text('缩放'),
+          Text(tr('缩放')),
           const SizedBox(width: 8),
           IconButton(
-            tooltip: '缩小',
+            tooltip: tr('缩小'),
             onPressed: zoomScale <= 1 ? null : () => _zoom(zoomScale / 1.25),
             icon: const CNSystemSymbol(
               'minus.magnifyingglass',
@@ -3413,7 +3420,7 @@ class _ComicReaderScreenState extends State<ComicReaderScreen>
           ),
           Text('${(zoomScale * 100).round()}%'),
           IconButton(
-            tooltip: '放大',
+            tooltip: tr('放大'),
             onPressed: zoomScale >= 4 ? null : () => _zoom(zoomScale * 1.25),
             icon: const CNSystemSymbol(
               'plus.magnifyingglass',
@@ -3423,7 +3430,7 @@ class _ComicReaderScreenState extends State<ComicReaderScreen>
           ),
           TextButton(
             onPressed: zoomScale <= 1 ? null : () => _zoom(1),
-            child: const Text('重置缩放'),
+            child: Text(tr('重置缩放')),
           ),
         ],
       ),
@@ -3435,14 +3442,14 @@ class _ComicReaderScreenState extends State<ComicReaderScreen>
         spacing: 8,
         crossAxisAlignment: WrapCrossAlignment.center,
         children: [
-          const Text('阅读亮度'),
+          Text(tr('阅读亮度')),
           Text(
             '${(brightness * 100).round()}%',
             key: const ValueKey('reader-brightness-value'),
           ),
           TextButton(
             onPressed: brightness == 1 ? null : () => _setReadingBrightness(1),
-            child: const Text('恢复 100%'),
+            child: Text(tr('恢复 100%')),
           ),
         ],
       ),
@@ -3473,7 +3480,7 @@ class _ComicReaderScreenState extends State<ComicReaderScreen>
       ],
     ),
     const Divider(height: 20),
-    _controlHeading(context, '旋转当前页 · 第 ${_page + 1} 页'),
+    _controlHeading(context, trf('旋转当前页 · 第 {_page} 页', {'_page': _page + 1})),
     Wrap(
       spacing: 4,
       runSpacing: 2,
@@ -3490,7 +3497,7 @@ class _ComicReaderScreenState extends State<ComicReaderScreen>
           ),
       ],
     ),
-    _controlAction('整页预览…', () async {
+    _controlAction(tr('整页预览…'), () async {
       _setPictureToolsOpen(false);
       await WidgetsBinding.instance.endOfFrame;
       if (mounted && !_leavingReader) await _previewCurrentPages();
@@ -3499,13 +3506,13 @@ class _ComicReaderScreenState extends State<ComicReaderScreen>
   ];
 
   List<Widget> _superResolutionControls(BuildContext context) => [
-    _controlHeading(context, '2× 漫画超分'),
+    _controlHeading(context, tr('2× 漫画超分')),
     switch (_superResolution.status) {
       ReaderSuperResolutionStatus.missing => Align(
         alignment: AlignmentDirectional.centerStart,
         child: TextButton(
           onPressed: _installSuperResolution,
-          child: const Text('下载模型（约 2.2 MB）'),
+          child: Text(tr('下载模型（约 2.2 MB）')),
         ),
       ),
       ReaderSuperResolutionStatus.installing ||
@@ -3515,8 +3522,8 @@ class _ComicReaderScreenState extends State<ComicReaderScreen>
           liveRegion: true,
           child: Text(
             _superResolution.status == ReaderSuperResolutionStatus.installing
-                ? '正在下载并准备模型…'
-                : '正在移除模型…',
+                ? tr('正在下载并准备模型…')
+                : tr('正在移除模型…'),
           ),
         ),
       ),
@@ -3524,16 +3531,16 @@ class _ComicReaderScreenState extends State<ComicReaderScreen>
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           _controlSwitch(
-            '启用 2× 超分',
+            tr('启用 2× 超分'),
             _superResolution.enabled,
             _setSuperResolutionEnabled,
             subtitle: _superResolution.processingPage == _page
-                ? '正在处理当前页…'
-                : 'Waifu2x · 在本机处理低清页面',
+                ? tr('正在处理当前页…')
+                : tr('Waifu2x · 在本机处理低清页面'),
           ),
           TextButton(
             onPressed: _removeSuperResolution,
-            child: const Text('移除模型'),
+            child: Text(tr('移除模型')),
           ),
         ],
       ),
@@ -3621,7 +3628,7 @@ class _ComicReaderScreenState extends State<ComicReaderScreen>
         : toolbarButton;
     if (widget.createAnnotation == null) {
       return IconButton(
-        tooltip: _annotationActive ? '退出批注模式' : '选择区域添加批注',
+        tooltip: _annotationActive ? tr('退出批注模式') : tr('选择区域添加批注'),
         onPressed: _canCapture
             ? () => _toggleAnnotationSelection(_ReaderCapture.region)
             : null,
@@ -3636,7 +3643,7 @@ class _ComicReaderScreenState extends State<ComicReaderScreen>
       );
     }
     return CNPopupMenuButton<_ReaderCapture>(
-      tooltip: '添加笔记',
+      tooltip: tr('添加笔记'),
       enabled: _canCapture,
       style: activeStyle,
       padding: activeStyle == null ? const EdgeInsets.all(8) : EdgeInsets.zero,
@@ -3669,7 +3676,7 @@ class _ComicReaderScreenState extends State<ComicReaderScreen>
 
   Widget _phoneReaderMenu() => CNPopupMenuButton<VoidCallback>(
     key: _shareButtonKey,
-    tooltip: '更多阅读操作',
+    tooltip: tr('更多阅读操作'),
     enabled: !_volumeBusy && !_leavingReader,
     padding: EdgeInsets.zero,
     icon: CNSystemSymbol(
@@ -3684,31 +3691,31 @@ class _ComicReaderScreenState extends State<ComicReaderScreen>
         value: _openPhoneCaptureMenu,
         child: Text(
           widget.createAnnotation != null
-              ? '笔记与书签…'
+              ? tr('笔记与书签…')
               : _annotationActive
-              ? '退出批注模式'
-              : '选择区域添加批注',
+              ? tr('退出批注模式')
+              : tr('选择区域添加批注'),
         ),
       ),
       if (widget.onDownloadChapter case final download?)
-        PopupMenuItem(value: download, child: const Text('下载本章')),
+        PopupMenuItem(value: download, child: Text(tr('下载本章'))),
       if (widget.onMarkChapter != null)
         PopupMenuItem(
           value: _markChapter,
           enabled: _canMarkChapter,
-          child: const Text('标记为章节'),
+          child: Text(tr('标记为章节')),
         ),
       if (widget.onTranslate != null)
         PopupMenuItem(
           enabled: _canCapture,
           value: _openTranslationTools,
-          child: const Text('日文阅读辅助…'),
+          child: Text(tr('日文阅读辅助…')),
         ),
       if (_supportsNativeSharing)
         PopupMenuItem(
           enabled: !_sharingPage,
           value: _openPhoneShareMenu,
-          child: const Text('分享与导出…'),
+          child: Text(tr('分享与导出…')),
         ),
       if (widget.onChooseVolume != null ||
           widget.onPreviousVolume != null ||
@@ -3718,19 +3725,19 @@ class _ComicReaderScreenState extends State<ComicReaderScreen>
         PopupMenuItem(
           enabled: _canChangeVolume,
           value: choose,
-          child: const Text('选择卷册…'),
+          child: Text(tr('选择卷册…')),
         ),
       if (widget.onPreviousVolume case final previous?)
         PopupMenuItem(
           enabled: _canChangeVolume,
           value: previous,
-          child: const Text('上一卷'),
+          child: Text(tr('上一卷')),
         ),
       if (widget.onNextVolume case final next?)
         PopupMenuItem(
           enabled: _canChangeVolume,
           value: next,
-          child: const Text('下一卷'),
+          child: Text(tr('下一卷')),
         ),
     ],
     onSelected: (action) {
@@ -5443,7 +5450,7 @@ class _ComicReaderScreenState extends State<ComicReaderScreen>
       _setFocusMode(false);
       cnShowNotice(
         context,
-        const CNNotice(title: '无法进入全屏，请重试。', kind: CNNoticeKind.error),
+        CNNotice(title: tr('无法进入全屏，请重试。'), kind: CNNoticeKind.error),
       );
     } finally {
       fullscreen._opening = false;
@@ -5457,7 +5464,7 @@ class _ComicReaderScreenState extends State<ComicReaderScreen>
       if (!mounted || _leavingReader) return;
       cnShowNotice(
         context,
-        const CNNotice(title: '无法退出全屏，请使用系统全屏按钮。', kind: CNNoticeKind.error),
+        CNNotice(title: tr('无法退出全屏，请使用系统全屏按钮。'), kind: CNNoticeKind.error),
       );
     }
   }
@@ -5669,7 +5676,7 @@ class _ComicReaderScreenState extends State<ComicReaderScreen>
       ),
       if (!phone && widget.onMarkChapter != null)
         IconButton(
-          tooltip: '标记为章节',
+          tooltip: tr('标记为章节'),
           onPressed: _canMarkChapter ? _markChapter : null,
           style: toolbarButton,
           icon: CNSystemSymbol(
@@ -5679,7 +5686,7 @@ class _ComicReaderScreenState extends State<ComicReaderScreen>
           ),
         ),
       IconButton(
-        tooltip: '阅读',
+        tooltip: tr('阅读'),
         onPressed: _volumeBusy ? null : _openReadingSettings,
         style: toolbarButton,
         icon: CNSystemSymbol(
@@ -5689,7 +5696,7 @@ class _ComicReaderScreenState extends State<ComicReaderScreen>
         ),
       ),
       IconButton(
-        tooltip: '画面',
+        tooltip: tr('画面'),
         isSelected: _pictureToolsOpen,
         onPressed: _volumeBusy
             ? null
@@ -5711,7 +5718,7 @@ class _ComicReaderScreenState extends State<ComicReaderScreen>
       ),
       if (_desktopReader)
         IconButton(
-          tooltip: '全屏沉浸',
+          tooltip: tr('全屏沉浸'),
           onPressed: _volumeBusy ? null : _enterFullscreenFocus,
           style: toolbarButton,
           icon: CNSystemSymbol(
@@ -5729,7 +5736,7 @@ class _ComicReaderScreenState extends State<ComicReaderScreen>
         ),
       if (!phone && widget.onDownloadChapter != null)
         IconButton(
-          tooltip: '下载本章',
+          tooltip: tr('下载本章'),
           onPressed: _volumeBusy ? null : widget.onDownloadChapter,
           style: toolbarButton,
           icon: CNSystemSymbol(
@@ -6211,9 +6218,9 @@ class _ComicReaderScreenState extends State<ComicReaderScreen>
                                 ),
                                 child: Row(
                                   children: [
-                                    const Expanded(
+                                    Expanded(
                                       child: Text(
-                                        '查阅模式 · 暂不更新阅读进度',
+                                        tr('查阅模式 · 暂不更新阅读进度'),
                                         style: TextStyle(fontSize: 12),
                                       ),
                                     ),
@@ -6221,7 +6228,7 @@ class _ComicReaderScreenState extends State<ComicReaderScreen>
                                       onPressed: _volumeBusy
                                           ? null
                                           : _continueReading,
-                                      child: const Text('继续阅读'),
+                                      child: Text(tr('继续阅读')),
                                     ),
                                   ],
                                 ),
@@ -6251,7 +6258,7 @@ class _ComicReaderScreenState extends State<ComicReaderScreen>
                                         _translationPickPage)
                                       TextButton(
                                         onPressed: _cancelTranslationSelection,
-                                        child: const Text('取消'),
+                                        child: Text(tr('取消')),
                                       ),
                                   ],
                                 ),
@@ -6302,24 +6309,24 @@ class _ComicReaderScreenState extends State<ComicReaderScreen>
     try {
       final continueNext = await cnAlert<bool>(
         context,
-        title: '本卷已读完',
+        title: tr('本卷已读完'),
         message: [
           continuation == null
-              ? '当前书库没有后续卷册'
-              : widget.nextVolumeTitle ?? '继续阅读同系列的下一本漫画。',
+              ? tr('当前书库没有后续卷册')
+              : widget.nextVolumeTitle ?? tr('继续阅读同系列的下一本漫画。'),
           if (widget.nextVolumeWarning case final warning?) warning,
         ].join('\n\n'),
         actions: [
-          const CNAlertAction(label: '留在当前卷', isCancel: true),
+          CNAlertAction(label: tr('留在当前卷'), isCancel: true),
           CNAlertAction(
             value: false,
-            label: widget.onReturnHome == null ? '结束阅读' : '返回主页',
+            label: widget.onReturnHome == null ? tr('结束阅读') : tr('返回主页'),
             isDefault: continuation == null,
           ),
           if (continuation != null)
             CNAlertAction(
               value: true,
-              label: next == null ? '选择卷册…' : '继续阅读下一本',
+              label: next == null ? tr('选择卷册…') : tr('继续阅读下一本'),
               isDefault: true,
             ),
         ],
@@ -6344,9 +6351,9 @@ class _ComicReaderScreenState extends State<ComicReaderScreen>
     final returnToWork = widget.onReturnFromVolumeEnd;
     final returnHome = widget.onReturnHome;
     final label = switch ((nextTitle, nextWarning)) {
-      (null, _) => '本卷已读完 · 继续下一卷',
-      (final title?, null) => '继续阅读：$title',
-      (final title?, _) => '下个已入库卷册：$title',
+      (null, _) => tr('本卷已读完 · 继续下一卷'),
+      (final title?, null) => trf('继续阅读：{title}', {'title': title}),
+      (final title?, _) => trf('下个已入库卷册：{title}', {'title': title}),
     };
     return Padding(
       padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 4),
@@ -6366,24 +6373,24 @@ class _ComicReaderScreenState extends State<ComicReaderScreen>
                     fallback: CupertinoIcons.arrow_right,
                     size: 19,
                   ),
-                  label: const Text('继续阅读下一本'),
+                  label: Text(tr('继续阅读下一本')),
                 )
               else if (choose != null)
                 TextButton(
                   onPressed: _canChangeVolume ? choose : null,
-                  child: const Text('选择卷册…'),
+                  child: Text(tr('选择卷册…')),
                 )
               else
-                const Text('当前书库没有后续卷册'),
+                Text(tr('当前书库没有后续卷册')),
               if (widget.showVolumeEnd || returnHome != null)
                 TextButton(
                   onPressed: () => _closeReader(onClose: widget._returnAction),
                   child: Text(
                     returnHome != null
-                        ? '返回主页'
+                        ? tr('返回主页')
                         : returnToWork == null
-                        ? '结束阅读'
-                        : '返回作品详情',
+                        ? tr('结束阅读')
+                        : tr('返回作品详情'),
                   ),
                 ),
             ],
@@ -6424,7 +6431,7 @@ class _ComicReaderScreenState extends State<ComicReaderScreen>
             ),
             Text(label),
             if (widget.onCancelVolume case final cancel?)
-              TextButton(onPressed: cancel, child: const Text('取消换卷')),
+              TextButton(onPressed: cancel, child: Text(tr('取消换卷'))),
           ],
         ),
       ),
@@ -6471,7 +6478,7 @@ class _ComicReaderScreenState extends State<ComicReaderScreen>
     final action = await cnShowMenu<_ReaderPageAction>(
       context: context,
       globalPosition: point,
-      semanticLabel: '第 ${page + 1} 页操作',
+      semanticLabel: trf('第 {page} 页操作', {'page': page + 1}),
       items: [
         _pageActionItem(
           _ReaderPageAction.export,
@@ -6537,9 +6544,9 @@ class _ComicReaderScreenState extends State<ComicReaderScreen>
       }
       await _savePageImage(png, filename);
     } on PlatformException catch (error) {
-      _shareMessage(error.message ?? '无法导出页面图片，请重试。', CNNoticeKind.error);
+      _shareMessage(error.message ?? tr('无法导出页面图片，请重试。'), CNNoticeKind.error);
     } catch (_) {
-      _shareMessage('无法导出页面图片，请重试。', CNNoticeKind.error);
+      _shareMessage(tr('无法导出页面图片，请重试。'), CNNoticeKind.error);
     } finally {
       if (mounted) setState(() => _sharingPage = false);
     }
@@ -6554,7 +6561,10 @@ class _ComicReaderScreenState extends State<ComicReaderScreen>
           .take(45),
     );
     final pageNumbers = pages.map((page) => page + 1).join('、');
-    return '${title.isEmpty ? '漫画' : title} · 第 $pageNumbers 页.png';
+    return trf('{title} · 第 {pageNumbers} 页.png', {
+      'title': title.isEmpty ? '漫画' : title,
+      'pageNumbers': pageNumbers,
+    });
   }
 
   Future<void> _savePageImage(Uint8List png, String filename) async {
@@ -6562,13 +6572,13 @@ class _ComicReaderScreenState extends State<ComicReaderScreen>
       'png': png,
       'filename': filename,
     });
-    if (saved == true) _shareMessage('已导出页面图片。', CNNoticeKind.success);
+    if (saved == true) _shareMessage(tr('已导出页面图片。'), CNNoticeKind.success);
   }
 
   Widget _shareMenu(ButtonStyle? toolbarButton, double iconSize) =>
       CNPopupMenuButton<_ReaderShareAction>(
         key: _shareButtonKey,
-        tooltip: _isWindows ? '导出或复制图片' : '分享',
+        tooltip: _isWindows ? tr('导出或复制图片') : tr('分享'),
         enabled: !_volumeBusy && !_sharingPage,
         style: toolbarButton,
         padding: toolbarButton == null
@@ -6600,7 +6610,7 @@ class _ComicReaderScreenState extends State<ComicReaderScreen>
     if (_volumeBusy || _sharingPage || _leavingReader) return;
     final action = await cnShowMenu<_ReaderShareAction>(
       context: context,
-      semanticLabel: '分享与导出',
+      semanticLabel: tr('分享与导出'),
       items: _shareItems(),
     );
     if (mounted && !_leavingReader && action != null) {
@@ -6653,7 +6663,7 @@ class _ComicReaderScreenState extends State<ComicReaderScreen>
           ? _shareNotes(pages)
           : null;
       if (text == '') {
-        _shareMessage('所选页面没有可分享的文字笔记。', CNNoticeKind.info);
+        _shareMessage(tr('所选页面没有可分享的文字笔记。'), CNNoticeKind.info);
         return;
       }
       final bytes = await Future.wait(pages.map(_bytesForPage));
@@ -6685,17 +6695,17 @@ class _ComicReaderScreenState extends State<ComicReaderScreen>
           });
         case _ReaderShareAction.photos:
           await _readerShare.invokeMethod<void>('saveToPhotos', {'png': png});
-          _shareMessage('已存入相册。', CNNoticeKind.success);
+          _shareMessage(tr('已存入相册。'), CNNoticeKind.success);
         case _ReaderShareAction.export:
           await _savePageImage(png, _pageImageFilename(pages));
         case _ReaderShareAction.copy:
           await _imageClipboard.invokeMethod<void>('writeImage', {'png': png});
-          _shareMessage('已复制漫画图片。', CNNoticeKind.success);
+          _shareMessage(tr('已复制漫画图片。'), CNNoticeKind.success);
       }
     } on PlatformException catch (error) {
-      _shareMessage(error.message ?? '无法完成此操作，请重试。', CNNoticeKind.error);
+      _shareMessage(error.message ?? tr('无法完成此操作，请重试。'), CNNoticeKind.error);
     } catch (_) {
-      _shareMessage('无法处理漫画图片，请重试。', CNNoticeKind.error);
+      _shareMessage(tr('无法处理漫画图片，请重试。'), CNNoticeKind.error);
     } finally {
       if (mounted) setState(() => _sharingPage = false);
     }
@@ -6703,12 +6713,18 @@ class _ComicReaderScreenState extends State<ComicReaderScreen>
 
   Future<List<int>?> _chooseSharePages(List<int> pages) => cnAlert<List<int>>(
     context,
-    title: '选择漫画页面',
+    title: tr('选择漫画页面'),
     actions: [
-      CNAlertAction(value: [pages.first], label: '左页（第 ${pages.first + 1} 页）'),
-      CNAlertAction(value: [pages.last], label: '右页（第 ${pages.last + 1} 页）'),
-      CNAlertAction(value: pages, label: '双页合并'),
-      const CNAlertAction(label: '取消', isCancel: true),
+      CNAlertAction(
+        value: [pages.first],
+        label: trf('左页（第 {first} 页）', {'first': pages.first + 1}),
+      ),
+      CNAlertAction(
+        value: [pages.last],
+        label: trf('右页（第 {last} 页）', {'last': pages.last + 1}),
+      ),
+      CNAlertAction(value: pages, label: tr('双页合并')),
+      CNAlertAction(label: tr('取消'), isCancel: true),
     ],
   );
 
@@ -6729,7 +6745,9 @@ class _ComicReaderScreenState extends State<ComicReaderScreen>
         if (text.isNotEmpty) notes.add(text);
       }
       if (notes.isNotEmpty)
-        sections.add('第 ${page + 1} 页\n${notes.join('\n\n')}');
+        sections.add(
+          trf('第 {page} 页\n{n}', {'page': page + 1, 'n': notes.join('\n\n')}),
+        );
     }
     return sections.join('\n\n');
   }
@@ -6754,9 +6772,9 @@ class _ComicReaderScreenState extends State<ComicReaderScreen>
         contentPadding: const EdgeInsets.fromLTRB(12, 0, 12, 12),
         title: Row(
           children: [
-            const Expanded(child: Text('整页预览')),
+            Expanded(child: Text(tr('整页预览'))),
             IconButton(
-              tooltip: '关闭整页预览',
+              tooltip: tr('关闭整页预览'),
               style: CNCompactWindowToolbar.buttonStyle(context),
               onPressed: () => Navigator.pop(context),
               icon: const Icon(CupertinoIcons.xmark, size: 14),
@@ -6982,8 +7000,8 @@ class _ComicReaderScreenState extends State<ComicReaderScreen>
                             : 'source-region-highlight-companion',
                       ),
                       label: _sourceHighlightIsTranslation
-                          ? '翻译来源选区'
-                          : '笔记来源选区',
+                          ? tr('翻译来源选区')
+                          : tr('笔记来源选区'),
                       child: DecoratedBox(
                         key: target ? _sourceRegionKey : null,
                         decoration: BoxDecoration(
@@ -7001,7 +7019,7 @@ class _ComicReaderScreenState extends State<ComicReaderScreen>
                     height: 22,
                     child: Semantics(
                       key: const ValueKey('source-point-highlight'),
-                      label: '笔记来源位置',
+                      label: tr('笔记来源位置'),
                       child: DecoratedBox(
                         key: _sourceRegionKey,
                         decoration: BoxDecoration(
@@ -7969,7 +7987,7 @@ class _ComicReaderScreenState extends State<ComicReaderScreen>
             fallback: CupertinoIcons.arrow_clockwise,
             size: 16,
           ),
-          label: const Text('重试'),
+          label: Text(tr('重试')),
         ),
       ],
     ),
@@ -7979,20 +7997,20 @@ class _ComicReaderScreenState extends State<ComicReaderScreen>
     if (error is ComicPageUnavailable) return error.message;
     if (error is SourceException) {
       return switch (error.kind) {
-        SourceErrorKind.cancelled => '来源已断开或请求已取消，请从书库重新打开。',
-        SourceErrorKind.offline => '来源当前离线，请重新打开漫画重试。',
-        SourceErrorKind.timeout => '页面加载超时，请重新打开漫画重试。',
-        SourceErrorKind.unauthorized => '来源需要重新授权，请检查来源账户。',
-        SourceErrorKind.forbidden => '无法访问该文件，书库数据已保留。',
-        SourceErrorKind.originalUnavailable => '当前来源限制访问此文件的原件。',
-        SourceErrorKind.notFound => '该文件已不可用，书库数据已保留。',
-        SourceErrorKind.integrity => '文件内容已改变或校验失败，原阅读记录仍保留。',
-        SourceErrorKind.rangeUnsupported => '此文件暂时无法在线读取。可从书库尝试下载整本后阅读。',
-        _ => '来源不可用，请检查来源账户后重试。',
+        SourceErrorKind.cancelled => tr('来源已断开或请求已取消，请从书库重新打开。'),
+        SourceErrorKind.offline => tr('来源当前离线，请重新打开漫画重试。'),
+        SourceErrorKind.timeout => tr('页面加载超时，请重新打开漫画重试。'),
+        SourceErrorKind.unauthorized => tr('来源需要重新授权，请检查来源账户。'),
+        SourceErrorKind.forbidden => tr('无法访问该文件，书库数据已保留。'),
+        SourceErrorKind.originalUnavailable => tr('当前来源限制访问此文件的原件。'),
+        SourceErrorKind.notFound => tr('该文件已不可用，书库数据已保留。'),
+        SourceErrorKind.integrity => tr('文件内容已改变或校验失败，原阅读记录仍保留。'),
+        SourceErrorKind.rangeUnsupported => tr('此文件暂时无法在线读取。可从书库尝试下载整本后阅读。'),
+        _ => tr('来源不可用，请检查来源账户后重试。'),
       };
     }
-    if (error is AccountException) return '来源账户异常，请检查来源账户。';
-    return '无法读取此页，图片或漫画文件可能已损坏。';
+    if (error is AccountException) return tr('来源账户异常，请检查来源账户。');
+    return tr('无法读取此页，图片或漫画文件可能已损坏。');
   }
 
   static int _cacheWidth(BuildContext context) =>
@@ -8090,8 +8108,9 @@ enum _ReaderPageAction {
   note('整页笔记'),
   bookmark('页面书签');
 
-  const _ReaderPageAction(this.label);
-  final String label;
+  const _ReaderPageAction(this._label);
+  final String _label;
+  String get label => tr(_label);
 }
 
 enum _ReaderShareAction {
@@ -8101,8 +8120,9 @@ enum _ReaderShareAction {
   export('保存图片…'),
   copy('复制漫画图片');
 
-  const _ReaderShareAction(this.label);
-  final String label;
+  const _ReaderShareAction(this._label);
+  final String _label;
+  String get label => tr(_label);
 }
 
 enum _ReaderPanelDestination { gutter, setDefaults, translation }
@@ -8115,8 +8135,9 @@ enum _ReaderTranslationAction {
   cancel('退出翻译选区'),
   disable('关闭翻译辅助');
 
-  const _ReaderTranslationAction(this.label);
-  final String label;
+  const _ReaderTranslationAction(this._label);
+  final String _label;
+  String get label => tr(_label);
 }
 
 enum _ReaderRotation {
@@ -8125,8 +8146,9 @@ enum _ReaderRotation {
   upsideDown('旋转 180°', 2),
   reset('恢复原始方向', 0);
 
-  const _ReaderRotation(this.label, this.turns, [this.shortcut]);
-  final String label;
+  const _ReaderRotation(this._label, this.turns, [this.shortcut]);
+  final String _label;
+  String get label => tr(_label);
   final int turns;
   final ReaderShortcut? shortcut;
 }
@@ -8140,8 +8162,9 @@ enum _ReaderCapture {
   bookmark('页面书签'),
   cancel('退出批注模式');
 
-  const _ReaderCapture(this.label, [this.shortcut]);
-  final String label;
+  const _ReaderCapture(this._label, [this.shortcut]);
+  final String _label;
+  String get label => tr(_label);
   final ReaderShortcut? shortcut;
 }
 
@@ -8150,8 +8173,9 @@ enum ReaderFit {
   height('适合高度'),
   width('适合宽度');
 
-  const ReaderFit(this.label);
-  final String label;
+  const ReaderFit(this._label);
+  final String _label;
+  String get label => tr(_label);
 
   BoxFit get boxFit => switch (this) {
     ReaderFit.page => BoxFit.contain,
@@ -8176,7 +8200,7 @@ class _ReturnHomeIndicator extends StatelessWidget {
   Widget build(BuildContext context) {
     final palette = CNPalette.of(context);
     final ready = progress >= 1;
-    final action = returnsHome ? '返回主页' : '关闭阅读器';
+    final action = returnsHome ? tr('返回主页') : tr('关闭阅读器');
     final color = ready ? palette.accent : palette.textPrimary;
     final center = math.min(distance / 2, 58.0);
     final size = math.min(distance * .63, 32.0);
@@ -8203,7 +8227,9 @@ class _ReturnHomeIndicator extends StatelessWidget {
                     ),
                     strokeWidth: math.min(size / 5, 2.5),
                     strokeCap: StrokeCap.round,
-                    semanticsLabel: ready ? '松手$action' : action,
+                    semanticsLabel: ready
+                        ? trf('松手{action}', {'action': action})
+                        : action,
                   ),
                   ExcludeSemantics(
                     child: Icon(

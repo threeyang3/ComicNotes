@@ -4,6 +4,7 @@ import 'dart:typed_data';
 
 import 'package:comicnotes_annotations/comicnotes_annotations.dart';
 import 'package:comicnotes_core/comicnotes_core.dart';
+import 'package:comicnotes_l10n/comicnotes_l10n.dart';
 import 'package:comicnotes_library/comicnotes_library.dart';
 import 'package:crypto/crypto.dart';
 import 'package:path/path.dart' as p;
@@ -62,22 +63,22 @@ class _BackupImage {
             FileSystemEntityType.directory ||
         await FileSystemEntity.type(file.path, followLinks: false) !=
             FileSystemEntityType.file) {
-      throw const FormatException('备份图片缺失或包含链接');
+      throw FormatException(tr('备份图片缺失或包含链接'));
     }
     if (await file.length() > _maxBytes) {
-      throw const FormatException('备份图片过大');
+      throw FormatException(tr('备份图片过大'));
     }
     var size = 0;
     await for (final chunk in file.openRead()) {
       size += chunk.length;
-      if (size > _maxBytes) throw const FormatException('备份图片过大');
+      if (size > _maxBytes) throw FormatException(tr('备份图片过大'));
       yield chunk;
     }
   }
 
   void _verify(Digest actual) {
     if (actual.toString() != digest) {
-      throw const FormatException('备份图片校验失败；原笔记未修改');
+      throw FormatException(tr('备份图片校验失败；原笔记未修改'));
     }
   }
 
@@ -138,10 +139,10 @@ class NoteBackup {
     AnnotationVisibility Function()? readVisibility,
   }) async {
     final root = Directory(destination).absolute;
-    if (!await root.exists()) throw StateError('备份目标目录不存在');
+    if (!await root.exists()) throw StateError(tr('备份目标目录不存在'));
     final managed = p.normalize(p.absolute(attachments.directory));
     if (p.equals(managed, root.path) || p.isWithin(managed, root.path)) {
-      throw StateError('请选择笔记附件目录之外的备份位置');
+      throw StateError(tr('请选择笔记附件目录之外的备份位置'));
     }
     final entries = {
       for (final entry in catalog?.entries ?? <LibraryEntry>[])
@@ -166,7 +167,7 @@ class NoteBackup {
         try {
           image = await attachments.read(note);
         } catch (_) {
-          warnings.add('${note.id.value}：附件校验失败，已保留文字与出处');
+          warnings.add(trf('{id}：附件校验失败，已保留文字与出处', {'id': note.id.value}));
           final inspection = await attachments.inspect(note);
           exported.add(
             withNoteSource(
@@ -178,7 +179,7 @@ class NoteBackup {
           continue;
         }
         if (image == null) {
-          warnings.add('${note.id.value}：附件缺失，已保留文字与出处');
+          warnings.add(trf('{id}：附件缺失，已保留文字与出处', {'id': note.id.value}));
           final inspection = await attachments.inspect(note);
           exported.add(
             withNoteSource(
@@ -226,7 +227,7 @@ class NoteBackup {
       );
       final visibility = readVisibility?.call();
       if (visibility != null && !notes.every(visibility.includes)) {
-        throw StateError('笔记可见范围有变化，请重试备份');
+        throw StateError(tr('笔记可见范围有变化，请重试备份'));
       }
       final output = p.join(root.path, 'Manjian-notes-${generateUuidV4()}');
       await stage.rename(output);
@@ -252,11 +253,11 @@ class NoteBackup {
               followLinks: false,
             ) !=
             FileSystemEntityType.file) {
-      throw const FormatException('请选择完整的漫笺笔记备份目录');
+      throw FormatException(tr('请选择完整的漫笺笔记备份目录'));
     }
     final json = jsonDecode(await File(p.join(root, _manifest)).readAsString());
     if (json is! Map<String, dynamic> || json['format'] != _format) {
-      throw const FormatException('不支持的笔记备份格式或版本');
+      throw FormatException(tr('不支持的笔记备份格式或版本'));
     }
     try {
       return switch (json['schemaVersion']) {
@@ -264,12 +265,12 @@ class NoteBackup {
           root,
           json,
         ),
-        _ => throw const FormatException('不支持的笔记备份格式或版本'),
+        _ => throw FormatException(tr('不支持的笔记备份格式或版本')),
       };
     } on TypeError {
-      throw const FormatException('笔记备份内容格式错误');
+      throw FormatException(tr('笔记备份内容格式错误'));
     } on ArgumentError {
-      throw const FormatException('笔记备份内容格式错误');
+      throw FormatException(tr('笔记备份内容格式错误'));
     }
   }
 
@@ -283,13 +284,13 @@ class NoteBackup {
     final version = json['schemaVersion'] as int;
     if ((version < 2 && notes.any((note) => note.spread != null)) ||
         (version < 3 && notes.any((note) => note.point != null))) {
-      throw const FormatException('不支持的笔记备份格式或版本');
+      throw FormatException(tr('不支持的笔记备份格式或版本'));
     }
     final ids = notes.map((n) => n.id.value).toSet();
-    if (ids.length != notes.length) throw const FormatException('备份包含重复笔记身份');
+    if (ids.length != notes.length) throw FormatException(tr('备份包含重复笔记身份'));
     final assets = Map<String, dynamic>.from(json['assets'] as Map);
     if (assets.keys.any((id) => !ids.contains(id))) {
-      throw const FormatException('备份包含未知附件');
+      throw FormatException(tr('备份包含未知附件'));
     }
     final result = <_BackupRecord>[];
     for (final note in notes) {
@@ -303,7 +304,7 @@ class NoteBackup {
         if (!RegExp(r'^[a-f0-9]{64}$').hasMatch(digest) ||
             path != 'images/$digest.png' ||
             note.kind == AnnotationKind.bookmark) {
-          throw const FormatException('无效的备份图片路径');
+          throw FormatException(tr('无效的备份图片路径'));
         }
         image = _BackupImage(
           file: File(p.join(root, path)),
@@ -363,7 +364,9 @@ class NoteBackup {
             installed.add(record);
           }
         } else if (record.note.kind != AnnotationKind.bookmark) {
-          warnings.add('${record.note.id.value}：备份没有图片，文字和出处已恢复');
+          warnings.add(
+            trf('{id}：备份没有图片，文字和出处已恢复', {'id': record.note.id.value}),
+          );
         }
       }
       // Recheck after async image installation. Never overwrite a note created
@@ -377,7 +380,7 @@ class NoteBackup {
                 ),
               ) >
               0) {
-        throw StateError('恢复期间笔记已变化，请重试；已有记录未覆盖');
+        throw StateError(tr('恢复期间笔记已变化，请重试；已有记录未覆盖'));
       }
       store.saveAll(incoming.map((r) => r.note));
     } catch (_) {

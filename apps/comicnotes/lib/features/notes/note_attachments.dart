@@ -6,6 +6,7 @@ import 'dart:typed_data';
 import 'package:comicnotes_annotations/comicnotes_annotations.dart';
 import 'package:comicnotes_core/comicnotes_core.dart';
 import 'package:comicnotes_documents/comicnotes_documents.dart';
+import 'package:comicnotes_l10n/comicnotes_l10n.dart';
 import 'package:crypto/crypto.dart';
 import 'package:image/image.dart' as image;
 import 'package:path/path.dart' as p;
@@ -315,7 +316,7 @@ class NoteAttachments {
     ResolvedAnnotationImage restored,
   ) => _locked(note, () async {
     if (note.kind == AnnotationKind.bookmark) {
-      throw ArgumentError('页面书签无需图片附件');
+      throw ArgumentError(tr('页面书签无需图片附件'));
     }
     if (!restored.alreadyCropped) {
       throw ArgumentError('Restored attachment must already be cropped');
@@ -324,13 +325,13 @@ class NoteAttachments {
     final existing = await read(note);
     if (existing != null) {
       if (sha256.convert(existing.bytes) != sha256.convert(restored.bytes)) {
-        throw StateError('已有笔记图片与备份不同，未覆盖');
+        throw StateError(tr('已有笔记图片与备份不同，未覆盖'));
       }
       return false;
     }
     if (await FileSystemEntity.type(_path(note), followLinks: false) !=
         FileSystemEntityType.notFound) {
-      throw StateError('已有附件与备份冲突，未覆盖');
+      throw StateError(tr('已有附件与备份冲突，未覆盖'));
     }
     await _publishNew(note, restored, restored.bytes);
     return true;
@@ -343,11 +344,11 @@ class NoteAttachments {
             metadata['sha256'] != expectedSha256 ||
             metadata['annotationId'] != note.id.value ||
             metadata['anchor'] != _anchor(note)) {
-          throw StateError('附件内容已改变，未执行回滚删除');
+          throw StateError(tr('附件内容已改变，未执行回滚删除'));
         }
         if (await FileSystemEntity.type(_path(note), followLinks: false) !=
             FileSystemEntityType.directory) {
-          throw StateError('附件路径已改变，未执行回滚删除');
+          throw StateError(tr('附件路径已改变，未执行回滚删除'));
         }
         await Directory(_path(note)).delete(recursive: true);
       });
@@ -360,7 +361,7 @@ class NoteAttachments {
     }
     final json = jsonDecode(await metadata.readAsString());
     if (json is! Map<String, dynamic>) {
-      throw const FormatException('笔记图片元数据格式错误');
+      throw FormatException(tr('笔记图片元数据格式错误'));
     }
     return json;
   }
@@ -368,7 +369,7 @@ class NoteAttachments {
   String _imagePath(Annotation note, Map<String, dynamic> metadata) {
     final imageName = metadata['imageFile'] ?? 'image.png';
     if (imageName is! String || !_imageName.hasMatch(imageName)) {
-      throw const FormatException('笔记图片路径无效');
+      throw FormatException(tr('笔记图片路径无效'));
     }
     return p.join(_path(note), imageName);
   }
@@ -409,14 +410,14 @@ class NoteAttachments {
     try {
       if (await FileSystemEntity.type(_path(note), followLinks: false) ==
           FileSystemEntityType.link) {
-        throw const FormatException('附件目录不能是符号链接');
+        throw FormatException(tr('附件目录不能是符号链接'));
       }
       metadata = await _metadata(note);
       if (metadata == null) {
         return (
-          inspection: const NoteAttachmentInspection(
+          inspection: NoteAttachmentInspection(
             state: NoteAttachmentState.missing,
-            message: '尚无持久化图片或附件元数据缺失',
+            message: tr('尚无持久化图片或附件元数据缺失'),
           ),
           metadata: null,
           bytes: null,
@@ -431,7 +432,7 @@ class NoteAttachments {
             state: NoteAttachmentState.anchorMismatch,
             provenance: provenance,
             hasMetadata: true,
-            message: '附件与笔记的原始出处不匹配',
+            message: tr('附件与笔记的原始出处不匹配'),
           ),
           metadata: metadata,
           bytes: null,
@@ -448,23 +449,23 @@ class NoteAttachments {
             state: NoteAttachmentState.missing,
             provenance: provenance,
             hasMetadata: true,
-            message: '笔记图片文件缺失',
+            message: tr('笔记图片文件缺失'),
           ),
           metadata: metadata,
           bytes: null,
         );
       }
       if (type != FileSystemEntityType.file) {
-        throw const FormatException('笔记图片必须是普通文件');
+        throw FormatException(tr('笔记图片必须是普通文件'));
       }
       final bytes = await file.readAsBytes();
       byteLength = bytes.length;
       if (await _sha256Hex(bytes) != metadata['sha256']) {
-        throw const FormatException('笔记图片校验失败');
+        throw FormatException(tr('笔记图片校验失败'));
       }
       AnnotationImageQuality.values.byName(metadata['quality'] as String);
       if (metadata['warning'] != null && metadata['warning'] is! String) {
-        throw const FormatException('笔记图片元数据格式错误');
+        throw FormatException(tr('笔记图片元数据格式错误'));
       }
       return (
         inspection: NoteAttachmentInspection(
@@ -483,7 +484,7 @@ class NoteAttachments {
           byteLength: byteLength,
           provenance: provenance,
           hasMetadata: metadata != null,
-          message: error is FormatException ? error.message : '无法读取笔记图片',
+          message: error is FormatException ? error.message : tr('无法读取笔记图片'),
         ),
         metadata: metadata,
         bytes: null,
@@ -503,7 +504,7 @@ class NoteAttachments {
       case NoteAttachmentState.notRequired:
         return null;
       case NoteAttachmentState.corrupt:
-        throw FormatException(status.message ?? '笔记图片校验失败');
+        throw FormatException(status.message ?? tr('笔记图片校验失败'));
       case NoteAttachmentState.healthy:
         final metadata = result.metadata;
         final bytes = result.bytes;
@@ -559,7 +560,7 @@ class NoteAttachments {
     ResolvedAnnotationImage image,
   ) async {
     if (note.kind == AnnotationKind.bookmark) {
-      throw ArgumentError('页面书签无需图片附件');
+      throw ArgumentError(tr('页面书签无需图片附件'));
     }
     final existing = await read(note);
     if (existing != null) return existing;
@@ -567,7 +568,7 @@ class NoteAttachments {
     // may replace a missing image; ordinary preview loading cannot do that.
     if (await FileSystemEntity.type(_path(note), followLinks: false) !=
         FileSystemEntityType.notFound) {
-      throw StateError('附件已存在或缺失，请检查后显式修复');
+      throw StateError(tr('附件已存在或缺失，请检查后显式修复'));
     }
     final bytes = await cropAnnotationImage(note, image);
     return _publishNew(note, image, bytes);
@@ -591,7 +592,7 @@ class NoteAttachments {
       final target = Directory(_path(note));
       if (await target.exists()) {
         final concurrent = await read(note);
-        if (concurrent == null) throw StateError('笔记选区已改变');
+        if (concurrent == null) throw StateError(tr('笔记选区已改变'));
         return concurrent;
       }
       await staging.rename(target.path);
@@ -620,7 +621,7 @@ class NoteAttachments {
   }) async {
     final status = await inspect(note);
     if (status.conflictsWithSource(note)) {
-      throw StateError('笔记与附件记录的原始版本不一致，未替换附件');
+      throw StateError(tr('笔记与附件记录的原始版本不一致，未替换附件'));
     }
     final captured = status.fingerprint ?? note.source?.fingerprint;
     if ((status.state != NoteAttachmentState.missing &&
@@ -629,7 +630,7 @@ class NoteAttachments {
         captured != expectedFingerprint ||
         image.provenance?['fingerprint'] != expectedFingerprint ||
         image.provenance?['pageId'] != note.pageId.value) {
-      throw StateError('无法验证原始文件版本与页面，未替换附件');
+      throw StateError(tr('无法验证原始文件版本与页面，未替换附件'));
     }
     Map<String, dynamic>? originalMetadata;
     try {
@@ -641,7 +642,7 @@ class NoteAttachments {
             originalMetadata['anchor'] != _anchor(note)) ||
         (originalMetadata == null &&
             note.source?.fingerprint != expectedFingerprint)) {
-      throw StateError('笔记出处已改变或无法验证，未替换附件');
+      throw StateError(tr('笔记出处已改变或无法验证，未替换附件'));
     }
     final targetType = await FileSystemEntity.type(
       _path(note),
@@ -649,7 +650,7 @@ class NoteAttachments {
     );
     if (targetType != FileSystemEntityType.notFound &&
         targetType != FileSystemEntityType.directory) {
-      throw StateError('附件路径无效，未替换附件');
+      throw StateError(tr('附件路径无效，未替换附件'));
     }
     final bytes = await cropAnnotationImage(note, image);
     final digest = sha256.convert(bytes).toString();
@@ -668,7 +669,7 @@ class NoteAttachments {
       final newImagePath = p.join(target.path, imageFile);
       if (await FileSystemEntity.type(newImagePath, followLinks: false) ==
           FileSystemEntityType.link) {
-        throw StateError('附件图片路径被符号链接占用');
+        throw StateError(tr('附件图片路径被符号链接占用'));
       }
       await stagedImage.rename(newImagePath);
       await stagedMetadata.rename(p.join(target.path, 'source.json'));
@@ -839,6 +840,6 @@ void _validatePng(Uint8List bytes) {
       info.width * info.height > 40000000 ||
       info.numFrames != 1 ||
       decoder.decodeFrame(0) == null) {
-    throw const FormatException('备份附件不是有效的静态 PNG 图片');
+    throw FormatException(tr('备份附件不是有效的静态 PNG 图片'));
   }
 }

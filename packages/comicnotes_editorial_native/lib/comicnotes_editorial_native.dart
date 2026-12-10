@@ -1,6 +1,7 @@
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:comicnotes_l10n/comicnotes_l10n.dart';
 import 'package:flutter/services.dart';
 
 export 'src/native_translation.dart';
@@ -36,13 +37,13 @@ class NativeEditorial {
 
   Future<String> installationId({String namespace = ''}) async {
     if (namespace.length > 4096 || namespace.contains('\u0000')) {
-      throw const FormatException('本机编辑身份的命名空间无效。');
+      throw FormatException(tr('本机编辑身份的命名空间无效。'));
     }
     final result = await _channel.invokeMethod<String>('installationId', {
       'namespace': namespace,
     });
     if (result == null || result.isEmpty || result.length > 128) {
-      throw const FormatException('原生服务没有返回有效的本机编辑身份。');
+      throw FormatException(tr('原生服务没有返回有效的本机编辑身份。'));
     }
     return result;
   }
@@ -60,7 +61,7 @@ class NativeEditorial {
         language.length > 64 ||
         quarterTurns < 0 ||
         quarterTurns > 3) {
-      throw const FormatException('OCR 图片、语言或旋转参数无效。');
+      throw FormatException(tr('OCR 图片、语言或旋转参数无效。'));
     }
     _box(region);
     final id = requestId ?? _newId();
@@ -78,7 +79,7 @@ class NativeEditorial {
         result.quarterTurns != quarterTurns ||
         result.languages.length != 1 ||
         result.languages.single != language) {
-      throw const FormatException('识别结果与当前请求不一致，未采用。');
+      throw FormatException(tr('识别结果与当前请求不一致，未采用。'));
     }
     return result;
   }
@@ -96,7 +97,7 @@ class NativeEditorial {
     _path(path);
     final value = await _task('fileDigest', {'path': path});
     if (value is! String || !RegExp(r'^[0-9a-f]{64}$').hasMatch(value)) {
-      throw const FormatException('文件摘要无效。');
+      throw FormatException(tr('文件摘要无效。'));
     }
     return value;
   }
@@ -113,7 +114,7 @@ class NativeEditorial {
         pageCount > 1000000 ||
         fields.length > 32 ||
         (chapters?.length ?? 0) > 4096) {
-      throw const FormatException('新副本的元数据或章节数量无效。');
+      throw FormatException(tr('新副本的元数据或章节数量无效。'));
     }
     return _stage('stageCBZ', {
       'source': source,
@@ -134,7 +135,7 @@ class NativeEditorial {
         pageCount > 1000000 ||
         chapters.length > 4096 ||
         !RegExp(r'^[0-9a-f]{64}$').hasMatch(sha256)) {
-      throw const FormatException('PDF 页数、摘要或章节数量无效。');
+      throw FormatException(tr('PDF 页数、摘要或章节数量无效。'));
     }
     return _stage('stagePDF', {
       'source': source,
@@ -153,7 +154,7 @@ class NativeEditorial {
     if (updates.isEmpty ||
         updates.length > 4096 ||
         !RegExp(r'^[0-9a-f]{64}$').hasMatch(sha256)) {
-      throw const FormatException('EPUB 目录或文件摘要无效。');
+      throw FormatException(tr('EPUB 目录或文件摘要无效。'));
     }
     return _stage('stageEPUB', {
       'source': source,
@@ -174,7 +175,7 @@ class NativeEditorial {
     if (result.token != id) {
       // A mismatched token must never be offered for adoption or publication.
       await discard(result);
-      throw const FormatException('导出副本与请求不一致，已放弃。');
+      throw FormatException(tr('导出副本与请求不一致，已放弃。'));
     }
     return result;
   }
@@ -191,7 +192,7 @@ class NativeEditorial {
       'name': name,
     });
     if (value != null && value is! String) {
-      throw const FormatException('导出结果无效。');
+      throw FormatException(tr('导出结果无效。'));
     }
     return value as String?;
   }
@@ -248,7 +249,7 @@ class NativeEditorial {
         !name.toLowerCase().endsWith('.$format') ||
         utf8.encode(name).length > 235 ||
         utf8.encode(sidecar).length > 1024 * 1024) {
-      throw const FormatException('副本文件名或侧车大小无效。');
+      throw FormatException(tr('副本文件名或侧车大小无效。'));
     }
     final value = await _task(
       switch (format) {
@@ -264,18 +265,18 @@ class NativeEditorial {
       },
     );
     if (value is! String || value.isEmpty) {
-      throw const FormatException('未能确认新文件和侧车已写入。');
+      throw FormatException(tr('未能确认新文件和侧车已写入。'));
     }
     return value;
   }
 
   Future<String?> exportJSON(String text, {required String name}) async {
     if (utf8.encode(text).length > 8 * 1024 * 1024) {
-      throw const FormatException('JSON 超过 8 MiB，请减少单次导出范围。');
+      throw FormatException(tr('JSON 超过 8 MiB，请减少单次导出范围。'));
     }
     final value = await _task('exportJSON', {'text': text, 'name': name});
     if (value != null && value is! String) {
-      throw const FormatException('导出结果无效。');
+      throw FormatException(tr('导出结果无效。'));
     }
     return value as String?;
   }
@@ -286,11 +287,11 @@ class NativeEditorial {
     String? requestId,
   }) async {
     if (_activeRequestId != null) {
-      throw PlatformException(code: 'busy', message: '上一任务仍在释放资源，请稍后重试。');
+      throw PlatformException(code: 'busy', message: tr('上一任务仍在释放资源，请稍后重试。'));
     }
     final id = requestId ?? _newId();
     if (id.isEmpty || id.length > 128 || id.contains('\u0000')) {
-      throw const FormatException('请求标识无效。');
+      throw FormatException(tr('请求标识无效。'));
     }
     _activeRequestId = id;
     _cancelledRequestId = null;
@@ -313,7 +314,10 @@ class NativeEditorial {
             'token': value['token'],
           });
         }
-        throw PlatformException(code: 'cancelled', message: '操作已取消，未采用任何结果。');
+        throw PlatformException(
+          code: 'cancelled',
+          message: tr('操作已取消，未采用任何结果。'),
+        );
       }
       return value;
     } finally {
@@ -363,7 +367,7 @@ final class NativeEditorialCapabilities {
     if (value['version'] != 1 ||
         value['available'] is! bool ||
         value['cbzCopy'] is! bool) {
-      throw const FormatException('不支持的原生能力协议。');
+      throw FormatException(tr('不支持的原生能力协议。'));
     }
     final languages = _strings(value['languages'], maximum: 128);
     final available = value['available'] as bool;
@@ -372,7 +376,7 @@ final class NativeEditorialCapabilities {
         (!_ocrEngines.contains(engine) ||
             value['onDevice'] != true ||
             languages.isEmpty)) {
-      throw const FormatException('OCR 能力信息不完整。');
+      throw FormatException(tr('OCR 能力信息不完整。'));
     }
     return NativeEditorialCapabilities(
       available: available,
@@ -436,7 +440,7 @@ final class OcrResult {
         (value['requestId'] as String).length > 128 ||
         rawLines is! List ||
         rawLines.length > 4096) {
-      throw const FormatException('不支持或损坏的 OCR 结果。');
+      throw FormatException(tr('不支持或损坏的 OCR 结果。'));
     }
     final configurationVersion = value['configurationVersion'] == null
         ? 1
@@ -492,7 +496,7 @@ final class OcrLine {
                 !confidence.isFinite ||
                 confidence < 0 ||
                 confidence > 1))) {
-      throw const FormatException('OCR 文字或置信度无效。');
+      throw FormatException(tr('OCR 文字或置信度无效。'));
     }
     return OcrLine(
       text: windows ? text.replaceAll(_eastAsianWordGap, '') : text,
@@ -518,7 +522,7 @@ final class StagedComicCopy {
         token.isEmpty ||
         token.length > 128 ||
         path is! String) {
-      throw const FormatException('暂存副本信息无效。');
+      throw FormatException(tr('暂存副本信息无效。'));
     }
     _path(path);
     return StagedComicCopy(
@@ -533,14 +537,14 @@ final class StagedComicCopy {
 
 Map<String, Object?> _map(Object? value) {
   if (value is! Map || value.keys.any((key) => key is! String)) {
-    throw const FormatException('原生服务返回的结构无效。');
+    throw FormatException(tr('原生服务返回的结构无效。'));
   }
   return Map<String, Object?>.from(value);
 }
 
 int _integer(Object? value, {int min = 0, int max = 9007199254740991}) {
   if (value is! int || value < min || value > max) {
-    throw const FormatException('原生服务返回的整数无效。');
+    throw FormatException(tr('原生服务返回的整数无效。'));
   }
   return value;
 }
@@ -551,7 +555,7 @@ List<String> _strings(Object? value, {required int maximum}) {
       value.any(
         (item) => item is! String || item.isEmpty || item.length > 128,
       )) {
-    throw const FormatException('原生服务返回的语言无效。');
+    throw FormatException(tr('原生服务返回的语言无效。'));
   }
   return List<String>.unmodifiable(value);
 }
@@ -560,7 +564,7 @@ List<double> _box(Object? value) {
   if (value is! List ||
       value.length != 4 ||
       value.any((item) => item is! num || !item.isFinite)) {
-    throw const FormatException('选区或文字边框无效。');
+    throw FormatException(tr('选区或文字边框无效。'));
   }
   final numbers = value.cast<num>().map((item) => item.toDouble()).toList();
   if (numbers[0] < 0 ||
@@ -569,7 +573,7 @@ List<double> _box(Object? value) {
       numbers[3] <= 0 ||
       numbers[0] + numbers[2] > 1.000001 ||
       numbers[1] + numbers[3] > 1.000001) {
-    throw const FormatException('选区或文字边框超出当前页面。');
+    throw FormatException(tr('选区或文字边框超出当前页面。'));
   }
   return List.unmodifiable(numbers);
 }
@@ -579,6 +583,6 @@ void _path(String value) {
           !(Platform.isWindows && File(value).isAbsolute)) ||
       value.contains('\u0000') ||
       value.length > 32768) {
-    throw const FormatException('需要有效的本地文件绝对路径。');
+    throw FormatException(tr('需要有效的本地文件绝对路径。'));
   }
 }

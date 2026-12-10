@@ -118,7 +118,7 @@ extension _PhoneSources on _SourcesScreenState {
                             Padding(
                               padding: const EdgeInsets.only(top: 8),
                               child: Text(
-                                '全盘搜索：$query（首批结果）',
+                                trf('全盘搜索：{query}（首批结果）', {'query': query}),
                                 style: TextStyle(
                                   fontSize: 12,
                                   color: palette.textSecondary,
@@ -203,7 +203,7 @@ extension _PhoneSources on _SourcesScreenState {
                     onPressed: model.adding || selectable.isEmpty
                         ? null
                         : () => _selectAll(selectable),
-                    child: const Text('全选当前结果'),
+                    child: Text(tr('全选当前结果')),
                   ),
                   FilledButton(
                     onPressed:
@@ -212,7 +212,11 @@ extension _PhoneSources on _SourcesScreenState {
                             model.state != DirectoryState.ready
                         ? null
                         : _addSelected,
-                    child: Text('导入所选 ${_selected.length} 本'),
+                    child: Text(
+                      trf('导入所选 {_selectedLength} 本', {
+                        '_selectedLength': _selected.length,
+                      }),
+                    ),
                   ),
                 ],
               ),
@@ -247,7 +251,7 @@ extension _PhoneSources on _SourcesScreenState {
             children: [
               if (widget.onSettings != null)
                 IconButton(
-                  tooltip: '管理网盘账号',
+                  tooltip: tr('管理网盘账号'),
                   style: _phoneSourceIconButtonStyle,
                   onPressed: model.adding ? null : widget.onSettings,
                   icon: const CNSystemSymbol(
@@ -279,7 +283,7 @@ extension _PhoneSources on _SourcesScreenState {
     CNPalette palette,
   ) => CNPopupMenuButton<BrowseSourceInfo>(
     enabled: !model.adding,
-    tooltip: '切换网盘',
+    tooltip: tr('切换网盘'),
     initialValue: active,
     itemBuilder: (_) => [
       for (final source in sources)
@@ -374,7 +378,7 @@ extension _PhoneSources on _SourcesScreenState {
     }
 
     final title = Text(
-      isNested ? model.path.last.name : '根目录',
+      isNested ? model.path.last.name : tr('根目录'),
       maxLines: 1,
       overflow: TextOverflow.ellipsis,
       style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w600),
@@ -383,7 +387,7 @@ extension _PhoneSources on _SourcesScreenState {
       children: [
         if (isNested)
           IconButton(
-            tooltip: '上一级',
+            tooltip: tr('上一级'),
             color: palette.accent,
             style: _phoneSourceIconButtonStyle,
             onPressed: model.adding ? null : () => goTo(model.path.length - 2),
@@ -398,14 +402,14 @@ extension _PhoneSources on _SourcesScreenState {
               ? Align(
                   alignment: Alignment.centerLeft,
                   child: CNPopupMenuButton<int>(
-                    tooltip: '目录路径',
+                    tooltip: tr('目录路径'),
                     enabled: !model.adding,
                     onSelected: goTo,
                     itemBuilder: (_) => [
                       for (var i = 0; i < model.path.length - 1; i++)
                         PopupMenuItem(
                           value: i,
-                          child: Text(i == 0 ? '根目录' : model.path[i].name),
+                          child: Text(i == 0 ? tr('根目录') : model.path[i].name),
                         ),
                     ],
                     child: ConstrainedBox(
@@ -431,7 +435,7 @@ extension _PhoneSources on _SourcesScreenState {
         if (canSelect || _phoneSelecting)
           TextButton(
             onPressed: model.adding ? null : _togglePhoneSelectionMode,
-            child: Text(_phoneSelecting ? '完成' : '选择'),
+            child: Text(_phoneSelecting ? '完成' : tr('选择')),
           ),
       ],
     );
@@ -442,7 +446,7 @@ extension _PhoneSources on _SourcesScreenState {
     final settings = FolderSettingsScope.maybeOf(context)?.store;
     final folder = model.currentFolder;
     return CNPopupMenuButton<VoidCallback>(
-      tooltip: '更多网盘操作',
+      tooltip: tr('更多网盘操作'),
       style: _phoneSourceIconButtonStyle,
       icon: const CNSystemSymbol(
         'ellipsis',
@@ -452,14 +456,14 @@ extension _PhoneSources on _SourcesScreenState {
       enabled: !model.adding,
       itemBuilder: (_) => [
         if (hasBinding)
-          PopupMenuItem(value: model.refresh, child: const Text('刷新目录')),
+          PopupMenuItem(value: model.refresh, child: Text(tr('刷新目录'))),
         if (hasBinding &&
             model.path.length > 1 &&
             (model.state == DirectoryState.ready ||
                 model.state == DirectoryState.empty))
           PopupMenuItem(
             value: () => _addFolder(model.path.last),
-            child: const Text('导入当前文件夹'),
+            child: Text(tr('导入当前文件夹')),
           ),
         if (hasBinding && settings != null && folder != null)
           PopupMenuItem(
@@ -469,18 +473,18 @@ extension _PhoneSources on _SourcesScreenState {
                 model.rememberExistingFolderSettings(settings);
               }
             },
-            child: const Text('文件夹设置'),
+            child: Text(tr('文件夹设置')),
           ),
         if (model.discovery != null) ...[
           if (hasBinding)
             PopupMenuItem(
               value: () => _openDiscovery(add: true),
-              child: const Text('添加为漫画目录'),
+              child: Text(tr('添加为漫画目录')),
             ),
-          PopupMenuItem(value: _openDiscovery, child: const Text('管理漫画目录')),
+          PopupMenuItem(value: _openDiscovery, child: Text(tr('管理漫画目录'))),
         ],
         if (widget.onOnlineCatalogs case final open?)
-          PopupMenuItem(value: open, child: const Text('在线书库（OPDS）')),
+          PopupMenuItem(value: open, child: Text(tr('在线书库（OPDS）'))),
       ],
       onSelected: (action) {
         if (!model.adding) action();
@@ -580,7 +584,7 @@ extension _PhoneSources on _SourcesScreenState {
                     if (directory) ...[
                       if (!_phoneSelecting)
                         IconButton(
-                          tooltip: '导入文件夹',
+                          tooltip: tr('导入文件夹'),
                           style: _phoneSourceIconButtonStyle,
                           color: palette.accent,
                           onPressed: enabled
@@ -610,8 +614,8 @@ extension _PhoneSources on _SourcesScreenState {
                     ] else if (_phoneSelecting && select != null)
                       IconButton(
                         tooltip: selected
-                            ? '取消选择 ${entry.name}'
-                            : '选择 ${entry.name}',
+                            ? trf('取消选择 {entryName}', {'entryName': entry.name})
+                            : trf('选择 {entryName}', {'entryName': entry.name}),
                         style: _phoneSourceIconButtonStyle,
                         onPressed: select,
                         icon: CNSystemSymbol(
@@ -633,7 +637,7 @@ extension _PhoneSources on _SourcesScreenState {
                             minimumSize: const Size(0, 44),
                             padding: const EdgeInsets.symmetric(horizontal: 6),
                           ),
-                          child: const Text('临时阅读'),
+                          child: Text(tr('临时阅读')),
                         ),
                       if (manage != null)
                         TextButton(
@@ -642,7 +646,7 @@ extension _PhoneSources on _SourcesScreenState {
                             minimumSize: const Size(52, 44),
                             padding: const EdgeInsets.symmetric(horizontal: 10),
                           ),
-                          child: Text(saved ? '查看' : '加入'),
+                          child: Text(saved ? tr('查看') : tr('加入')),
                         ),
                     ],
                   ],

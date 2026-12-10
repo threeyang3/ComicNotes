@@ -1,5 +1,6 @@
 import 'package:comicnotes_core/comicnotes_core.dart';
 import 'package:comicnotes_design/comicnotes_design.dart' show CupertinoIcons;
+import 'package:comicnotes_l10n/comicnotes_l10n.dart';
 import 'package:comicnotes_library/comicnotes_library.dart';
 import 'package:flutter/material.dart';
 
@@ -14,7 +15,7 @@ List<LibraryMenuCommand> resourceLinkCommands({
 }) => [
   LibraryMenuCommand(uriLabel, CupertinoIcons.link, () => copy(false)),
   LibraryMenuCommand(
-    '复制 Markdown 链接',
+    tr('复制 Markdown 链接'),
     CupertinoIcons.doc_text,
     () => copy(true),
   ),
@@ -24,7 +25,7 @@ List<LibraryMenuCommand> seriesResourceLinkCommands(
   BuildContext context,
   Series series,
 ) => resourceLinkCommands(
-  uriLabel: '复制作品链接',
+  uriLabel: tr('复制作品链接'),
   copy: (markdown) =>
       copySeriesResourceLink(context, series, markdown: markdown),
 );
@@ -39,17 +40,17 @@ List<PopupMenuEntry<LibraryMenuCommand>> seriesOverviewMenuItems(
   required VoidCallback onToggleWantToRead,
 }) => [
   LibraryMenuCommand(
-    resume ? '继续阅读' : '打开阅读',
+    resume ? tr('继续阅读') : tr('打开阅读'),
     CupertinoIcons.book,
     onRead,
   ).item(context),
   LibraryMenuCommand(
-    '查看作品详情',
+    tr('查看作品详情'),
     CupertinoIcons.info_circle,
     onDetails,
   ).item(context),
   LibraryMenuCommand(
-    wantToRead ? '移出欲读清单' : '加入欲读清单',
+    wantToRead ? tr('移出欲读清单') : tr('加入欲读清单'),
     wantToRead ? CupertinoIcons.bookmark_fill : CupertinoIcons.bookmark,
     onToggleWantToRead,
   ).item(context),
@@ -65,7 +66,9 @@ Future<void> copySeriesResourceLink(
 }) => copyLibraryResourceLink(
   context,
   SeriesResourceLink(series.id),
-  markdownLabel: markdown ? '${series.title} · 作品详情' : null,
+  markdownLabel: markdown
+      ? trf('{title} · 作品详情', {'title': series.title})
+      : null,
 );
 
 Future<void> copyDocumentResourceLink(
@@ -79,7 +82,7 @@ Future<void> copyDocumentResourceLink(
       ? [
           volumeDisplayName(entry, includeSeries: true),
           ?editionIdentityLabel(entry),
-          '从首页查阅',
+          tr('从首页查阅'),
         ].join(' · ')
       : null,
 );

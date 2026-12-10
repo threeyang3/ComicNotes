@@ -12,6 +12,7 @@ import 'note_source_link.dart';
 import 'note_sources.dart';
 import 'package:comicnotes_core/comicnotes_core.dart';
 import 'package:comicnotes_annotations/comicnotes_annotations.dart';
+import 'package:comicnotes_l10n/comicnotes_l10n.dart';
 // Adapted from fork/feat/annotation-poc annotation_export_service.dart.
 // Uses independent Manjian IDs; its manifest is not the legacy restore format.
 
@@ -77,7 +78,7 @@ class AnnotationExportService {
   static String filename(String title) {
     var value = title.replaceAll(RegExp(r'[<>:"/\\|?*\x00-\x1F]'), '_').trim();
     value = value.replaceAll(RegExp(r'[. ]+$'), '');
-    if (value.isEmpty || value == '.' || value == '..') value = '漫画笔记';
+    if (value.isEmpty || value == '.' || value == '..') value = tr('漫画笔记');
     if (RegExp(
       r'^(CON|PRN|AUX|NUL|COM[1-9]|LPT[1-9])(?:\.|$)',
       caseSensitive: false,
@@ -259,7 +260,7 @@ class AnnotationExportService {
 
   static List<Annotation> _validatedNotes(List<Annotation> annotations) {
     final notes = List<Annotation>.unmodifiable(annotations);
-    if (notes.isEmpty) throw StateError('没有可导出的批注');
+    if (notes.isEmpty) throw StateError(tr('没有可导出的批注'));
     final ids = <String>{};
     for (final note in notes) {
       if (!_safeId.hasMatch(note.id.value) || !ids.add(note.id.value)) {
@@ -321,7 +322,7 @@ class AnnotationExportService {
             }
             warning = resolved.warning;
             if (resolved.quality == AnnotationImageQuality.displayCache) {
-              warning ??= '来源为导入或渲染缓存，尚未关联原始文件';
+              warning ??= tr('来源为导入或渲染缓存，尚未关联原始文件');
             }
             if (warning != null) warnings.add(warning);
             final pixels = await cropAnnotationImage(note, resolved);
@@ -404,7 +405,9 @@ String annotationMarkdownBody(
   final body = StringBuffer();
   final spread = note.spread;
   final pageLabel = spread == null
-      ? '第 ${pageIndex == null ? '?' : '${pageIndex + 1}'} 张原图'
+      ? trf('第 {page} 张原图', {
+          'page': pageIndex == null ? '?' : '${pageIndex + 1}',
+        })
       : capturedSpreadLabel(spread);
   body.writeln(
     '### ${note.title.trim().isEmpty ? _kind(note) : escapeAnnotationMarkdownInline(note.title)} · $pageLabel',
@@ -420,22 +423,36 @@ String annotationMarkdownBody(
     body.writeln('$content\n');
   }
   if (note.tags.isNotEmpty) {
-    body.writeln(
-      '标签：${note.tags.map(escapeAnnotationMarkdownInline).join('、')}\n',
-    );
+    final tagsLine = trf('标签：{tags}', {
+      'tags': note.tags.map(escapeAnnotationMarkdownInline).join('、'),
+    });
+    body.writeln('$tagsLine\n');
   }
   if (includeReviewStatus) {
-    body.writeln(
-      '整理状态：${note.reviewStatus == AnnotationReviewStatus.organized ? '已整理' : '待整理'}\n',
-    );
+    final statusLine = trf('整理状态：{status}', {
+      'status': note.reviewStatus == AnnotationReviewStatus.organized
+          ? tr('已整理')
+          : tr('待整理'),
+    });
+    body.writeln('$statusLine\n');
   }
-  body.writeln(
-    '来源：${escapeAnnotationMarkdownInline(sourceTitle ?? note.documentId.value)}，页面 ID ${escapeAnnotationMarkdownInline(notePageIds(note))}  ',
-  );
+  final sourceLine = trf('来源：{source}，页面 ID {pageIds}', {
+    'source': escapeAnnotationMarkdownInline(
+      sourceTitle ?? note.documentId.value,
+    ),
+    'pageIds': escapeAnnotationMarkdownInline(notePageIds(note)),
+  });
+  body.writeln('$sourceLine  ');
   if (note.point case final point?) {
-    body.writeln('点批注（页面归一化坐标）：${notePointCoordinates(point)}  ');
+    final pointLine = trf('点批注（页面归一化坐标）：{coordinates}', {
+      'coordinates': notePointCoordinates(point),
+    });
+    body.writeln('$pointLine  ');
   }
-  body.writeln('[回到原作](<${NoteSourceLink.fromAnnotation(note).uri}>)\n');
+  final backToSource = tr('回到原作');
+  body.writeln(
+    '[$backToSource](<${NoteSourceLink.fromAnnotation(note).uri}>)\n',
+  );
   if (warning != null) {
     body.writeln('> ${escapeAnnotationMarkdownInline(warning)}\n');
   }
@@ -448,17 +465,17 @@ String notePageIds(Annotation note) => switch (note.spread) {
 };
 
 String noteExportImageLabel(Annotation note) => switch (note.kind) {
-  AnnotationKind.region => note.spread == null ? '选区截图' : '跨页截图',
-  _ => note.spread == null ? '页面截图' : '双页截图',
+  AnnotationKind.region => note.spread == null ? tr('选区截图') : tr('跨页截图'),
+  _ => note.spread == null ? tr('页面截图') : tr('双页截图'),
 };
 
 String _kind(Annotation note) => switch ((note.kind, note.spread, note.point)) {
-  (AnnotationKind.region, null, _) => '区域批注',
-  (AnnotationKind.region, _, _) => '跨页截图',
-  (AnnotationKind.pageNote, _, NormalizedPoint()) => '点批注',
-  (AnnotationKind.pageNote, null, null) => '整页笔记',
-  (AnnotationKind.pageNote, _, null) => '双页笔记',
-  (AnnotationKind.bookmark, _, _) => '书签',
+  (AnnotationKind.region, null, _) => tr('区域批注'),
+  (AnnotationKind.region, _, _) => tr('跨页截图'),
+  (AnnotationKind.pageNote, _, NormalizedPoint()) => tr('点批注'),
+  (AnnotationKind.pageNote, null, null) => tr('整页笔记'),
+  (AnnotationKind.pageNote, _, null) => tr('双页笔记'),
+  (AnnotationKind.bookmark, _, _) => tr('书签'),
 };
 String escapeAnnotationMarkdownInline(String value) => value
     .replaceAll(RegExp(r'[\r\n]'), ' ')
@@ -471,7 +488,7 @@ Future<Uint8List> cropAnnotationImage(
 
 Uint8List _crop(Annotation note, ResolvedAnnotationImage resolved) {
   if (note.spread != null && !resolved.alreadyCropped) {
-    throw const FormatException('双页笔记需要完整的双页截图');
+    throw FormatException(tr('双页笔记需要完整的双页截图'));
   }
   // Read dimensions before allocating the full image. Reject excessive input
   // explicitly instead of unexpectedly exhausting memory during export.
@@ -482,9 +499,9 @@ Uint8List _crop(Annotation note, ResolvedAnnotationImage resolved) {
       info.width < 1 ||
       info.height < 1 ||
       info.width * info.height > 40000000) {
-    throw const FormatException('图片无法解码或超过四千万像素的导出上限');
+    throw FormatException(tr('图片无法解码或超过四千万像素的导出上限'));
   }
-  if (info.numFrames > 1) throw const FormatException('暂不支持动态图页面的批注截图导出');
+  if (info.numFrames > 1) throw FormatException(tr('暂不支持动态图页面的批注截图导出'));
   final frame = decoder.decodeFrame(0);
   if (frame == null) throw const FormatException('Image decoding failed');
   final original = image.bakeOrientation(frame);

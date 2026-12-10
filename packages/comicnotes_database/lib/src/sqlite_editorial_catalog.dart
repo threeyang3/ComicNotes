@@ -11,7 +11,7 @@ extension EditorialCatalog on SqliteLibraryCatalog {
         fingerprint == null ||
         fingerprint.isEmpty ||
         entry.document.pageCount < 1) {
-      throw StateError('请先打开并验证这份漫画，再整理资料与目录。');
+      throw StateError(tr('请先打开并验证这份漫画，再整理资料与目录。'));
     }
     return _editorialStateForIdentity(
       id,
@@ -45,7 +45,7 @@ extension EditorialCatalog on SqliteLibraryCatalog {
       return EditorialState(fingerprint: fingerprint, pageCount: pageCount);
     final state = EditorialState.fromJson(jsonDecode(json));
     if (state.fingerprint != fingerprint || state.pageCount != pageCount) {
-      throw StateError('保存的目录页数不匹配，已保留原修订，请核对文件版本。');
+      throw StateError(tr('保存的目录页数不匹配，已保留原修订，请核对文件版本。'));
     }
     return state;
   }
@@ -72,7 +72,7 @@ extension EditorialCatalog on SqliteLibraryCatalog {
 
   Map<EditorialField, String?> libraryEditorialFields(DocumentId id) {
     final entry = summaryForDocument(id);
-    if (entry == null) throw StateError('作品已移除。');
+    if (entry == null) throw StateError(tr('作品已移除。'));
     final source =
         !entry.editionIsManual &&
             !entry.document.needsPreparation &&
@@ -89,7 +89,7 @@ extension EditorialCatalog on SqliteLibraryCatalog {
       // The directory-backed catalog label can be more specific than the
       // edition actually supplied by the file.
       EditorialField.edition:
-          source?.provenance[EditorialField.edition] == '文件资料'
+          source?.provenance[EditorialField.edition] == tr('文件资料')
           ? source!.metadata[EditorialField.edition]
           : entry.edition,
     };
@@ -110,7 +110,7 @@ extension EditorialCatalog on SqliteLibraryCatalog {
     if (entry == null ||
         entry.document.fingerprint != fingerprint ||
         entry.document.needsPreparation) {
-      throw StateError('漫画文件已发生变化。');
+      throw StateError(tr('漫画文件已发生变化。'));
     }
     final state = editorialState(id);
     if (state.hasConflicts || editorialDraft(id) != null) return false;
@@ -142,7 +142,7 @@ extension EditorialCatalog on SqliteLibraryCatalog {
           expectedSourceEdition != null &&
           fields[field] == expectedSourceEdition &&
           current.metadata[field] == expectedSourceEdition &&
-          current.provenance[field] == '文件资料';
+          current.provenance[field] == tr('文件资料');
       if (current.metadata.containsKey(field) && !enrichSourceEdition) {
         continue;
       }
@@ -188,7 +188,7 @@ extension EditorialCatalog on SqliteLibraryCatalog {
         },
         provenance: {
           ...current.provenance,
-          for (final field in added.keys) field: '文件资料',
+          for (final field in added.keys) field: tr('文件资料'),
         },
       ),
       actor:
@@ -225,7 +225,7 @@ extension EditorialCatalog on SqliteLibraryCatalog {
         if (!change.key.hasLibraryField ||
             !expectedLibraryFields.containsKey(change.key) ||
             fields[change.key] != expectedLibraryFields[change.key]) {
-          throw StateError('系列或卷册资料已变化，草稿保留，请重新载入后比较。');
+          throw StateError(tr('系列或卷册资料已变化，草稿保留，请重新载入后比较。'));
         }
       }
       for (final field in content.metadata.keys.where(
@@ -235,14 +235,14 @@ extension EditorialCatalog on SqliteLibraryCatalog {
         if (value != fields[field] &&
             (!libraryChanges.containsKey(field) ||
                 libraryChanges[field] != value)) {
-          throw StateError('书库资料与编辑草稿不一致，请重新载入后比较。');
+          throw StateError(tr('书库资料与编辑草稿不一致，请重新载入后比较。'));
         }
       }
       for (final change in libraryChanges.entries) {
         if (!content.metadata.containsKey(change.key) ||
             content.metadata[change.key] !=
                 normalizeEditorialValue(change.key, change.value)) {
-          throw StateError('书库变更与编辑草稿不一致。');
+          throw StateError(tr('书库变更与编辑草稿不一致。'));
         }
       }
       final pages = pagesForDocument(id);
@@ -263,7 +263,7 @@ extension EditorialCatalog on SqliteLibraryCatalog {
                 jsonEncode(
                   baseline.chapters.map((chapter) => chapter.toJson()).toList(),
                 )) {
-          throw StateError('当前没有可核对的页面，只能保留已保存目录并修改资料。请先打开文件再整理章节。');
+          throw StateError(tr('当前没有可核对的页面，只能保留已保存目录并修改资料。请先打开文件再整理章节。'));
         }
         anchored = content;
       } else {
@@ -271,7 +271,9 @@ extension EditorialCatalog on SqliteLibraryCatalog {
         for (final chapter in content.chapters) {
           if (chapter.pageIndex >= current.pageCount ||
               resolver.resolve(chapter) == null) {
-            throw StateError('章节“${chapter.title}”的页面无法核对，请重新指定起始页。');
+            throw StateError(
+              trf('章节“{title}”的页面无法核对，请重新指定起始页。', {'title': chapter.title}),
+            );
           }
         }
         anchored = content.copyWith(
@@ -318,9 +320,10 @@ extension EditorialCatalog on SqliteLibraryCatalog {
     required String baseRevision,
   }) {
     final state = editorialState(id);
-    if (state.fingerprint != fingerprint) throw StateError('文档版本已变化，未覆盖原草稿。');
+    if (state.fingerprint != fingerprint)
+      throw StateError(tr('文档版本已变化，未覆盖原草稿。'));
     if (!RegExp(r'^[a-f0-9]{64}$').hasMatch(baseRevision)) {
-      throw const FormatException('草稿缺少有效的基础修订。');
+      throw FormatException(tr('草稿缺少有效的基础修订。'));
     }
     final text = _encodeEditorial(content.toJson());
     _database.execute(
@@ -363,7 +366,7 @@ extension EditorialCatalog on SqliteLibraryCatalog {
   static String _encodeEditorial(Object value) {
     final text = jsonEncode(value);
     if (utf8.encode(text).length > _maximumPayloadBytes) {
-      throw const FormatException('资料修订超过 8 MiB，请精简候选证据。');
+      throw FormatException(tr('资料修订超过 8 MiB，请精简候选证据。'));
     }
     return text;
   }
@@ -400,7 +403,7 @@ extension EditorialCatalog on SqliteLibraryCatalog {
     };
     if (changes.keys.any(seriesFields.contains)) {
       final title = value(EditorialField.seriesTitle, old.title);
-      if (title == null) throw const FormatException('系列名称不能为空。');
+      if (title == null) throw FormatException(tr('系列名称不能为空。'));
       saveSeries(
         Series(
           id: old.id,
@@ -424,7 +427,7 @@ extension EditorialCatalog on SqliteLibraryCatalog {
     }
     if (changes.containsKey(EditorialField.title)) {
       final title = value(EditorialField.title, null);
-      if (title == null) throw const FormatException('卷册名称不能为空。');
+      if (title == null) throw FormatException(tr('卷册名称不能为空。'));
       savePublicationTitle(entry.publication.id, title);
     }
     if (changes.containsKey(EditorialField.number)) {

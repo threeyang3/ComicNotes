@@ -5,9 +5,10 @@ import 'package:comicnotes_documents/comicnotes_documents.dart';
 import 'package:flutter/material.dart';
 
 import 'web_comic_download.dart';
+import 'package:comicnotes_l10n/comicnotes_l10n.dart';
 
 final _volumeLabel = RegExp(
-  r'(?:[0-9０-９一二三四五六七八九十百零]+\s*[卷巻]|\bvol(?:ume)?\.?\s*[0-9]+)',
+  r'(?:[0-9０-９一二三四五六七八九十百零]+\s*[卷巻]|\bvol(?:ume)?\.?\s*[0-9]+)', // l10n-ignore
   caseSensitive: false,
 );
 
@@ -20,7 +21,7 @@ Future<void> chooseWebDownload(
   required ImportWebComic importFile,
 }) async {
   if (chapters.isEmpty) {
-    cnShowNotice(context, const CNNotice(title: '当前目录没有可下载的章节。'));
+    cnShowNotice(context, CNNotice(title: tr('当前目录没有可下载的章节。')));
     return;
   }
   final groups = <String, List<WebDownloadChapter>>{};
@@ -73,7 +74,7 @@ Future<void> chooseWebDownload(
         Widget endpoint(String label, int value, ValueChanged<int> select) =>
             choice(label, rows.length, value, (i) => rows[i].title, select);
         return CNDialog(
-          title: const Text('下载章节或整卷'),
+          title: Text(tr('下载章节或整卷')),
           content: SizedBox(
             width: 420,
             child: SingleChildScrollView(
@@ -82,20 +83,20 @@ Future<void> chooseWebDownload(
                 children: [
                   if (groups.length > 1 || group.isNotEmpty)
                     choice(
-                      '目录分组',
+                      tr('目录分组'),
                       groupNames.length,
                       groupNames.indexOf(group),
-                      (i) => groupNames[i].isEmpty ? '未分组' : groupNames[i],
+                      (i) => groupNames[i].isEmpty ? tr('未分组') : groupNames[i],
                       (i) {
                         group = groupNames[i];
                         first = last = 0;
                       },
                     ),
-                  endpoint('起始章节', first, (v) {
+                  endpoint(tr('起始章节'), first, (v) {
                     if (first == last) last = v;
                     first = v;
                   }),
-                  endpoint('结束章节', last, (v) => last = v),
+                  endpoint(tr('结束章节'), last, (v) => last = v),
                   if (rows.length > 1)
                     Align(
                       alignment: Alignment.centerLeft,
@@ -106,10 +107,16 @@ Future<void> chooseWebDownload(
                         }),
                         child: Text(
                           _volumeLabel.hasMatch(group)
-                              ? '选择整卷（${rows.length} 章）'
+                              ? trf('选择整卷（{rowsLength} 章）', {
+                                  'rowsLength': rows.length,
+                                })
                               : group.isEmpty
-                              ? '选择全部 ${rows.length} 章'
-                              : '选择整组 ${rows.length} 章',
+                              ? trf('选择全部 {rowsLength} 章', {
+                                  'rowsLength': rows.length,
+                                })
+                              : trf('选择整组 {rowsLength} 章', {
+                                  'rowsLength': rows.length,
+                                }),
                         ),
                       ),
                     ),
@@ -120,7 +127,7 @@ Future<void> chooseWebDownload(
           actions: [
             TextButton(
               onPressed: () => Navigator.pop(context),
-              child: const Text('取消'),
+              child: Text(tr('取消')),
             ),
             FilledButton(
               onPressed: () => Navigator.pop(context, [
@@ -129,8 +136,8 @@ Future<void> chooseWebDownload(
               ]),
               child: Text(
                 count == 1 && _volumeLabel.hasMatch(rows[first].title)
-                    ? '下载本卷'
-                    : '下载 $count 章',
+                    ? tr('下载本卷')
+                    : trf('下载 {count} 章', {'count': count}),
               ),
             ),
           ],
@@ -145,7 +152,11 @@ Future<void> chooseWebDownload(
       ? selected.first.title
       : wholeGroup
       ? group
-      : '${group.isEmpty ? '' : '$group · '}${selected.first.title} 至 ${selected.last.title}';
+      : trf('{group}{title} 至 {title2}', {
+          'group': group.isEmpty ? '' : '$group · ',
+          'title': selected.first.title,
+          'title2': selected.last.title,
+        });
   await showWebDownload(
     context,
     series: series,
@@ -212,7 +223,7 @@ class _WebChapterChoicesState extends State<WebChapterChoices> {
     actions: [
       TextButton(
         onPressed: () => Navigator.pop(context),
-        child: const Text('取消'),
+        child: Text(tr('取消')),
       ),
     ],
   );
@@ -243,8 +254,8 @@ Future<void> showWebDownload(
     cnShowNotice(
       context,
       CNNotice(
-        title: '已下载到本机书库 · $title',
-        detail: '在「漫画」中按作品名《$series》查找。',
+        title: trf('已下载到本机书库 · {title}', {'title': title}),
+        detail: trf('在「漫画」中按作品名《{series}》查找。', {'series': series}),
         kind: CNNoticeKind.success,
       ),
     );
@@ -316,7 +327,7 @@ class _DownloadProgressState extends State<_DownloadProgress> {
         () => _error = switch (e) {
           FormatException() => e.message,
           ComicDocumentException() => e.message,
-          _ => '下载未完成，请检查网络和剩余空间后重试。',
+          _ => tr('下载未完成，请检查网络和剩余空间后重试。'),
         },
       );
     }
@@ -326,7 +337,7 @@ class _DownloadProgressState extends State<_DownloadProgress> {
   Widget build(BuildContext context) => PopScope(
     canPop: _error.isNotEmpty,
     child: CNDialog(
-      title: Text(_error.isEmpty ? '下载到本机书库' : '下载未完成'),
+      title: Text(_error.isEmpty ? tr('下载到本机书库') : tr('下载未完成')),
       content: SizedBox(
         width: 380,
         child: Column(
@@ -338,10 +349,15 @@ class _DownloadProgressState extends State<_DownloadProgress> {
             if (_error.isEmpty) ...[
               const SizedBox(height: 12),
               if (_total > 0) ...[
-                CNProgressBar(value: _done / _total, semanticLabel: '下载进度'),
-                Text('$_done / $_total 页'),
+                CNProgressBar(value: _done / _total, semanticLabel: tr('下载进度')),
+                Text(
+                  trf('{_done} / {_total} 页', {
+                    '_done': _done,
+                    '_total': _total,
+                  }),
+                ),
               ] else
-                const Text('正在获取页数…'),
+                Text(tr('正在获取页数…')),
             ] else
               Text(_error),
           ],
@@ -359,7 +375,7 @@ class _DownloadProgressState extends State<_DownloadProgress> {
                 ? '关闭'
                 : _cancel.token.isCancelled
                 ? '正在取消…'
-                : '取消下载',
+                : tr('取消下载'),
           ),
         ),
       ],

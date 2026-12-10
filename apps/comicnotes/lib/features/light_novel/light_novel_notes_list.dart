@@ -4,6 +4,7 @@ import 'package:flutter/services.dart';
 
 import 'light_novel_note_editor.dart';
 import 'light_novel_store.dart';
+import 'package:comicnotes_l10n/comicnotes_l10n.dart';
 
 class LightNovelNotesList extends StatelessWidget {
   const LightNovelNotesList({
@@ -26,8 +27,8 @@ class LightNovelNotesList extends StatelessWidget {
   Future<void> _remove(BuildContext context, LightNovelTextNote note) async {
     if (!await cnConfirm(
           context,
-          title: '删除这则文字笔记？',
-          message: '已摘录的原文与笔记将一起删除。',
+          title: tr('删除这则文字笔记？'),
+          message: tr('已摘录的原文与笔记将一起删除。'),
           confirm: '删除',
           destructive: true,
         ) ||
@@ -40,7 +41,7 @@ class LightNovelNotesList extends StatelessWidget {
       if (context.mounted) {
         cnShowNotice(
           context,
-          const CNNotice(title: '笔记未能删除，请重试。', kind: CNNoticeKind.error),
+          CNNotice(title: tr('笔记未能删除，请重试。'), kind: CNNoticeKind.error),
           replaceCurrent: true,
         );
       }
@@ -61,7 +62,7 @@ class LightNovelNotesList extends StatelessWidget {
               size: 36,
               color: palette.textTertiary,
             ),
-            title: '暂无文字笔记',
+            title: tr('暂无文字笔记'),
             description: emptyMessage,
           ),
         ),
@@ -131,7 +132,7 @@ class LightNovelNotesList extends StatelessWidget {
                 Padding(
                   padding: const EdgeInsets.only(top: 10),
                   child: Text(
-                    '原文件暂不可用或版本已变化，摘录仍保留。',
+                    tr('原文件暂不可用或版本已变化，摘录仍保留。'),
                     style: CNTypography.caption.copyWith(
                       color: palette.textTertiary,
                     ),
@@ -149,13 +150,13 @@ class LightNovelNotesList extends StatelessWidget {
                       fallback: CupertinoIcons.book,
                       size: 15,
                     ),
-                    label: const Text('回到原文'),
+                    label: Text(tr('回到原文')),
                   ),
                   Wrap(
                     alignment: WrapAlignment.end,
                     children: [
                       IconButton(
-                        tooltip: '复制摘录与笔记',
+                        tooltip: tr('复制摘录与笔记'),
                         onPressed: () => Clipboard.setData(
                           ClipboardData(
                             text: [
@@ -175,7 +176,7 @@ class LightNovelNotesList extends StatelessWidget {
                         ),
                       ),
                       IconButton(
-                        tooltip: '编辑文字笔记',
+                        tooltip: tr('编辑文字笔记'),
                         onPressed: store.enabled
                             ? () => editLightNovelNote(context, store, note)
                             : null,
@@ -187,7 +188,7 @@ class LightNovelNotesList extends StatelessWidget {
                         ),
                       ),
                       IconButton(
-                        tooltip: '删除文字笔记',
+                        tooltip: tr('删除文字笔记'),
                         onPressed: store.enabled
                             ? () => _remove(context, note)
                             : null,

@@ -2,6 +2,7 @@ import 'dart:math' as math;
 
 import 'package:comicnotes_core/comicnotes_core.dart';
 import 'package:comicnotes_design/comicnotes_design.dart';
+import 'package:comicnotes_l10n/comicnotes_l10n.dart';
 import 'package:comicnotes_library/comicnotes_library.dart';
 import 'package:flutter/material.dart';
 
@@ -14,7 +15,7 @@ Future<bool> editDocumentEditions(
   LibraryCatalog catalog, {
   required List<LibraryEntry> entries,
   required Set<DocumentId> currentGroup,
-  String scopeLabel = '全系列',
+  String? scopeLabel,
 }) async {
   final files = <DocumentId, LibraryEntry>{
     for (final entry in entries) entry.document.id: entry,
@@ -25,15 +26,15 @@ Future<bool> editDocumentEditions(
     builder: (_) => _BatchEditionPicker(
       files: files.values.toList(),
       currentGroup: files.keys.toSet().intersection(currentGroup),
-      scopeLabel: scopeLabel,
+      scopeLabel: scopeLabel ?? tr('全系列'),
     ),
   );
   if (selected == null || selected.isEmpty || !context.mounted) return false;
 
   final choice = await chooseDocumentEdition(
     context,
-    title: '批量设置版本',
-    message: '为选中的 ${selected.length} 个文件设置同一个版本。',
+    title: tr('批量设置版本'),
+    message: trf('为选中的 {count} 个文件设置同一个版本。', {'count': selected.length}),
     requireChoice: true,
   );
   if (choice == null || !context.mounted) return false;
@@ -47,10 +48,10 @@ Future<bool> editDocumentEditions(
     showMessage(error.message.toString());
     return false;
   } catch (_) {
-    showMessage('版本未能设置，请重试。');
+    showMessage(tr('版本未能设置，请重试。'));
     return false;
   }
-  showMessage('已更新 ${selected.length} 个文件的版本。');
+  showMessage(trf('已更新 {count} 个文件的版本。', {'count': selected.length}));
   return true;
 }
 
@@ -81,7 +82,7 @@ class _BatchEditionPickerState extends State<_BatchEditionPicker> {
       (MediaQuery.sizeOf(context).height * .48).clamp(72.0, 360.0),
     );
     return CNDialog(
-      title: const Text('选择要设置版本的文件'),
+      title: Text(tr('选择要设置版本的文件')),
       content: SizedBox(
         width: 490,
         child: Column(
@@ -89,7 +90,11 @@ class _BatchEditionPickerState extends State<_BatchEditionPicker> {
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
             Text(
-              '${widget.scopeLabel} ${files.length} 个文件，已选 ${_selected.length} 个',
+              trf('{scope} {total} 个文件，已选 {selected} 个', {
+                'scope': widget.scopeLabel,
+                'total': files.length,
+                'selected': _selected.length,
+              }),
             ),
             Wrap(
               spacing: 4,
@@ -102,7 +107,7 @@ class _BatchEditionPickerState extends State<_BatchEditionPicker> {
                       _selected.addAll(files.map((entry) => entry.document.id));
                     }
                   }),
-                  child: Text(allSelected ? '取消全选' : '全选'),
+                  child: Text(allSelected ? tr('取消全选') : tr('全选')),
                 ),
                 if (widget.currentGroup.isNotEmpty &&
                     widget.currentGroup.length < files.length)
@@ -112,7 +117,7 @@ class _BatchEditionPickerState extends State<_BatchEditionPicker> {
                         : () => setState(
                             () => _selected.addAll(widget.currentGroup),
                           ),
-                    child: const Text('勾选当前组'),
+                    child: Text(tr('勾选当前组')),
                   ),
               ],
             ),
@@ -170,13 +175,13 @@ class _BatchEditionPickerState extends State<_BatchEditionPicker> {
       actions: [
         TextButton(
           onPressed: () => Navigator.pop(context),
-          child: const Text('取消'),
+          child: Text(tr('取消')),
         ),
         FilledButton(
           onPressed: _selected.isEmpty
               ? null
               : () => Navigator.pop(context, Set<DocumentId>.of(_selected)),
-          child: const Text('下一步'),
+          child: Text(tr('下一步')),
         ),
       ],
     );

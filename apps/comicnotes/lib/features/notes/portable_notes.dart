@@ -2,6 +2,7 @@ import 'dart:convert';
 import 'dart:typed_data';
 
 import 'package:comicnotes_annotations/comicnotes_annotations.dart';
+import 'package:comicnotes_l10n/comicnotes_l10n.dart';
 import 'package:comicnotes_sources/comicnotes_sources.dart';
 import 'package:crypto/crypto.dart';
 
@@ -214,7 +215,7 @@ Uint8List _render(
       ? capturedPage
       : note.pageIndex;
   final title = note.title.trim().isEmpty
-      ? source?.publicationTitle ?? '漫画笔记'
+      ? source?.publicationTitle ?? tr('漫画笔记')
       : note.title;
   final provenanceFormat = image?.provenance?['format'];
   final properties = <String, Object?>{

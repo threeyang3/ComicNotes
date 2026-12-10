@@ -1,6 +1,11 @@
 import Cocoa
 import FlutterMacOS
 
+enum ManjianLocale {
+  static var isJapanese = false
+  static func text(_ zh: String, _ ja: String) -> String { isJapanese ? ja : zh }
+}
+
 /// The application may receive a URL before the window, engine, or Dart library
 /// screen exists. Keep the newest request until Dart explicitly installs its
 /// receiver, then deliver later requests directly on the AppKit main thread.
@@ -112,10 +117,80 @@ class AppDelegate: FlutterAppDelegate {
     if let menu = NSApp.mainMenu { update(menu) }
   }
 
+  func applyLanguage(isJapanese: Bool) {
+    ManjianLocale.isJapanese = isJapanese
+    if let menu = NSApp.mainMenu {
+      updateMenuTitles(menu)
+    }
+    if backgroundStatusItem != nil {
+      hideBackgroundMenu()
+      showBackgroundMenu()
+    }
+  }
+
+  private func updateMenuTitles(_ menu: NSMenu) {
+    let pairs: [(String, String)] = [
+      ("关于 漫笺", "漫箋について"),
+      ("设置…", "設定…"),
+      ("服务", "サービス"),
+      ("隐藏 漫笺", "漫箋を隠す"),
+      ("隐藏其他", "ほかを隠す"),
+      ("显示全部", "すべてを表示"),
+      ("退出 漫笺", "漫箋を終了"),
+      ("文件", "ファイル"),
+      ("打开本地漫画…", "ローカルマンガを開く…"),
+      ("导入漫画…", "マンガを読み込む…"),
+      ("搜索…", "検索…"),
+      ("编辑", "編集"),
+      ("撤销", "取り消す"),
+      ("重做", "やり直す"),
+      ("剪切", "カット"),
+      ("复制", "コピー"),
+      ("粘贴", "ペースト"),
+      ("粘贴并匹配样式", "ペーストしてスタイルを合わせる"),
+      ("删除", "削除"),
+      ("全选", "すべてを選択"),
+      ("显示", "表示"),
+      ("进入全屏幕", "フルスクリーンにする"),
+      ("退出全屏幕", "フルスクリーンを解除"),
+      ("窗口", "ウインドウ"),
+      ("最小化", "しまう"),
+      ("缩放", "拡大/縮小"),
+      ("前置全部窗口", "すべてを手前に移動"),
+    ]
+    let toJa = Dictionary(uniqueKeysWithValues: pairs)
+    let toZh = Dictionary(uniqueKeysWithValues: pairs.map { ($1, $0) })
+    let map = ManjianLocale.isJapanese ? toJa : toZh
+    func translate(_ title: String) -> String {
+      if let mapped = map[title] { return mapped }
+      if ManjianLocale.isJapanese {
+        if title.hasPrefix("关于 ") { return "\(title.dropFirst(3))について" }
+        if title.hasPrefix("隐藏 ") { return "\(title.dropFirst(3))を隠す" }
+        if title.hasPrefix("退出 ") { return "\(title.dropFirst(3))を終了" }
+      } else {
+        if title.hasSuffix("について") { return "关于 \(title.dropLast(4))" }
+        if title.hasSuffix("を隠す") { return "隐藏 \(title.dropLast(3))" }
+        if title.hasSuffix("を終了") { return "退出 \(title.dropLast(3))" }
+      }
+      return title
+    }
+    func walk(_ m: NSMenu) {
+      m.title = translate(m.title)
+      for item in m.items {
+        item.title = translate(item.title)
+        if let sub = item.submenu { walk(sub) }
+      }
+    }
+    walk(menu)
+  }
+
   @IBAction func showManjianAbout(_ sender: Any?) {
     NSApp.orderFrontStandardAboutPanel(options: [
-      .applicationName: "漫笺 Manjian",
-      .credits: NSAttributedString(string: "ComicNotes · Comic Reading & Annotation\n阅读漫画，收藏灵感，记录思考。\nMac Internal Test")
+      .applicationName: ManjianLocale.text("漫笺 Manjian", "漫箋 Manjian"),
+      .credits: NSAttributedString(string: ManjianLocale.text(
+        "ComicNotes · Comic Reading & Annotation\n阅读漫画，收藏灵感，记录思考。\nMac Internal Test",
+        "ComicNotes · Comic Reading & Annotation\nマンガを読み、ひらめきを集め、思考を残す。\nMac Internal Test"
+      ))
     ])
   }
 
@@ -132,20 +207,21 @@ class AppDelegate: FlutterAppDelegate {
   func showBackgroundMenu() {
     guard backgroundStatusItem == nil else { return }
 
-    let open = NSMenuItem(title: "打开漫笺", action: #selector(openManjian(_:)), keyEquivalent: "")
+    let open = NSMenuItem(title: ManjianLocale.text("打开漫笺", "漫箋を開く"), action: #selector(openManjian(_:)), keyEquivalent: "")
     open.target = self
-    let quit = NSMenuItem(title: "退出漫笺", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "")
+    let quit = NSMenuItem(title: ManjianLocale.text("退出漫笺", "漫箋を終了"), action: #selector(NSApplication.terminate(_:)), keyEquivalent: "")
     quit.target = NSApp
 
     let menu = NSMenu()
     menu.items = [open, .separator(), quit]
 
+    let appName = ManjianLocale.text("漫笺", "漫箋")
     let statusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
-    let image = NSImage(systemSymbolName: "book.closed", accessibilityDescription: "漫笺")
+    let image = NSImage(systemSymbolName: "book.closed", accessibilityDescription: appName)
     image?.isTemplate = true
     statusItem.button?.image = image
-    statusItem.button?.toolTip = "漫笺"
-    statusItem.button?.setAccessibilityLabel("漫笺")
+    statusItem.button?.toolTip = appName
+    statusItem.button?.setAccessibilityLabel(appName)
     statusItem.menu = menu
     backgroundStatusItem = statusItem
   }

@@ -3,6 +3,7 @@ import 'dart:typed_data';
 import 'dart:ui' as ui;
 
 import 'package:comicnotes_design/comicnotes_design.dart';
+import 'package:comicnotes_l10n/comicnotes_l10n.dart';
 import 'package:comicnotes_library/comicnotes_library.dart';
 import 'package:flutter/material.dart';
 
@@ -573,7 +574,7 @@ class _SeriesReadingCover extends StatelessWidget {
                     child: Padding(
                       padding: const EdgeInsets.all(manageCoverInset),
                       child: Semantics(
-                        label: '系列封面',
+                        label: tr('系列封面'),
                         button: true,
                         onTap: manage,
                         excludeSemantics: true,
@@ -588,7 +589,7 @@ class _SeriesReadingCover extends StatelessWidget {
                               ),
                               borderRadius: CNRadius.control,
                               child: IconButton(
-                                tooltip: '系列封面',
+                                tooltip: tr('系列封面'),
                                 onPressed: manage,
                                 style: touch
                                     ? seriesVolumeTouchStyle(context)

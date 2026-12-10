@@ -8,6 +8,7 @@ import 'dart:typed_data';
 import 'package:comicnotes_core/comicnotes_core.dart';
 import 'package:comicnotes_sources/comicnotes_sources.dart';
 import 'package:crypto/crypto.dart';
+import 'package:comicnotes_l10n/comicnotes_l10n.dart';
 
 part 'src/quark_api.dart';
 part 'src/quark_locator.dart';
@@ -20,28 +21,28 @@ const _driveHost = 'drive-pc.quark.cn';
 const _origin = 'https://pan.quark.cn';
 const _userAgent = 'Manjian/Quark-Experimental';
 
-const _badResponse = SourceException(
+final _badResponse = SourceException(
   kind: SourceErrorKind.protocol,
-  message: '夸克网盘返回了无法识别的响应。',
+  message: tr('夸克网盘返回了无法识别的响应。'),
   retryable: false,
 );
-const _disconnected = SourceException(
+final _disconnected = SourceException(
   kind: SourceErrorKind.cancelled,
-  message: '夸克网盘连接已断开。',
+  message: tr('夸克网盘连接已断开。'),
   retryable: false,
 );
-const _reauth = SourceException(
+final _reauth = SourceException(
   kind: SourceErrorKind.unauthorized,
-  message: '夸克网盘登录已失效，请重新连接。',
+  message: tr('夸克网盘登录已失效，请重新连接。'),
   retryable: false,
 );
-const _missing = SourceException(
+final _missing = SourceException(
   kind: SourceErrorKind.notFound,
-  message: '夸克网盘中的文件或目录已找不到。',
+  message: tr('夸克网盘中的文件或目录已找不到。'),
   retryable: false,
 );
-const _changed = SourceException(
+final _changed = SourceException(
   kind: SourceErrorKind.integrity,
-  message: '夸克网盘文件内容与之前登记的版本不同。',
+  message: tr('夸克网盘文件内容与之前登记的版本不同。'),
   retryable: false,
 );

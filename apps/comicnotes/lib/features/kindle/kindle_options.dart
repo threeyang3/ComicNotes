@@ -1,3 +1,5 @@
+import 'package:comicnotes_l10n/comicnotes_l10n.dart';
+
 enum KindleSize {
   compact('轻量', 758, 1024),
   kindle('Paperwhite 3 / 4', 1072, 1448),
@@ -6,8 +8,9 @@ enum KindleSize {
   scribe('Scribe', 1860, 2480),
   scribeColorsoft('Scribe Colorsoft', 1986, 2648);
 
-  const KindleSize(this.label, this.width, this.height);
-  final String label;
+  const KindleSize(this._label, this.width, this.height);
+  final String _label;
+  String get label => tr(_label);
   final int width, height;
   String get display => '$label  ·  $width × $height';
 }
@@ -18,8 +21,9 @@ enum KindleSpread {
   rotate('横向双页都旋转'),
   both('拆页并保留识别到的跨页');
 
-  const KindleSpread(this.label);
-  final String label;
+  const KindleSpread(this._label);
+  final String _label;
+  String get label => tr(_label);
 }
 
 enum KindleCover {
@@ -29,8 +33,9 @@ enum KindleCover {
   right('取右侧封面'),
   fit('完整保留封面');
 
-  const KindleCover(this.label);
-  final String label;
+  const KindleCover(this._label);
+  final String _label;
+  String get label => tr(_label);
 }
 
 class KindleOptions {

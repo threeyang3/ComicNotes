@@ -1,5 +1,6 @@
 import 'package:comicnotes_application/comicnotes_application.dart';
 import 'package:comicnotes_design/comicnotes_design.dart';
+import 'package:comicnotes_l10n/comicnotes_l10n.dart';
 import 'package:flutter/foundation.dart';
 
 import 'note_editor.dart';
@@ -69,61 +70,61 @@ Future<void> showNativeNoteFilters({
   List<Map<String, Object?>> items() {
     final reference = source();
     return [
-      {'type': 'heading', 'label': '来源'},
-      choice('scope', '来源范围', current.scope, const {
-        'all': '全部',
-        'series': '当前作品',
-        'volume': '当前卷',
-        'page': '当前页',
+      {'type': 'heading', 'label': tr('来源')},
+      choice('scope', tr('来源范围'), current.scope, {
+        'all': tr('全部'),
+        'series': tr('当前作品'),
+        'volume': tr('当前卷'),
+        'page': tr('当前页'),
       }),
       if (current.scope != 'all') ...[
         if (sources.isNotEmpty)
-          choice('reference', '参考出处', current.reference ?? '', {
-            if (current.reference == null) '': '请选择参考出处',
+          choice('reference', tr('参考出处'), current.reference ?? '', {
+            if (current.reference == null) '': tr('请选择参考出处'),
             for (final source in sources) source.id: source.title,
           })
         else
-          {'label': '书库中还没有可供筛选的作品。'},
+          {'label': tr('书库中还没有可供筛选的作品。')},
         if (current.scope == 'page')
           if (reference != null && reference.pages.isNotEmpty)
-            choice('page', '页面', current.page ?? '', {
+            choice('page', tr('页面'), current.page ?? '', {
               if (!reference.pages.any((page) => page.id == current.page))
-                current.page ?? '': '请选择页面',
+                current.page ?? '': tr('请选择页面'),
               for (final page in reference.pages) page.id: page.label,
             })
           else
-            {'label': '在笔记详情的更多操作中选择「仅看此页的笔记」。'},
+            {'label': tr('在笔记详情的更多操作中选择「仅看此页的笔记」。')},
       ],
-      {'type': 'heading', 'label': '内容'},
-      choice('kind', '内容类型', current.kind, {
-        'all': '全部类型',
-        'region': '区域摘录',
-        'pageNote': '整页笔记与点批注',
-        if (current.kind == 'bookmark') 'bookmark': '旧视图的页面书签',
+      {'type': 'heading', 'label': tr('内容')},
+      choice('kind', tr('内容类型'), current.kind, {
+        'all': tr('全部类型'),
+        'region': tr('区域摘录'),
+        'pageNote': tr('整页笔记与点批注'),
+        if (current.kind == 'bookmark') 'bookmark': tr('旧视图的页面书签'),
       }),
-      choice('reviewStatus', '整理状态', current.reviewStatus, const {
-        'all': '全部状态',
-        'inbox': '待整理',
-        'organized': '已整理',
+      choice('reviewStatus', tr('整理状态'), current.reviewStatus, {
+        'all': tr('全部状态'),
+        'inbox': tr('待整理'),
+        'organized': tr('已整理'),
       }),
-      choice('sort', '排序', current.sort, const {
-        'updatedAt': '最近更新',
-        'createdAt': '最近创建',
-        'readingOrder': '作品内阅读顺序',
+      choice('sort', tr('排序'), current.sort, {
+        'updatedAt': tr('最近更新'),
+        'createdAt': tr('最近创建'),
+        'readingOrder': tr('作品内阅读顺序'),
       }),
-      {'type': 'heading', 'label': '标签'},
-      choice('tagMatch', '标签匹配方式', current.tagMatch, const {
-        'all': '同时包含所有标签',
-        'any': '包含任意标签',
+      {'type': 'heading', 'label': tr('标签')},
+      choice('tagMatch', tr('标签匹配方式'), current.tagMatch, {
+        'all': tr('同时包含所有标签'),
+        'any': tr('包含任意标签'),
       }),
-      {'label': current.tags.isEmpty ? '未限定标签' : current.tags.join('、')},
-      {'type': 'button', 'id': 'tags', 'label': '选择筛选标签…'},
-      {'type': 'button', 'id': 'clear', 'label': '清除筛选'},
+      {'label': current.tags.isEmpty ? tr('未限定标签') : current.tags.join('、')},
+      {'type': 'button', 'id': 'tags', 'label': tr('选择筛选标签…')},
+      {'type': 'button', 'id': 'clear', 'label': tr('清除筛选')},
     ];
   }
 
   panel = CNNativePanel(
-    title: '筛选笔记',
+    title: tr('筛选笔记'),
     glassBackground: true,
     items: items(),
     onAction: (id, value) async {
@@ -138,9 +139,9 @@ Future<void> showNativeNoteFilters({
       }
       if (id == 'tags') {
         final result = await CNNativeForms.show(
-          title: '筛选标签',
-          message: '输入标签，用逗号分隔。清空后查看全部标签。',
-          submit: '应用筛选',
+          title: tr('筛选标签'),
+          message: tr('输入标签，用逗号分隔。清空后查看全部标签。'),
+          submit: tr('应用筛选'),
           inlineTitle: true,
           fields: [_tagField(current.tags.join(', '), recentTags)],
         );
@@ -203,18 +204,21 @@ Future<List<String>?> showNativeBatchNoteTags({
   required List<String> recentTags,
 }) async {
   final label = switch (operation) {
-    NoteTagOperation.add => '添加标签',
-    NoteTagOperation.remove => '移除标签',
-    NoteTagOperation.replace => '替换全部标签',
+    NoteTagOperation.add => tr('添加标签'),
+    NoteTagOperation.remove => tr('移除标签'),
+    NoteTagOperation.replace => tr('替换全部标签'),
   };
   final explanation = switch (operation) {
-    NoteTagOperation.add => '原有标签会保留，只添加下方标签。',
-    NoteTagOperation.remove => '只移除下方标签，其他标签会保留。',
-    NoteTagOperation.replace => '原有全部标签会被替换；留空将清空标签。',
+    NoteTagOperation.add => tr('原有标签会保留，只添加下方标签。'),
+    NoteTagOperation.remove => tr('只移除下方标签，其他标签会保留。'),
+    NoteTagOperation.replace => tr('原有全部标签会被替换；留空将清空标签。'),
   };
   final result = await CNNativeForms.show(
     title: label,
-    message: '已选 $count 则笔记。$explanation',
+    message: trf('已选 {count} 则笔记。{explanation}', {
+      'count': count,
+      'explanation': explanation,
+    }),
     submit: label,
     destructive: operation == NoteTagOperation.replace,
     inlineTitle: true,
@@ -226,8 +230,8 @@ Future<List<String>?> showNativeBatchNoteTags({
 Map<String, Object?> _tagField(String value, List<String> suggestions) => {
   'id': 'tags',
   'type': 'tags',
-  'label': '标签',
+  'label': tr('标签'),
   'value': value,
-  'placeholder': '输入标签，用逗号分隔',
+  'placeholder': tr('输入标签，用逗号分隔'),
   'suggestions': suggestions,
 };

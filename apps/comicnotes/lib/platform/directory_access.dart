@@ -1,5 +1,6 @@
 import 'dart:async';
 
+import 'package:comicnotes_l10n/comicnotes_l10n.dart';
 import 'package:file_selector/file_selector.dart';
 import 'package:flutter/foundation.dart';
 import 'package:path/path.dart' as p;
@@ -36,7 +37,7 @@ class DirectoryAccess {
         !p.isAbsolute(selection.paths.single) ||
         selection.paths.single.contains('\u0000')) {
       await access.release(selection);
-      throw const FormatException('请选择一个有效文件夹。');
+      throw FormatException(tr('请选择一个有效文件夹。'));
     }
     return DirectoryAccess._(
       selection.paths.single,

@@ -2,6 +2,7 @@ import 'dart:math' as math;
 
 import 'package:comicnotes_core/comicnotes_core.dart';
 import 'package:comicnotes_design/comicnotes_design.dart';
+import 'package:comicnotes_l10n/comicnotes_l10n.dart';
 import 'package:comicnotes_library/comicnotes_library.dart';
 import 'package:flutter/material.dart';
 
@@ -218,7 +219,7 @@ class LibraryHome extends StatelessWidget {
         id: 'reading',
         inset: compact ? 0 : inset,
         coverWidth: coverWidth,
-        title: '继续阅读',
+        title: tr('继续阅读'),
         onShowAll: reading.isEmpty ? null : onShowReading,
         large: feature == null,
         highlighted: layout == HomeLayout.coverShelves && !refreshedShelves,
@@ -227,14 +228,14 @@ class LibraryHome extends StatelessWidget {
         compact: compact,
         feature: feature == null ? null : _readingFeature(context, feature),
         empty: _SectionHint(
-          message: '从书库打开一本漫画，下次就能从这里继续。',
+          message: tr('从书库打开一本漫画，下次就能从这里继续。'),
           action: TextButton(
             key: const ValueKey('home-open-library'),
             onPressed: onShowLibrary,
             style: TextButton.styleFrom(
               textStyle: _text(palette.accent, 13, FontWeight.w500),
             ),
-            child: const Text('浏览书库'),
+            child: Text(tr('浏览书库')),
           ),
         ),
         children: [
@@ -255,7 +256,7 @@ class LibraryHome extends StatelessWidget {
           id: 'want-to-read',
           inset: compact ? 0 : inset,
           coverWidth: coverWidth,
-          title: '欲读清单',
+          title: tr('欲读清单'),
           onShowAll: wanted.isEmpty ? null : onShowWantToRead,
           compact: compact,
           tighterSpacing: refreshedShelves,
@@ -264,8 +265,8 @@ class LibraryHome extends StatelessWidget {
               : null,
           empty: _SectionHint(
             message: wanted.isEmpty
-                ? '右键单击或长按作品，选择“加入欲读清单”。'
-                : '欲读作品已显示在「继续阅读」中。',
+                ? tr('右键单击或长按作品，选择“加入欲读清单”。')
+                : tr('欲读作品已显示在「继续阅读」中。'),
           ),
           children: [
             for (final summary in displayedWanted.take(8))
@@ -276,7 +277,7 @@ class LibraryHome extends StatelessWidget {
         id: 'recent-added',
         inset: compact ? 0 : inset,
         coverWidth: coverWidth,
-        title: '最近加入',
+        title: tr('最近加入'),
         onShowAll: onShowRecentAdded,
         compact: compact,
         tighterSpacing: refreshedShelves,
@@ -422,7 +423,7 @@ class LibraryHome extends StatelessWidget {
     final label = Semantics(
       header: true,
       child: Text(
-        phone ? '在读' : '主页',
+        phone ? tr('在读') : tr('主页'),
         key: const ValueKey('home-title'),
         style: _text(
           palette.textPrimary,
@@ -621,7 +622,7 @@ class _EmptyHome extends StatelessWidget {
           Icon(CupertinoIcons.book, size: 36, color: palette.textSecondary),
           const SizedBox(height: 20),
           Text(
-            '开始你的书库',
+            tr('开始你的书库'),
             style: _text(palette.textPrimary, 20, FontWeight.w600),
           ),
           const SizedBox(height: 8),
@@ -629,13 +630,13 @@ class _EmptyHome extends StatelessWidget {
             FilledButton.icon(
               onPressed: importFiles,
               icon: const Icon(CupertinoIcons.plus, size: 16),
-              label: const Text('导入本地漫画…'),
+              label: Text(tr('导入本地漫画…')),
             )
           else
             Text(
               CNTheme.usesTouchLayout(context)
-                  ? '从顶部的「导入漫画」开始。'
-                  : '从左上角的「导入漫画」开始。',
+                  ? tr('从顶部的「导入漫画」开始。')
+                  : tr('从左上角的「导入漫画」开始。'),
               style: _text(palette.textSecondary, 13),
             ),
         ],
@@ -662,13 +663,13 @@ class _PhoneEmptyHome extends StatelessWidget {
               const _PhoneBookArtwork(),
               const SizedBox(height: 18),
               Text(
-                '添加第一本漫画',
+                tr('添加第一本漫画'),
                 textAlign: TextAlign.center,
                 style: _text(palette.textPrimary, 27, FontWeight.w700),
               ),
               const SizedBox(height: 8),
               Text(
-                '从本机或网盘导入，自动保存进度。',
+                tr('从本机或网盘导入，自动保存进度。'),
                 textAlign: TextAlign.center,
                 style: _text(palette.textSecondary, 15),
               ),
@@ -698,7 +699,7 @@ class _PhoneEmptyHome extends StatelessWidget {
                       fallback: CupertinoIcons.folder,
                       size: 23,
                     ),
-                    label: const Text('导入本地文件'),
+                    label: Text(tr('导入本地文件')),
                   ),
                 ),
               if (onBrowseSources != null)
@@ -712,7 +713,7 @@ class _PhoneEmptyHome extends StatelessWidget {
                       fallback: CupertinoIcons.cloud,
                       size: 21,
                     ),
-                    label: const Text('浏览网盘'),
+                    label: Text(tr('浏览网盘')),
                   ),
                 ),
             ],
@@ -894,7 +895,7 @@ class _HomeSectionState extends State<_HomeSection> {
               child: onShowAll == null
                   ? title
                   : Tooltip(
-                      message: '查看${widget.title}',
+                      message: trf('查看{title}', {'title': widget.title}),
                       child: TextButton(
                         key: ValueKey('home-show-${widget.id}'),
                         onPressed: onShowAll,
@@ -1113,7 +1114,7 @@ class _HomePoster extends StatelessWidget {
     final title = summary.series.title;
 
     Widget detailsButton() => IconButton(
-      tooltip: '查看作品详情',
+      tooltip: tr('查看作品详情'),
       style: CNCompactWindowToolbar.buttonStyle(context),
       onPressed: onShowSeries,
       icon: const Icon(CupertinoIcons.info_circle, size: 16),
@@ -1243,7 +1244,9 @@ class _HomePoster extends StatelessWidget {
                                     child: CNProgressBar(
                                       value: value,
                                       height: 2.5,
-                                      semanticLabel: '$title阅读进度',
+                                      semanticLabel: trf('{title}阅读进度', {
+                                        'title': title,
+                                      }),
                                     ),
                                   ),
                                 if (showDetails)
@@ -1258,7 +1261,7 @@ class _HomePoster extends StatelessWidget {
                                       child: reading
                                           ? detailsButton()
                                           : IconButton(
-                                              tooltip: '开始阅读',
+                                              tooltip: tr('开始阅读'),
                                               style:
                                                   CNCompactWindowToolbar.buttonStyle(
                                                     context,
@@ -1315,7 +1318,7 @@ class _HomePoster extends StatelessWidget {
                       const SizedBox(height: 6),
                       CNProgressBar(
                         value: entry.progressFraction,
-                        semanticLabel: '$title阅读进度',
+                        semanticLabel: trf('{title}阅读进度', {'title': title}),
                       ),
                     ] else if (subtitle != null)
                       Text(
@@ -1391,7 +1394,10 @@ class _CompactHomeRow extends StatelessWidget {
                     style: _text(palette.textSecondary, 11),
                   ),
                 if (progress case final value?)
-                  CNProgressBar(value: value, semanticLabel: '$title阅读进度'),
+                  CNProgressBar(
+                    value: value,
+                    semanticLabel: trf('{title}阅读进度', {'title': title}),
+                  ),
               ],
             ),
           ),
@@ -1401,7 +1407,9 @@ class _CompactHomeRow extends StatelessWidget {
   }
 }
 
-final _leadingVolumeLabel = RegExp(r'^第\s*[0-9０-９一二三四五六七八九十百零〇两]+\s*[卷巻册冊]');
+final _leadingVolumeLabel = RegExp(
+  r'^第\s*[0-9０-９一二三四五六七八九十百零〇两]+\s*[卷巻册冊]', // l10n-ignore
+); // l10n-ignore
 
 String? _shortVolumeName(LibraryEntry entry) {
   if (volumeNumber(entry) != null) return volumeDisplayName(entry);

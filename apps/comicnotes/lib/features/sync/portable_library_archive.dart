@@ -16,6 +16,7 @@ import '../notes/portable_notes.dart';
 import '../privacy/privacy_space_controller.dart';
 import 'library_sync_codec.dart';
 import 'portable_file_folder.dart';
+import 'package:comicnotes_l10n/comicnotes_l10n.dart';
 
 /// Writes files that can be kept and read independently of the app.
 /// These files do not participate in the database merge protocol.
@@ -73,17 +74,17 @@ class PortableLibraryArchive extends ChangeNotifier {
     await _localDirectory.create(recursive: true);
     final folder = PortableFileFolder(_localDirectory.path);
     if (readingOnly) {
-      await _writeReading(folder, '本机.json');
+      await _writeReading(folder, tr('本机.json'));
       return null;
     }
-    await _writeLibraryAndReading(folder, '本机.json');
+    await _writeLibraryAndReading(folder, tr('本机.json'));
     final selection = _folders.notes;
     if (selection == null) {
       return _writeNotes(folder, folder.replaceIfMatches);
     }
     final selectedPath = selection.path;
     if (selectedPath == null) {
-      return '笔记文件夹目前无法访问，请重新授权。';
+      return tr('笔记文件夹目前无法访问，请重新授权。');
     }
     final selected = PortableFileFolder(selectedPath);
     return _writeNotes(
@@ -119,13 +120,13 @@ class PortableLibraryArchive extends ChangeNotifier {
       String? issue;
       try {
         issue = _privacy?.unavailable == true
-            ? '隐私设置暂不可用，可读资料文件未更新。'
+            ? tr('隐私设置暂不可用，可读资料文件未更新。')
             : await task();
       } on Object catch (error) {
         debugPrint(
           'Unable to update portable library files: ${error.runtimeType}',
         );
-        issue = '可读资料文件暂未更新。书库和笔记仍可在漫笺中查看。';
+        issue = tr('可读资料文件暂未更新。书库和笔记仍可在漫笺中查看。');
       }
       if (_disposed || stillAuthorized?.call() == false) return;
       final previous = message;
@@ -284,9 +285,13 @@ class PortableLibraryArchive extends ChangeNotifier {
       }
     }
     if (externalEdits > 0) {
-      return '保留了 $externalEdits 份在其他应用里编辑过的 Markdown。';
+      return trf('保留了 {externalEdits} 份在其他应用里编辑过的 Markdown。', {
+        'externalEdits': externalEdits,
+      });
     }
-    return pending > 0 ? '有 $pending 条笔记的原图尚未就绪。' : null;
+    return pending > 0
+        ? trf('有 {pending} 条笔记的原图尚未就绪。', {'pending': pending})
+        : null;
   }
 
   Future<void> _writeJson(

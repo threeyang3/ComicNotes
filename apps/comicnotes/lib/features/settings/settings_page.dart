@@ -1,4 +1,5 @@
 import 'package:comicnotes_design/comicnotes_design.dart';
+import 'package:comicnotes_l10n/comicnotes_l10n.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
@@ -17,29 +18,29 @@ import 'settings_reference_page.dart';
 import 'settings_status.dart';
 import 'settings_status_card.dart';
 
-const _iPadFileOpeningHelp = SettingsItem(
+SettingsItem get _iPadFileOpeningHelp => SettingsItem(
   'fileAssociations',
-  '在 iPad 上打开漫画',
+  tr('在 iPad 上打开漫画'),
   'doc',
   SettingsControl.action,
-  detail: '在“文件”中打开漫画，或从漫笺导入文件及文件夹。',
-  button: '查看方法…',
+  detail: tr('在“文件”中打开漫画，或从漫笺导入文件及文件夹。'),
+  button: tr('查看方法…'),
 );
-const _iPhoneFileOpeningHelp = SettingsItem(
+SettingsItem get _iPhoneFileOpeningHelp => SettingsItem(
   'fileAssociations',
-  '在 iPhone 上打开漫画',
+  tr('在 iPhone 上打开漫画'),
   'doc',
   SettingsControl.action,
-  detail: '从“文件”打开漫画，或用书库的导入菜单添加文件。',
-  button: '查看方法…',
+  detail: tr('从“文件”打开漫画，或用书库的导入菜单添加文件。'),
+  button: tr('查看方法…'),
 );
-const _androidFileOpeningHelp = SettingsItem(
+SettingsItem get _androidFileOpeningHelp => SettingsItem(
   'fileAssociations',
   androidFileOpeningTitle,
   'doc',
   SettingsControl.action,
-  detail: '使用系统文件管理器打开漫画，或从漫笺导入文件。',
-  button: '查看方法…',
+  detail: tr('使用系统文件管理器打开漫画，或从漫笺导入文件。'),
+  button: tr('查看方法…'),
 );
 
 class SettingsPage extends StatefulWidget {
@@ -142,14 +143,14 @@ class _SettingsPageState extends State<SettingsPage>
       if (mounted) {
         cnShowNotice(
           context,
-          const CNNotice(title: '已复制版本信息', kind: CNNoticeKind.success),
+          CNNotice(title: tr('已复制版本信息'), kind: CNNoticeKind.success),
         );
       }
     } catch (_) {
       if (mounted) {
         cnShowNotice(
           context,
-          const CNNotice(title: '未能复制版本信息', kind: CNNoticeKind.error),
+          CNNotice(title: tr('未能复制版本信息'), kind: CNNoticeKind.error),
         );
       }
     }
@@ -194,7 +195,7 @@ class _SettingsPageState extends State<SettingsPage>
     } on FormatException catch (error) {
       if (mounted) setState(() => _error = error.message);
     } catch (_) {
-      if (mounted) setState(() => _error = '设置未能保存。请检查本机存储权限后重试。');
+      if (mounted) setState(() => _error = tr('设置未能保存。请检查本机存储权限后重试。'));
     }
   }
 
@@ -267,7 +268,7 @@ class _SettingsPageState extends State<SettingsPage>
           );
         }
         final heading = Text(
-          '设置',
+          tr('设置'),
           style: touch
               ? Theme.of(context).textTheme.headlineSmall
               : Theme.of(context).textTheme.headlineMedium,
@@ -289,7 +290,7 @@ class _SettingsPageState extends State<SettingsPage>
                   if (!touch) ...[
                     const SizedBox(height: 4),
                     Text(
-                      '立即保存 · 原生窗口与应用内共用同一份设置',
+                      tr('立即保存 · 原生窗口与应用内共用同一份设置'),
                       style: Theme.of(context).textTheme.bodySmall,
                     ),
                   ],
@@ -367,9 +368,9 @@ class _SettingsPageState extends State<SettingsPage>
                         crossAxisAlignment: CrossAxisAlignment.stretch,
                         children: [
                           if (visible.isEmpty)
-                            const Padding(
-                              padding: EdgeInsets.all(24),
-                              child: Text('没有匹配的设置。尝试“亮度”“网盘”或“同步”。'),
+                            Padding(
+                              padding: const EdgeInsets.all(24),
+                              child: Text(tr('没有匹配的设置。尝试“亮度”“网盘”或“同步”。')),
                             ),
                           for (final (section, items) in visible)
                             _section(
@@ -396,8 +397,8 @@ class _SettingsPageState extends State<SettingsPage>
     controller: _search,
     fieldKey: const ValueKey('settings-search'),
     onChanged: (_) => setState(() {}),
-    hint: '搜索设置',
-    clearLabel: '清除设置搜索',
+    hint: tr('搜索设置'),
+    clearLabel: tr('清除设置搜索'),
   );
 
   void _openPhoneCategory(SettingsCategory? category) {
@@ -445,7 +446,7 @@ class _SettingsPageState extends State<SettingsPage>
                       fallback: CupertinoIcons.chevron_left,
                       size: 16,
                     ),
-                    label: const Text('设置'),
+                    label: Text(tr('设置')),
                   ),
                 ),
               ),
@@ -471,7 +472,7 @@ class _SettingsPageState extends State<SettingsPage>
                           header: true,
                           child: Text(
                             category == null
-                                ? '设置'
+                                ? tr('设置')
                                 : settingsCategoryLabel(category),
                             style: Theme.of(context).textTheme.headlineLarge
                                 ?.copyWith(
@@ -501,9 +502,9 @@ class _SettingsPageState extends State<SettingsPage>
                         ..._phoneCategoryGroups(palette)
                       else ...[
                         if (visible.isEmpty)
-                          const Padding(
-                            padding: EdgeInsets.all(12),
-                            child: Text('没有匹配的设置。'),
+                          Padding(
+                            padding: const EdgeInsets.all(12),
+                            child: Text(tr('没有匹配的设置。')),
                           ),
                         for (final (section, items) in visible)
                           _section(
@@ -647,12 +648,12 @@ class _SettingsPageState extends State<SettingsPage>
     }
     if (!widget.phone) return item;
     if (item.id == 'liquidGlass') {
-      return const SettingsItem(
+      return SettingsItem(
         'liquidGlass',
-        '液态玻璃',
+        tr('液态玻璃'),
         'rectangle.on.rectangle',
         SettingsControl.toggle,
-        detail: '在支持的系统上，为导航和阅读控件使用系统玻璃材质。',
+        detail: tr('在支持的系统上，为导航和阅读控件使用系统玻璃材质。'),
       );
     }
     if (const {
@@ -668,7 +669,7 @@ class _SettingsPageState extends State<SettingsPage>
         item.title,
         item.symbol,
         item.control,
-        options: {...item.options, 'home': '在读', 'library': '书库'},
+        options: {...item.options, 'home': tr('在读'), 'library': tr('书库')},
       );
     }
     if (const {
@@ -679,16 +680,20 @@ class _SettingsPageState extends State<SettingsPage>
     }.contains(item.id)) {
       return SettingsItem(
         item.id,
-        item.title.replaceFirst('主页', '在读'),
+        switch (item.id) {
+          'showHomeComicTitles' => tr('在读显示漫画名称'),
+          'homeProgressStyle' => tr('在读阅读进度'),
+          _ => item.title,
+        },
         item.symbol,
         item.control,
         options: item.options,
         button: item.button,
         detail: switch (item.id) {
-          'showHomeComicTitles' => '调整其他封面布局的作品名。桌面封面书架始终显示作品名。',
-          'homeProgressStyle' => '桌面封面书架始终显示细进度条。选「进度条与页码」可悬停续读卡查看页码。',
-          'accounts' => '连接账号后，可在「网盘」浏览和导入漫画。',
-          _ => '在设备之间同步书库、阅读进度和图文笔记。',
+          'showHomeComicTitles' => tr('调整其他封面布局的作品名。桌面封面书架始终显示作品名。'),
+          'homeProgressStyle' => tr('桌面封面书架始终显示细进度条。选「进度条与页码」可悬停续读卡查看页码。'),
+          'accounts' => tr('连接账号后，可在「网盘」浏览和导入漫画。'),
+          _ => tr('在设备之间同步书库、阅读进度和图文笔记。'),
         },
       );
     }
@@ -702,14 +707,14 @@ class _SettingsPageState extends State<SettingsPage>
         case 'library':
           return '';
         case 'librarySections':
-          return '隐藏分区后，书籍、笔记和阅读进度仍会保留。';
+          return tr('隐藏分区后，书籍、笔记和阅读进度仍会保留。');
         case 'pages':
-          return '画面亮度仅调整阅读画面。';
+          return tr('画面亮度仅调整阅读画面。');
       }
     }
     return switch (section.id) {
-      'appearance' => '外观立即生效。启动页面在下次打开漫笺时生效。',
-      'system' => '深浅色、减少动态效果和高对比度可在系统设置中调整。',
+      'appearance' => tr('外观立即生效。启动页面在下次打开漫笺时生效。'),
+      'system' => tr('深浅色、减少动态效果和高对比度可在系统设置中调整。'),
       _ => section.description,
     };
   }
@@ -794,9 +799,12 @@ class _SettingsPageState extends State<SettingsPage>
   Widget _systemStatus() {
     final media = MediaQuery.of(context);
     final statuses = [
-      ('系统外观', media.platformBrightness == Brightness.dark ? '深色' : '浅色'),
-      ('减少动态效果', media.disableAnimations ? '开启' : '关闭'),
-      ('高对比度', media.highContrast ? '开启' : '关闭'),
+      (
+        tr('系统外观'),
+        media.platformBrightness == Brightness.dark ? tr('深色') : tr('浅色'),
+      ),
+      (tr('减少动态效果'), media.disableAnimations ? tr('开启') : tr('关闭')),
+      (tr('高对比度'), media.highContrast ? tr('开启') : tr('关闭')),
     ];
     if (widget.phone) {
       final palette = CNPalette.of(context);
@@ -889,7 +897,7 @@ class _SettingsPageState extends State<SettingsPage>
                   statuses: statuses!,
                   showNames: inline == null,
                 )
-              : Text(callback == null ? '当前不可用' : item.detail),
+              : Text(callback == null ? tr('当前不可用') : item.detail),
           trailing: callback == null
               ? null
               : widget.phone
@@ -958,7 +966,7 @@ class _SettingsPageState extends State<SettingsPage>
               children: [
                 Expanded(
                   child: Text(
-                    item.options[value] ?? '未设置',
+                    item.options[value] ?? tr('未设置'),
                     textAlign: widget.phone ? TextAlign.end : null,
                     style: widget.phone
                         ? TextStyle(color: palette.textSecondary)

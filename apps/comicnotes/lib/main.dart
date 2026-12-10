@@ -3,6 +3,7 @@ import 'dart:io';
 
 import 'package:comicnotes_application/comicnotes_application.dart';
 import 'package:comicnotes_design/comicnotes_design.dart';
+import 'package:comicnotes_l10n/comicnotes_l10n.dart';
 import 'package:flutter/foundation.dart' show kDebugMode;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -114,11 +115,13 @@ Future<Widget> _initializeApp(
 }
 
 String _startupError() {
-  if (Platform.isIOS) return '无法打开此设备上的资料库，请检查设备存储后重试。';
-  if (Platform.isAndroid) return '无法打开漫笺资料库，请检查设备存储后重试。';
-  if (quarkExperimentEnabled) return '夸克实验工作区未能打开。请使用 quark-preview 启动。';
+  if (Platform.isIOS) return tr('无法打开此设备上的资料库，请检查设备存储后重试。');
+  if (Platform.isAndroid) return tr('无法打开漫笺资料库，请检查设备存储后重试。');
+  if (quarkExperimentEnabled) return tr('夸克实验工作区未能打开。请使用 quark-preview 启动。');
   if (Platform.isMacOS && OpenListWebAuthorization.enabled) {
-    return '网盘试用版无法打开独立资料库。请确认打开的是「漫笺网盘试用」应用，并检查本机存储后重试。';
+    return tr('网盘试用版无法打开独立资料库。请确认打开的是「漫笺网盘试用」应用，并检查本机存储后重试。');
   }
-  return '资料库未能打开。若刚准备了恢复，原资料仍保留在应用支持目录旁的 Manjian-before-restore 文件夹中。请保留这些文件并检查恢复状态。';
+  return tr(
+    '资料库未能打开。若刚准备了恢复，原资料仍保留在应用支持目录旁的 Manjian-before-restore 文件夹中。请保留这些文件并检查恢复状态。',
+  );
 }

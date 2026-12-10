@@ -621,7 +621,7 @@ class _DialogSession extends ChangeNotifier
   }) {
     if (correctionSaveError case final error?) throw error;
     if (expectedToken != correctionToken(blockId)) {
-      throw const PersonalDataConflictException();
+      throw PersonalDataConflictException();
     }
     if (source) {
       editSource(blockId, text);

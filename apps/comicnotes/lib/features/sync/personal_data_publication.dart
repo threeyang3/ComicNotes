@@ -149,7 +149,7 @@ final class _PersonalDataPointer {
       final limit = owned ? maximumChunks : 16;
       if (list.length > limit ||
           count > SqlitePersonalDataStore.maximumRecords) {
-        throw const PersonalDataCapacityException();
+        throw PersonalDataCapacityException();
       }
       final chunks = <_PersonalDataChunk>[];
       final digests = <String>{};
@@ -168,7 +168,7 @@ final class _PersonalDataPointer {
                 digests.add(digest)) {
           if (bytes > WebDavSyncStorage.maximumManifestBytes ||
               size > SqlitePersonalDataStore.maximumRecords) {
-            throw const PersonalDataCapacityException();
+            throw PersonalDataCapacityException();
           }
           final object = entry['object'];
           if (owned
@@ -177,7 +177,7 @@ final class _PersonalDataPointer {
                     !WebDavSyncStorage.isPersonalDataObjectId(object) ||
                     !object.endsWith(digest)
               : entry.length != 3) {
-            throw const FormatException('无效的个人资料分块路径。');
+            throw FormatException(tr('无效的个人资料分块路径。'));
           }
           bytesRead += bytes;
           records += size;
@@ -188,7 +188,7 @@ final class _PersonalDataPointer {
             objectId: owned ? object as String : null,
           ));
         } else {
-          throw const FormatException('无效的个人资料分块描述。');
+          throw FormatException(tr('无效的个人资料分块描述。'));
         }
       }
       // Each array adds one comma per record (apart from the first)
@@ -197,13 +197,13 @@ final class _PersonalDataPointer {
           SqlitePersonalDataStore.maximumBytes +
               SqlitePersonalDataStore.maximumRecords +
               limit) {
-        throw const PersonalDataCapacityException();
+        throw PersonalDataCapacityException();
       }
       if (records == count) {
         return _PersonalDataPointer(owned ? device : null, chunks);
       }
     }
-    throw const FormatException('无法识别个人资料分块清单。');
+    throw FormatException(tr('无法识别个人资料分块清单。'));
   }
 }
 
@@ -213,7 +213,7 @@ PersonalDataPublication _encodePersonalData(List<PersonalDataVersion> rows) {
   final size = rows.fold<int>(0, (sum, row) => sum + row.byteCount);
   if (size > SqlitePersonalDataStore.maximumBytes ||
       rows.length > SqlitePersonalDataStore.maximumRecords) {
-    throw const PersonalDataCapacityException();
+    throw PersonalDataCapacityException();
   }
   if (prefix.length +
           suffix.length +
@@ -245,7 +245,7 @@ PersonalDataPublication _encodePersonalData(List<PersonalDataVersion> rows) {
       final digest = sha256.convert(encoded).toString();
       if (chunks.containsKey(digest) ||
           chunks.length == _PersonalDataPointer.maximumChunks) {
-        throw const PersonalDataCapacityException();
+        throw PersonalDataCapacityException();
       }
       chunks[digest] = (
         bytes: encoded.asUnmodifiableView(),

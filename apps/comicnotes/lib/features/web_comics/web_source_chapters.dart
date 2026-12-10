@@ -216,7 +216,7 @@ class _ChapterListState extends State<_ChapterList> {
       appBar: webComicBar(context, widget.session.metadata['name'], [
         if (widget.store.importDownload != null && chapters.isNotEmpty)
           IconButton(
-            tooltip: '下载章节或整卷',
+            tooltip: tr('下载章节或整卷'),
             icon: const Icon(CupertinoIcons.arrow_down_circle),
             onPressed: _busy ? null : _downloadCatalog,
           ),
@@ -225,15 +225,15 @@ class _ChapterListState extends State<_ChapterList> {
         child: Column(
           children: [
             if (_busy)
-              const LinearProgressIndicator(
+              LinearProgressIndicator(
                 minHeight: 2,
-                semanticsLabel: '正在加载章节',
+                semanticsLabel: tr('正在加载章节'),
               ),
             if (_error != null)
               ListTile(
                 title: Text(_error!),
                 trailing: _chapters == null
-                    ? TextButton(onPressed: _load, child: const Text('重试'))
+                    ? TextButton(onPressed: _load, child: Text(tr('重试')))
                     : null,
               ),
             if (_error != null)
@@ -254,10 +254,10 @@ class _ChapterListState extends State<_ChapterList> {
                       ),
                     ),
                   ),
-                  child: const Text('打开作品目录'),
+                  child: Text(tr('打开作品目录')),
                 ),
             if (!_busy && _chapters != null && chapters.isEmpty)
-              const Expanded(child: CNEmptyState(title: '网站暂未提供可读章节'))
+              Expanded(child: CNEmptyState(title: tr('网站暂未提供可读章节')))
             else if (chapters.isNotEmpty)
               Expanded(
                 child: WebWorkDirectory<_SourceChapter>(
@@ -280,7 +280,10 @@ class _ChapterListState extends State<_ChapterList> {
                   current: resume,
                   progress: resume == null
                       ? null
-                      : "${resume.title} · 第 ${last!['page'] + 1} 页",
+                      : trf('{title} · 第 {page} 页', {
+                          'title': resume.title,
+                          'page': last!['page'] + 1,
+                        }),
                   onOpen: _busy ? null : _open,
                   onRead: _busy ? null : () => _open(resume ?? chapters.first),
                 ),

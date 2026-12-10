@@ -4,6 +4,7 @@ import 'dart:developer' as developer;
 import 'dart:io';
 
 import 'package:comicnotes_documents/comicnotes_documents.dart';
+import 'package:comicnotes_l10n/comicnotes_l10n.dart';
 import 'package:file_selector/file_selector.dart';
 import 'package:flutter/services.dart';
 
@@ -58,7 +59,7 @@ class LocalFileAccess {
         .split('/')
         .skip(1)
         .join('/');
-    return name.isEmpty ? '系统文件选择器' : name;
+    return name.isEmpty ? tr('系统文件选择器') : name;
   }
 
   Future<LocalFileSelection?> pick({
@@ -77,24 +78,27 @@ class LocalFileAccess {
       );
     } on MissingPluginException {
       if (folder) {
-        final path = await getDirectoryPath(confirmButtonText: '扫描文件夹');
+        final path = await getDirectoryPath(confirmButtonText: tr('扫描文件夹'));
         return path == null ? null : LocalFileSelection([path]);
       }
       if (forReading) {
         final file = await openFile(
-          confirmButtonText: '打开',
-          acceptedTypeGroups: const [
-            XTypeGroup(label: '漫画', extensions: ['cbz', 'pdf', 'epub', 'mobi']),
+          confirmButtonText: tr('打开'),
+          acceptedTypeGroups: [
+            XTypeGroup(
+              label: tr('漫画'),
+              extensions: const ['cbz', 'pdf', 'epub', 'mobi'],
+            ),
           ],
         );
         return file == null ? null : LocalFileSelection([file.path]);
       }
       final files = await openFiles(
-        confirmButtonText: '导入',
-        acceptedTypeGroups: const [
+        confirmButtonText: tr('导入'),
+        acceptedTypeGroups: [
           XTypeGroup(
-            label: '漫画及 MangaTag 资料',
-            extensions: ['cbz', 'pdf', 'epub', 'mobi', 'json'],
+            label: tr('漫画及 MangaTag 资料'),
+            extensions: const ['cbz', 'pdf', 'epub', 'mobi', 'json'],
           ),
         ],
       );
@@ -155,7 +159,7 @@ class LocalFileAccess {
     }
     if (await FileSystemEntity.type(path, followLinks: false) !=
         FileSystemEntityType.file) {
-      throw const FormatException('请选择普通文件。');
+      throw FormatException(tr('请选择普通文件。'));
     }
     final file = await File(path).open();
     try {

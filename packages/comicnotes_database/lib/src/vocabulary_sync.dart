@@ -84,7 +84,7 @@ extension _VocabularyPersistence on SqliteVocabularyStore {
     if (sources.length > 1) {
       // A stable entry ID cannot move to another book, page revision or box,
       // including when the chosen visible version happens to be a deletion.
-      throw const FormatException('同一生词条目的原文来源不一致，未导入这批资料。');
+      throw FormatException(tr('同一生词条目的原文来源不一致，未导入这批资料。'));
     }
     final chosen = selectPersonalDataVersion(versions);
     final value = chosen.value;

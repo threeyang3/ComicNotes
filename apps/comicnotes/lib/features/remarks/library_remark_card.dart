@@ -1,4 +1,5 @@
 import 'package:comicnotes_design/comicnotes_design.dart';
+import 'package:comicnotes_l10n/comicnotes_l10n.dart';
 import 'package:comicnotes_library/comicnotes_library.dart';
 import 'package:flutter/cupertino.dart';
 import 'package:flutter/material.dart';
@@ -12,7 +13,7 @@ Future<bool> showLibraryRemarkEditor(
   final previous = store.remarkFor(target);
   if (CNNativeForms.available) {
     var draft = previous;
-    var message = '记录自己的整理信息；留空并保存即可清除。';
+    var message = tr('记录自己的整理信息；留空并保存即可清除。');
     while (context.mounted) {
       final result = await CNNativeForms.show(
         title: '${target.label} · $title',
@@ -37,9 +38,9 @@ Future<bool> showLibraryRemarkEditor(
         if (context.mounted) {
           await cnAlert<void>(
             context,
-            title: '备注未保存',
+            title: tr('备注未保存'),
             message: error.message,
-            actions: [CNAlertAction<void>(label: '好', isDefault: true)],
+            actions: [CNAlertAction<void>(label: tr('好'), isDefault: true)],
           );
         }
         return false;
@@ -100,14 +101,14 @@ class _LibraryRemarkCardState extends State<LibraryRemarkCard> {
       final palette = CNPalette.of(context);
       if (remark.isEmpty) {
         return IconButton(
-          tooltip: '添加备注',
+          tooltip: tr('添加备注'),
           onPressed: _edit,
           style: CNCompactWindowToolbar.buttonStyle(context),
           icon: const Icon(CupertinoIcons.pencil, size: 16),
         );
       }
       return Tooltip(
-        message: '编辑备注',
+        message: tr('编辑备注'),
         child: TextButton(
           onPressed: _edit,
           style: TextButton.styleFrom(
@@ -133,7 +134,7 @@ class _LibraryRemarkCardState extends State<LibraryRemarkCard> {
           ),
           const SizedBox(height: 8),
           if (remark.isEmpty)
-            const Text('记录缺漏、整理说明或待办。')
+            Text(tr('记录缺漏、整理说明或待办。'))
           else
             SelectableText(remark),
           TextButton.icon(
@@ -142,7 +143,7 @@ class _LibraryRemarkCardState extends State<LibraryRemarkCard> {
               fallback: CupertinoIcons.square_pencil,
               size: 16,
             ),
-            label: Text(remark.isEmpty ? '添加备注' : '编辑备注'),
+            label: Text(remark.isEmpty ? tr('添加备注') : tr('编辑备注')),
             onPressed: _edit,
           ),
         ],
@@ -200,7 +201,7 @@ class _RemarkEditorState extends State<_RemarkEditor> {
         mainAxisSize: MainAxisSize.min,
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          const Text('记录自己的整理信息；留空并保存即可清除。'),
+          Text(tr('记录自己的整理信息；留空并保存即可清除。')),
           const SizedBox(height: 12),
           CupertinoTextField(
             key: const ValueKey('library-remark-field'),
@@ -210,8 +211,8 @@ class _RemarkEditorState extends State<_RemarkEditor> {
             maxLines: 10,
             maxLength: 10000,
             placeholder: widget.target.kind == LibraryRemarkKind.series
-                ? '例如：部分卷册尚未收齐'
-                : '例如：这本书有缺漏，待替换完整版本',
+                ? tr('例如：部分卷册尚未收齐')
+                : tr('例如：这本书有缺漏，待替换完整版本'),
             padding: const EdgeInsets.all(12),
           ),
           if (_error != null) ...[
@@ -226,15 +227,12 @@ class _RemarkEditorState extends State<_RemarkEditor> {
     ),
     actions: [
       if (widget.previous.isNotEmpty)
-        TextButton(
-          onPressed: () => _controller.clear(),
-          child: const Text('清空'),
-        ),
+        TextButton(onPressed: () => _controller.clear(), child: Text(tr('清空'))),
       TextButton(
         onPressed: () => Navigator.pop(context, false),
-        child: const Text('取消'),
+        child: Text(tr('取消')),
       ),
-      FilledButton(onPressed: _save, child: const Text('保存备注')),
+      FilledButton(onPressed: _save, child: Text(tr('保存备注'))),
     ],
   );
 }

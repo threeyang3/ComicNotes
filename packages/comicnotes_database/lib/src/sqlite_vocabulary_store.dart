@@ -8,6 +8,7 @@ import 'package:sqlite3/sqlite3.dart';
 import 'database_schema.dart';
 import 'personal_data_store.dart';
 import 'vocabulary_text_source.dart';
+import 'package:comicnotes_l10n/comicnotes_l10n.dart';
 
 part 'vocabulary_sync.dart';
 
@@ -261,7 +262,7 @@ final class SqliteVocabularyStore {
     final existing = get(entry.id);
     if (existing == null) {
       if (personalData != null) {
-        throw const PersonalDataConflictException('词条已在别处删除，请先核对同步版本；当前草稿仍保留。');
+        throw PersonalDataConflictException(tr('词条已在别处删除，请先核对同步版本；当前草稿仍保留。'));
       }
       throw StateError('Vocabulary entry no longer exists');
     }
@@ -291,7 +292,7 @@ final class SqliteVocabularyStore {
     return _transaction(() {
       final now = DateTime.now().toUtc();
       if (personalData != null && entry.syncToken == null) {
-        throw const PersonalDataConflictException('词条已更新，请重新打开后保存；当前草稿仍保留。');
+        throw PersonalDataConflictException(tr('词条已更新，请重新打开后保存；当前草稿仍保留。'));
       }
       final storedKey = key == previousKey
           ? database.select(
@@ -325,7 +326,7 @@ final class SqliteVocabularyStore {
         (expectedToken != null &&
                 data.token(_vocabularyKind, id) != expectedToken ||
             hasSyncConflict(id))) {
-      throw const PersonalDataConflictException();
+      throw PersonalDataConflictException();
     }
     if (get(id) == null) return;
     personalData?.write(

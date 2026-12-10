@@ -3,6 +3,7 @@ import 'dart:math' as math;
 
 import 'package:comicnotes_core/comicnotes_core.dart';
 import 'package:comicnotes_design/comicnotes_design.dart';
+import 'package:comicnotes_l10n/comicnotes_l10n.dart';
 import 'package:comicnotes_library/comicnotes_library.dart';
 import 'package:flutter/foundation.dart' show listEquals, mapEquals, setEquals;
 import 'package:flutter/material.dart';
@@ -31,7 +32,7 @@ class MediaLibraryScreen extends StatefulWidget {
     required this.series,
     required this.wantToRead,
     required this.onShowSeries,
-    this.title = '媒体库',
+    this.title,
     this.emptyState,
     this.extraActions = const [],
     this.combineSearchAndStatus = false,
@@ -62,7 +63,7 @@ class MediaLibraryScreen extends StatefulWidget {
 
   final List<SeriesSummary> series;
   final Set<SeriesId> wantToRead;
-  final String title;
+  final String? title;
   final Widget? emptyState;
   final List<Widget> extraActions;
   final bool combineSearchAndStatus;
@@ -140,6 +141,8 @@ class _MediaLibraryScreenState extends State<MediaLibraryScreen> {
 
   bool get _preferPersonal =>
       widget.preferences.seriesRatingSource == SeriesRatingSource.personal;
+
+  String get _title => widget.title ?? tr('媒体库');
 
   bool _shows(MediaLibraryCardField field) =>
       !widget.preferences.hiddenMediaLibraryCardFields.contains(field);
@@ -348,7 +351,7 @@ class _MediaLibraryScreenState extends State<MediaLibraryScreen> {
           final grid = _grid(constraints.maxWidth, inset, context);
           final showHeading = desktopLayout == null && widget.showHeading;
           final title = Text(
-            widget.title,
+            _title,
             key: const ValueKey('media-library-title'),
             style: Theme.of(context).textTheme.headlineMedium?.copyWith(
               fontSize: widget.phone ? 34 : 28,
@@ -416,7 +419,13 @@ class _MediaLibraryScreenState extends State<MediaLibraryScreen> {
                             children: [
                               Expanded(
                                 child: Text(
-                                  '${_visible.length} ${widget.singleBooks ? '本' : '部作品'}',
+                                  widget.singleBooks
+                                      ? trf('{count} 本', {
+                                          'count': _visible.length,
+                                        })
+                                      : trf('{count} 部作品', {
+                                          'count': _visible.length,
+                                        }),
                                   key: const ValueKey('media-result-count'),
                                   style: TextStyle(
                                     color: palette.textSecondary,
@@ -429,7 +438,7 @@ class _MediaLibraryScreenState extends State<MediaLibraryScreen> {
                                 TextButton(
                                   key: const ValueKey('media-clear-filters'),
                                   onPressed: _clear,
-                                  child: const Text('清除筛选'),
+                                  child: Text(tr('清除筛选')),
                                 ),
                             ],
                           ),
@@ -510,7 +519,7 @@ class _MediaLibraryScreenState extends State<MediaLibraryScreen> {
       ),
     if (widget.onToggleCardField case final onToggle?)
       CNPopupMenuButton<MediaLibraryCardField>(
-        tooltip: '卡片显示',
+        tooltip: tr('卡片显示'),
         icon: const Icon(CupertinoIcons.eye, size: 19),
         style: style,
         elevation: 3,
@@ -593,34 +602,35 @@ class _MediaLibraryScreenState extends State<MediaLibraryScreen> {
     final itemId = book?.document.id.value ?? summary.series.id.value;
     final wanted = widget.wantToRead.contains(summary.series.id);
     final toggleWanted = widget.onToggleWantToRead;
-    final wantedLabel = wanted ? '移出欲读清单' : '加入欲读清单';
+    final wantedLabel = wanted ? tr('移出欲读清单') : tr('加入欲读清单');
     final score = _shows(MediaLibraryCardField.rating)
         ? item.rating(preferPersonal: _preferPersonal)?.toStringAsFixed(1)
         : null;
     final ratingSource = item.usesPersonalRating(_preferPersonal)
-        ? '我的评分'
-        : '评分';
+        ? tr('我的评分')
+        : tr('评分');
     final showProgress = _shows(MediaLibraryCardField.readingProgress);
     final details = [
       if (_shows(MediaLibraryCardField.volumeCount)) _collectionOrEdition(item),
-      if (_shows(MediaLibraryCardField.year)) '${item.year ?? '年份未标注'}',
+      if (_shows(MediaLibraryCardField.year))
+        item.year != null ? '${item.year}' : tr('年份未标注'),
     ];
     final canRead = !widget.opening && widget.onRead != null;
     final target = item.resume;
     final readLabel =
         target?.actionLabel ??
-        (item.readingEntry.hasResumePosition ? '继续阅读' : '打开阅读');
+        (item.readingEntry.hasResumePosition ? tr('继续阅读') : tr('打开阅读'));
     final progress = item.progress;
     final readButtonSize = Size.square(_readingButtonSize(context));
     final progressLabel = item.completed
         ? book == null
-              ? '馆藏已读完'
-              : '已读完'
+              ? tr('馆藏已读完')
+              : tr('已读完')
         : item.started
         ? progress == null
-              ? '阅读中 · 页数未知'
-              : '阅读中 ${(progress * 100).round()}%'
-        : '未读';
+              ? tr('阅读中 · 页数未知')
+              : trf('阅读中 {percent}%', {'percent': (progress * 100).round()})
+        : tr('未读');
     void read() {
       final open = target?.startsAtBeginning == true
           ? widget.onReadFromBeginning ?? widget.onRead
@@ -642,7 +652,7 @@ class _MediaLibraryScreenState extends State<MediaLibraryScreen> {
               canRead ? read : null,
             ).item(context),
             LibraryMenuCommand(
-              '查看作品详情',
+              tr('查看作品详情'),
               CupertinoIcons.info_circle,
               () => widget.onShowSeries(summary),
             ).item(context),
@@ -731,7 +741,7 @@ class _MediaLibraryScreenState extends State<MediaLibraryScreen> {
               ...details,
               if (score != null) '$ratingSource $score',
               if (showProgress) progressLabel,
-            ].join('，'),
+            ].join(tr('，')),
             onTap: () => widget.onShowSeries(summary),
           ),
           if (showProgress || widget.onRead != null) ...[
@@ -751,7 +761,9 @@ class _MediaLibraryScreenState extends State<MediaLibraryScreen> {
                             CNProgressBar(
                               value: progress,
                               height: _progressTrackHeight,
-                              semanticLabel: book == null ? '系列阅读进度' : '单本阅读进度',
+                              semanticLabel: book == null
+                                  ? tr('系列阅读进度')
+                                  : tr('单本阅读进度'),
                             ),
                             const SizedBox(height: _progressStatusGap),
                           ],
@@ -799,7 +811,7 @@ class _MediaLibraryScreenState extends State<MediaLibraryScreen> {
 
   String _collectionOrEdition(MediaLibraryItem item) {
     if (item.book != null) {
-      return item.editionLabel.isEmpty ? '单本' : item.editionLabel;
+      return item.editionLabel.isEmpty ? tr('单本') : item.editionLabel;
     }
     final summary = item.summary;
     final count = _volumeCounts.putIfAbsent(
@@ -809,7 +821,7 @@ class _MediaLibraryScreenState extends State<MediaLibraryScreen> {
         widget.preferences.seriesVolumeCountMode,
       ),
     );
-    return '馆藏 $count';
+    return trf('馆藏 {count}', {'count': count});
   }
 
   Widget _empty(BuildContext context) {
@@ -830,20 +842,22 @@ class _MediaLibraryScreenState extends State<MediaLibraryScreen> {
           ),
           const SizedBox(height: 14),
           Text(
-            scopeEmpty ? '${widget.title}还没有作品' : '没有符合条件的作品',
+            scopeEmpty
+                ? trf('{title}还没有作品', {'title': _title})
+                : tr('没有符合条件的作品'),
             style: const TextStyle(fontSize: 18, fontWeight: FontWeight.w600),
             textAlign: TextAlign.center,
           ),
           const SizedBox(height: 8),
           Text(
-            scopeEmpty ? '导入文件后，就能在这里浏览自己的馆藏。' : '调整搜索或筛选条件，再试一次。',
+            scopeEmpty ? tr('导入文件后，就能在这里浏览自己的馆藏。') : tr('调整搜索或筛选条件，再试一次。'),
             style: TextStyle(color: CNPalette.of(context).textSecondary),
             textAlign: TextAlign.center,
           ),
           if (_filter.conditionCount > 0)
             Padding(
               padding: const EdgeInsets.only(top: 14),
-              child: TextButton(onPressed: _clear, child: const Text('显示全部作品')),
+              child: TextButton(onPressed: _clear, child: Text(tr('显示全部作品'))),
             ),
         ],
       ),
@@ -933,7 +947,7 @@ class _MediaCoverBookmark extends StatelessWidget {
       return Padding(
         padding: inset,
         child: Tooltip(
-          message: '欲读清单',
+          message: tr('欲读清单'),
           child: mark(CupertinoIcons.bookmark_fill),
         ),
       );
@@ -978,7 +992,7 @@ class MediaLibraryCoverMenu extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) => CNPopupMenuButton<double>(
-    tooltip: '媒体库封面尺寸',
+    tooltip: tr('媒体库封面尺寸'),
     icon: const Icon(CupertinoIcons.square_grid_2x2, size: 19),
     style: style,
     onSelected: onChanged,

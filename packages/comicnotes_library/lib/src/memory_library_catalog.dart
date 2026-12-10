@@ -4,6 +4,7 @@ import 'catalog.dart';
 import 'library_entry.dart';
 import 'library_remarks.dart';
 import 'remote_import.dart';
+import 'package:comicnotes_l10n/comicnotes_l10n.dart';
 
 class MemoryLibraryCatalog
     with ShelfBatchOperations
@@ -43,10 +44,10 @@ class MemoryLibraryCatalog
           entry.publication.id.value == target.id,
       },
     )) {
-      throw StateError('此作品已不在书库中。');
+      throw StateError(tr('此作品已不在书库中。'));
     }
     if (expectedText != null && expectedText != remarkFor(target)) {
-      throw StateError('备注已在其他位置更新，请重新打开后编辑。');
+      throw StateError(tr('备注已在其他位置更新，请重新打开后编辑。'));
     }
     _remarks[target] = value;
   }
@@ -246,7 +247,7 @@ class MemoryLibraryCatalog
     final selected = ids.toSet();
     if (selected.isEmpty) return;
     final available = _entries.map((entry) => entry.document.id).toSet();
-    if (!available.containsAll(selected)) throw StateError('所选文件已不在书库中');
+    if (!available.containsAll(selected)) throw StateError(tr('所选文件已不在书库中'));
     _saveDocumentEditions(selected, edition, manual: true);
   }
 
@@ -306,7 +307,7 @@ class MemoryLibraryCatalog
     final value = title.trim();
     if (value.isEmpty) throw ArgumentError('请输入卷名');
     if (!_entries.any((entry) => entry.publication.id == id)) {
-      throw StateError('此卷已不在书库中');
+      throw StateError(tr('此卷已不在书库中'));
     }
     for (var i = 0; i < _entries.length; i++) {
       final entry = _entries[i];
@@ -338,7 +339,7 @@ class MemoryLibraryCatalog
       final title = entry.value.title.trim();
       if (title.isEmpty) throw ArgumentError('请输入卷名');
       if (current[entry.key]?.title != entry.value.expectedTitle) {
-        throw StateError('卷名已变化或卷册已移除，请重新打开后再保存。');
+        throw StateError(tr('卷名已变化或卷册已移除，请重新打开后再保存。'));
       }
       titles[entry.key] = title;
     }
@@ -346,12 +347,12 @@ class MemoryLibraryCatalog
       final publication = current[entry.key];
       if (publication == null ||
           publication.fullTitle != entry.value.expectedTitle) {
-        throw StateError('卷名已变化或卷册已移除，请重新打开后再保存。');
+        throw StateError(tr('卷名已变化或卷册已移除，请重新打开后再保存。'));
       }
     }
     for (final entry in types.entries) {
       if (current[entry.key]?.type != entry.value.expectedType) {
-        throw StateError('内容类型已变化或卷册已移除，请重新打开后再保存。');
+        throw StateError(tr('内容类型已变化或卷册已移除，请重新打开后再保存。'));
       }
     }
     for (var index = 0; index < _entries.length; index++) {
@@ -431,7 +432,7 @@ class MemoryLibraryCatalog
   }) {
     final ids = publications.toSet();
     if (source == target || ids.isEmpty) {
-      throw ArgumentError('请选择另一个系列和至少一卷。');
+      throw ArgumentError(tr('请选择另一个系列和至少一卷。'));
     }
     final sourceIds = {
       for (final entry in _entries)
@@ -443,10 +444,10 @@ class MemoryLibraryCatalog
               entry.series.id != source && ids.contains(entry.publication.id),
         ) ||
         (merge && sourceIds.length != ids.length)) {
-      throw StateError('源系列的卷册已变化，请重新选择。');
+      throw StateError(tr('源系列的卷册已变化，请重新选择。'));
     }
     final destination = findSeries(target);
-    if (destination == null) throw StateError('目标系列已不在书库，请重新选择。');
+    if (destination == null) throw StateError(tr('目标系列已不在书库，请重新选择。'));
     for (final id in ids) {
       movePublication(id, destination);
     }
@@ -511,7 +512,7 @@ class MemoryLibraryCatalog
         if (entry.series.id == seriesId) entry.document.id,
     };
     if (!current.containsAll(selected)) {
-      throw StateError('所选文件已离开当前系列，请重新选择。');
+      throw StateError(tr('所选文件已离开当前系列，请重新选择。'));
     }
     for (final id in selected) {
       setDocumentRead(id, isRead);

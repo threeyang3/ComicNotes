@@ -9,6 +9,8 @@ environment:
   flutter: '>=3.44.9'
 
 dependencies:
+  comicnotes_l10n:
+    path: ../comicnotes_l10n
   flutter:
     sdk: flutter
 

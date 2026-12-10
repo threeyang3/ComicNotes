@@ -172,11 +172,11 @@ class SeriesBackgroundSource {
       final text = value[key];
       if (text == null) return null;
       if (text is! String || text.length > 1024) {
-        throw const FormatException('无效的图片来源地址');
+        throw const FormatException('无效的图片来源地址'); // l10n-ignore
       }
       final uri = Uri.tryParse(text);
       if (uri == null || !_publicUri(uri)) {
-        throw const FormatException('无效的图片来源地址');
+        throw const FormatException('无效的图片来源地址'); // l10n-ignore
       }
       return uri;
     }

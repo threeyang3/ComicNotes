@@ -16,6 +16,7 @@ import 'companion_journal.dart';
 import 'companion_model.dart';
 import 'companion_probe.dart';
 import 'companion_storage.dart';
+import 'package:comicnotes_l10n/comicnotes_l10n.dart';
 
 /// One library owns the workflow; probes, serialization and persistence have
 /// separate modules. Registration does not start timers or background IO.
@@ -165,7 +166,7 @@ class CompanionEnvironment {
         source: source,
         locator: replica.locator,
         label: replica.kind == DocumentReplicaKind.managedLocal
-            ? '漫笺本机副本'
+            ? tr('漫笺本机副本')
             : source.displayName,
       );
       if (storage.supports(target)) result[target.key] = target;
@@ -182,7 +183,7 @@ class CompanionEnvironment {
         final target = CompanionTarget(
           source: source,
           locator: SourceLocator(path),
-          label: '本地原始位置',
+          label: tr('本地原始位置'),
           origin: true,
         );
         result.putIfAbsent(target.key, () => target);
@@ -210,7 +211,7 @@ class CompanionEnvironment {
         (draft != null &&
             draft != companionCanonical(session.history.current.toJson())) ||
         (saved && (session.dirty || session.state.hasConflicts))) {
-      throw StateError('书库或草稿已变化；请保存并重新打开整理器，未写入旧资料。');
+      throw StateError(tr('书库或草稿已变化；请保存并重新打开整理器，未写入旧资料。'));
     }
     final current = _libraryFields(session);
     final expected = companionCanonical({
@@ -218,7 +219,7 @@ class CompanionEnvironment {
         entry.key.name: entry.value,
     });
     if (current != expected || (fields != null && fields != current)) {
-      throw StateError('共享系列或卷册资料已变化，请重新载入。');
+      throw StateError(tr('共享系列或卷册资料已变化，请重新载入。'));
     }
   }
 
@@ -229,7 +230,7 @@ class CompanionEnvironment {
     Future<T> Function(CancellationToken) operation,
   ) async {
     // A location is exclusive even when two different book windows select it.
-    if (!_active.add(target.key)) throw StateError('此文件位置已有任务。');
+    if (!_active.add(target.key)) throw StateError(tr('此文件位置已有任务。'));
     final linked = CancellationController();
     final removeUser = cancellation.onCancel(linked.cancel);
     final source = target.source;
@@ -262,7 +263,7 @@ class CompanionEnvironment {
     void Function(String)? progress,
   ) async {
     _check(session);
-    if (!session.canAnchorPages) throw StateError('请先打开漫画，验证页面映射。');
+    if (!session.canAnchorPages) throw StateError(tr('请先打开漫画，验证页面映射。'));
     final result = await _probe.inspect(
       registry: registry,
       target: target,
@@ -298,7 +299,7 @@ class CompanionEnvironment {
         if (error.kind != SourceErrorKind.notFound) rethrow;
       }
     }
-    throw StateError('没有可抽样的既有副本；不能只凭书名或页数建立关联。');
+    throw StateError(tr('没有可抽样的既有副本；不能只凭书名或页数建立关联。'));
   }
 
   Future<VerifiedCompanionFile> _verifiedTarget(
@@ -315,14 +316,14 @@ class CompanionEnvironment {
     if (original?.location.target.key != target.key) {
       final location = await previewLocation(session, target, token);
       if (location.bookStat.size != baseline.fileSize) {
-        throw StateError('文件体积与已有样本不同，未读取候选内容。');
+        throw StateError(tr('文件体积与已有样本不同，未读取候选内容。'));
       }
     }
     final candidate = original?.location.target.key == target.key
         ? original!
         : await _inspect(session, target, token, progress);
     if (!baseline.sameContent(candidate.identity)) {
-      throw StateError('文件大小、页面索引或前两页与已有记录不符，未关联或写入。');
+      throw StateError(tr('文件大小、页面索引或前两页与已有记录不符，未关联或写入。'));
     }
     return candidate;
   }
@@ -389,7 +390,7 @@ class CompanionEnvironment {
     CancellationToken token,
   ) async {
     if (!read.bundle.headIds.contains(chosen.revision)) {
-      throw StateError('请选择当前修订，不会载入已过期的外挂版本。');
+      throw StateError(tr('请选择当前修订，不会载入已过期的外挂版本。'));
     }
     _check(
       session,
@@ -404,19 +405,19 @@ class CompanionEnvironment {
     );
     if (currentLocation.stamp != read.file.location.stamp ||
         currentLocation.path != read.file.location.path) {
-      throw StateError('漫画在审核期间变化，请重新核对。');
+      throw StateError(tr('漫画在审核期间变化，请重新核对。'));
     }
     if (!read.detached) {
       final latest = await storage.read(read.file.location, token);
       SourceBinding(registry, read.file.location.target.source).check(token);
       latest.verify(read.file.identity);
       if (!_sameSet(latest.headIds, read.bundle.headIds)) {
-        throw StateError('外挂资料在审核期间变化，请重新读取。');
+        throw StateError(tr('外挂资料在审核期间变化，请重新读取。'));
       }
     }
     final proposed = chosen.forPages(session.document.documentPages);
     if (fields.any((field) => !proposed.metadata.containsKey(field))) {
-      throw StateError('选择了不属于此快照的字段。');
+      throw StateError(tr('选择了不属于此快照的字段。'));
     }
     _check(
       session,
@@ -468,14 +469,14 @@ class CompanionEnvironment {
     final draft = companionCanonical(session.history.current.toJson());
     final verified = await _verifiedTarget(session, target, token, progress);
     if (expectedPath != null && expectedPath != verified.location.path) {
-      throw StateError('漫画位置已与确认时不同，请重新预览。');
+      throw StateError(tr('漫画位置已与确认时不同，请重新预览。'));
     }
     final bundle = await storage.read(verified.location, token);
     bundle.verify(verified.identity);
     final reviewed =
         resolutionHeads != null && _sameSet(bundle.headIds, resolutionHeads);
     if (bundle.hasConflicts && !reviewed) {
-      throw StateError('外挂资料有并发修订。请先比较并保存，再明确确认解决分叉。');
+      throw StateError(tr('外挂资料有并发修订。请先比较并保存，再明确确认解决分叉。'));
     }
     _check(
       session,
@@ -499,10 +500,10 @@ class CompanionEnvironment {
         previous != null &&
         bundle.headIds.contains(previous.revision);
     if (!unchanged && bundle.records.isNotEmpty && !knownHead && !reviewed) {
-      throw StateError('此位置有尚未确认的新修订，请先读取比较。');
+      throw StateError(tr('此位置有尚未确认的新修订，请先读取比较。'));
     }
     if (!unchanged && bundle.records.length >= companionMaxRevisions) {
-      throw StateError('外挂修订已达 64 个，请保留全部文件并人工归档旧修订。');
+      throw StateError(tr('外挂修订已达 64 个，请保留全部文件并人工归档旧修订。'));
     }
     if (!unchanged &&
         utf8.encode(snapshot.encode()).length +
@@ -511,7 +512,7 @@ class CompanionEnvironment {
                   (sum, record) => sum + utf8.encode(record.encode()).length,
                 ) >
             companionBundleMaxBytes) {
-      throw StateError('外挂修订总量将超过 32 MiB，未写入。');
+      throw StateError(tr('外挂修订总量将超过 32 MiB，未写入。'));
     }
     final output = unchanged ? bundle.heads.single : snapshot;
     final filename = unchanged
@@ -530,7 +531,7 @@ class CompanionEnvironment {
     );
     if (unchanged) {
       journal.mark(operation.operation, 'verified');
-      return '外挂资料已包含当前内容，无需重复写入。';
+      return tr('外挂资料已包含当前内容，无需重复写入。');
     }
     return _send(session, verified, operation, token, progress);
   });
@@ -546,10 +547,10 @@ class CompanionEnvironment {
     if (operation.data['document_id'] != session.id.value ||
         operation.data['source_id'] != target.source.id.value ||
         operation.data['locator'] != target.locator.value) {
-      throw StateError('发布任务不属于当前文件位置。');
+      throw StateError(tr('发布任务不属于当前文件位置。'));
     }
     if (operation.verificationKind != 'sampled-v1') {
-      throw StateError('旧任务使用整文件校验，已保留记录；请重新核对并发布新修订。');
+      throw StateError(tr('旧任务使用整文件校验，已保留记录；请重新核对并发布新修订。'));
     }
     final verified = await _verifiedTarget(session, target, token, progress);
     return _send(session, verified, operation, token, progress);
@@ -576,7 +577,7 @@ class CompanionEnvironment {
               operation.data['evidence_digest'] ||
           verified.location.stamp != operation.data['source_stamp'] ||
           verified.location.path != operation.data['comic_path']) {
-        throw StateError('上次发布后漫画或书库已变化，请核对后写入新修订。');
+        throw StateError(tr('上次发布后漫画或书库已变化，请核对后写入新修订。'));
       }
       final latest = await storage.read(verified.location, token);
       binding.check(token);
@@ -589,15 +590,15 @@ class CompanionEnvironment {
             latest.headIds.length == 1 &&
             latest.headIds.contains(operation.revision);
         journal.mark(operation.operation, current ? 'verified' : 'conflict');
-        return current ? '已核对上次发布成功，无需重新上传。' : '上次已发布，但有后续或并发修订，请比较。';
+        return current ? tr('已核对上次发布成功，无需重新上传。') : tr('上次已发布，但有后续或并发修订，请比较。');
       }
       if (!_sameSet(latest.headIds, operation.parents)) {
-        journal.mark(operation.operation, 'conflict', '远端修订已变化。');
-        throw StateError('另一处已经修改外挂资料，未用旧快照覆盖。');
+        journal.mark(operation.operation, 'conflict', tr('远端修订已变化。'));
+        throw StateError(tr('另一处已经修改外挂资料，未用旧快照覆盖。'));
       }
       checkSaved();
       journal.mark(operation.operation, 'publishing');
-      progress?.call('正在写入并回读外挂资料…');
+      progress?.call(tr('正在写入并回读外挂资料…'));
       await storage.create(
         verified.location,
         operation.filename,
@@ -614,14 +615,14 @@ class CompanionEnvironment {
           confirmed.headIds.contains(operation.revision);
       journal.mark(operation.operation, soleHead ? 'verified' : 'conflict');
       return soleHead
-          ? '已写入并回读验证：${operation.filename}'
-          : '新修订已保留，但有并发修改，请比较；没有覆盖旧文件。';
+          ? trf('已写入并回读验证：{filename}', {'filename': operation.filename})
+          : tr('新修订已保留，但有并发修改，请比较；没有覆盖旧文件。');
     } catch (_) {
       if (journal.find(operation.operation)?.state != 'conflict') {
         journal.mark(
           operation.operation,
           'failed',
-          '任务未完成或结果待核对；原漫画与已有外挂文件未被覆盖。',
+          tr('任务未完成或结果待核对；原漫画与已有外挂文件未被覆盖。'),
         );
       }
       rethrow;
@@ -649,7 +650,7 @@ class CompanionEnvironment {
     CompanionLinkReview review,
     CancellationToken token,
   ) => _exclusive(session, review.file.location.target, token, (token) async {
-    if (review.documentId != session.id) throw StateError('关联审核不属于当前书目。');
+    if (review.documentId != session.id) throw StateError(tr('关联审核不属于当前书目。'));
     final verified = review.file;
     final target = verified.location.target;
     final binding = SourceBinding(registry, target.source);
@@ -657,7 +658,7 @@ class CompanionEnvironment {
     binding.check(token);
     if (after.stamp != verified.location.stamp ||
         after.path != verified.location.path) {
-      throw StateError('候选文件已变化，未关联。');
+      throw StateError(tr('候选文件已变化，未关联。'));
     }
     database.execute('SAVEPOINT companion_link');
     var changed = false;
@@ -672,7 +673,7 @@ class CompanionEnvironment {
             companionPageMap(catalog.pagesForDocument(session.id)),
           ) !=
           verified.identity.pageMapDigest) {
-        throw StateError('书库页面映射已变化，未迁移批注。');
+        throw StateError(tr('书库页面映射已变化，未迁移批注。'));
       }
       final existing = database.select(
         '''SELECT document_id FROM document_replicas
@@ -680,7 +681,7 @@ class CompanionEnvironment {
         [target.source.id.value, target.locator.value],
       );
       if (existing.any((row) => row['document_id'] != session.id.value)) {
-        throw StateError('此位置已有独立书库记录；不会自动合并或删除其笔记。');
+        throw StateError(tr('此位置已有独立书库记录；不会自动合并或删除其笔记。'));
       }
       if (existing.isEmpty) {
         binding.check(token);

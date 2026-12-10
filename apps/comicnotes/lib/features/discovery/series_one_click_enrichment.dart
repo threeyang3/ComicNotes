@@ -9,6 +9,7 @@ import 'publication_search_candidate.dart';
 import 'series_metadata.dart';
 import 'wikipedia_publication.dart';
 import 'wikipedia_publication_service.dart';
+import 'package:comicnotes_l10n/comicnotes_l10n.dart';
 
 class SeriesEnrichmentResults {
   const SeriesEnrichmentResults({
@@ -111,7 +112,7 @@ class SeriesOneClickEnrichment {
       }
     } catch (_) {
       cancellation.throwIfCancelled();
-      unavailable.add('Bangumi');
+      unavailable.add(AppLocale.isJapanese ? tr('日文维基百科') : 'Bangumi');
     }
     return matches.values.toList(growable: false);
   }
@@ -135,7 +136,7 @@ class SeriesOneClickEnrichment {
     } catch (_) {
       cancellation.throwIfCancelled();
       unavailable.addAll(
-        PublicationSource.values.map((source) => source.label),
+        PublicationSource.searchOrderFor().map((source) => source.label),
       );
       return const [];
     }
@@ -152,7 +153,7 @@ class SeriesOneClickEnrichment {
       (item) => keys.contains(matchName(item.title)),
     );
     final previews = await Future.wait([
-      for (final source in PublicationSource.values)
+      for (final source in PublicationSource.searchOrderFor())
         if (exact.where((item) => item.source == source).singleOrNull
             case final candidate?)
           () async {
@@ -192,16 +193,16 @@ class SeriesOneClickEnrichment {
     WikipediaPublicationPreview? publication,
   }) async {
     if (model.busy || expected != snapshot()) {
-      throw const SeriesEnrichmentException('作品资料已变化，请重新检索并核对。');
+      throw SeriesEnrichmentException(tr('作品资料已变化，请重新检索并核对。'));
     }
     if (bangumi != null && fields.contains(SeriesMetadataField.cover)) {
       bangumi = await model.metadata.artwork(bangumi);
       if (bangumi.data['coverLocal'] is! String) {
-        throw const SeriesEnrichmentException('封面下载未完成。可取消勾选封面后保存其余资料。');
+        throw SeriesEnrichmentException(tr('封面下载未完成。可取消勾选封面后保存其余资料。'));
       }
     }
     if (model.busy || expected != snapshot()) {
-      throw const SeriesEnrichmentException('作品资料已变化，请重新检索并核对。');
+      throw SeriesEnrichmentException(tr('作品资料已变化，请重新检索并核对。'));
     }
     final store = model.store;
     final service = wikipedia;
@@ -216,7 +217,7 @@ class SeriesOneClickEnrichment {
             overwriteFields: overwrite,
             notify: false,
           )) {
-        throw const SeriesEnrichmentException('作品已移除，请返回书库。');
+        throw SeriesEnrichmentException(tr('作品已移除，请返回书库。'));
       }
       if (publication != null && service != null) {
         service.save(

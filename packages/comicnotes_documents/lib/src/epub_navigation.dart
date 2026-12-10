@@ -99,7 +99,7 @@ class _EpubNavigation {
   }
 
   static final _pageOnly = RegExp(
-    r'^(?:第\s*[0-9]+\s*(?:頁|页|ページ)|(?:page\s*)?[0-9]+)$',
+    r'^(?:第\s*[0-9]+\s*(?:頁|页|ページ)|(?:page\s*)?[0-9]+)$', // l10n-ignore
     caseSensitive: false,
   );
 }
@@ -133,7 +133,7 @@ class _EpubPackageNavigation {
       );
     final item = _one(items.where((e) => e.getAttribute('id') == toc));
     if (item == null || item.getAttribute('media-type') != _ncxMedia) {
-      throw const ComicDocumentException('EPUB 的 spine toc 没有指向有效的 NCX。');
+      throw ComicDocumentException(tr('EPUB 的 spine toc 没有指向有效的 NCX。'));
     }
     return item;
   }
@@ -147,7 +147,7 @@ XmlElement? _one(Iterable<XmlElement> entries) {
   if (!iterator.moveNext()) return null;
   final value = iterator.current;
   if (iterator.moveNext()) {
-    throw const ComicDocumentException('EPUB 存在多个同类目录，无法安全确定要修改哪一个。');
+    throw ComicDocumentException(tr('EPUB 存在多个同类目录，无法安全确定要修改哪一个。'));
   }
   return value;
 }
@@ -281,20 +281,20 @@ Future<EpubNavigationPlan> _planEpubNavigation(
             c.title.length > 4096 ||
             c.title.runes.any((r) => r < 32 && r != 9 && r != 10 && r != 13),
       )) {
-    throw const ComicDocumentException('EPUB 导出需要有效且已核对的章节。');
+    throw ComicDocumentException(tr('EPUB 导出需要有效且已核对的章节。'));
   }
   final package = _EpubPackageNavigation(
     await _epubXml(archive, packagePath),
     packagePath,
   );
   if (!package.epub2 && !package.epub3) {
-    throw const ComicDocumentException('当前只导出 EPUB 2 或 EPUB 3 的原生目录。');
+    throw ComicDocumentException(tr('当前只导出 EPUB 2 或 EPUB 3 的原生目录。'));
   }
   final updates = <String, Uint8List>{};
   void write(String path, XmlDocument document) {
     final bytes = Uint8List.fromList(utf8.encode(document.toXmlString()));
     if (bytes.length > _epubXmlLimit) {
-      throw const ComicDocumentException('EPUB 目录资源过大。');
+      throw ComicDocumentException(tr('EPUB 目录资源过大。'));
     }
     updates[path] = bytes;
   }
@@ -306,7 +306,7 @@ Future<EpubNavigationPlan> _planEpubNavigation(
   for (final chapter in chapters) {
     final page = pages[chapter.pageIndex];
     if (!page.contentDocument) {
-      throw const ComicDocumentException('此章节直接指向图片资源，缺少 EPUB 阅读页，不能写入原生目录。');
+      throw ComicDocumentException(tr('此章节直接指向图片资源，缺少 EPUB 阅读页，不能写入原生目录。'));
     }
     String? fragment;
     if (anchors.at(page.path, null) != chapter.pageIndex) {
@@ -322,8 +322,8 @@ Future<EpubNavigationPlan> _planEpubNavigation(
                 .where((p) => p.path == page.path && p.image == page.image)
                 .length !=
             1) {
-          throw const ComicDocumentException(
-            'EPUB 的同一阅读页重复出现在 spine 中，无法区分章节落点。',
+          throw ComicDocumentException(
+            tr('EPUB 的同一阅读页重复出现在 spine 中，无法区分章节落点。'),
           );
         }
         final xml = editedMarkup[page.path] ??= await _epubXml(
@@ -336,7 +336,7 @@ Future<EpubNavigationPlan> _planEpubNavigation(
         final images = _epubImages(body);
         final block = images[page.image!].parent;
         if (block is! XmlElement || block.getAttribute('id') != null) {
-          throw const ComicDocumentException('EPUB 一页多图的现有锚点无法区分，未生成错误目录。');
+          throw ComicDocumentException(tr('EPUB 一页多图的现有锚点无法区分，未生成错误目录。'));
         }
         final ids = EpubComicDocument._elements(
           xml,
@@ -352,7 +352,7 @@ Future<EpubNavigationPlan> _planEpubNavigation(
         anchors._add((page.path, fragment), chapter.pageIndex);
       }
       if (fragment == null) {
-        throw const ComicDocumentException('EPUB 的章节落点无法用唯一的阅读页链接表示。');
+        throw ComicDocumentException(tr('EPUB 的章节落点无法用唯一的阅读页链接表示。'));
       }
     }
     targets.add((chapter: chapter, path: page.path, id: fragment));
@@ -402,7 +402,9 @@ Future<EpubNavigationPlan> _planEpubNavigation(
     final path = package.resource(item);
     final xml = existing == null
         ? XmlDocument.parse(
-            '<html xmlns="http://www.w3.org/1999/xhtml"><head><title>目录</title></head><body/></html>',
+            tr(
+              '<html xmlns="http://www.w3.org/1999/xhtml"><head><title>目录</title></head><body/></html>',
+            ),
           )
         : await _epubXml(archive, path);
     final body = EpubComicDocument._elements(xml, 'body').single;
@@ -416,7 +418,7 @@ Future<EpubNavigationPlan> _planEpubNavigation(
             _epubElement(
               'h1',
               prefix: body.name.prefix,
-              children: [XmlText('目录')],
+              children: [XmlText(tr('目录'))],
             ),
           ],
         );
@@ -458,7 +460,7 @@ Future<EpubNavigationPlan> _planEpubNavigation(
         ? _newNcx(package.document)
         : await _epubXml(archive, path);
     final navMap = _one(EpubComicDocument._elements(xml, 'navMap'));
-    if (navMap == null) throw const ComicDocumentException('NCX 缺少 navMap。');
+    if (navMap == null) throw ComicDocumentException(tr('NCX 缺少 navMap。'));
     final wantsPlayOrder =
         package.epub2 ||
         EpubComicDocument._elements(
@@ -537,7 +539,7 @@ XmlDocument _newNcx(XmlDocument opf) {
             ?.innerText
             .trim();
   if (uid == null || uid.isEmpty) {
-    throw const ComicDocumentException('EPUB 2 缺少建立 NCX 所需的书籍标识。');
+    throw ComicDocumentException(tr('EPUB 2 缺少建立 NCX 所需的书籍标识。'));
   }
   final title =
       EpubComicDocument._elements(opf, 'title').firstOrNull?.innerText ?? '目录';
@@ -587,7 +589,7 @@ void _ncxPlayOrder(XmlDocument xml, String path, _EpubTargetIndex anchors) {
         ?.getAttribute('src');
     final page = src == null ? null : anchors.href(path, src);
     if (page == null) {
-      throw const ComicDocumentException('NCX 包含不在漫画阅读顺序中的页码项，未重排原目录。');
+      throw ComicDocumentException(tr('NCX 包含不在漫画阅读顺序中的页码项，未重排原目录。'));
     }
     nodes.add((page, node));
   }

@@ -1,6 +1,7 @@
 import 'dart:io';
 
 import 'package:comicnotes_design/comicnotes_design.dart';
+import 'package:comicnotes_l10n/comicnotes_l10n.dart';
 import 'package:comicnotes_library/comicnotes_library.dart';
 import 'package:flutter/material.dart';
 
@@ -34,7 +35,7 @@ Future<SeriesCoverChoice?> chooseSeriesCover(
   final selection = await showDialog<Object>(
     context: context,
     builder: (context) => CNDialog(
-      title: const Text('选择系列封面'),
+      title: Text(tr('选择系列封面')),
       maxWidth: 620,
       scrollable: false,
       content: SizedBox(
@@ -115,17 +116,17 @@ Future<SeriesCoverChoice?> chooseSeriesCover(
         if (summary.series.coverUri != null)
           TextButton(
             onPressed: () => Navigator.pop(context, (uri: null)),
-            child: const Text('恢复自动'),
+            child: Text(tr('恢复自动')),
           ),
         TextButton(
           onPressed: () => Navigator.pop(context),
-          child: const Text('取消'),
+          child: Text(tr('取消')),
         ),
         if (applicationSupport != null)
           FilledButton.icon(
             onPressed: () => Navigator.pop(context, _localImage),
             icon: const Icon(CupertinoIcons.photo, size: 16),
-            label: const Text('选取图片…'),
+            label: Text(tr('选取图片…')),
           ),
       ],
     ),
@@ -133,7 +134,7 @@ Future<SeriesCoverChoice?> chooseSeriesCover(
   if (selection != _localImage) return selection as SeriesCoverChoice?;
   if (!context.mounted || applicationSupport == null) return null;
   try {
-    final file = await pickArtworkFile('选取封面');
+    final file = await pickArtworkFile(tr('选取封面'));
     if (file == null || !context.mounted) return null;
     final uri = await showCoverCropDialog(
       context,
@@ -141,7 +142,7 @@ Future<SeriesCoverChoice?> chooseSeriesCover(
       applicationSupport: applicationSupport,
       loadOriginal: () async {
         if (await file.length() > 40 * 1024 * 1024) {
-          throw const FormatException('请选取小于 40 MB 的图片');
+          throw FormatException(tr('请选取小于 40 MB 的图片'));
         }
         return file.readAsBytes();
       },
@@ -152,7 +153,7 @@ Future<SeriesCoverChoice?> chooseSeriesCover(
       cnShowNotice(
         context,
         CNNotice(
-          title: error is FormatException ? error.message : '无法打开封面图片。',
+          title: error is FormatException ? error.message : tr('无法打开封面图片。'),
           kind: CNNoticeKind.error,
         ),
         replaceCurrent: true,

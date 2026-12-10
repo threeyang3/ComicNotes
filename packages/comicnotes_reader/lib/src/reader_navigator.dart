@@ -4,6 +4,7 @@ import 'package:comicnotes_annotations/comicnotes_annotations.dart';
 import 'package:comicnotes_core/comicnotes_core.dart';
 import 'package:comicnotes_design/comicnotes_design.dart';
 import 'package:comicnotes_documents/comicnotes_documents.dart';
+import 'package:comicnotes_l10n/comicnotes_l10n.dart';
 
 /// A saved annotation and its destination label in the reader's series.
 class ReaderNavigatorAnnotation {
@@ -47,7 +48,10 @@ class ReaderNavigatorAnnotation {
 
   String get detail => [
     if (volumeLabel.isNotEmpty) volumeLabel,
-    if (pageIndex case final page?) '第 ${page + 1} 页' else '页码待核对',
+    if (pageIndex case final page?)
+      trf('第 {page} 页', {'page': page + 1})
+    else
+      tr('页码待核对'),
     kindLabel,
   ].join(' · ');
 }
@@ -147,7 +151,11 @@ class _ReaderNavigatorState extends State<ReaderNavigator> {
   void _jump() {
     final page = int.tryParse(_pageNumber.text);
     if (page == null || page < 1 || page > widget.document.pageCount) {
-      setState(() => _error = '请输入 1–${widget.document.pageCount}');
+      setState(
+        () => _error = trf('请输入 1–{pageCount}', {
+          'pageCount': widget.document.pageCount,
+        }),
+      );
       return;
     }
     Navigator.pop(context, page - 1);
@@ -161,7 +169,7 @@ class _ReaderNavigatorState extends State<ReaderNavigator> {
           keyboardType: TextInputType.number,
           inputFormatters: [FilteringTextInputFormatter.digitsOnly],
           decoration: InputDecoration(
-            labelText: '跳转页码',
+            labelText: tr('跳转页码'),
             suffixText: '/ ${widget.document.pageCount}',
             errorText: _error,
             isDense: true,
@@ -170,7 +178,7 @@ class _ReaderNavigatorState extends State<ReaderNavigator> {
         ),
       ),
       const SizedBox(width: 12),
-      FilledButton(onPressed: _jump, child: const Text('跳转')),
+      FilledButton(onPressed: _jump, child: Text(tr('跳转'))),
     ],
   );
 
@@ -209,7 +217,7 @@ class _ReaderNavigatorState extends State<ReaderNavigator> {
     children: [
       Text(status, style: const TextStyle(fontSize: 13)),
       if (widget.onRetryChapters case final retry?)
-        TextButton(onPressed: retry, child: const Text('重试目录')),
+        TextButton(onPressed: retry, child: Text(tr('重试目录'))),
     ],
   );
 
@@ -228,11 +236,14 @@ class _ReaderNavigatorState extends State<ReaderNavigator> {
       children: [
         const SizedBox(height: 12),
         _pageJump(),
-        const Padding(
+        Padding(
           padding: EdgeInsets.fromLTRB(4, 16, 4, 4),
-          child: Text('系列书签', style: TextStyle(fontWeight: FontWeight.w600)),
+          child: Text(
+            tr('系列书签'),
+            style: TextStyle(fontWeight: FontWeight.w600),
+          ),
         ),
-        Expanded(child: _annotationList(bookmarks, '这个系列还没有页面书签。')),
+        Expanded(child: _annotationList(bookmarks, tr('这个系列还没有页面书签。'))),
       ],
     );
     final notesCount = _notes.series.length;
@@ -258,9 +269,9 @@ class _ReaderNavigatorState extends State<ReaderNavigator> {
       child: CNDialog(
         title: Row(
           children: [
-            const Expanded(child: Text('导航')),
+            Expanded(child: Text(tr('导航'))),
             IconButton(
-              tooltip: '关闭导航',
+              tooltip: tr('关闭导航'),
               onPressed: () => Navigator.pop(context),
               icon: const Icon(CupertinoIcons.xmark, size: 16),
             ),
@@ -272,7 +283,7 @@ class _ReaderNavigatorState extends State<ReaderNavigator> {
             TextButton(
               onPressed: () =>
                   Navigator.pop(context, ReaderNavigatorAction.editDocument),
-              child: const Text('章节与资料…'),
+              child: Text(tr('章节与资料…')),
             ),
         ],
         content: SizedBox(
@@ -293,13 +304,21 @@ class _ReaderNavigatorState extends State<ReaderNavigator> {
                         segments: [
                           ButtonSegment(
                             value: 0,
-                            label: Text('目录 ${chapters.length}'),
+                            label: Text(
+                              trf('目录 {chaptersLength}', {
+                                'chaptersLength': chapters.length,
+                              }),
+                            ),
                           ),
                           ButtonSegment(
                             value: 1,
-                            label: Text('笔记 $notesCount'),
+                            label: Text(
+                              trf('笔记 {notesCount}', {
+                                'notesCount': notesCount,
+                              }),
+                            ),
                           ),
-                          const ButtonSegment(value: 2, label: Text('页面')),
+                          ButtonSegment(value: 2, label: Text(tr('页面'))),
                         ],
                         selected: {tabs.index},
                         onSelectionChanged: (value) =>
@@ -309,8 +328,16 @@ class _ReaderNavigatorState extends State<ReaderNavigator> {
                   else
                     TabBar(
                       tabs: [
-                        Tab(text: '目录 ${chapters.length}'),
-                        Tab(text: '笔记 $notesCount'),
+                        Tab(
+                          text: trf('目录 {chaptersLength}', {
+                            'chaptersLength': chapters.length,
+                          }),
+                        ),
+                        Tab(
+                          text: trf('笔记 {notesCount}', {
+                            'notesCount': notesCount,
+                          }),
+                        ),
                         const Tab(text: '页面'),
                       ],
                     ),
@@ -321,7 +348,7 @@ class _ReaderNavigatorState extends State<ReaderNavigator> {
                         if (chapters.isEmpty)
                           Center(
                             child: _chapterStatus(
-                              widget.chaptersStatus ?? '此卷没有可用的章节目录',
+                              widget.chaptersStatus ?? tr('此卷没有可用的章节目录'),
                             ),
                           )
                         else
@@ -343,7 +370,9 @@ class _ReaderNavigatorState extends State<ReaderNavigator> {
                                       dense: true,
                                       title: Text(chapter.title),
                                       trailing: Text(
-                                        '第 ${chapter.pageIndex + 1} 页',
+                                        trf('第 {pageIndex} 页', {
+                                          'pageIndex': chapter.pageIndex + 1,
+                                        }),
                                       ),
                                       onTap: () => Navigator.pop(
                                         context,

@@ -5,6 +5,7 @@ import 'package:flutter/material.dart';
 
 import '../documents/document_capabilities.dart';
 import 'download_queue.dart';
+import 'package:comicnotes_l10n/comicnotes_l10n.dart';
 
 bool supportsQueuedDownload(DocumentFormat format) => switch (format) {
   DocumentFormat.cbz || DocumentFormat.epub || DocumentFormat.mobi => true,
@@ -13,41 +14,41 @@ bool supportsQueuedDownload(DocumentFormat format) => switch (format) {
 };
 
 String downloadQueueReason(String? reason) => switch (reason) {
-  'chooseSource' => '请选择下载来源',
-  'sourceUnavailable' || 'sourceRevoked' => '所选来源不可用，请检查来源账号',
-  'unauthorized' || 'authRequired' => '所选来源需要重新授权',
-  'forbidden' => '当前文件无访问权限',
-  'originalUnavailable' => '当前来源限制访问此文件的原件',
-  'sourceRestoring' => '等待来源账号恢复',
-  'missingDocument' => '书库已没有此文件',
-  'notFound' => '所选来源找不到此文件',
-  'unsupported' => '此文件或来源不支持离线下载',
+  'chooseSource' => tr('请选择下载来源'),
+  'sourceUnavailable' || 'sourceRevoked' => tr('所选来源不可用，请检查来源账号'),
+  'unauthorized' || 'authRequired' => tr('所选来源需要重新授权'),
+  'forbidden' => tr('当前文件无访问权限'),
+  'originalUnavailable' => tr('当前来源限制访问此文件的原件'),
+  'sourceRestoring' => tr('等待来源账号恢复'),
+  'missingDocument' => tr('书库已没有此文件'),
+  'notFound' => tr('所选来源找不到此文件'),
+  'unsupported' => tr('此文件或来源不支持离线下载'),
   'formatUnavailableOnDevice' =>
     DocumentCapabilities.all.pdf
-        ? '此任务上次因设备格式限制暂停，可以重试'
+        ? tr('此任务上次因设备格式限制暂停，可以重试')
         : DocumentCapabilities.pdfUnavailable,
-  'rangeUnsupported' => '服务器不支持分段读取，请将文件下载到本机后导入',
-  'alreadyLocal' => '已有本机副本，已跳过',
-  'interrupted' => '上次下载中断，继续时会核对可恢复的暂存内容',
-  'timeout' => '来源响应超时，请手动重试',
-  'offline' => '网络离线，请恢复连接后继续',
-  'diskFull' => '磁盘空间不足',
-  'permissionDenied' => '下载目录不可写，请检查文件权限',
-  'storageUnavailable' => '下载目录暂不可访问，请接回存储设备或重新授权原目录',
-  'storageUnsupported' => '此位置无法安全保存下载，请在资料文件夹中选择其他位置',
-  'cleanupRequired' || 'deleting' => '下载文件待清理，请重启后重试',
-  'quarantined' => '下载文件待核实，请在卷册详情处理',
-  'versionChanged' || 'pageMapMismatch' => '文件版本或页面映射已改变',
-  'integrity' => '文件内容已改变或校验失败，原阅读记录仍保留',
-  'invalidRead' || 'invalidLength' => '来源返回的文件长度不正确',
-  'queueStorage' => '队列保存失败，请检查本机资料库后继续',
-  _ => '读取、写入或校验未完成，请重试',
+  'rangeUnsupported' => tr('服务器不支持分段读取，请将文件下载到本机后导入'),
+  'alreadyLocal' => tr('已有本机副本，已跳过'),
+  'interrupted' => tr('上次下载中断，继续时会核对可恢复的暂存内容'),
+  'timeout' => tr('来源响应超时，请手动重试'),
+  'offline' => tr('网络离线，请恢复连接后继续'),
+  'diskFull' => tr('磁盘空间不足'),
+  'permissionDenied' => tr('下载目录不可写，请检查文件权限'),
+  'storageUnavailable' => tr('下载目录暂不可访问，请接回存储设备或重新授权原目录'),
+  'storageUnsupported' => tr('此位置无法安全保存下载，请在资料文件夹中选择其他位置'),
+  'cleanupRequired' || 'deleting' => tr('下载文件待清理，请重启后重试'),
+  'quarantined' => tr('下载文件待核实，请在卷册详情处理'),
+  'versionChanged' || 'pageMapMismatch' => tr('文件版本或页面映射已改变'),
+  'integrity' => tr('文件内容已改变或校验失败，原阅读记录仍保留'),
+  'invalidRead' || 'invalidLength' => tr('来源返回的文件长度不正确'),
+  'queueStorage' => tr('队列保存失败，请检查本机资料库后继续'),
+  _ => tr('读取、写入或校验未完成，请重试'),
 };
 
 String downloadSourceLabel(DownloadQueue queue, SourceId source) =>
     queue.offline.registry.contains(source)
     ? queue.offline.registry.require(source).displayName
-    : '来源未连接';
+    : tr('来源未连接');
 
 Future<DocumentReplicaId?> chooseDownloadSource(
   BuildContext context,
@@ -63,14 +64,14 @@ Future<DocumentReplicaId?> chooseDownloadSource(
   String label(int index) {
     final name = names[index];
     return names.where((other) => other == name).length > 1
-        ? '$name · 副本 ${index + 1}'
+        ? trf('{name} · 副本 {index}', {'name': name, 'index': index + 1})
         : name;
   }
 
   if (CNNativeForms.available) {
     final selected = await CNNativeForms.show(
-      title: '选择下载来源',
-      submit: '选择',
+      title: tr('选择下载来源'),
+      submit: tr('选择'),
       fields: [
         {
           'id': 'source',
@@ -89,7 +90,7 @@ Future<DocumentReplicaId?> chooseDownloadSource(
   return showDialog<DocumentReplicaId>(
     context: context,
     builder: (context) => CNDialog(
-      title: const Text('选择下载来源'),
+      title: Text(tr('选择下载来源')),
       content: Column(
         mainAxisSize: MainAxisSize.min,
         children: [
@@ -105,7 +106,7 @@ Future<DocumentReplicaId?> chooseDownloadSource(
       actions: [
         TextButton(
           onPressed: () => Navigator.pop(context),
-          child: const Text('取消'),
+          child: Text(tr('取消')),
         ),
       ],
     ),
@@ -127,13 +128,14 @@ void finishDownloadEnqueue(
   final mac = CNTheme.usesDesktopControls(context);
   final details = [
     for (final (result, label) in [
-      (DownloadEnqueueResult.added, mac ? '已排队' : '新增排队'),
-      (DownloadEnqueueResult.alreadyLocal, '已有本机副本'),
-      (DownloadEnqueueResult.alreadyQueued, '已在队列'),
-      (DownloadEnqueueResult.needsSource, '来源需确认'),
-      (DownloadEnqueueResult.missingDocument, '文件不可用'),
+      (DownloadEnqueueResult.added, mac ? tr('已排队') : tr('新增排队')),
+      (DownloadEnqueueResult.alreadyLocal, tr('已有本机副本')),
+      (DownloadEnqueueResult.alreadyQueued, tr('已在队列')),
+      (DownloadEnqueueResult.needsSource, tr('来源需确认')),
+      (DownloadEnqueueResult.missingDocument, tr('文件不可用')),
     ])
-      if (counts[result] case final count?) '$label $count 个',
+      if (counts[result] case final count?)
+        trf('{label} {count} 个', {'label': label, 'count': count}),
   ];
   if (mac) {
     cnShowNotice(
@@ -150,7 +152,11 @@ void finishDownloadEnqueue(
         content: Text(
           [
             if (results.isNotEmpty)
-              '${failure == null ? '所选' : '已处理'} ${results.length} 个文件，${details.join('，')}。',
+              trf('{null} {resultsLength} 个文件，{join}。', {
+                'null': failure == null ? '所选' : '已处理',
+                'resultsLength': results.length,
+                'join': details.join('，'),
+              }),
             if (failure != null) downloadQueueReason(failure),
           ].join(' '),
         ),
@@ -167,22 +173,32 @@ CNNotice _downloadNotice(
     final MapEntry(key: result, value: count) = counts.entries.single;
     return switch (result) {
       DownloadEnqueueResult.added => CNNotice(
-        title: count == 1 ? '已加入下载队列' : '已将 $count 个文件加入下载队列',
+        title: count == 1
+            ? tr('已加入下载队列')
+            : trf('已将 {count} 个文件加入下载队列', {'count': count}),
         kind: CNNoticeKind.download,
       ),
       DownloadEnqueueResult.alreadyLocal => CNNotice(
-        title: count == 1 ? '已有本机副本' : '$count 个文件已有本机副本',
+        title: count == 1
+            ? tr('已有本机副本')
+            : trf('{count} 个文件已有本机副本', {'count': count}),
       ),
       DownloadEnqueueResult.alreadyQueued => CNNotice(
-        title: count == 1 ? '已在下载队列' : '$count 个文件已在下载队列',
+        title: count == 1
+            ? tr('已在下载队列')
+            : trf('{count} 个文件已在下载队列', {'count': count}),
       ),
       DownloadEnqueueResult.needsSource => CNNotice(
-        title: count == 1 ? '下载来源需要确认' : '$count 个文件的下载来源需要确认',
-        detail: '请在下载队列中检查来源。',
+        title: count == 1
+            ? tr('下载来源需要确认')
+            : trf('{count} 个文件的下载来源需要确认', {'count': count}),
+        detail: tr('请在下载队列中检查来源。'),
         kind: CNNoticeKind.warning,
       ),
       DownloadEnqueueResult.missingDocument => CNNotice(
-        title: count == 1 ? '文件不可用' : '$count 个文件不可用',
+        title: count == 1
+            ? tr('文件不可用')
+            : trf('{count} 个文件不可用', {'count': count}),
         kind: CNNoticeKind.warning,
       ),
     };
@@ -194,16 +210,16 @@ CNNotice _downloadNotice(
       counts.containsKey(DownloadEnqueueResult.missingDocument) ||
       failure != null;
   final (title, kind) = switch ((added, needsAttention)) {
-    (true, true) => ('部分文件需要检查', CNNoticeKind.warning),
-    (false, true) when failure != null => ('未能加入下载队列', CNNoticeKind.error),
-    (false, true) => ('有文件需要检查', CNNoticeKind.warning),
-    (true, false) => ('下载队列已更新', CNNoticeKind.download),
-    (false, false) => ('无需新增下载', CNNoticeKind.info),
+    (true, true) => (tr('部分文件需要检查'), CNNoticeKind.warning),
+    (false, true) when failure != null => (tr('未能加入下载队列'), CNNoticeKind.error),
+    (false, true) => (tr('有文件需要检查'), CNNoticeKind.warning),
+    (true, false) => (tr('下载队列已更新'), CNNoticeKind.download),
+    (false, false) => (tr('无需新增下载'), CNNoticeKind.info),
   };
   return CNNotice(
     title: title,
     detail: [
-      if (details.isNotEmpty) '${details.join('，')}。',
+      if (details.isNotEmpty) trf('{join}。', {'join': details.join('，')}),
       if (failure != null) downloadQueueReason(failure),
     ].join(' '),
     kind: kind,
@@ -220,13 +236,18 @@ OfflineStatus? activeDownloadStatus(
 }
 
 String activeDownloadLabel(OfflineStatus? status) => switch (status?.phase) {
-  OfflinePhase.preparing => '正在准备下载',
-  OfflinePhase.transferring when status!.size > 0 =>
-    '下载中 · ${_formatBytes(status.written)} / ${_formatBytes(status.size)}',
-  OfflinePhase.transferring => '下载中 · 大小待确认',
-  OfflinePhase.verifying => '校验中',
-  OfflinePhase.publishing => '保存中',
-  _ => '检查文件',
+  OfflinePhase.preparing => tr('正在准备下载'),
+  OfflinePhase.transferring when status!.size > 0 => trf(
+    '下载中 · {written} / {size}',
+    {
+      'written': _formatBytes(status.written),
+      'size': _formatBytes(status.size),
+    },
+  ),
+  OfflinePhase.transferring => tr('下载中 · 大小待确认'),
+  OfflinePhase.verifying => tr('校验中'),
+  OfflinePhase.publishing => tr('保存中'),
+  _ => tr('检查文件'),
 };
 
 String _formatBytes(int bytes) {
@@ -241,7 +262,7 @@ String downloadSpeedLabel(double bytesPerSecond) =>
     '${_formatBytes(bytesPerSecond.round())}/s';
 
 String retainedDownloadLabel(int bytes) =>
-    '保留 ${_formatBytes(bytes)} · 重试时核对来源后续传';
+    trf('保留 {bytes} · 重试时核对来源后续传', {'bytes': _formatBytes(bytes)});
 
 double? downloadFraction(OfflineStatus? status) =>
     status?.phase == OfflinePhase.transferring && status!.size > 0

@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import 'package:comicnotes_editorial_native/comicnotes_editorial_native.dart';
+import 'package:comicnotes_l10n/comicnotes_l10n.dart';
 import 'package:comicnotes_translation/comicnotes_translation.dart';
 
 import '../../platform/keychain_credential_store.dart';
@@ -52,7 +53,7 @@ final class JapaneseReadingService {
   void _check(TranslationCancellation token) {
     token.throwIfCancelled();
     if (_closed || !(isCurrent?.call() ?? true)) {
-      throw const TranslationCancelled();
+      throw TranslationCancelled();
     }
   }
 
@@ -70,7 +71,7 @@ final class JapaneseReadingService {
     _check(token);
     final result = await Future.any([
       work,
-      token.whenCancelled.then<T>((_) => throw const TranslationCancelled()),
+      token.whenCancelled.then<T>((_) => throw TranslationCancelled()),
     ]);
     _check(token);
     return result;
@@ -93,7 +94,7 @@ final class JapaneseReadingService {
         throw TranslationFailure(
           availability.available ? 'resources_not_ready' : 'unsupported',
           availability.available
-              ? '请先点击“准备系统语言资源”，再使用普通翻译。'
+              ? tr('请先点击“准备系统语言资源”，再使用普通翻译。')
               : availability.message,
         );
       }
@@ -105,16 +106,12 @@ final class JapaneseReadingService {
       );
       final translated = result['selection'];
       if (translated == null || translated.trim().isEmpty) {
-        throw const TranslationFailure('response', '系统没有返回此词句的译文。');
+        throw TranslationFailure('response', tr('系统没有返回此词句的译文。'));
       }
       return translated;
     } on TimeoutException {
       unawaited(apple.cancel(id).catchError((Object _) {}));
-      throw const TranslationFailure(
-        'timeout',
-        '系统翻译超时，请稍后重试。',
-        retryable: true,
-      );
+      throw TranslationFailure('timeout', tr('系统翻译超时，请稍后重试。'), retryable: true);
     } finally {
       unsubscribe();
       _active.remove(token);
@@ -153,9 +150,9 @@ final class JapaneseReadingService {
         token,
       );
       if (key == null || key.trim().isEmpty) {
-        throw const TranslationFailure(
+        throw TranslationFailure(
           'configuration',
-          '请先在 DeepL 设置中填写此 API 地址的密钥。',
+          tr('请先在 DeepL 设置中填写此 API 地址的密钥。'),
         );
       }
       final created = deeplFactory(config, key);
@@ -169,7 +166,7 @@ final class JapaneseReadingService {
       );
       final translated = result['selection'];
       if (translated == null || translated.trim().isEmpty) {
-        throw const TranslationFailure('response', 'DeepL 没有返回此词句的译文。');
+        throw TranslationFailure('response', tr('DeepL 没有返回此词句的译文。'));
       }
       return translated;
     } finally {
@@ -187,10 +184,7 @@ final class JapaneseReadingService {
     _check(token);
     final config = _currentSettings();
     if (!config.onlineConfigured) {
-      throw const TranslationFailure(
-        'configuration',
-        '请先配置 DeepSeek 或其他 AI 服务。',
-      );
+      throw TranslationFailure('configuration', tr('请先配置 DeepSeek 或其他 AI 服务。'));
     }
     _active.add(token);
     TranslationProvider? provider;
@@ -201,7 +195,7 @@ final class JapaneseReadingService {
         token,
       );
       if (key == null || key.trim().isEmpty) {
-        throw const TranslationFailure('configuration', '请在 AI 服务设置中填写密钥。');
+        throw TranslationFailure('configuration', tr('请在 AI 服务设置中填写密钥。'));
       }
       final created = translationFactory(config, key);
       provider = created;
@@ -214,7 +208,7 @@ final class JapaneseReadingService {
       );
       final translated = result['selection'];
       if (translated == null || translated.trim().isEmpty) {
-        throw const TranslationFailure('response', 'AI 服务没有返回所选正文的译文。');
+        throw TranslationFailure('response', tr('AI 服务没有返回所选正文的译文。'));
       }
       return translated;
     } finally {
@@ -235,10 +229,7 @@ final class JapaneseReadingService {
     _check(token);
     final config = _currentSettings();
     if (!config.onlineConfigured) {
-      throw const TranslationFailure(
-        'configuration',
-        '请先配置 DeepSeek 或其他 AI 服务。',
-      );
+      throw TranslationFailure('configuration', tr('请先配置 DeepSeek 或其他 AI 服务。'));
     }
     final cacheKey = ChatCompletionsTranslationProvider.explanationCacheKey(
       endpoint: Uri.parse(config.endpoint),
@@ -260,7 +251,7 @@ final class JapaneseReadingService {
         token,
       );
       if (key == null || key.trim().isEmpty) {
-        throw const TranslationFailure('configuration', '请在 AI 服务设置中填写密钥。');
+        throw TranslationFailure('configuration', tr('请在 AI 服务设置中填写密钥。'));
       }
       final created = lookupFactory(config, key);
       provider = created;

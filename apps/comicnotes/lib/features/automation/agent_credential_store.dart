@@ -1,6 +1,8 @@
 import 'dart:io';
 import 'dart:math';
 
+import 'package:comicnotes_l10n/comicnotes_l10n.dart';
+
 /// Safe, actionable errors; never include a token or a native Keychain error.
 class AgentCredentialException implements Exception {
   const AgentCredentialException(this.message);
@@ -30,7 +32,7 @@ class AgentCredentialStore {
     final text = value.trim();
     if (text != _requiresAuthorization.trim() &&
         !_referencePattern.hasMatch(text)) {
-      throw const AgentCredentialException('本机 Agent 凭据引用无效，请重新授权。');
+      throw AgentCredentialException(tr('本机 Agent 凭据引用无效，请重新授权。'));
     }
     return '$text\n';
   }
@@ -41,25 +43,25 @@ class AgentCredentialStore {
       // Do not mistake an unreadable parent for an absent legacy reference.
       await for (final entry in file.parent.list(followLinks: false)) {
         if (entry.path == file.path) {
-          throw const AgentCredentialException('无法读取本机 Agent 凭据引用。');
+          throw AgentCredentialException(tr('无法读取本机 Agent 凭据引用。'));
         }
       }
       return null;
     }
     if (type != FileSystemEntityType.file || await file.length() > 128) {
-      throw const AgentCredentialException('本机 Agent 凭据引用无效，请重新授权。');
+      throw AgentCredentialException(tr('本机 Agent 凭据引用无效，请重新授权。'));
     }
     try {
       return canonicalReference(await file.readAsString());
     } on FormatException {
-      throw const AgentCredentialException('本机 Agent 凭据引用无效，请重新授权。');
+      throw AgentCredentialException(tr('本机 Agent 凭据引用无效，请重新授权。'));
     }
   }
 
   Future<String?> readToken() async {
     final saved = await _readReference(reference);
     if (saved == _requiresAuthorization) {
-      throw const AgentCredentialException('请重新授权本机 Agent，并更新客户端配置。');
+      throw AgentCredentialException(tr('请重新授权本机 Agent，并更新客户端配置。'));
     }
     final key = saved == null
         ? legacyKey
@@ -67,7 +69,7 @@ class AgentCredentialStore {
     final token = await _readSecret(key);
     if ((saved != null && token == null) || token == '') {
       // Never fall back to an older credential after a new reference exists.
-      throw const AgentCredentialException('本机 Agent 凭据不可用，请重新授权并更新客户端配置。');
+      throw AgentCredentialException(tr('本机 Agent 凭据不可用，请重新授权并更新客户端配置。'));
     }
     return token;
   }
@@ -75,7 +77,7 @@ class AgentCredentialStore {
   /// Use a new primary key: updating the denied legacy item would fail again.
   /// Publish the non-secret reference only after successful write and readback.
   Future<void> saveToken(String token) async {
-    if (token.isEmpty) throw const AgentCredentialException('Agent 凭据不能为空。');
+    if (token.isEmpty) throw AgentCredentialException(tr('Agent 凭据不能为空。'));
     final random = Random.secure();
     final id = List.generate(
       16,
@@ -84,7 +86,7 @@ class AgentCredentialStore {
     final key = '$legacyKey/credential/$id';
     await _writeSecret(key, token);
     if (await _readSecret(key) != token) {
-      throw const AgentCredentialException('新 Agent 凭据无法读回，尚未切换，请检查钥匙串后重试。');
+      throw AgentCredentialException(tr('新 Agent 凭据无法读回，尚未切换，请检查钥匙串后重试。'));
     }
     await _publishReference(reference, 'v1:$id\n');
     // No deletion or ACL changes: a denied item may belong to an older build.

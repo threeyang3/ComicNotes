@@ -1,4 +1,5 @@
 import 'package:comicnotes_design/comicnotes_design.dart';
+import 'package:comicnotes_l10n/comicnotes_l10n.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
@@ -105,7 +106,7 @@ class _GenreTagsPageState extends State<GenreTagsPage> {
             return count == 0 ? a.compareTo(b) : count;
           });
     final heading = Text(
-      '题材标签',
+      tr('题材标签'),
       style: Theme.of(context).textTheme.displaySmall!.copyWith(
         fontSize: 28,
         fontWeight: FontWeight.w700,
@@ -141,8 +142,8 @@ class _GenreTagsPageState extends State<GenreTagsPage> {
                   const SizedBox(height: 8),
                   Text(
                     query.isEmpty
-                        ? '${widget.tagCounts.length} 个标签'
-                        : '${tags.length} 个匹配标签',
+                        ? trf('{count} 个标签', {'count': widget.tagCounts.length})
+                        : trf('{count} 个匹配标签', {'count': tags.length}),
                     style: TextStyle(
                       fontSize: 12,
                       color: palette.textSecondary,
@@ -168,8 +169,8 @@ class _GenreTagsPageState extends State<GenreTagsPage> {
                               const SizedBox(height: 12),
                               Text(
                                 widget.tagCounts.isEmpty
-                                    ? '还没有题材标签'
-                                    : '没有找到匹配的标签',
+                                    ? tr('还没有题材标签')
+                                    : tr('没有找到匹配的标签'),
                                 style: TextStyle(
                                   fontSize: 15,
                                   color: palette.textPrimary,
@@ -178,8 +179,8 @@ class _GenreTagsPageState extends State<GenreTagsPage> {
                               const SizedBox(height: 6),
                               Text(
                                 widget.tagCounts.isEmpty
-                                    ? '为作品匹配 Bangumi 信息后，可在这里按题材浏览。'
-                                    : '试试其他关键词，或清除搜索查看全部标签。',
+                                    ? tr('为作品匹配 Bangumi 信息后，可在这里按题材浏览。')
+                                    : tr('试试其他关键词，或清除搜索查看全部标签。'),
                                 textAlign: TextAlign.center,
                                 style: TextStyle(
                                   fontSize: 13,
@@ -246,7 +247,9 @@ class _GenreTagsPageState extends State<GenreTagsPage> {
                                         ),
                                         const SizedBox(height: 3),
                                         Text(
-                                          '${widget.tagCounts[tag]} 个作品',
+                                          trf('{count} 个作品', {
+                                            'count': widget.tagCounts[tag],
+                                          }),
                                           style: TextStyle(
                                             fontSize: 11,
                                             color: palette.textSecondary,
@@ -292,7 +295,7 @@ class _GenreTagsPageState extends State<GenreTagsPage> {
       focusNode: _searchFocus,
       style: const TextStyle(fontSize: 13),
       decoration: InputDecoration(
-        hintText: '搜索题材标签',
+        hintText: tr('搜索题材标签'),
         contentPadding: const EdgeInsets.symmetric(
           horizontal: 12,
           vertical: 12,
@@ -309,7 +312,7 @@ class _GenreTagsPageState extends State<GenreTagsPage> {
         suffixIcon: _search.text.isEmpty
             ? null
             : IconButton(
-                tooltip: '清除标签搜索',
+                tooltip: tr('清除标签搜索'),
                 icon: const Icon(CupertinoIcons.xmark_circle_fill, size: 15),
                 onPressed: () {
                   _search.clear();

@@ -1,4 +1,5 @@
 import 'package:comicnotes_design/comicnotes_design.dart';
+import 'package:comicnotes_l10n/comicnotes_l10n.dart';
 import 'package:flutter/cupertino.dart' show CupertinoSlidingSegmentedControl;
 import 'package:flutter/material.dart';
 
@@ -32,7 +33,7 @@ Future<LibraryColumnSettings?> showLibraryColumnSettings(
   final columns = initialSlots.where(defaults.contains).toList();
   String columnLabel(LibraryListColumn column) =>
       singleBooks ? column.label : column.seriesLabel;
-  final titleLabel = singleBooks ? '书名' : '作品';
+  final titleLabel = singleBooks ? tr('书名') : tr('作品');
   final selected =
       initialColumns?.toSet() ??
       {
@@ -46,7 +47,7 @@ Future<LibraryColumnSettings?> showLibraryColumnSettings(
     builder: (context) => StatefulBuilder(
       builder: (context, refresh) {
         Widget styleButton(LibraryListColumn column, String label) => Semantics(
-          label: '自定义$label',
+          label: trf('自定义{label}', {'label': label}),
           child: IconButton(
             key: ValueKey('library-column-style-${column.name}'),
             icon: const Icon(CupertinoIcons.pencil, size: 15),
@@ -130,7 +131,7 @@ Future<LibraryColumnSettings?> showLibraryColumnSettings(
         );
         return CNDialog(
           maxWidth: 390,
-          title: Text(singleBooks ? '单本栏目' : '系列栏目'),
+          title: Text(singleBooks ? tr('单本栏目') : tr('系列栏目')),
           content: SizedBox(
             width: 346,
             child: Column(
@@ -141,20 +142,26 @@ Future<LibraryColumnSettings?> showLibraryColumnSettings(
                   children: [
                     Expanded(
                       child: Text(
-                        '显示方式',
+                        tr('显示方式'),
                         style: caption.copyWith(fontWeight: FontWeight.w600),
                       ),
                     ),
                     CupertinoSlidingSegmentedControl<bool>(
                       groupValue: automatic,
-                      children: const {
+                      children: {
                         true: Padding(
-                          padding: EdgeInsets.symmetric(horizontal: 9),
-                          child: Text('自动适配', style: TextStyle(fontSize: 12)),
+                          padding: const EdgeInsets.symmetric(horizontal: 9),
+                          child: Text(
+                            tr('自动适配'),
+                            style: const TextStyle(fontSize: 12),
+                          ),
                         ),
                         false: Padding(
-                          padding: EdgeInsets.symmetric(horizontal: 9),
-                          child: Text('自定义', style: TextStyle(fontSize: 12)),
+                          padding: const EdgeInsets.symmetric(horizontal: 9),
+                          child: Text(
+                            tr('自定义'),
+                            style: const TextStyle(fontSize: 12),
+                          ),
                         ),
                       },
                       onValueChanged: (value) {
@@ -169,11 +176,14 @@ Future<LibraryColumnSettings?> showLibraryColumnSettings(
                   child: Row(
                     mainAxisAlignment: MainAxisAlignment.spaceBetween,
                     children: [
-                      Text('拖动调整顺序', style: caption),
+                      Text(tr('拖动调整顺序'), style: caption),
                       Text(
                         automatic
-                            ? '随窗口宽度调整'
-                            : '显示 ${enabled + 1} / ${defaults.length + 1} 列',
+                            ? tr('随窗口宽度调整')
+                            : trf('显示 {enabled} / {total} 列', {
+                                'enabled': enabled + 1,
+                                'total': defaults.length + 1,
+                              }),
                         style: caption,
                       ),
                     ],
@@ -207,7 +217,7 @@ Future<LibraryColumnSettings?> showLibraryColumnSettings(
                                 titleLabel,
                               ),
                             ),
-                            Text('始终显示', style: caption),
+                            Text(tr('始终显示'), style: caption),
                             const SizedBox(width: 4),
                             styleButton(LibraryListColumn.title, titleLabel),
                           ],
@@ -250,7 +260,9 @@ Future<LibraryColumnSettings?> showLibraryColumnSettings(
                                       // Flutter tooltips in a reparented row can
                                       // mutate that Overlay during layout.
                                       child: Semantics(
-                                        label: '拖动调整${columnLabel(column)}的位置',
+                                        label: trf('拖动调整{label}的位置', {
+                                          'label': columnLabel(column),
+                                        }),
                                         child: MouseRegion(
                                           cursor: SystemMouseCursors.grab,
                                           child: SizedBox(
@@ -333,15 +345,15 @@ Future<LibraryColumnSettings?> showLibraryColumnSettings(
             if (initialColumns != null)
               TextButton(
                 onPressed: () => apply(auto: true),
-                child: const Text('恢复自动'),
+                child: Text(tr('恢复自动')),
               ),
             TextButton(
               onPressed: () => Navigator.pop(context),
-              child: const Text('取消'),
+              child: Text(tr('取消')),
             ),
             FilledButton(
               onPressed: () => apply(auto: automatic),
-              child: const Text('应用'),
+              child: Text(tr('应用')),
             ),
           ],
         );
@@ -397,7 +409,7 @@ class _ColumnStyleDialogState extends State<_ColumnStyleDialog> {
     );
     return CNDialog(
       maxWidth: 420,
-      title: Text('自定义${widget.label}'),
+      title: Text(trf('自定义{label}', {'label': widget.label})),
       content: SizedBox(
         width: 360,
         child: Column(
@@ -408,7 +420,7 @@ class _ColumnStyleDialogState extends State<_ColumnStyleDialog> {
               controller: _title,
               onChanged: (_) => setState(() {}),
               decoration: InputDecoration(
-                labelText: '栏目名称',
+                labelText: tr('栏目名称'),
                 hintText: widget.label,
               ),
             ),
@@ -416,13 +428,17 @@ class _ColumnStyleDialogState extends State<_ColumnStyleDialog> {
             TextField(
               controller: _template,
               onChanged: (_) => setState(() {}),
-              decoration: const InputDecoration(
-                labelText: '内容格式',
-                hintText: '{值}',
+              decoration: InputDecoration(
+                labelText: tr('内容格式'),
+                hintText: '{值}', // l10n-ignore
               ),
             ),
             const SizedBox(height: 6),
-            Text('可用占位符 ${column.tokens.join('、')}。留空使用默认格式。'),
+            Text(
+              trf('可用占位符 {tokens}。留空使用默认格式。', {
+                'tokens': column.tokens.join('、'),
+              }),
+            ),
             const SizedBox(height: 12),
             Container(
               width: double.infinity,
@@ -452,13 +468,13 @@ class _ColumnStyleDialogState extends State<_ColumnStyleDialog> {
             title: null,
             template: null,
           )),
-          child: const Text('恢复默认'),
+          child: Text(tr('恢复默认')),
         ),
         TextButton(
           onPressed: () => Navigator.pop(context),
-          child: const Text('取消'),
+          child: Text(tr('取消')),
         ),
-        FilledButton(onPressed: _save, child: const Text('确定')),
+        FilledButton(onPressed: _save, child: Text(tr('确定'))),
       ],
     );
   }

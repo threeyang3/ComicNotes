@@ -3,6 +3,7 @@ import 'dart:typed_data';
 import 'dart:ui' as ui;
 
 import 'package:comicnotes_design/comicnotes_design.dart';
+import 'package:comicnotes_l10n/comicnotes_l10n.dart';
 import 'package:flutter/material.dart';
 
 import 'cover_crop.dart';
@@ -133,7 +134,7 @@ class _CoverCropDialogState extends State<CoverCropDialog> {
       if (!mounted || request != _request) return;
       setState(() {
         _loading = false;
-        _loadError = '无法读取封面，请确认漫画或封面图片仍可访问。';
+        _loadError = tr('无法读取封面，请确认漫画或封面图片仍可访问。');
       });
     }
   }
@@ -154,8 +155,8 @@ class _CoverCropDialogState extends State<CoverCropDialog> {
       setState(() {
         _saving = false;
         _saveError = widget.background
-            ? '背景保存失败，请检查可用空间后重试。'
-            : '封面保存失败，请检查可用空间后重试。';
+            ? tr('背景保存失败，请检查可用空间后重试。')
+            : tr('封面保存失败，请检查可用空间后重试。');
       });
     }
   }
@@ -181,7 +182,10 @@ class _CoverCropDialogState extends State<CoverCropDialog> {
       child: CNDialog(
         maxWidth: 840,
         title: Text(
-          '${widget.background ? '裁剪封面作为背景' : '裁剪封面'} · ${widget.title}',
+          trf('{tr} · {title}', {
+            'tr': widget.background ? tr('裁剪封面作为背景') : tr('裁剪封面'),
+            'title': widget.title,
+          }),
           maxLines: 2,
         ),
         content: SizedBox(
@@ -197,9 +201,9 @@ class _CoverCropDialogState extends State<CoverCropDialog> {
                 ),
               if (widget.loadComicOriginal != null) ...[
                 CNSegmentedButton<bool>(
-                  segments: const [
-                    ButtonSegment(value: false, label: Text('当前封面')),
-                    ButtonSegment(value: true, label: Text('原漫画封面')),
+                  segments: [
+                    ButtonSegment(value: false, label: Text(tr('当前封面'))),
+                    ButtonSegment(value: true, label: Text(tr('原漫画封面'))),
                   ],
                   selected: {_comicOriginal},
                   onSelectionChanged: _saving
@@ -249,13 +253,13 @@ class _CoverCropDialogState extends State<CoverCropDialog> {
                 if (_loadError != null)
                   TextButton(
                     onPressed: _loading || _saving ? null : _load,
-                    child: const Text('重新载入'),
+                    child: Text(tr('重新载入')),
                   ),
               ],
               const SizedBox(height: 10),
               CNPopupMenuButton<CoverCropPreset>(
                 key: const ValueKey('cover-crop-preset-menu'),
-                tooltip: '裁剪比例',
+                tooltip: tr('裁剪比例'),
                 enabled: ready,
                 initialValue: _preset,
                 itemBuilder: (_) => [
@@ -290,7 +294,7 @@ class _CoverCropDialogState extends State<CoverCropDialog> {
                   child: Row(
                     mainAxisSize: MainAxisSize.min,
                     children: [
-                      Text('比例：${_presetLabel(_preset)}'),
+                      Text(trf('比例：{label}', {'label': _presetLabel(_preset)})),
                       const SizedBox(width: 6),
                       const Icon(CupertinoIcons.chevron_down, size: 12),
                     ],
@@ -312,7 +316,7 @@ class _CoverCropDialogState extends State<CoverCropDialog> {
                           : CupertinoIcons.photo,
                       size: 16,
                     ),
-                    label: Text(_showOriginal ? '返回选区' : '查看原图'),
+                    label: Text(_showOriginal ? tr('返回选区') : tr('查看原图')),
                   ),
                   TextButton.icon(
                     key: const ValueKey('cover-crop-reset'),
@@ -324,16 +328,16 @@ class _CoverCropDialogState extends State<CoverCropDialog> {
                       fallback: CupertinoIcons.refresh,
                       size: 16,
                     ),
-                    label: const Text('重置选区'),
+                    label: Text(tr('重置选区')),
                   ),
                 ],
               ),
               Text(
                 widget.background
-                    ? '拖动选区移动，拖动四角调整大小。保存后可在作品首页看到背景。'
+                    ? tr('拖动选区移动，拖动四角调整大小。保存后可在作品首页看到背景。')
                     : _preset == CoverCropPreset.standardCoverFrame
-                    ? '把 2:3 选框拖到正封上，再拖动四角缩放，让书脊和封皮边缘留在框外。'
-                    : '拖动选区移动，拖动四角调整大小。仅保存封面副本，原漫画保持完整。',
+                    ? tr('把 2:3 选框拖到正封上，再拖动四角缩放，让书脊和封皮边缘留在框外。')
+                    : tr('拖动选区移动，拖动四角调整大小。仅保存封面副本，原漫画保持完整。'),
               ),
             ],
           ),
@@ -341,7 +345,7 @@ class _CoverCropDialogState extends State<CoverCropDialog> {
         actions: [
           TextButton(
             onPressed: _saving ? null : () => Navigator.of(context).pop(),
-            child: const Text('取消'),
+            child: Text(tr('取消')),
           ),
           FilledButton.icon(
             key: const ValueKey('cover-crop-save'),
@@ -358,10 +362,10 @@ class _CoverCropDialogState extends State<CoverCropDialog> {
                   ),
             label: Text(
               _saving
-                  ? '正在保存…'
+                  ? tr('正在保存…')
                   : widget.background
-                  ? '保存背景'
-                  : '保存封面',
+                  ? tr('保存背景')
+                  : tr('保存封面'),
             ),
           ),
         ],
@@ -371,12 +375,12 @@ class _CoverCropDialogState extends State<CoverCropDialog> {
 }
 
 String _presetLabel(CoverCropPreset preset) => switch (preset) {
-  CoverCropPreset.free => '自由',
-  CoverCropPreset.standardCoverFrame => '标准封面框（2:3）',
+  CoverCropPreset.free => tr('自由'),
+  CoverCropPreset.standardCoverFrame => tr('标准封面框（2:3）'),
   CoverCropPreset.portrait => '2:3',
   CoverCropPreset.book => '3:4',
   CoverCropPreset.square => '1:1',
   CoverCropPreset.landscape => '16:9',
-  CoverCropPreset.leftHalf => '左半页',
-  CoverCropPreset.rightHalf => '右半页',
+  CoverCropPreset.leftHalf => tr('左半页'),
+  CoverCropPreset.rightHalf => tr('右半页'),
 };

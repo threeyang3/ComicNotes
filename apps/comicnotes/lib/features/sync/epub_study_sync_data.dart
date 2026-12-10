@@ -7,6 +7,7 @@ import 'package:flutter/foundation.dart';
 import '../light_novel/light_novel_store.dart';
 import '../reader/epub_reader_state.dart';
 import 'reading_data_versions.dart';
+import 'package:comicnotes_l10n/comicnotes_l10n.dart';
 
 export 'reading_data_versions.dart'
     show ReadingDataIdentity, ReadingDataVersion;
@@ -109,7 +110,7 @@ final class EpubStudySyncData extends ChangeNotifier {
 
   static List<ReadingDataVersion> decode(String text) {
     if (utf8.encode(text).length > maximumManifestBytes) {
-      throw const FormatException('EPUB 阅读资料超过 8 MiB 同步上限。');
+      throw FormatException(tr('EPUB 阅读资料超过 8 MiB 同步上限。'));
     }
     final value = jsonDecode(text);
     if (value is! Map ||
@@ -176,7 +177,7 @@ final class EpubStudySyncData extends ChangeNotifier {
       // Both this check and the owning store's atomic write are synchronous.
       // An unchanged chosen key alone cannot acknowledge an unseen third edit.
       if (!setEquals(current, expectedKeys)) {
-        throw StateError('候选已在别处更新，请重新打开并核对全部版本。');
+        throw StateError(tr('候选已在别处更新，请重新打开并核对全部版本。'));
       }
     }
     if (choice.identity.kind == 'text-note') {
@@ -187,10 +188,10 @@ final class EpubStudySyncData extends ChangeNotifier {
   }
 
   void _requireReadable() {
-    if (_disposed) throw StateError('阅读资料同步已关闭。');
+    if (_disposed) throw StateError(tr('阅读资料同步已关闭。'));
     if (epub.syncError case final error?) throw StateError(error);
     if (!lightNovels.canWrite) {
-      throw StateError(lightNovels.loadError ?? '轻小说资料已关闭。');
+      throw StateError(lightNovels.loadError ?? tr('轻小说资料已关闭。'));
     }
   }
 

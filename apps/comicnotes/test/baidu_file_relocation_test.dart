@@ -27,7 +27,7 @@ void main() {
   testWidgets(
     'a missing Baidu file can be relocated without changing its book',
     (tester) async {
-      final originalBytes = remoteArchive(count: 2);
+      final originalBytes = remoteArchive(count: 3);
       final transport = _BaiduTransport({
         '22': remoteArchive(count: 1),
         '33': originalBytes,

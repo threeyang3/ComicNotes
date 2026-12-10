@@ -25,6 +25,7 @@ import 'sqlite_translation_store.dart';
 import 'sqlite_vocabulary_store.dart';
 import 'sqlite_catalog_store.dart';
 import 'catalog_sync_scope.dart';
+import 'package:comicnotes_l10n/comicnotes_l10n.dart';
 
 part 'sqlite_editorial_catalog.dart';
 part 'sqlite_series_batch.dart';
@@ -214,10 +215,10 @@ class SqliteLibraryCatalog
       if (_database.select('SELECT id FROM $parent WHERE id=?', [
         target.id,
       ]).isEmpty) {
-        throw StateError('此作品已不在书库中。');
+        throw StateError(tr('此作品已不在书库中。'));
       }
       if (expectedText != null && expectedText != remarkFor(target)) {
-        throw StateError('备注已在其他位置更新，请重新打开后编辑。');
+        throw StateError(tr('备注已在其他位置更新，请重新打开后编辑。'));
       }
       _database.execute(
         'INSERT INTO $table($identity,body) VALUES (?,?) '
@@ -328,7 +329,10 @@ class SqliteLibraryCatalog
     String marks(Set<String> items) => List.filled(items.length, '?').join(',');
     final conditions = [
       if (titles.isNotEmpty)
-        "(s.title IN (${marks(titles)}) AND d.original_filename GLOB '漫画 *.cbz')",
+        trf(
+          '(s.title IN ({titles}) AND d.original_filename GLOB \'漫画 *.cbz\')',
+          {'titles': marks(titles)},
+        ),
       if (documents.isNotEmpty) 'd.id IN (${marks(documents)})',
     ];
     return _database
@@ -1155,7 +1159,7 @@ class SqliteLibraryCatalog
         ))
       return;
     if (existing.isNotEmpty && onlineCatalogs.isCatalogDocument(documentId)) {
-      throw StateError('在线内容的页面映射发生变化，已保留原进度和笔记。请确认新的内容版本。');
+      throw StateError(tr('在线内容的页面映射发生变化，已保留原进度和笔记。请确认新的内容版本。'));
     }
     _database.execute('BEGIN IMMEDIATE');
     try {
@@ -1394,7 +1398,7 @@ class SqliteLibraryCatalog
           'SELECT 1 FROM publication_documents WHERE document_id=? LIMIT 1',
           [id.value],
         ).isEmpty) {
-          throw StateError('所选文件已不在书库中');
+          throw StateError(tr('所选文件已不在书库中'));
         }
         _writeDocumentEdition(id, edition, manual: true);
       }
@@ -1471,7 +1475,7 @@ class SqliteLibraryCatalog
         'UPDATE publications SET title=?, custom_display_title=0 WHERE id=?',
         [value, id.value],
       );
-      if (_database.updatedRows == 0) throw StateError('此卷已不在书库中');
+      if (_database.updatedRows == 0) throw StateError(tr('此卷已不在书库中'));
     });
   }
 
@@ -1501,7 +1505,7 @@ class SqliteLibraryCatalog
           ],
         );
         if (_database.updatedRows == 0) {
-          throw StateError('卷名已变化或卷册已移除，请重新打开后再保存。');
+          throw StateError(tr('卷名已变化或卷册已移除，请重新打开后再保存。'));
         }
       }
       for (final entry in fullTitles.entries) {
@@ -1514,7 +1518,7 @@ class SqliteLibraryCatalog
           ],
         );
         if (_database.updatedRows == 0) {
-          throw StateError('卷名已变化或卷册已移除，请重新打开后再保存。');
+          throw StateError(tr('卷名已变化或卷册已移除，请重新打开后再保存。'));
         }
       }
       for (final entry in types.entries) {
@@ -1527,7 +1531,7 @@ class SqliteLibraryCatalog
           ],
         );
         if (_database.updatedRows == 0) {
-          throw StateError('内容类型已变化或卷册已移除，请重新打开后再保存。');
+          throw StateError(tr('内容类型已变化或卷册已移除，请重新打开后再保存。'));
         }
       }
     });

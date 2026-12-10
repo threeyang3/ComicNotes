@@ -3,6 +3,7 @@ import 'dart:io';
 import 'dart:math' as math;
 
 import 'package:comicnotes_core/comicnotes_core.dart';
+import 'package:comicnotes_l10n/comicnotes_l10n.dart';
 import 'package:comicnotes_sources/comicnotes_sources.dart';
 import 'package:flutter/services.dart';
 
@@ -24,7 +25,7 @@ final class IPadOriginalFiles {
       locator.startsWith('macos-bookmark:');
 
   Future<String> createReference(String path, String selectionLease) async {
-    const message = '无法保存原文件的访问权限。请确认文件可用后重新选择。';
+    final message = tr('无法保存原文件的访问权限。请确认文件可用后重新选择。');
     final locator = await _invoke('createOriginalReference', {
       'path': path,
       'lease': selectionLease,
@@ -138,7 +139,7 @@ final class IPadOriginalFiles {
       return await channel.invokeMethod<Object?>(method, args);
     } on PlatformException catch (error) {
       if (error.code == 'original_changed') {
-        const message = '原文件已更改。请选择同一版本的文件，原阅读记录仍保留。';
+        final message = tr('原文件已更改。请选择同一版本的文件，原阅读记录仍保留。');
         throw SourceException(
           kind: SourceErrorKind.integrity,
           message: message,
@@ -178,8 +179,8 @@ final class IPadOriginalFiles {
   }
 
   static String get _unavailable => Platform.isMacOS
-      ? '无法读取原文件。请检查文件位置和访问权限，或重新选择同一版本的文件。'
-      : '无法读取原文件。请在「文件」App 中确认它可用，然后重试或重新选择。';
+      ? tr('无法读取原文件。请检查文件位置和访问权限，或重新选择同一版本的文件。')
+      : tr('无法读取原文件。请在「文件」App 中确认它可用，然后重试或重新选择。');
 
   static SourceException _failure(
     String message, [

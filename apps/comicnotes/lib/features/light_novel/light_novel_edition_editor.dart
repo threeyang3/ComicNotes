@@ -3,34 +3,36 @@ import 'package:comicnotes_library/comicnotes_library.dart';
 import 'package:flutter/material.dart';
 
 import 'light_novel_store.dart';
+import 'package:comicnotes_l10n/comicnotes_l10n.dart';
 
-const _languages = <String, String>{
+final _languages = <String, String>{
   '': '未指定',
   'zh-Hans': '简体中文',
-  'zh-Hant': '繁體中文',
-  'ja': '日本語',
+  'zh-Hant': tr('繁體中文'),
+  'ja': tr('日本語'),
   'en': 'English',
   'ko': '한국어',
-  'zh-CN': '简体中文（中国大陆）',
-  'zh-TW': '繁體中文（台灣）',
-  'zh-HK': '繁體中文（香港）',
+  'zh-CN': tr('简体中文（中国大陆）'),
+  'zh-TW': tr('繁體中文（台灣）'),
+  'zh-HK': tr('繁體中文（香港）'),
 };
 
 String lightNovelEditionKindLabel(LightNovelEditionKind kind) => switch (kind) {
-  LightNovelEditionKind.unspecified => '未指定译本',
-  LightNovelEditionKind.original => '原文版',
-  LightNovelEditionKind.officialTranslation => '正式译本',
-  LightNovelEditionKind.fanTranslation => '民间译本',
+  LightNovelEditionKind.unspecified => tr('未指定译本'),
+  LightNovelEditionKind.original => tr('原文版'),
+  LightNovelEditionKind.officialTranslation => tr('正式译本'),
+  LightNovelEditionKind.fanTranslation => tr('民间译本'),
 };
 
 String lightNovelEditionLabel(LightNovelEdition? edition) {
-  if (edition == null) return '版本待补充';
+  if (edition == null) return tr('版本待补充');
   final parts = [
     if (edition.language.isNotEmpty)
       _languages[edition.language] ?? edition.language,
     if (edition.kind != LightNovelEditionKind.unspecified)
       lightNovelEditionKindLabel(edition.kind),
-    if (edition.translator.isNotEmpty) '${edition.translator} 译',
+    if (edition.translator.isNotEmpty)
+      trf('{translator} 译', {'translator': edition.translator}),
     if (edition.imprint.isNotEmpty)
       edition.imprint
     else if (edition.publisher.isNotEmpty)
@@ -38,7 +40,7 @@ String lightNovelEditionLabel(LightNovelEdition? edition) {
     if (edition.revision.isNotEmpty) edition.revision,
     if (edition.extras.isNotEmpty) edition.extras,
   ];
-  return parts.isEmpty ? '版本待补充' : parts.join(' · ');
+  return parts.isEmpty ? tr('版本待补充') : parts.join(' · ');
 }
 
 Future<void> editLightNovelEdition(
@@ -102,7 +104,7 @@ class _EditionDialogState extends State<_EditionDialog> {
       );
       Navigator.pop(context);
     } catch (_) {
-      setState(() => _error = '版本信息未能保存。请检查字段长度和本机存储权限。');
+      setState(() => _error = tr('版本信息未能保存。请检查字段长度和本机存储权限。'));
     }
   }
 
@@ -127,7 +129,7 @@ class _EditionDialogState extends State<_EditionDialog> {
   @override
   Widget build(BuildContext context) => CNDialog(
     maxWidth: 460,
-    title: const Text('轻小说版本信息'),
+    title: Text(tr('轻小说版本信息')),
     content: SizedBox(
       width: 460,
       child: SingleChildScrollView(
@@ -141,11 +143,11 @@ class _EditionDialogState extends State<_EditionDialog> {
                   widget.entry.publication.title,
             ),
             const SizedBox(height: 12),
-            const Text('版本信息归属于当前文件。同一卷的其他译本可分别填写。'),
+            Text(tr('版本信息归属于当前文件。同一卷的其他译本可分别填写。')),
             const SizedBox(height: 12),
             CNDropdownButtonFormField<String>(
               initialValue: _language.text,
-              decoration: const InputDecoration(labelText: '正文语言'),
+              decoration: InputDecoration(labelText: tr('正文语言')),
               items: [
                 for (final language in _languages.entries)
                   DropdownMenuItem(
@@ -165,7 +167,7 @@ class _EditionDialogState extends State<_EditionDialog> {
             const SizedBox(height: 12),
             CNDropdownButtonFormField<LightNovelEditionKind>(
               initialValue: _kind,
-              decoration: const InputDecoration(labelText: '译本类型'),
+              decoration: InputDecoration(labelText: tr('译本类型')),
               items: [
                 for (final kind in LightNovelEditionKind.values)
                   DropdownMenuItem(
@@ -177,11 +179,11 @@ class _EditionDialogState extends State<_EditionDialog> {
                 if (value != null) setState(() => _kind = value);
               },
             ),
-            _field(_translator, '译者／翻译组'),
+            _field(_translator, tr('译者／翻译组')),
             _field(_publisher, '出版社'),
-            _field(_imprint, '文库／出版品牌', hint: '如：MF文库J'),
-            _field(_revision, '修订信息', hint: '如：初版、2026年校订版'),
-            _field(_extras, '电子特典', hint: '如：附电子版短篇'),
+            _field(_imprint, tr('文库／出版品牌'), hint: tr('如：MF文库J')),
+            _field(_revision, tr('修订信息'), hint: tr('如：初版、2026年校订版')),
+            _field(_extras, tr('电子特典'), hint: tr('如：附电子版短篇')),
             if (_error != null)
               Padding(
                 padding: const EdgeInsets.only(top: 12),
@@ -197,9 +199,9 @@ class _EditionDialogState extends State<_EditionDialog> {
     actions: [
       TextButton(
         onPressed: () => Navigator.pop(context),
-        child: const Text('取消'),
+        child: Text(tr('取消')),
       ),
-      FilledButton(onPressed: _save, child: const Text('保存')),
+      FilledButton(onPressed: _save, child: Text(tr('保存'))),
     ],
   );
 }

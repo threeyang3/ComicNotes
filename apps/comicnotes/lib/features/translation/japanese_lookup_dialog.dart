@@ -7,6 +7,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
 import 'translation_settings.dart';
+import 'package:comicnotes_l10n/comicnotes_l10n.dart';
 
 typedef JapanesePhraseTranslate =
     Future<String> Function(String text, TranslationCancellation cancellation);
@@ -184,8 +185,8 @@ class _JapaneseLookupDialogState extends State<JapaneseLookupDialog> {
           controller.clear();
         }
         _status = _notesEdited
-            ? '词句或上下文已修改，请重新查询；已保留个人笔记，请核对。'
-            : '词句或上下文已修改，请重新查询。';
+            ? tr('词句或上下文已修改，请重新查询；已保留个人笔记，请核对。')
+            : tr('词句或上下文已修改，请重新查询。');
       }
     });
   }
@@ -201,9 +202,9 @@ class _JapaneseLookupDialogState extends State<JapaneseLookupDialog> {
     if (text.isEmpty || text.length > limit || contextText.length > 8000) {
       setState(() {
         _status = null;
-        _error =
-            '原文请输入 1–$limit 个字符，上下文最多 8000 个字符。'
-            '已保留完整原文，请缩小选区或手动修改。';
+        _error = trf('原文请输入 1–{limit} 个字符，上下文最多 8000 个字符。已保留完整原文，请缩小选区或手动修改。', {
+          'limit': limit,
+        });
       });
       return null;
     }
@@ -239,7 +240,7 @@ class _JapaneseLookupDialogState extends State<JapaneseLookupDialog> {
       final result = await Future.any([
         operation(request, token),
         token.whenCancelled.then<JapanesePhraseExplanation?>(
-          (_) => throw const TranslationCancelled(),
+          (_) => throw TranslationCancelled(),
         ),
       ]);
       if (!mounted || generation != _generation || token.isCancelled) return;
@@ -260,7 +261,7 @@ class _JapaneseLookupDialogState extends State<JapaneseLookupDialog> {
       setState(() => _status = completed);
     } on TranslationCancelled {
       if (mounted && generation == _generation) {
-        setState(() => _status = '本次查询已取消。');
+        setState(() => _status = tr('本次查询已取消。'));
       }
     } on TranslationFailure catch (error) {
       if (mounted && generation == _generation) {
@@ -273,7 +274,7 @@ class _JapaneseLookupDialogState extends State<JapaneseLookupDialog> {
       if (mounted && generation == _generation) {
         setState(() {
           _status = null;
-          _error = '查询未完成，请检查设置后重试。';
+          _error = tr('查询未完成，请检查设置后重试。');
         });
       }
     } finally {
@@ -292,7 +293,7 @@ class _JapaneseLookupDialogState extends State<JapaneseLookupDialog> {
       await widget.onConfigureAi!();
       if (mounted) setState(() => _error = null);
     } catch (_) {
-      if (mounted) setState(() => _error = '未能打开 AI 设置，请重试。');
+      if (mounted) setState(() => _error = tr('未能打开 AI 设置，请重试。'));
     }
   }
 
@@ -302,7 +303,7 @@ class _JapaneseLookupDialogState extends State<JapaneseLookupDialog> {
       await widget.onConfigureDeepL!();
       if (mounted) setState(() => _error = null);
     } catch (_) {
-      if (mounted) setState(() => _error = '未能打开 DeepL 设置，请重试。');
+      if (mounted) setState(() => _error = tr('未能打开 DeepL 设置，请重试。'));
     }
   }
 
@@ -322,7 +323,7 @@ class _JapaneseLookupDialogState extends State<JapaneseLookupDialog> {
     } on TranslationFailure catch (error) {
       if (mounted) setState(() => _error = error.message);
     } catch (_) {
-      if (mounted) setState(() => _error = '生词未能保存，请重试。');
+      if (mounted) setState(() => _error = tr('生词未能保存，请重试。'));
     } finally {
       if (mounted) setState(() => _saving = false);
     }
@@ -350,12 +351,14 @@ class _JapaneseLookupDialogState extends State<JapaneseLookupDialog> {
     try {
       final saved = await widget.onSaveNote!(request, _editedResult);
       if (mounted) {
-        setState(() => _status = saved ? '已保存到文字笔记。' : '已取消保存，查询结果仍保留。');
+        setState(
+          () => _status = saved ? tr('已保存到文字笔记。') : tr('已取消保存，查询结果仍保留。'),
+        );
       }
     } on TranslationFailure catch (error) {
       if (mounted) setState(() => _error = error.message);
     } catch (_) {
-      if (mounted) setState(() => _error = '文字笔记未能保存，查询结果仍保留，请重试。');
+      if (mounted) setState(() => _error = tr('文字笔记未能保存，查询结果仍保留，请重试。'));
     } finally {
       if (mounted) setState(() => _saving = false);
     }
@@ -374,8 +377,8 @@ class _JapaneseLookupDialogState extends State<JapaneseLookupDialog> {
               (request, token) async => JapanesePhraseExplanation(
                 translation: await translate(request.text, token),
               ),
-              progress: '正在使用$label…',
-              completed: '$label已完成，可修改后保存。',
+              progress: trf('正在使用{label}…', {'label': label}),
+              completed: trf('{label}已完成，可修改后保存。', {'label': label}),
               translationOnly: true,
             ),
           );
@@ -434,7 +437,7 @@ class _JapaneseLookupDialogState extends State<JapaneseLookupDialog> {
       if (mounted) {
         cnShowNotice(
           context,
-          const CNNotice(title: '已复制译文', kind: CNNoticeKind.success),
+          CNNotice(title: tr('已复制译文'), kind: CNNoticeKind.success),
         );
       }
     } catch (_) {}
@@ -451,21 +454,21 @@ class _JapaneseLookupDialogState extends State<JapaneseLookupDialog> {
         (
           provider: ReadingTranslationProvider.apple,
           key: 'japanese-ordinary-translate',
-          label: Platform.isAndroid ? '用 Google 翻译' : '普通翻译',
+          label: Platform.isAndroid ? tr('用 Google 翻译') : tr('普通翻译'),
           callback: widget.translate,
         ),
       if (widget.translateDeepL != null)
         (
           provider: ReadingTranslationProvider.deepl,
           key: 'japanese-deepl-translate',
-          label: 'DeepL 翻译',
+          label: tr('DeepL 翻译'),
           callback: widget.translateDeepL,
         ),
       if (widget.translateAi != null)
         (
           provider: ReadingTranslationProvider.online,
           key: 'japanese-ai-translate',
-          label: 'AI 翻译',
+          label: tr('AI 翻译'),
           callback: widget.translateAi,
         ),
     ];
@@ -485,10 +488,10 @@ class _JapaneseLookupDialogState extends State<JapaneseLookupDialog> {
       child: CNDialog(
         title: Text(
           widget.addOnly
-              ? '收藏日语词句'
+              ? tr('收藏日语词句')
               : widget.allowParagraph
-              ? '日语阅读辅助'
-              : '日语词句查询',
+              ? tr('日语阅读辅助')
+              : tr('日语词句查询'),
         ),
         maxWidth: 700,
         content: Column(
@@ -508,24 +511,27 @@ class _JapaneseLookupDialogState extends State<JapaneseLookupDialog> {
                 ),
               ),
             Text(
-              '${!hasNativeReadingTranslation
-                  ? ''
-                  : Platform.isAndroid
-                  ? '普通翻译由 Google 在本机完成。'
-                  : '普通翻译使用系统服务。'}'
-              'DeepL 和 AI 翻译仅发送这里的原文；'
-              'AI 讲解会发送原文和上下文。均由你点击后执行。',
+              trf('{Google}DeepL 和 AI 翻译仅发送这里的原文；AI 讲解会发送原文和上下文。均由你点击后执行。', {
+                'Google': !hasNativeReadingTranslation
+                    ? ''
+                    : Platform.isAndroid
+                    ? '普通翻译由 Google 在本机完成。'
+                    : '普通翻译使用系统服务。',
+              }),
               style: TextStyle(fontSize: 12, color: palette.textSecondary),
             ),
             if (preferred != null)
               Padding(
                 padding: const EdgeInsets.only(top: 6),
                 child: Text(
-                  '沿用默认翻译：${switch (preferred) {
-                    ReadingTranslationProvider.apple => Platform.isAndroid ? localTranslationName : '系统普通翻译',
-                    ReadingTranslationProvider.deepl => 'DeepL',
-                    ReadingTranslationProvider.online => 'AI 服务',
-                  }}。也可单次选用其他服务。',
+                  trf('沿用默认翻译：{AI}。也可单次选用其他服务。', {
+                    'AI': switch (preferred) {
+                      ReadingTranslationProvider.apple =>
+                        Platform.isAndroid ? localTranslationName : '系统普通翻译',
+                      ReadingTranslationProvider.deepl => 'DeepL',
+                      ReadingTranslationProvider.online => 'AI 服务',
+                    },
+                  }),
                   key: const ValueKey('japanese-preferred-provider'),
                   style: TextStyle(fontSize: 12, color: palette.textSecondary),
                 ),
@@ -533,7 +539,7 @@ class _JapaneseLookupDialogState extends State<JapaneseLookupDialog> {
             const SizedBox(height: 12),
             _field(
               'japanese-query-term',
-              widget.allowParagraph ? '日语原文（词句或段落）' : '日语词句',
+              widget.allowParagraph ? tr('日语原文（词句或段落）') : tr('日语词句'),
               _term,
               maxLines: widget.allowParagraph ? 6 : 3,
               maxLength: _selectionLimit,
@@ -542,22 +548,23 @@ class _JapaneseLookupDialogState extends State<JapaneseLookupDialog> {
             ),
             if (widget.allowParagraph)
               Text(
-                '段落翻译最多 8192 字；AI 词句讲解最多 1000 字；生词本最多 2000 字。'
-                '${widget.onSaveNote == null ? '' : '较长段落可存为文字笔记。'}',
+                trf('段落翻译最多 8192 字；AI 词句讲解最多 1000 字；生词本最多 2000 字。{null}', {
+                  'null': widget.onSaveNote == null ? '' : '较长段落可存为文字笔记。',
+                }),
                 key: const ValueKey('japanese-selection-limits'),
                 style: TextStyle(fontSize: 12, color: palette.textSecondary),
               ),
             ExpansionTile(
               tilePadding: EdgeInsets.zero,
-              title: const Text('上下文（可编辑或清空）'),
+              title: Text(tr('上下文（可编辑或清空）')),
               subtitle: Text(
-                _context.text.isEmpty ? '未附带上下文' : '包含所选文字附近的上下文',
+                _context.text.isEmpty ? tr('未附带上下文') : tr('包含所选文字附近的上下文'),
                 style: const TextStyle(fontSize: 12),
               ),
               children: [
                 _field(
                   'japanese-query-context',
-                  '上下文',
+                  tr('上下文'),
                   _context,
                   maxLines: 6,
                   maxLength: 8000,
@@ -584,23 +591,25 @@ class _JapaneseLookupDialogState extends State<JapaneseLookupDialog> {
                       : () => unawaited(
                           _run(
                             widget.explain!,
-                            progress: '正在生成 AI 讲解…',
-                            completed: 'AI 讲解供学习参考；请结合原文语境核对读音和含义。',
+                            progress: tr('正在生成 AI 讲解…'),
+                            completed: tr('AI 讲解供学习参考；请结合原文语境核对读音和含义。'),
                             maximumCharacters:
                                 JapaneseLookupRequest.maximumTextCharacters,
                           ),
                         ),
-                  child: const Text('AI 讲解'),
+                  child: Text(tr('AI 讲解')),
                 ),
                 if (widget.onConfigureAi != null)
                   TextButton(
                     onPressed: _busy || _saving ? null : _configure,
-                    child: Text(aiConfigured ? 'AI 设置与提示词' : '配置 AI 服务'),
+                    child: Text(
+                      aiConfigured ? tr('AI 设置与提示词') : tr('配置 AI 服务'),
+                    ),
                   ),
                 if (widget.onConfigureDeepL != null)
                   TextButton(
                     onPressed: _busy || _saving ? null : _configureDeepL,
-                    child: const Text('DeepL 设置'),
+                    child: Text(tr('DeepL 设置')),
                   ),
                 if (hasNativeReadingTranslation &&
                     widget.prepareTranslation != null)
@@ -615,19 +624,21 @@ class _JapaneseLookupDialogState extends State<JapaneseLookupDialog> {
                               },
                               requireRequest: false,
                               progress: Platform.isAndroid
-                                  ? '正在下载本机翻译语言包…'
-                                  : '正在准备系统语言资源…',
+                                  ? tr('正在下载本机翻译语言包…')
+                                  : tr('正在准备系统语言资源…'),
                               completed: Platform.isAndroid
-                                  ? '本机翻译语言包已就绪，请点击 Google 翻译。'
-                                  : '系统语言资源已准备，请点击普通翻译。',
+                                  ? tr('本机翻译语言包已就绪，请点击 Google 翻译。')
+                                  : tr('系统语言资源已准备，请点击普通翻译。'),
                             ),
                           ),
-                    child: Text(Platform.isAndroid ? '下载本机翻译语言包' : '准备系统语言资源'),
+                    child: Text(
+                      Platform.isAndroid ? tr('下载本机翻译语言包') : tr('准备系统语言资源'),
+                    ),
                   ),
                 if (_busy)
                   TextButton(
-                    onPressed: () => _cancel(status: '本次查询已取消。'),
-                    child: const Text('取消查询'),
+                    onPressed: () => _cancel(status: tr('本次查询已取消。')),
+                    child: Text(tr('取消查询')),
                   ),
               ],
             ),
@@ -655,13 +666,13 @@ class _JapaneseLookupDialogState extends State<JapaneseLookupDialog> {
               valueListenable: _translation,
               builder: (_, value, _) => _field(
                 'japanese-query-translation',
-                '释义 / 译文',
+                tr('释义 / 译文'),
                 _translation,
                 maxLength: 16000,
                 suffixIcon: value.text.trim().isEmpty
                     ? null
                     : IconButton(
-                        tooltip: '复制译文',
+                        tooltip: tr('复制译文'),
                         onPressed: _copyTranslation,
                         icon: const Icon(CupertinoIcons.doc_on_doc, size: 16),
                       ),
@@ -669,37 +680,37 @@ class _JapaneseLookupDialogState extends State<JapaneseLookupDialog> {
             ),
             _field(
               'japanese-query-reading',
-              '读音（假名）',
+              tr('读音（假名）'),
               _reading,
               maxLength: 4000,
             ),
             ExpansionTile(
               controller: _detailsController,
               tilePadding: EdgeInsets.zero,
-              title: const Text('原形、词性与讲解'),
+              title: Text(tr('原形、词性与讲解')),
               children: [
                 _field(
                   'japanese-query-dictionary-form',
-                  '辞书形 / 原形',
+                  tr('辞书形 / 原形'),
                   _dictionaryForm,
                   maxLength: 4000,
                 ),
                 _field(
                   'japanese-query-part-of-speech',
-                  '词性 / 表达类型',
+                  tr('词性 / 表达类型'),
                   _partOfSpeech,
                   maxLength: 1000,
                 ),
                 _field(
                   'japanese-query-explanation',
-                  '用法与语法讲解',
+                  tr('用法与语法讲解'),
                   _explanation,
                   maxLines: 8,
                   maxLength: 16000,
                 ),
                 _field(
                   'japanese-query-example',
-                  '例句',
+                  tr('例句'),
                   _example,
                   maxLines: 6,
                   maxLength: 8000,
@@ -708,14 +719,14 @@ class _JapaneseLookupDialogState extends State<JapaneseLookupDialog> {
             ),
             _field(
               'japanese-query-notes',
-              '补充说明 / 我的笔记',
+              tr('补充说明 / 我的笔记'),
               _notes,
               maxLines: 5,
               maxLength: 16000,
               onChanged: (_) => _notesEdited = true,
             ),
             Text(
-              '可以直接收藏原文，稍后在生词本补充。重复收藏会保留原有释义和笔记。',
+              tr('可以直接收藏原文，稍后在生词本补充。重复收藏会保留原有释义和笔记。'),
               style: TextStyle(fontSize: 12, color: palette.textSecondary),
             ),
           ],
@@ -728,18 +739,18 @@ class _JapaneseLookupDialogState extends State<JapaneseLookupDialog> {
                     _cancel();
                     Navigator.of(context).pop();
                   },
-            child: const Text('关闭'),
+            child: Text(tr('关闭')),
           ),
           if (widget.onSaveNote != null)
             OutlinedButton(
               key: const ValueKey('japanese-query-save-note'),
               onPressed: _busy || _saving ? null : _saveNote,
-              child: const Text('存为文字笔记'),
+              child: Text(tr('存为文字笔记')),
             ),
           FilledButton(
             key: const ValueKey('japanese-query-save'),
             onPressed: _busy || _saving ? null : _save,
-            child: Text(_saving ? '正在保存…' : '加入生词本'),
+            child: Text(_saving ? '正在保存…' : tr('加入生词本')),
           ),
         ],
       ),

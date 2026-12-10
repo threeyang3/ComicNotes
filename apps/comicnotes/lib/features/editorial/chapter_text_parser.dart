@@ -1,3 +1,4 @@
+// l10n-ignore-file
 class ChapterTextEntry {
   const ChapterTextEntry(this.title, this.printedPage);
 

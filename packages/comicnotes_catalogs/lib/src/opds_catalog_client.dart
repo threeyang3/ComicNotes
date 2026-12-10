@@ -1,5 +1,6 @@
 import 'dart:convert';
 
+import 'package:comicnotes_l10n/comicnotes_l10n.dart';
 import 'package:comicnotes_sources/comicnotes_sources.dart';
 
 import 'catalog_exception.dart';
@@ -39,9 +40,9 @@ final class OpdsCatalogClient {
     if (uri == null) return entry;
     final feed = await browse(uri: uri, cancellation: cancellation);
     if (!feed.isEntry || feed.entries.length != 1) {
-      throw const CatalogException(
+      throw CatalogException(
         kind: CatalogErrorKind.invalidResponse,
-        message: '服务器未返回独立的完整条目',
+        message: tr('服务器未返回独立的完整条目'),
       );
     }
     return entry.mergeDetails(feed.entries.single);
@@ -54,9 +55,9 @@ final class OpdsCatalogClient {
   }) async {
     final searchUri = feed.searchUri;
     if (searchUri == null) {
-      throw const CatalogException(
+      throw CatalogException(
         kind: CatalogErrorKind.unsupported,
-        message: '此目录没有声明服务器搜索，请使用当前目录筛选',
+        message: tr('此目录没有声明服务器搜索，请使用当前目录筛选'),
       );
     }
     var template = _searchTemplates[searchUri];
@@ -94,23 +95,23 @@ final class OpdsCatalogClient {
         .trim()
         .toLowerCase();
     if (type == 'text/html') {
-      throw const CatalogException(
+      throw CatalogException(
         kind: CatalogErrorKind.invalidResponse,
-        message: '服务器返回网页，可能需要登录或目录地址不正确',
+        message: tr('服务器返回网页，可能需要登录或目录地址不正确'),
       );
     }
     if (type == 'application/opds+json' || type == 'application/json') {
-      throw const CatalogException(
+      throw CatalogException(
         kind: CatalogErrorKind.unsupported,
-        message: '当前版本支持 OPDS 1.2，请使用服务器的 v1 目录地址',
+        message: tr('当前版本支持 OPDS 1.2，请使用服务器的 v1 目录地址'),
       );
     }
     try {
       return utf8.decode(response.body);
     } on FormatException {
-      throw const CatalogException(
+      throw CatalogException(
         kind: CatalogErrorKind.invalidResponse,
-        message: '目录必须使用有效的 UTF-8 编码',
+        message: tr('目录必须使用有效的 UTF-8 编码'),
       );
     }
   }
@@ -139,9 +140,9 @@ final class CatalogPageAccumulator {
 
   void add(CatalogFeed feed) {
     if (_visited.contains(feed.uri) || _visited.length >= maxPages) {
-      throw const CatalogException(
+      throw CatalogException(
         kind: CatalogErrorKind.invalidResponse,
-        message: '目录分页重复或超过本次浏览限制',
+        message: tr('目录分页重复或超过本次浏览限制'),
       );
     }
     _visited.add(feed.uri);
@@ -150,9 +151,9 @@ final class CatalogPageAccumulator {
       if (entry.identityIsStable && !_entryIds.add(entry.id)) continue;
       if (_entries.length >= maxEntries) {
         _nextUri = null;
-        throw const CatalogException(
+        throw CatalogException(
           kind: CatalogErrorKind.invalidResponse,
-          message: '本次目录结果已达到显示限制，请缩小搜索范围',
+          message: tr('本次目录结果已达到显示限制，请缩小搜索范围'),
         );
       }
       _entries.add(entry);

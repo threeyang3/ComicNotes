@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 
 import 'web_comic_store.dart';
 import 'web_comic_ui.dart';
+import 'package:comicnotes_l10n/comicnotes_l10n.dart';
 
 Future<void> showWebReadingHistory(
   BuildContext context, {
@@ -71,11 +72,11 @@ class _WebReadingHistoryState extends State<_WebReadingHistory> {
   @override
   Widget build(BuildContext context) => Scaffold(
     backgroundColor: CNPalette.of(context).canvas,
-    appBar: webComicBar(context, '阅读历史'),
+    appBar: webComicBar(context, tr('阅读历史')),
     body: _entries.isEmpty
-        ? const CNEmptyState(
-            title: '还没有在线阅读记录',
-            description: '打开漫画章节后，可以在这里继续阅读。',
+        ? CNEmptyState(
+            title: tr('还没有在线阅读记录'),
+            description: tr('打开漫画章节后，可以在这里继续阅读。'),
           )
         : SafeArea(
             child: ListView.separated(
@@ -86,7 +87,7 @@ class _WebReadingHistoryState extends State<_WebReadingHistory> {
                 if (index == _entries.length) {
                   return TextButton(
                     onPressed: () => setState(() => _read(_batch)),
-                    child: const Text('更早的记录'),
+                    child: Text(tr('更早的记录')),
                   );
                 }
                 final entry = _entries[index];
@@ -98,10 +99,10 @@ class _WebReadingHistoryState extends State<_WebReadingHistory> {
                   subtitle: [
                     sourceName ?? entry.source,
                     if (entry.chapter.isNotEmpty) entry.chapter,
-                    '第 ${entry.page + 1} 页',
+                    trf('第 {page} 页', {'page': entry.page + 1}),
                     local.formatShortDate(date),
                     local.formatTimeOfDay(TimeOfDay.fromDateTime(date)),
-                    if (sourceName == null) '需重新导入书源',
+                    if (sourceName == null) tr('需重新导入书源'),
                   ].join(' · '),
                   onTap: sourceName != null ? () => _resume(entry) : null,
                 );

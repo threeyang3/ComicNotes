@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:comicnotes_application/comicnotes_application.dart';
 import 'package:comicnotes_core/comicnotes_core.dart';
 import 'package:comicnotes_design/comicnotes_design.dart';
+import 'package:comicnotes_l10n/comicnotes_l10n.dart';
 import 'package:comicnotes_sources/comicnotes_sources.dart';
 import 'package:flutter/material.dart';
 
@@ -104,26 +105,34 @@ class _FolderPicker {
 
   List<_FolderAction> get _navigation => [
     if (browser.path.isNotEmpty)
-      (id: 'accounts', label: '返回账号列表', run: () => browser.leave(notify: true)),
+      (
+        id: 'accounts',
+        label: tr('返回账号列表'),
+        run: () => browser.leave(notify: true),
+      ),
     if (browser.path.length > 1)
       (
         id: 'up',
-        label: '上一级',
+        label: tr('上一级'),
         run: () => unawaited(browser.goTo(browser.path.length - 2)),
       ),
     if (browser.path.isNotEmpty && browser.state == DirectoryState.error)
-      (id: 'retry', label: '重试', run: () => unawaited(browser.refresh())),
+      (id: 'retry', label: tr('重试'), run: () => unawaited(browser.refresh())),
   ];
 
-  String get _heading => browser.path.isEmpty ? '选择$provider账号' : _path;
+  String get _heading => browser.path.isEmpty
+      ? trf('选择{provider}账号', {'provider': provider})
+      : _path;
   String? _status(bool hasItems) {
     if (browser.error case final error?) return error;
     if (browser.path.isEmpty) {
       if (hasItems) return null;
-      return browser.restoring ? '正在恢复网盘账号…' : '请在「设置 → 账号」中连接$provider账号。';
+      return browser.restoring
+          ? tr('正在恢复网盘账号…')
+          : trf('请在「设置 → 账号」中连接{provider}账号。', {'provider': provider});
     }
-    if (browser.state == DirectoryState.loading) return '正在读取文件夹…';
-    return hasItems ? null : '此处没有子文件夹。';
+    if (browser.state == DirectoryState.loading) return tr('正在读取文件夹…');
+    return hasItems ? null : tr('此处没有子文件夹。');
   }
 
   List<_FolderAction> get _items => browser.path.isEmpty ? _accounts : _folders;
@@ -177,7 +186,7 @@ class _FolderPicker {
           {'type': 'heading', 'label': _heading},
           if (_status(items.isNotEmpty) case final status?) {'label': status},
           if (createError case final error?) {'label': error},
-          if (creating) {'label': '正在创建文件夹…', 'busy': true},
+          if (creating) {'label': tr('正在创建文件夹…'), 'busy': true},
           for (final action in _navigation)
             {
               'type': 'button',
@@ -189,14 +198,14 @@ class _FolderPicker {
             {
               'type': 'button',
               'id': 'choose',
-              'label': '使用此文件夹',
+              'label': tr('使用此文件夹'),
               'enabled': !creating && selection != null,
             },
           if (allowCreate && selection?.binding.source is WebDavStorageSource)
             {
               'type': 'button',
               'id': 'create',
-              'label': '新建文件夹…',
+              'label': tr('新建文件夹…'),
               'enabled': !creating,
             },
           for (final action in items)
@@ -224,11 +233,11 @@ class _FolderPicker {
             createError = null;
             try {
               final input = await CNNativeForms.show(
-                title: '新建文件夹',
+                title: tr('新建文件夹'),
                 message: current.displayPath,
-                submit: '创建',
+                submit: tr('创建'),
                 fields: [
-                  {'id': 'name', 'label': '文件夹名称', 'required': true},
+                  {'id': 'name', 'label': tr('文件夹名称'), 'required': true},
                 ],
                 parentSettings: parentSettings,
               );
@@ -446,18 +455,18 @@ class _FolderPicker {
                     fallback: CupertinoIcons.folder_badge_plus,
                     size: 17,
                   ),
-                  label: const Text('新建文件夹…'),
+                  label: Text(tr('新建文件夹…')),
                 ),
               TextButton(
                 onPressed: () => Navigator.pop(context),
-                child: const Text('取消'),
+                child: Text(tr('取消')),
               ),
               if (browsing)
                 FilledButton(
                   onPressed: chosen == null
                       ? null
                       : () => Navigator.pop(context, chosen),
-                  child: const Text('使用此文件夹'),
+                  child: Text(tr('使用此文件夹')),
                 ),
             ],
           );
@@ -478,10 +487,11 @@ class _NewFolderDialog extends StatefulWidget {
 }
 
 String _createFolderError(Object error) => switch (error) {
-  _ when identical(error, WebDavStorageSource.folderAlreadyExists) =>
+  _ when identical(error, WebDavStorageSource.folderAlreadyExists) => tr(
     '此处已有同名文件或文件夹。',
-  SourceException(kind: SourceErrorKind.forbidden) => '当前目录无新建权限。',
-  ArgumentError() => '请输入单个文件夹名称，不含路径分隔符。',
+  ),
+  SourceException(kind: SourceErrorKind.forbidden) => tr('当前目录无新建权限。'),
+  ArgumentError() => tr('请输入单个文件夹名称，不含路径分隔符。'),
   _ => sourceMessage(error),
 };
 
@@ -520,7 +530,7 @@ class _NewFolderDialogState extends State<_NewFolderDialog> {
 
   @override
   Widget build(BuildContext context) => CNDialog(
-    title: const Text('新建文件夹'),
+    title: Text(tr('新建文件夹')),
     content: SizedBox(
       width: 360,
       child: Form(
@@ -540,11 +550,11 @@ class _NewFolderDialogState extends State<_NewFolderDialog> {
               readOnly: _request != null,
               textInputAction: TextInputAction.done,
               decoration: InputDecoration(
-                labelText: '文件夹名称',
+                labelText: tr('文件夹名称'),
                 errorText: _error,
               ),
               validator: (name) =>
-                  (name?.trim().isEmpty ?? true) ? '请输入文件夹名称。' : null,
+                  (name?.trim().isEmpty ?? true) ? tr('请输入文件夹名称。') : null,
               onChanged: (name) {
                 _name = name;
                 if (_error != null) setState(() => _error = null);
@@ -561,11 +571,11 @@ class _NewFolderDialogState extends State<_NewFolderDialog> {
           _request?.cancel();
           Navigator.pop(context);
         },
-        child: const Text('取消'),
+        child: Text(tr('取消')),
       ),
       FilledButton(
         onPressed: _request == null ? _submit : null,
-        child: Text(_request == null ? '创建' : '正在创建…'),
+        child: Text(_request == null ? tr('创建') : tr('正在创建…')),
       ),
     ],
   );

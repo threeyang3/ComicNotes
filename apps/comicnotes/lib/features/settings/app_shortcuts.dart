@@ -1,3 +1,4 @@
+import 'package:comicnotes_l10n/comicnotes_l10n.dart';
 import 'package:comicnotes_reader/comicnotes_reader.dart';
 import 'package:flutter/foundation.dart' show defaultTargetPlatform;
 import 'package:flutter/services.dart';
@@ -21,8 +22,9 @@ enum AppShortcut {
   rotateLeft('向左旋转画面', ReaderShortcut.rotateLeft),
   rotateRight('向右旋转画面', ReaderShortcut.rotateRight);
 
-  const AppShortcut(this.label, [this.reader]);
-  final String label;
+  const AppShortcut(this._label, [this.reader]);
+  final String _label;
+  String get label => tr(_label);
   final ReaderShortcut? reader;
   String get settingId => 'shortcut.$name';
 
@@ -60,12 +62,12 @@ enum AppShortcut {
   }
 
   String display(Map<AppShortcut, String> changes) {
-    if (changes[this] == ShortcutChord.disabled) return '未设定';
+    if (changes[this] == ShortcutChord.disabled) return tr('未设定');
     if (changes[this] == null && reader == ReaderShortcut.previousPage) {
       return '← / → · Page Up';
     }
     if (changes[this] == null && reader == ReaderShortcut.nextPage) {
-      return '→ / ← · Page Down · 空格';
+      return tr('→ / ← · Page Down · 空格');
     }
     final keys = bindings(changes);
     if (reader == null) {
@@ -104,7 +106,9 @@ enum AppShortcut {
       for (final entry in next.entries) {
         final binding = ShortcutChord.decode(entry.value);
         if (binding != null && action._reserves(binding)) {
-          throw FormatException('此快捷键已用于“${entry.key.label}”。');
+          throw FormatException(
+            trf('此快捷键已用于“{label}”。', {'label': entry.key.label}),
+          );
         }
       }
       return Map.unmodifiable(next);
@@ -113,13 +117,13 @@ enum AppShortcut {
       return Map.unmodifiable({...current, action: ShortcutChord.disabled});
     }
     final chord = ShortcutChord.decode(value);
-    if (chord == null) throw const FormatException('请使用可识别的按键组合。');
+    if (chord == null) throw FormatException(tr('请使用可识别的按键组合。'));
     if (action.reader == null && !(chord.meta || chord.control || chord.alt)) {
-      throw const FormatException('应用快捷键需要组合 ⌘、Control 或 Option。');
+      throw FormatException(tr('应用快捷键需要组合 ⌘、Control 或 Option。'));
     }
     final encoded = ShortcutChord.encode(chord)!;
     if (ShortcutChord.reserved.contains(encoded)) {
-      throw const FormatException('此组合键由系统或文本编辑使用。');
+      throw FormatException(tr('此组合键由系统或文本编辑使用。'));
     }
     for (final other in values) {
       if (action == other) continue;
@@ -127,7 +131,9 @@ enum AppShortcut {
       final conflict = otherChange == null
           ? other._reserves(chord)
           : otherChange == encoded;
-      if (conflict) throw FormatException('此快捷键已用于“${other.label}”。');
+      if (conflict) {
+        throw FormatException(trf('此快捷键已用于“{label}”。', {'label': other.label}));
+      }
     }
     return Map.unmodifiable({...current, action: encoded});
   }
@@ -306,7 +312,11 @@ abstract final class ShortcutChord {
       if (chord.alt) windows ? 'Alt+' : '⌥',
       if (chord.shift) windows ? 'Shift+' : '⇧',
       if (chord.meta) windows ? 'Win+' : '⌘',
-      _specialKeys[key]?.$3 ?? key?.toUpperCase() ?? chord.trigger.keyLabel,
+      key == 'space'
+          ? tr('空格')
+          : _specialKeys[key]?.$3 ??
+                key?.toUpperCase() ??
+                chord.trigger.keyLabel,
     ].join();
   }
 

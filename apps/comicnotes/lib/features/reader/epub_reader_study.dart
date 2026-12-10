@@ -23,8 +23,8 @@ extension _EpubReaderStudy on _EpubReaderScreenState {
       SwitchListTile.adaptive(
         key: const ValueKey('epub-study-enable'),
         contentPadding: EdgeInsets.zero,
-        title: const Text('日语阅读辅助'),
-        subtitle: const Text('本次阅读开启后，选中文字即可翻译、查词或收藏。'),
+        title: Text(tr('日语阅读辅助')),
+        subtitle: Text(tr('本次阅读开启后，选中文字即可翻译、查词或收藏。')),
         value: _studyActive,
         onChanged: _busy || _studyUiOpen ? null : _setStudyEnabled,
       ),
@@ -33,7 +33,7 @@ extension _EpubReaderStudy on _EpubReaderScreenState {
           key: const ValueKey('epub-study-vocabulary'),
           onPressed: _busy || _studyUiOpen ? null : _openStudyVocabulary,
           icon: const Icon(CupertinoIcons.book, size: 17),
-          label: const Text('日语生词本…'),
+          label: Text(tr('日语生词本…')),
         ),
     ],
   );
@@ -50,7 +50,7 @@ extension _EpubReaderStudy on _EpubReaderScreenState {
       if (mounted && !_closing) {
         cnShowNotice(
           context,
-          const CNNotice(title: '生词本暂时无法打开，请重试。', kind: CNNoticeKind.error),
+          CNNotice(title: tr('生词本暂时无法打开，请重试。'), kind: CNNoticeKind.error),
           replaceCurrent: true,
         );
       }
@@ -137,37 +137,41 @@ extension _EpubReaderStudy on _EpubReaderScreenState {
   ) async {
     final store = widget.lightNovels;
     if (!isCurrent() || !_notesEnabled || store == null) {
-      throw const TranslationFailure('cancelled', '原文或文字笔记模块已关闭，请重新打开后保存。');
+      throw TranslationFailure('cancelled', tr('原文或文字笔记模块已关闭，请重新打开后保存。'));
     }
     final sections = <String>[
-      if (request.text.trim() != anchor.quote.trim()) '查询词句\n${request.text}',
-      if (result.translation.isNotEmpty) '译文\n${result.translation}',
-      if (result.reading.isNotEmpty) '读音\n${result.reading}',
+      if (request.text.trim() != anchor.quote.trim())
+        [tr('查询词句'), request.text].join('\n'),
+      if (result.translation.isNotEmpty)
+        [tr('译文'), result.translation].join('\n'),
+      if (result.reading.isNotEmpty) [tr('读音'), result.reading].join('\n'),
       if (result.dictionaryForm.isNotEmpty)
-        '辞书形 / 原形\n${result.dictionaryForm}',
-      if (result.partOfSpeech.isNotEmpty) '词性 / 表达类型\n${result.partOfSpeech}',
-      if (result.explanation.isNotEmpty) '用法与语法讲解\n${result.explanation}',
-      if (result.example.isNotEmpty) '学习例句\n${result.example}',
-      if (result.notes.isNotEmpty) '我的笔记\n${result.notes}',
+        [tr('辞书形 / 原形'), result.dictionaryForm].join('\n'),
+      if (result.partOfSpeech.isNotEmpty)
+        [tr('词性 / 表达类型'), result.partOfSpeech].join('\n'),
+      if (result.explanation.isNotEmpty)
+        [tr('用法与语法讲解'), result.explanation].join('\n'),
+      if (result.example.isNotEmpty) [tr('学习例句'), result.example].join('\n'),
+      if (result.notes.isNotEmpty) [tr('我的笔记'), result.notes].join('\n'),
     ];
     final body = sections.join('\n\n');
     if (body.length > 16000) {
-      throw const TranslationFailure(
+      throw TranslationFailure(
         'note_length',
-        '译文与讲解合计超过文字笔记的 16000 字限制，请删减查询结果后再保存；原文与结果仍保留。',
+        tr('译文与讲解合计超过文字笔记的 16000 字限制，请删减查询结果后再保存；原文与结果仍保留。'),
       );
     }
     final edited = await showLightNovelNoteEditor(
       context,
       quote: anchor.quote,
       body: body,
-      tags: const ['日语学习'],
-      title: '保存日语阅读笔记',
+      tags: [tr('日语学习')],
+      title: tr('保存日语阅读笔记'),
       onSave: (draft) {
         if (!isCurrent() ||
             !_notesEnabled ||
             !identical(store, widget.lightNovels)) {
-          throw StateError('原文或文字笔记模块已关闭');
+          throw StateError(tr('原文或文字笔记模块已关闭'));
         }
         store.addNote(
           seriesId: widget.seriesId!,

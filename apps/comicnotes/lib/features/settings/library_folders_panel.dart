@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import 'package:comicnotes_design/comicnotes_design.dart';
+import 'package:comicnotes_l10n/comicnotes_l10n.dart';
 import 'package:flutter/material.dart';
 
 import '../../platform/library_folder_locations.dart';
@@ -12,8 +13,9 @@ enum _Action {
   chooseNotes('选择笔记文件夹…', LibraryFolderPurpose.notes, true),
   defaultNotes('恢复默认笔记位置', LibraryFolderPurpose.notes, false);
 
-  const _Action(this.label, this.purpose, this.choose);
-  final String label;
+  const _Action(this._label, this.purpose, this.choose);
+  final String _label;
+  String get label => tr(_label);
   final LibraryFolderPurpose purpose;
   final bool choose;
 }
@@ -26,7 +28,7 @@ Future<void> showLibraryFoldersPanel(
   required Future<void> Function() downloadLocationChanged,
   bool parentSettings = false,
 }) async {
-  const title = '资料文件夹';
+  final title = tr('资料文件夹');
   final changes = Listenable.merge([folders, archive]);
   bool hasCustomDownloads() => folders.activeDownloadId != null;
   List<_Action> actions() => [
@@ -39,19 +41,25 @@ Future<void> showLibraryFoldersPanel(
     final downloads = folders.downloads;
     final notes = folders.notes;
     return [
-      '导入的漫画保存在本机书库。',
+      tr('导入的漫画保存在本机书库。'),
       if (downloads == null)
-        folders.activeDownloadId == null ? '下载位置 · 本机默认目录' : '下载位置 · 原自选目录暂不可访问'
+        folders.activeDownloadId == null
+            ? tr('下载位置 · 本机默认目录')
+            : tr('下载位置 · 原自选目录暂不可访问')
+      else if (downloads.path == null)
+        trf('下载位置 · {name}（暂不可访问）', {'name': downloads.name})
       else
-        '下载位置 · ${downloads.name}${downloads.path == null ? '（暂不可访问）' : ''}',
-      '新下载使用所选位置，已有文件仍由漫笺通过原目录读取。完整备份包含默认目录中的下载。',
+        trf('下载位置 · {name}', {'name': downloads.name}),
+      tr('新下载使用所选位置，已有文件仍由漫笺通过原目录读取。完整备份包含默认目录中的下载。'),
       if (notes != null)
-        '笔记文件 · ${notes.name}${notes.path == null ? '（暂不可访问）' : ''}'
+        notes.path == null
+            ? trf('笔记文件 · {name}（暂不可访问）', {'name': notes.name})
+            : trf('笔记文件 · {name}', {'name': notes.name})
       else if (iCloudFolder != null)
-        '笔记文件 · iCloud Drive / $iCloudFolder / 漫笺笔记'
+        trf('笔记文件 · iCloud Drive / {folder} / 漫笺笔记', {'folder': iCloudFolder})
       else
-        '笔记文件 · 本机资料目录 / portable-library / 漫笺笔记',
-      '使用普通 Markdown 和原始 PNG。可以选择 Obsidian 库所在的文件夹。',
+        tr('笔记文件 · 本机资料目录 / portable-library / 漫笺笔记'),
+      tr('使用普通 Markdown 和原始 PNG。可以选择 Obsidian 库所在的文件夹。'),
       ?folders.message,
       ?archive.message,
     ];
@@ -105,7 +113,7 @@ Future<void> showLibraryFoldersPanel(
     builder: (context) => ListenableBuilder(
       listenable: changes,
       builder: (context, _) => CNDialog(
-        title: const Text(title),
+        title: Text(title),
         content: SizedBox(
           width: 440,
           child: SingleChildScrollView(
@@ -136,7 +144,7 @@ Future<void> showLibraryFoldersPanel(
         actions: [
           TextButton(
             onPressed: () => Navigator.of(context).pop(),
-            child: const Text('完成'),
+            child: Text(tr('完成')),
           ),
         ],
       ),

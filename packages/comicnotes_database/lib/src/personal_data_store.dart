@@ -7,8 +7,9 @@ import 'package:sqlite3/sqlite3.dart';
 
 import 'database_schema.dart';
 import 'catalog_sync_scope.dart';
+import 'package:comicnotes_l10n/comicnotes_l10n.dart';
 
-const personalDataKinds = {
+final personalDataKinds = {
   'personal-review',
   'reading-time',
   'vocabulary',
@@ -18,9 +19,8 @@ const personalDataKinds = {
 /// A valid local journal has reached its configured storage budget. Corrupt
 /// rows and malformed imported values remain ordinary format errors.
 final class PersonalDataCapacityException extends FormatException {
-  const PersonalDataCapacityException([
-    super.message = '个人资料同步记录超过上限，未覆盖已有内容。',
-  ]);
+  PersonalDataCapacityException([String? message])
+    : super(message ?? tr('个人资料同步记录超过上限，未覆盖已有内容。'));
 }
 
 bool _scopeExcludes(
@@ -60,9 +60,8 @@ Object? _scopeIdentity(String id) {
 }
 
 final class PersonalDataConflictException implements Exception {
-  const PersonalDataConflictException([
-    this.message = '资料已在别处修改，请核对保留的版本后再保存。',
-  ]);
+  PersonalDataConflictException([String? message])
+    : message = message ?? tr('资料已在别处修改，请核对保留的版本后再保存。');
   final String message;
   @override
   String toString() => message;
@@ -86,7 +85,7 @@ final class PersonalDataVersion {
     _validateClock(this.clock);
     final encoded = utf8.encode(personalDataCanonical(toJson()));
     if (encoded.length > maximumBytes) {
-      throw const FormatException('个人资料单条记录超过上限。');
+      throw FormatException(tr('个人资料单条记录超过上限。'));
     }
     byteCount = encoded.length;
     key = sha256.convert(encoded).toString();
@@ -521,7 +520,7 @@ final class SqlitePersonalDataStore {
     final previous = versions(kind, id);
     if (expectedToken != null && _token(previous) != expectedToken ||
         _isConflict(previous)) {
-      throw const PersonalDataConflictException();
+      throw PersonalDataConflictException();
     }
     if (previous.isNotEmpty &&
         previous.every(
@@ -569,7 +568,7 @@ final class SqlitePersonalDataStore {
     for (final row in incoming) {
       if (++incomingCount > maximumRecords ||
           (incomingBytes += row.byteCount) > maximumBytes) {
-        throw const PersonalDataCapacityException();
+        throw PersonalDataCapacityException();
       }
       _binding(row.kind).validate(row.id, row.value);
       grouped.putIfAbsent(row.identityKey, () => []).add(row);
@@ -600,7 +599,7 @@ final class SqlitePersonalDataStore {
     final rows = versions(kind, id);
     final choice = rows.where((row) => row.key == selectedKey).firstOrNull;
     if (rows.length < 2 || choice == null || _token(rows) != expectedToken) {
-      throw const PersonalDataConflictException('保留的版本已更新，请重新打开核对。');
+      throw PersonalDataConflictException(tr('保留的版本已更新，请重新打开核对。'));
     }
     _binding(kind).validate(id, choice.value);
     final result = _edit(kind, id, rows, choice.value, _now());
@@ -689,7 +688,7 @@ final class SqlitePersonalDataStore {
     required bool local,
   }) {
     if (rows.length > maximumVersionsPerRecord) {
-      throw const PersonalDataCapacityException('个人资料冲突版本过多，请先核对已有版本。');
+      throw PersonalDataCapacityException(tr('个人资料冲突版本过多，请先核对已有版本。'));
     }
     final previous = _versionRows(kind, id);
     if (_journalBefore.length <= _maximumIndexedBudgetIdentities) {
@@ -806,7 +805,7 @@ final class SqlitePersonalDataStore {
   void _validateBudget(_JournalSize size) {
     if (size.records > maximumStoredVersions ||
         size.bytes > maximumStoredBytes) {
-      throw const PersonalDataCapacityException();
+      throw PersonalDataCapacityException();
     }
   }
 
@@ -816,13 +815,13 @@ final class SqlitePersonalDataStore {
 
   void _requireAvailable() {
     _checkOpen();
-    if (_capacityUnavailable) throw StateError('个人资料同步已暂停，本机修改尚未核对。');
+    if (_capacityUnavailable) throw StateError(tr('个人资料同步已暂停，本机修改尚未核对。'));
   }
 
   void _requireExchangeAvailable() {
     _requireAvailable();
     if (hasPendingReadingTime) {
-      throw StateError('阅读统计已保存在本机，等待补记个人资料同步记录。');
+      throw StateError(tr('阅读统计已保存在本机，等待补记个人资料同步记录。'));
     }
   }
 
@@ -890,7 +889,7 @@ List<PersonalDataVersion> reducePersonalDataVersions(
         row,
   ]..sort((a, b) => a.key.compareTo(b.key));
   if (result.length > SqlitePersonalDataStore.maximumVersionsPerRecord) {
-    throw const PersonalDataCapacityException('个人资料冲突版本过多，请先核对已有版本。');
+    throw PersonalDataCapacityException(tr('个人资料冲突版本过多，请先核对已有版本。'));
   }
   return result;
 }

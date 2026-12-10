@@ -13,9 +13,11 @@ import 'package:comicnotes_core/comicnotes_core.dart';
 import 'package:comicnotes_documents/comicnotes_documents.dart';
 import 'package:comicnotes_design/comicnotes_design.dart';
 import 'package:comicnotes_library/comicnotes_library.dart';
+import 'package:comicnotes_l10n/comicnotes_l10n.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import 'package:flutter_localizations/flutter_localizations.dart';
 import 'dart:io';
 import 'dart:async';
 import 'dart:ui' show AppExitResponse;
@@ -156,6 +158,7 @@ class _ComicNotesAppState extends State<ComicNotesApp>
       ? WindowsLibraryWindowChrome()
       : null;
   ThemeMode? _nativeTheme;
+  AppLanguage? _nativeLanguage;
   CNSkin? _nativeWindowsSkin;
   bool? _nativeLiquidGlass;
   bool _windowMaterialRequested = false;
@@ -225,6 +228,33 @@ class _ComicNotesAppState extends State<ComicNotesApp>
   @override
   void didChangeAccessibilityFeatures() => _syncWindowMaterial();
 
+  @override
+  void didChangeLocales(List<Locale>? locales) {
+    final previous = AppLocale.current;
+    _syncLanguage();
+    if (AppLocale.current != previous && mounted) {
+      setState(() {});
+    }
+  }
+
+  AppLanguage _resolvedLanguage() {
+    final locales = WidgetsBinding.instance.platformDispatcher.locales;
+    return _appPreferences.value.language.resolve(
+      locales.map((locale) => locale.toLanguageTag()),
+    );
+  }
+
+  void _syncLanguage() {
+    final language = _resolvedLanguage();
+    AppLocale.current = language;
+    if (language != _nativeLanguage) {
+      _nativeLanguage = language;
+      unawaited(
+        _applyNativeAppearance(_nativeAppearance.setLanguage(language)),
+      );
+    }
+  }
+
   void _syncWindowMaterial() {
     final requested =
         _appPreferences.value.liquidGlassBackground &&
@@ -268,6 +298,7 @@ class _ComicNotesAppState extends State<ComicNotesApp>
   }
 
   void _syncNativeAppearance() {
+    _syncLanguage();
     _syncWindowMaterial();
     final skin = _appPreferences.value.skin;
     if (defaultTargetPlatform == TargetPlatform.windows &&
@@ -393,159 +424,181 @@ class _ComicNotesAppState extends State<ComicNotesApp>
   @override
   Widget build(BuildContext context) => AnimatedBuilder(
     animation: _appPreferences,
-    builder: (context, _) => FolderSettingsScope(
-      store: _readerPreferences,
-      catalog: widget.catalog,
-      child: MaterialApp(
-        title: '漫笺',
-        debugShowCheckedModeBanner: false,
-        navigatorObservers: [?_windowsLibraryChrome],
-        theme: _windowTheme(
-          CNTheme.light(
-            skin: _appPreferences.value.skin,
-            androidTablet: widget.androidTablet,
-          ),
-        ),
-        darkTheme: _windowTheme(
-          CNTheme.dark(
-            skin: _appPreferences.value.skin,
-            androidTablet: widget.androidTablet,
-          ),
-        ),
-        themeMode: _appPreferences.value.theme,
-        builder: (context, child) {
-          final navigation = CNLiquidGlassScope(
-            enabled: _appPreferences.value.liquidGlass,
-            child: CNNoticeTheme(
-              child: TranslationSettingsScope(
-                read: _readTranslationSettings,
-                child: EditorialAccessScope(
-                  catalog: widget.catalog,
-                  openDocument: _open,
-                  onChanged: _editorialChanged,
-                  editorialSuggestionsForSeries: (seriesId) =>
-                      editorialSourceSuggestions(
-                        widget.sources?.discovery?.store.metadata(
-                          seriesId.value,
-                        ),
-                      ),
-                  child: widget.privacy == null
-                      ? child ?? const SizedBox.shrink()
-                      : PrivacySpaceScope(
-                          privacy: widget.privacy!,
-                          catalog: widget.catalog,
-                          child: child ?? const SizedBox.shrink(),
-                        ),
-                ),
-              ),
+    builder: (context, _) {
+      final language = _resolvedLanguage();
+      AppLocale.current = language;
+      return FolderSettingsScope(
+        store: _readerPreferences,
+        catalog: widget.catalog,
+        child: MaterialApp(
+          title: tr('漫笺'),
+          locale: switch (language) {
+            AppLanguage.ja => const Locale('ja'),
+            AppLanguage.zh =>
+              _appPreferences.value.language == AppLanguagePreference.zh
+                  ? const Locale('zh', 'CN')
+                  : null,
+          },
+          supportedLocales: const [
+            Locale('en', 'US'),
+            Locale('zh', 'CN'),
+            Locale('ja'),
+          ],
+          localizationsDelegates: const [
+            GlobalMaterialLocalizations.delegate,
+            GlobalWidgetsLocalizations.delegate,
+            GlobalCupertinoLocalizations.delegate,
+          ],
+          debugShowCheckedModeBanner: false,
+          navigatorObservers: [?_windowsLibraryChrome],
+          theme: _windowTheme(
+            CNTheme.light(
+              skin: _appPreferences.value.skin,
+              androidTablet: widget.androidTablet,
             ),
-          );
-          final workspace = CNWindowGlassScope(
-            enabled: _windowMaterialActive,
-            child: switch (_macLibraryWindowLayout) {
-              final layout? => ValueListenableBuilder(
-                valueListenable: layout,
-                child: navigation,
-                builder: (context, state, child) => MacLibraryFullscreenScope(
-                  fullscreen: state.fullscreen,
-                  child: Padding(
-                    padding: EdgeInsets.only(top: state.topInset),
-                    child: child,
+          ),
+          darkTheme: _windowTheme(
+            CNTheme.dark(
+              skin: _appPreferences.value.skin,
+              androidTablet: widget.androidTablet,
+            ),
+          ),
+          themeMode: _appPreferences.value.theme,
+          builder: (context, child) {
+            final navigation = CNLiquidGlassScope(
+              enabled: _appPreferences.value.liquidGlass,
+              child: CNNoticeTheme(
+                child: TranslationSettingsScope(
+                  read: _readTranslationSettings,
+                  child: EditorialAccessScope(
+                    catalog: widget.catalog,
+                    openDocument: _open,
+                    onChanged: _editorialChanged,
+                    editorialSuggestionsForSeries: (seriesId) =>
+                        editorialSourceSuggestions(
+                          widget.sources?.discovery?.store.metadata(
+                            seriesId.value,
+                          ),
+                        ),
+                    child: widget.privacy == null
+                        ? child ?? const SizedBox.shrink()
+                        : PrivacySpaceScope(
+                            privacy: widget.privacy!,
+                            catalog: widget.catalog,
+                            child: child ?? const SizedBox.shrink(),
+                          ),
                   ),
                 ),
               ),
-              null => navigation,
-            },
-          );
-          final overlayStyle = widget.androidTablet
-              ? Theme.of(context).appBarTheme.systemOverlayStyle
-              : null;
-          return overlayStyle == null
-              ? workspace
-              : AnnotatedRegion<SystemUiOverlayStyle>(
-                  value: overlayStyle,
-                  child: workspace,
-                );
-        },
-        home: Builder(
-          builder: (context) {
-            var androidPhone = false;
-            if (widget.androidTablet &&
-                Theme.of(context).platform == TargetPlatform.android) {
-              final size = MediaQuery.sizeOf(context);
-              androidPhone = size.width < 600 && size.width < size.height;
-            }
-            final phone = widget.iPhone || androidPhone;
-            final workspace = LibraryScreen(
-              windowsLibraryChrome: _windowsLibraryChrome,
-              iPhone: widget.iPhone,
-              androidPhone: androidPhone,
-              onAccounts: widget.accounts == null
-                  ? null
-                  : () => showAccountPanel(
-                      context,
-                      widget.accounts!,
-                      cloud: widget.cloudAccounts,
-                      phone: phone,
-                    ),
-              onSettingsAccounts: widget.accounts == null
-                  ? null
-                  : () => showAccountPanel(
-                      context,
-                      widget.accounts!,
-                      cloud: widget.cloudAccounts,
-                      parentSettings: true,
-                      phone: phone,
-                    ),
-              onReconnectSource: widget.accounts == null
-                  ? null
-                  : (sourceId) => showAccountPanel(
-                      context,
-                      widget.accounts!,
-                      cloud: widget.cloudAccounts,
-                      reconnectSource: sourceId,
-                      phone: phone,
-                    ),
-              catalog: widget.catalog,
-              annotationStore: widget.annotationStore,
-              documentsDirectory: widget.documentsDirectory,
-              localStorage: widget.localStorage,
-              selectCbzPath: widget.selectCbzPath,
-              importCbz: widget.importCbz,
-              openDocument: _open,
-              openVolumeDocument: (id, token) => _open(id, cancellation: token),
-              chapterOpener: widget.chapterOpener != null
-                  ? () => widget.chapterOpener!
-                  : widget.openDocument == null &&
-                        widget.openVolumeDocument == null
-                  ? _localOpener
-                  : null,
-              sources: widget.sources,
-              offline: widget.offline,
-              downloadQueue: widget.downloadQueue,
-              preparations: widget.preparations,
-              appPreferences: _appPreferences,
-              readerPreferences: _readerPreferences,
-              contentSearch: widget.contentSearch,
-              privacy: widget.privacy,
-              readingStatistics: widget.readingStatistics,
-              personalReviews: widget.personalReviews,
-              readingProgressSync: widget.readingProgressSync,
-              baiduImportUpload: widget.baiduImportUpload,
-              nutstoreSync: widget.nutstoreSync,
-              icloudDriveSync: widget.icloudDriveSync,
-              libraryFolders: widget.libraryFolders,
-              portableArchive: widget.portableArchive,
-              agentSettings: widget.agentSettings,
-              agentResourceLinks: widget.agentResourceLinks,
-              buildSeriesRelatedLinks: widget.buildSeriesRelatedLinks,
             );
-            return widget.iPhone
+            final workspace = CNWindowGlassScope(
+              enabled: _windowMaterialActive,
+              child: switch (_macLibraryWindowLayout) {
+                final layout? => ValueListenableBuilder(
+                  valueListenable: layout,
+                  child: navigation,
+                  builder: (context, state, child) => MacLibraryFullscreenScope(
+                    fullscreen: state.fullscreen,
+                    child: Padding(
+                      padding: EdgeInsets.only(top: state.topInset),
+                      child: child,
+                    ),
+                  ),
+                ),
+                null => navigation,
+              },
+            );
+            final overlayStyle = widget.androidTablet
+                ? Theme.of(context).appBarTheme.systemOverlayStyle
+                : null;
+            return overlayStyle == null
                 ? workspace
-                : AdaptiveLibraryFrame(phone: androidPhone, child: workspace);
+                : AnnotatedRegion<SystemUiOverlayStyle>(
+                    value: overlayStyle,
+                    child: workspace,
+                  );
           },
+          home: Builder(
+            builder: (context) {
+              var androidPhone = false;
+              if (widget.androidTablet &&
+                  Theme.of(context).platform == TargetPlatform.android) {
+                final size = MediaQuery.sizeOf(context);
+                androidPhone = size.width < 600 && size.width < size.height;
+              }
+              final phone = widget.iPhone || androidPhone;
+              final workspace = LibraryScreen(
+                windowsLibraryChrome: _windowsLibraryChrome,
+                iPhone: widget.iPhone,
+                androidPhone: androidPhone,
+                onAccounts: widget.accounts == null
+                    ? null
+                    : () => showAccountPanel(
+                        context,
+                        widget.accounts!,
+                        cloud: widget.cloudAccounts,
+                        phone: phone,
+                      ),
+                onSettingsAccounts: widget.accounts == null
+                    ? null
+                    : () => showAccountPanel(
+                        context,
+                        widget.accounts!,
+                        cloud: widget.cloudAccounts,
+                        parentSettings: true,
+                        phone: phone,
+                      ),
+                onReconnectSource: widget.accounts == null
+                    ? null
+                    : (sourceId) => showAccountPanel(
+                        context,
+                        widget.accounts!,
+                        cloud: widget.cloudAccounts,
+                        reconnectSource: sourceId,
+                        phone: phone,
+                      ),
+                catalog: widget.catalog,
+                annotationStore: widget.annotationStore,
+                documentsDirectory: widget.documentsDirectory,
+                localStorage: widget.localStorage,
+                selectCbzPath: widget.selectCbzPath,
+                importCbz: widget.importCbz,
+                openDocument: _open,
+                openVolumeDocument: (id, token) =>
+                    _open(id, cancellation: token),
+                chapterOpener: widget.chapterOpener != null
+                    ? () => widget.chapterOpener!
+                    : widget.openDocument == null &&
+                          widget.openVolumeDocument == null
+                    ? _localOpener
+                    : null,
+                sources: widget.sources,
+                offline: widget.offline,
+                downloadQueue: widget.downloadQueue,
+                preparations: widget.preparations,
+                appPreferences: _appPreferences,
+                readerPreferences: _readerPreferences,
+                contentSearch: widget.contentSearch,
+                privacy: widget.privacy,
+                readingStatistics: widget.readingStatistics,
+                personalReviews: widget.personalReviews,
+                readingProgressSync: widget.readingProgressSync,
+                baiduImportUpload: widget.baiduImportUpload,
+                nutstoreSync: widget.nutstoreSync,
+                icloudDriveSync: widget.icloudDriveSync,
+                libraryFolders: widget.libraryFolders,
+                portableArchive: widget.portableArchive,
+                agentSettings: widget.agentSettings,
+                agentResourceLinks: widget.agentResourceLinks,
+                buildSeriesRelatedLinks: widget.buildSeriesRelatedLinks,
+              );
+              return widget.iPhone
+                  ? workspace
+                  : AdaptiveLibraryFrame(phone: androidPhone, child: workspace);
+            },
+          ),
         ),
-      ),
-    ),
+      );
+    },
   );
 }

@@ -2,6 +2,7 @@ import 'dart:io';
 import 'dart:math' as math;
 
 import 'package:comicnotes_design/comicnotes_design.dart';
+import 'package:comicnotes_l10n/comicnotes_l10n.dart';
 import 'package:flutter/material.dart';
 
 import 'adaptive_library_navigation.dart';
@@ -156,7 +157,7 @@ class _ResizableSidebarState extends State<ResizableSidebar> {
                           const SizedBox(width: 8)
                         else
                           Semantics(
-                            label: '侧栏宽度',
+                            label: tr('侧栏宽度'),
                             value: '${width.round()}',
                             increasedValue:
                                 '${(width + 20).clamp(_minimumWidth, maximum).round()}',

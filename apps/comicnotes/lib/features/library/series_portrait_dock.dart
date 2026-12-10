@@ -1,4 +1,5 @@
 import 'package:comicnotes_design/comicnotes_design.dart';
+import 'package:comicnotes_l10n/comicnotes_l10n.dart';
 import 'package:flutter/material.dart';
 
 import 'library_macos_chrome.dart';
@@ -104,7 +105,7 @@ class SeriesPortraitDock extends StatelessWidget {
                 child: LinearProgressIndicator(
                   minHeight: 3.5,
                   value: progress.clamp(0, 1),
-                  semanticsLabel: '当前卷阅读进度',
+                  semanticsLabel: tr('当前卷阅读进度'),
                   backgroundColor: palette.separator.withValues(alpha: .35),
                   color: palette.accent,
                   stopIndicatorRadius: 0,
@@ -121,7 +122,7 @@ class SeriesPortraitDock extends StatelessWidget {
                 children: [
                   Expanded(
                     child: _DockStat(
-                      label: '总进度',
+                      label: tr('总进度'),
                       value: overall == null || !overall.isFinite
                           ? '—'
                           : '${(overall.clamp(0, 1) * 100).round()}%',
@@ -134,7 +135,7 @@ class SeriesPortraitDock extends StatelessWidget {
                   ),
                   Expanded(
                     child: _DockStat(
-                      label: '已读卷',
+                      label: tr('已读卷'),
                       value: read == null || total == null
                           ? '—'
                           : '$read/$total',
@@ -147,8 +148,10 @@ class SeriesPortraitDock extends StatelessWidget {
                   ),
                   Expanded(
                     child: _DockStat(
-                      label: '笔记',
-                      value: noteCount == null ? '—' : '$noteCount 条',
+                      label: tr('笔记'),
+                      value: noteCount == null
+                          ? '—'
+                          : trf('{count} 条', {'count': noteCount}),
                       onPressed: onNotes,
                     ),
                   ),
@@ -296,7 +299,7 @@ class SeriesPortraitDock extends StatelessWidget {
 
     return [
       action(
-        tooltip: wantToRead ? '移出欲读清单' : '加入欲读清单',
+        tooltip: wantToRead ? tr('移出欲读清单') : tr('加入欲读清单'),
         symbol: wantToRead ? 'bookmark.fill' : 'bookmark',
         fallback: wantToRead
             ? CupertinoIcons.bookmark_fill
@@ -305,7 +308,7 @@ class SeriesPortraitDock extends StatelessWidget {
         onPressed: onToggleWantToRead,
       ),
       action(
-        tooltip: inShelf ? '已收藏到书架（点击管理）' : '收藏到书架',
+        tooltip: inShelf ? tr('已收藏到书架（点击管理）') : tr('收藏到书架'),
         symbol: inShelf ? 'books.vertical.fill' : 'books.vertical',
         fallback: inShelf
             ? CupertinoIcons.collections_solid
@@ -314,20 +317,20 @@ class SeriesPortraitDock extends StatelessWidget {
         menu: buildShelves,
       ),
       action(
-        tooltip: '写感受或记笔记',
+        tooltip: tr('写感受或记笔记'),
         symbol: 'square.and.pencil',
         fallback: CupertinoIcons.square_pencil,
         onPressed: onNotes,
       ),
       action(
-        tooltip: '切换封面或背景',
+        tooltip: tr('切换封面或背景'),
         symbol: 'photo',
         fallback: CupertinoIcons.photo,
         onPressed: onArtwork,
         menu: buildArtworkMenu,
       ),
       action(
-        tooltip: '标记与批处理',
+        tooltip: tr('标记与批处理'),
         symbol: selectingVolumes ? 'checkmark.circle.fill' : 'checkmark.circle',
         fallback: selectingVolumes
             ? CupertinoIcons.checkmark_circle_fill

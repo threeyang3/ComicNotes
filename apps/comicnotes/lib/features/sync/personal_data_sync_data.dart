@@ -6,6 +6,7 @@ import 'package:comicnotes_core/comicnotes_core.dart';
 import 'package:comicnotes_database/comicnotes_database.dart';
 import 'package:comicnotes_sources/comicnotes_sources.dart';
 import 'package:crypto/crypto.dart';
+import 'package:comicnotes_l10n/comicnotes_l10n.dart';
 
 part 'personal_data_publication.dart';
 
@@ -38,7 +39,7 @@ final class PersonalDataSnapshot {
       count += next.length - old.length;
       if (count > SqlitePersonalDataStore.maximumRecords ||
           bytes > SqlitePersonalDataStore.maximumBytes) {
-        throw const PersonalDataCapacityException();
+        throw PersonalDataCapacityException();
       }
       records[row.identityKey] = next;
     }
@@ -63,7 +64,7 @@ final class PersonalDataSyncData {
   String? get unavailableReason =>
       _unavailableReason ??
       _readingCheckpointMessage?.call() ??
-      (store.hasPendingReadingTime ? '等待补记阅读统计的同步记录，个人资料同步已暂停。' : null);
+      (store.hasPendingReadingTime ? tr('等待补记阅读统计的同步记录，个人资料同步已暂停。') : null);
   bool get available => unavailableReason == null;
   final int Function()? _untrackedCorrections;
   int get untrackedCorrections =>
@@ -105,7 +106,7 @@ final class PersonalDataSyncData {
     _requireAvailable();
     cancellation.throwIfCancelled();
     if (manifest.length > WebDavSyncStorage.maximumManifestBytes) {
-      throw const PersonalDataCapacityException('个人资料同步文件过大。');
+      throw PersonalDataCapacityException(tr('个人资料同步文件过大。'));
     }
     final validators = store.validationRevision;
     if (_decodedRevision != validators) {
@@ -117,7 +118,7 @@ final class PersonalDataSyncData {
     final cached = _decoded[cacheKey];
     if (cached != null) {
       if (cached._pointer?.device case final owner? when owner != device) {
-        throw const FormatException('个人资料分块设备不符。');
+        throw FormatException(tr('个人资料分块设备不符。'));
       }
       _decoded.remove(cacheKey);
       _decoded[cacheKey] = cached;
@@ -142,17 +143,17 @@ final class PersonalDataSyncData {
         if (chunk == null ||
             chunk.length != part.bytes ||
             sha256.convert(chunk).toString() != part.digest) {
-          throw const FormatException('个人资料分块缺失或校验不符。');
+          throw FormatException(tr('个人资料分块缺失或校验不符。'));
         }
         final decoded = _decodeRecords(_decodeJson(chunk));
         if (decoded.length != part.records) {
-          throw const FormatException('个人资料分块记录数不符。');
+          throw FormatException(tr('个人资料分块记录数不符。'));
         }
         for (final record in decoded) {
           recordBytes += record.byteCount;
         }
         if (recordBytes > SqlitePersonalDataStore.maximumBytes) {
-          throw const PersonalDataCapacityException();
+          throw PersonalDataCapacityException();
         }
         records.addAll(decoded);
         bytes += chunk.length;
@@ -212,7 +213,7 @@ final class PersonalDataSyncData {
   List<PersonalDataVersion> decode(String text) {
     _requireAvailable();
     if (utf8.encode(text).length > WebDavSyncStorage.maximumManifestBytes) {
-      throw const PersonalDataCapacityException('个人资料同步文件过大。');
+      throw PersonalDataCapacityException(tr('个人资料同步文件过大。'));
     }
     final rows = _decodeV1(jsonDecode(text));
     _validateVersions(rows);
@@ -225,17 +226,17 @@ final class PersonalDataSyncData {
         raw['format'] != 'manjian-personal-data' ||
         raw['version'] != 1 ||
         raw['records'] is! List) {
-      throw const FormatException('无法识别个人资料同步版本。');
+      throw FormatException(tr('无法识别个人资料同步版本。'));
     }
     return _decodeRecords(raw['records']);
   }
 
   static List<PersonalDataVersion> _decodeRecords(Object? values) {
     if (values is! List) {
-      throw const FormatException('无法识别个人资料记录。');
+      throw FormatException(tr('无法识别个人资料记录。'));
     }
     if (values.length > SqlitePersonalDataStore.maximumRecords) {
-      throw const PersonalDataCapacityException('个人资料同步记录过多。');
+      throw PersonalDataCapacityException(tr('个人资料同步记录过多。'));
     }
     return values.map(PersonalDataVersion.fromJson).toList();
   }
@@ -243,7 +244,7 @@ final class PersonalDataSyncData {
   String encode() {
     final inline = encodePublication()._inline;
     if (inline == null) {
-      throw const PersonalDataCapacityException('个人资料超过单文件容量，请使用新版分块同步。');
+      throw PersonalDataCapacityException(tr('个人资料超过单文件容量，请使用新版分块同步。'));
     }
     return utf8.decode(inline);
   }

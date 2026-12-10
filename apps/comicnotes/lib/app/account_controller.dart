@@ -3,6 +3,7 @@ import 'dart:io';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 import 'package:comicnotes_core/comicnotes_core.dart';
+import 'package:comicnotes_l10n/comicnotes_l10n.dart';
 import 'package:comicnotes_sources/comicnotes_sources.dart';
 import 'package:comicnotes_application/comicnotes_application.dart';
 import 'package:comicnotes_source_baidu/comicnotes_source_baidu.dart';
@@ -216,7 +217,7 @@ class AccountController extends AccountModel {
 
   final Future<Uint8List> Function(Uri)? _qrLoader;
   Uint8List? _qr;
-  String _qrStatus = '正在加载二维码…';
+  String _qrStatus = tr('正在加载二维码…');
   @override
   Uint8List? get authorizationQr => _qr;
   @override
@@ -245,7 +246,7 @@ class AccountController extends AccountModel {
       }
     } catch (_) {
       if (_alive && identical(_display, display)) {
-        _qrStatus = '二维码暂不可用，请使用网页授权。';
+        _qrStatus = tr('二维码暂不可用，请使用网页授权。');
         _notify();
       }
     }
@@ -253,7 +254,7 @@ class AccountController extends AccountModel {
 
   bool restoring = true;
   bool _busy = false;
-  String _status = '未连接';
+  String _status = tr('未连接');
   AuthorizationDisplay? _display;
   @override
   bool get needsRecovery =>
@@ -275,14 +276,14 @@ class AccountController extends AccountModel {
                 accounts.problems[row.id] == AccountProblem.denied,
           )
       ? defaultTargetPlatform == TargetPlatform.iOS
-            ? '解锁后重试'
-            : '允许读取本机登录信息'
-      : '重试连接 / 保存';
+            ? tr('解锁后重试')
+            : tr('允许读取本机登录信息')
+      : tr('重试连接 / 保存');
   String get _restoredStatus => needsRecovery
-      ? '登录信息需要处理，请查看下方提示'
+      ? tr('登录信息需要处理，请查看下方提示')
       : _providers.isNotEmpty
-      ? '已连接 · 登录状态会自动恢复与续期'
-      : '未连接百度账号';
+      ? tr('已连接 · 登录状态会自动恢复与续期')
+      : tr('未连接百度账号');
   @override
   bool get canUsePersonalAuthorization =>
       (_debug || _personal) && (_exchange?.configured ?? false);
@@ -318,19 +319,19 @@ class AccountController extends AccountModel {
       _webOperation != null || (_authorization?.running ?? false);
   @override
   String get mode => _personal
-      ? '已配置本机百度登录'
+      ? tr('已配置本机百度登录')
       : canQuickAuthorize
-      ? '可通过 OpenList 登录百度网盘'
+      ? tr('可通过 OpenList 登录百度网盘')
       : _configurationProblem != null
       ? _problem(_configurationProblem)!
       : !_debug
-      ? '当前构建未启用百度网盘授权'
+      ? tr('当前构建未启用百度网盘授权')
       : canAuthorize
-      ? '开发授权模式'
-      : '开发授权未启用或配置缺失';
+      ? tr('开发授权模式')
+      : tr('开发授权未启用或配置缺失');
   @override
   String get configurationHelp => _configurationProblem != null
-      ? '本机登录配置暂时无法读取。点击「允许读取本机登录信息」，按 macOS 提示允许漫笺访问 Keychain 后重试。'
+      ? tr('本机登录配置暂时无法读取。点击「允许读取本机登录信息」，按 macOS 提示允许漫笺访问 Keychain 后重试。')
       : super.configurationHelp;
   @override
   String get status => _status;
@@ -342,15 +343,15 @@ class AccountController extends AccountModel {
       AccountRow(
         row.id.value,
         row.displayName.trim().isEmpty
-            ? '百度账号 ${row.accountId}'
+            ? trf('百度账号 {accountId}', {'accountId': row.accountId})
             : row.displayName,
         _problem(connectionProblemFor(row.id)) ??
             switch (row.lifecycle) {
-              SourceLifecycle.pending => '连接保存待完成',
-              SourceLifecycle.configured => '已连接',
-              SourceLifecycle.disconnecting => '已禁用，凭据清理待完成',
-              SourceLifecycle.disconnected => '已断开',
-              SourceLifecycle.repairRequired => '需要修复或重新授权',
+              SourceLifecycle.pending => tr('连接保存待完成'),
+              SourceLifecycle.configured => tr('已连接'),
+              SourceLifecycle.disconnecting => tr('已禁用，凭据清理待完成'),
+              SourceLifecycle.disconnected => tr('已断开'),
+              SourceLifecycle.repairRequired => tr('需要修复或重新授权'),
             },
         accountId: row.accountId,
         avatarUrl: _profiles[row.id]?.avatarUrl,
@@ -399,30 +400,30 @@ class AccountController extends AccountModel {
   static String? _problem(AccountProblem? p) => p == null
       ? null
       : switch (p) {
-          AccountProblem.configurationRequired => '开发授权配置缺失，请检查启动配置',
-          AccountProblem.needsReauth => '需要重新授权',
-          AccountProblem.missing => '凭据不存在，请重新授权',
-          AccountProblem.locked => 'Keychain 已锁定，请解锁后重试',
-          AccountProblem.denied => '授权或 Keychain 访问被拒绝',
-          AccountProblem.writeFailed => 'Keychain 写入失败，请重试保存',
-          AccountProblem.deleteFailed => '已禁用，凭据尚未完全清除',
-          AccountProblem.corrupt => '凭据记录损坏，请重新授权',
-          AccountProblem.offline => '网络离线，凭据已保留',
-          AccountProblem.timeout => '网络超时，凭据已保留',
-          AccountProblem.accountMismatch => '账号不匹配，请登录原账号或另建来源',
-          AccountProblem.cancelled => '已取消',
-          AccountProblem.repairRequired => '刷新结果不确定，需要重新授权',
-          _ => '来源暂不可用，请重试',
+          AccountProblem.configurationRequired => tr('开发授权配置缺失，请检查启动配置'),
+          AccountProblem.needsReauth => tr('需要重新授权'),
+          AccountProblem.missing => tr('凭据不存在，请重新授权'),
+          AccountProblem.locked => tr('Keychain 已锁定，请解锁后重试'),
+          AccountProblem.denied => tr('授权或 Keychain 访问被拒绝'),
+          AccountProblem.writeFailed => tr('Keychain 写入失败，请重试保存'),
+          AccountProblem.deleteFailed => tr('已禁用，凭据尚未完全清除'),
+          AccountProblem.corrupt => tr('凭据记录损坏，请重新授权'),
+          AccountProblem.offline => tr('网络离线，凭据已保留'),
+          AccountProblem.timeout => tr('网络超时，凭据已保留'),
+          AccountProblem.accountMismatch => tr('账号不匹配，请登录原账号或另建来源'),
+          AccountProblem.cancelled => tr('已取消'),
+          AccountProblem.repairRequired => tr('刷新结果不确定，需要重新授权'),
+          _ => tr('来源暂不可用，请重试'),
         };
   Future<void> restore() async {
     restoring = true;
-    _status = '正在恢复来源';
+    _status = tr('正在恢复来源');
     _notify();
     try {
       await accounts.restore();
       _status = _restoredStatus;
     } catch (_) {
-      _status = '来源恢复暂不可用，本地资料库可继续使用';
+      _status = tr('来源恢复暂不可用，本地资料库可继续使用');
     }
     restoring = false;
     cloud.runtimeChanged();
@@ -457,7 +458,7 @@ class AccountController extends AccountModel {
     if (_busy || !canQuickAuthorize) return;
     final operation = _webOperation = CancellationController();
     _busy = true;
-    _status = '正在等待百度网页授权';
+    _status = tr('正在等待百度网页授权');
     _notify();
     try {
       final result = await _webAuthorization!.authorize(
@@ -486,13 +487,13 @@ class AccountController extends AccountModel {
         replaceVerifiedBaiduProfile: replaceProfile,
       );
       _profiles[row.id] = identity;
-      _status = '已连接，可以浏览百度网盘';
+      _status = tr('已连接，可以浏览百度网盘');
     } on AccountException catch (error) {
       _status = _problem(error.problem)!;
     } on SourceException catch (error) {
       _status = _problem(accountNetworkError(error).problem)!;
     } catch (_) {
-      _status = '授权未完成，请稍后重试';
+      _status = tr('授权未完成，请稍后重试');
     } finally {
       _webOperation = null;
       _busy = false;
@@ -503,7 +504,7 @@ class AccountController extends AccountModel {
   Future<void> _connectPersonal({String? sourceId}) async {
     if (_busy || !canUsePersonalAuthorization) return;
     _busy = true;
-    _status = '正在请求授权';
+    _status = tr('正在请求授权');
     _notify();
     try {
       await _authorization!.start(
@@ -515,8 +516,8 @@ class AccountController extends AccountModel {
             qrCodeUrl: display.qrCodeUrl,
           );
           _qr = null;
-          _qrStatus = '正在加载二维码…';
-          _status = '请扫码并在手机上确认百度授权';
+          _qrStatus = tr('正在加载二维码…');
+          _status = tr('请扫码并在手机上确认百度授权');
           _notify();
           unawaited(_loadQr(_display!));
         },
@@ -530,13 +531,13 @@ class AccountController extends AccountModel {
           );
         },
       );
-      _status = '连接成功';
+      _status = tr('连接成功');
     } on AccountException catch (e) {
       _status = _problem(e.problem)!;
     } on SourceException catch (e) {
       _status = _problem(accountNetworkError(e).problem)!;
     } catch (_) {
-      _status = '授权未完成，请重试';
+      _status = tr('授权未完成，请重试');
     } finally {
       _busy = false;
       if (_alive) unawaited(refreshProfiles());
@@ -555,7 +556,7 @@ class AccountController extends AccountModel {
     unawaited(_closeBrowser());
     _display = null;
     _qr = null;
-    _status = '已取消';
+    _status = tr('已取消');
     _notify();
   }
 
@@ -567,11 +568,11 @@ class AccountController extends AccountModel {
     try {
       await accounts.disconnect(SourceId(sourceId));
       _profiles.remove(SourceId(sourceId));
-      _status = '已从漫笺本地断开，资料保留';
+      _status = tr('已从漫笺本地断开，资料保留');
     } on AccountException catch (e) {
       _status = _problem(e.problem)!;
     } catch (_) {
-      _status = '断开尚未完成，请重试';
+      _status = tr('断开尚未完成，请重试');
     } finally {
       _disconnecting = false;
       _notify();
@@ -587,7 +588,7 @@ class AccountController extends AccountModel {
       final reloadPersonalConfiguration = _configurationProblem != null;
       if (reloadPersonalConfiguration) {
         _busy = true;
-        _status = '请在 macOS 提示中允许漫笺读取登录配置';
+        _status = tr('请在 macOS 提示中允许漫笺读取登录配置');
         _notify();
         final config = await PersonalBaiduConfiguration.load(
           allowInteraction: true,
@@ -618,7 +619,7 @@ class AccountController extends AccountModel {
       if (deniedRecords.isNotEmpty &&
           defaultTargetPlatform == TargetPlatform.macOS) {
         _busy = true;
-        _status = '请在 macOS 提示中允许读取已保存的百度账号';
+        _status = tr('请在 macOS 提示中允许读取已保存的百度账号');
         _notify();
         await const MethodChannel('comicnotes/platform').invokeMethod<void>(
           'authorizeAccountCredentials',
@@ -642,7 +643,7 @@ class AccountController extends AccountModel {
     } on AccountException catch (e) {
       _status = _problem(e.problem)!;
     } catch (_) {
-      _status = '来源暂不可用';
+      _status = tr('来源暂不可用');
     } finally {
       _busy = false;
     }
@@ -658,7 +659,7 @@ class AccountController extends AccountModel {
       await _browser(display.url);
     } catch (_) {
       if (!_alive || !identical(_display, display)) return;
-      _status = '无法打开百度登录窗口，请重试打开授权页面';
+      _status = tr('无法打开百度登录窗口，请重试打开授权页面');
       _notify();
     }
   }

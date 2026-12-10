@@ -1,4 +1,5 @@
 import 'package:comicnotes_core/comicnotes_core.dart';
+import 'package:comicnotes_l10n/comicnotes_l10n.dart';
 import 'package:comicnotes_library/comicnotes_library.dart';
 
 import '../settings/app_preferences.dart' show CommunityTagVisibility;
@@ -16,8 +17,9 @@ enum MediaLibraryCategory {
   completed('已读'),
   wanted('欲读');
 
-  const MediaLibraryCategory(this.label);
-  final String label;
+  const MediaLibraryCategory(this._label);
+  final String _label;
+  String get label => tr(_label);
 }
 
 enum MediaLibrarySort {
@@ -27,8 +29,9 @@ enum MediaLibrarySort {
   rating('评分'),
   title('名称');
 
-  const MediaLibrarySort(this.label);
-  final String label;
+  const MediaLibrarySort(this._label);
+  final String _label;
+  String get label => tr(_label);
 }
 
 /// Null means all values; an empty tag or year 0 means explicitly unlabelled.
@@ -395,7 +398,7 @@ double? _rating(Object? value) =>
     : null;
 
 final _localizedPublicationDate = RegExp(
-  r'^(\d{4})\s*年(?:\s*(\d{1,2})\s*月(?:\s*(\d{1,2})\s*日?)?)?(?:$|\s|[（(])',
+  r'^(\d{4})\s*年(?:\s*(\d{1,2})\s*月(?:\s*(\d{1,2})\s*日?)?)?(?:$|\s|[（(])', // l10n-ignore
 );
 final _numericPublicationDate = RegExp(
   r'^(\d{4})(?:-(\d{1,2})(?:-(\d{1,2}))?)?(?:$|\s|[（(])',
@@ -410,7 +413,10 @@ DateTime? seriesPublicationDate(
     final match =
         _localizedPublicationDate.firstMatch(text) ??
         _numericPublicationDate.firstMatch(
-          text.replaceAll('年', '-').replaceAll('月', '-').replaceAll('日', ''),
+          text
+              .replaceAll('年', '-')
+              .replaceAll('月', '-')
+              .replaceAll('日', ''), // l10n-ignore
         );
     if (match != null) {
       final year = int.parse(match[1]!);

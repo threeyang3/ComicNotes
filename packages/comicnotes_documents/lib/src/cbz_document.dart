@@ -14,6 +14,7 @@ import 'package:path/path.dart' as p;
 import 'package:xml/xml.dart';
 
 import 'comic_document.dart';
+import 'package:comicnotes_l10n/comicnotes_l10n.dart';
 
 part 'zip_entry_reader.dart';
 part 'zip_work_limit.dart';
@@ -916,7 +917,7 @@ class ZipResourceArchive {
     for (final entry in entries) {
       if (entry.isDirectory || entry.isSymbolicLink) continue;
       if (map.containsKey(entry.name)) {
-        throw const ComicDocumentException('EPUB 包含重复资源路径。');
+        throw ComicDocumentException(tr('EPUB 包含重复资源路径。'));
       }
       entry.setLocator(0);
       map[entry.name] = entry;
@@ -926,7 +927,8 @@ class ZipResourceArchive {
 
   SourcePageLocator locator(String path) {
     final entry = _entries[path];
-    if (entry == null) throw ComicDocumentException('EPUB 缺少资源：$path');
+    if (entry == null)
+      throw ComicDocumentException(trf('EPUB 缺少资源：{path}', {'path': path}));
     return entry.locator;
   }
 
@@ -1005,7 +1007,7 @@ class ZipResourceArchive {
     if (_closed) throw StateError('Archive is closed');
     final entry = _entries[path];
     if (entry == null || entry.uncompressedSize > maxBytes) {
-      throw ComicDocumentException('EPUB 资源缺失或过大：$path');
+      throw ComicDocumentException(trf('EPUB 资源缺失或过大：{path}', {'path': path}));
     }
     if (cancellation != null) {
       if (_pending[path] case final shared?) {

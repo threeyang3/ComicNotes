@@ -6,6 +6,7 @@ import 'package:flutter/material.dart';
 
 import 'reader_gutter.dart';
 import 'reader_page_rotation.dart';
+import 'package:comicnotes_l10n/comicnotes_l10n.dart';
 
 typedef ReaderGutterPreviewPage = ({
   ui.Image image,
@@ -167,15 +168,17 @@ class _ReaderGutterDialogState extends State<ReaderGutterDialog> {
 
   Widget _boundarySlider({required bool left}) => Row(
     children: [
-      SizedBox(width: 76, child: Text(left ? '左侧边缘' : '右侧边缘')),
+      SizedBox(width: 76, child: Text(left ? tr('左侧边缘') : tr('右侧边缘'))),
       Expanded(
         child: Slider(
           value: left ? _bounds.left : _bounds.right,
           min: _paired ? (left ? .65 : 0) : .2,
           max: _paired ? (left ? 1 : .35) : .8,
           onChanged: (value) => _setBoundary(left: left, value: value),
-          semanticFormatterCallback: (value) =>
-              '${left ? '左侧边缘' : '右侧边缘'} ${(value * 100).round()}%',
+          semanticFormatterCallback: (value) => trf('{left} {round}%', {
+            'left': left ? '左侧边缘' : '右侧边缘',
+            'round': (value * 100).round(),
+          }),
         ),
       ),
     ],
@@ -184,7 +187,7 @@ class _ReaderGutterDialogState extends State<ReaderGutterDialog> {
   @override
   Widget build(BuildContext context) => CNDialog(
     maxWidth: 660,
-    title: const Text('跨页白缝'),
+    title: Text(tr('跨页白缝')),
     content: SizedBox(
       width: 620,
       child: SingleChildScrollView(
@@ -205,14 +208,14 @@ class _ReaderGutterDialogState extends State<ReaderGutterDialog> {
             ),
             if (_mode == ReaderGutterMode.automatic) ...[
               const SizedBox(height: 12),
-              const Text('自动去除双页内侧或宽页中央连续的窄白缝。'),
+              Text(tr('自动去除双页内侧或宽页中央连续的窄白缝。')),
             ],
             if (_mode == ReaderGutterMode.manual) ...[
               const SizedBox(height: 12),
               if (widget.pages.isEmpty)
-                const Text('翻到已加载的双页或横向跨页，即可标注边缘。')
+                Text(tr('翻到已加载的双页或横向跨页，即可标注边缘。'))
               else ...[
-                const Text('拖动两条边缘线，标出此跨页要去除的部分。'),
+                Text(tr('拖动两条边缘线，标出此跨页要去除的部分。')),
                 const SizedBox(height: 8),
                 _previewPane(context),
                 _boundarySlider(left: true),
@@ -221,7 +224,7 @@ class _ReaderGutterDialogState extends State<ReaderGutterDialog> {
                   children: [
                     TextButton(
                       onPressed: () => setState(() => _preview = !_preview),
-                      child: Text(_preview ? '查看标线' : '预览去缝'),
+                      child: Text(_preview ? tr('查看标线') : tr('预览去缝')),
                     ),
                     TextButton(
                       onPressed: () => setState(() {
@@ -229,7 +232,7 @@ class _ReaderGutterDialogState extends State<ReaderGutterDialog> {
                             ? const ReaderGutterBounds(1, 0)
                             : const ReaderGutterBounds(.5, .5);
                       }),
-                      child: const Text('清除标注'),
+                      child: Text(tr('清除标注')),
                     ),
                   ],
                 ),
@@ -242,7 +245,7 @@ class _ReaderGutterDialogState extends State<ReaderGutterDialog> {
     actions: [
       TextButton(
         onPressed: () => Navigator.pop(context),
-        child: const Text('取消'),
+        child: Text(tr('取消')),
       ),
       TextButton(
         onPressed: () => Navigator.pop<ReaderGutterSelection>(context, (
@@ -251,7 +254,7 @@ class _ReaderGutterDialogState extends State<ReaderGutterDialog> {
               ? _bounds
               : null,
         )),
-        child: const Text('应用'),
+        child: Text(tr('应用')),
       ),
     ],
   );

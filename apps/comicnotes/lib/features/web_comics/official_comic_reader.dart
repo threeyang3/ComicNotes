@@ -31,6 +31,7 @@ import 'web_favorites.dart';
 import 'web_reading_history.dart';
 import 'web_source_catalog.dart';
 import 'web_work_directory.dart';
+import 'package:comicnotes_l10n/comicnotes_l10n.dart';
 
 part 'official_comic_home.dart';
 part 'official_comic_search.dart';
@@ -138,10 +139,10 @@ class _OfficialComicReaderState extends State<OfficialComicReader> {
       if (mounted) {
         final ready = widget._preparing;
         if (ready != null && !ready.isCompleted) {
-          ready.completeError(const ComicDocumentException('无法启动章节加载器。'));
+          ready.completeError(ComicDocumentException(tr('无法启动章节加载器。')));
         }
         setState(
-          () => _runtimeError = '请确认已安装 Microsoft Edge WebView2 运行时，再返回重试。',
+          () => _runtimeError = tr('请确认已安装 Microsoft Edge WebView2 运行时，再返回重试。'),
         );
       }
     }
@@ -153,7 +154,7 @@ class _OfficialComicReaderState extends State<OfficialComicReader> {
     _fullscreen?.close();
     final pending = _requested?.ready;
     if (pending != null && !pending.isCompleted) {
-      pending.completeError(const ComicDocumentException('网站已关闭。'));
+      pending.completeError(ComicDocumentException(tr('网站已关闭。')));
     }
     final environment = _environment;
     if (environment != null) unawaited(environment.dispose());
@@ -214,7 +215,7 @@ class _OfficialComicReaderState extends State<OfficialComicReader> {
       if (mounted && _searchHttp == http) {
         _failure(
           page,
-          error is ComicDocumentException ? error.message : '未能取得搜索结果，请重试。',
+          error is ComicDocumentException ? error.message : tr('未能取得搜索结果，请重试。'),
         );
       }
     } finally {
@@ -350,7 +351,7 @@ class _OfficialComicReaderState extends State<OfficialComicReader> {
       if (!_active(controller, generation)) return;
     }
     if (_active(controller, generation)) {
-      _failure(url, '暂未取得网站内容。可以重试，或打开原网页查看。');
+      _failure(url, tr('暂未取得网站内容。可以重试，或打开原网页查看。'));
     }
   }
 
@@ -401,7 +402,7 @@ class _OfficialComicReaderState extends State<OfficialComicReader> {
     } catch (_) {
       if (!_active(web, generation)) return;
     }
-    _failure(content.page, '未能取得这一页的搜索结果。');
+    _failure(content.page, tr('未能取得这一页的搜索结果。'));
   }
 
   Future<void> _openFromHome(Uri url) async {
@@ -538,7 +539,7 @@ class _OfficialComicReaderState extends State<OfficialComicReader> {
       if (!_active(controller, generation)) return;
     }
     if (_active(controller, generation)) {
-      _failure(chapter, '未能取得本章节的完整页图。可以重试或返回作品目录。');
+      _failure(chapter, tr('未能取得本章节的完整页图。可以重试或返回作品目录。'));
     }
   }
 
@@ -779,7 +780,7 @@ class _OfficialComicReaderState extends State<OfficialComicReader> {
       return result;
     } catch (_) {
       if (!ready.isCompleted) {
-        ready.completeError(const ComicDocumentException('章节加载已结束。'));
+        ready.completeError(ComicDocumentException(tr('章节加载已结束。')));
       }
       // A completed result can race cancellation before ownership transfers.
       ready.future.then((chapter) => chapter.document.close()).ignore();
@@ -807,7 +808,7 @@ class _OfficialComicReaderState extends State<OfficialComicReader> {
     } catch (_) {
       _requested = null;
       if (!ready.isCompleted) {
-        ready.completeError(const ComicDocumentException('章节加载已结束。'));
+        ready.completeError(ComicDocumentException(tr('章节加载已结束。')));
       }
       ready.future.then((doc) => doc.close()).ignore();
       rethrow;
@@ -859,7 +860,7 @@ class _OfficialComicReaderState extends State<OfficialComicReader> {
       );
     } catch (_) {
       if (mounted) {
-        cnShowNotice(context, const CNNotice(title: '无法读取当前作品目录，请重新打开后重试。'));
+        cnShowNotice(context, CNNotice(title: tr('无法读取当前作品目录，请重新打开后重试。')));
       }
     } finally {
       _requested = null;
@@ -959,7 +960,7 @@ class _OfficialComicReaderState extends State<OfficialComicReader> {
       if ((_loadingBrowse || _refreshingHome) &&
           widget.site.accepts(url) &&
           !widget.site.isBrowse(url)) {
-        _failure(url, '网站跳转到了其他页面，可以重试或查看原网页。');
+        _failure(url, tr('网站跳转到了其他页面，可以重试或查看原网页。'));
         return;
       }
       unawaited(_openPage(controller, url));
@@ -981,7 +982,7 @@ class _OfficialComicReaderState extends State<OfficialComicReader> {
                   _message != null) {
                 return;
               }
-              _failure(url, '网站跳转到了其他页面，可以重试或查看原网页。');
+              _failure(url, tr('网站跳转到了其他页面，可以重试或查看原网页。'));
             }),
           );
         }
@@ -1031,7 +1032,10 @@ class _OfficialComicReaderState extends State<OfficialComicReader> {
             return;
           }
         }
-        _failure(request.url, '网站返回 HTTP ${response.statusCode}。');
+        _failure(
+          request.url,
+          trf('网站返回 HTTP {statusCode}。', {'statusCode': response.statusCode}),
+        );
       }
     },
     onReceivedError: (controller, request, error) {
@@ -1048,7 +1052,7 @@ class _OfficialComicReaderState extends State<OfficialComicReader> {
     key: ValueKey(_browserInstance),
     configuration: _websiteView().platform.params,
     size: MediaQuery.sizeOf(context),
-    onError: () => _failure(_initial, '无法启动后台网页。'),
+    onError: () => _failure(_initial, tr('无法启动后台网页。')),
   );
 
   @override
@@ -1065,7 +1069,7 @@ class _OfficialComicReaderState extends State<OfficialComicReader> {
       appBar: webComicBar(context, widget.site.title, [
         if (widget.site.isHome(_initial))
           IconButton(
-            tooltip: '阅读历史',
+            tooltip: tr('阅读历史'),
             icon: const Icon(CupertinoIcons.clock),
             onPressed: () => showWebReadingHistory(
               context,
@@ -1097,25 +1101,25 @@ class _OfficialComicReaderState extends State<OfficialComicReader> {
         if (widget.store.importDownload != null &&
             (_directory != null || (_originalPage != null && _catalog != null)))
           IconButton(
-            tooltip: '下载章节或整卷',
+            tooltip: tr('下载章节或整卷'),
             icon: const Icon(CupertinoIcons.arrow_down_circle),
             onPressed: _choosingDownload ? null : _downloadCatalog,
           ),
         if (_home == null && _directory == null && !_loadingBrowse)
           IconButton(
-            tooltip: '网站上一页',
+            tooltip: tr('网站上一页'),
             onPressed: _canBack ? () => _web?.goBack() : null,
             icon: const Icon(CupertinoIcons.chevron_left),
           ),
         if (widget.site.isHome(_home?.page))
           IconButton(
-            tooltip: '刷新首页',
+            tooltip: tr('刷新首页'),
             icon: const Icon(CupertinoIcons.arrow_clockwise),
             onPressed: _refreshingHome ? null : () => _visit(widget.site.home),
           )
         else
           IconButton(
-            tooltip: '网站首页',
+            tooltip: tr('网站首页'),
             onPressed:
                 widget.onHome ??
                 () {
@@ -1132,7 +1136,7 @@ class _OfficialComicReaderState extends State<OfficialComicReader> {
               TextButton.icon(
                 onPressed: () => _visit(widget.site.home),
                 icon: const Icon(CupertinoIcons.arrow_clockwise, size: 15),
-                label: const Text('首页更新失败，重试'),
+                label: Text(tr('首页更新失败，重试')),
               ),
             if (_showLoadProgress && _home == null)
               ValueListenableBuilder<int>(
@@ -1146,7 +1150,10 @@ class _OfficialComicReaderState extends State<OfficialComicReader> {
                 fit: StackFit.expand,
                 children: [
                   if (_runtimeError != null)
-                    CNEmptyState(title: '无法启动网站阅读器', description: _runtimeError)
+                    CNEmptyState(
+                      title: tr('无法启动网站阅读器'),
+                      description: _runtimeError,
+                    )
                   else if (!_nativeSearch &&
                       _directory == null &&
                       (_refreshingHome ||
@@ -1188,14 +1195,16 @@ class _OfficialComicReaderState extends State<OfficialComicReader> {
                     ColoredBox(
                       color: Theme.of(context).scaffoldBackgroundColor,
                       child: Center(
-                        child: Text(_loadingBrowse ? '正在读取网站内容…' : '正在打开章节…'),
+                        child: Text(
+                          _loadingBrowse ? tr('正在读取网站内容…') : tr('正在打开章节…'),
+                        ),
                       ),
                     ),
                   if (_message != null && !widget.site.isHome(_home?.page))
                     ColoredBox(
                       color: Theme.of(context).scaffoldBackgroundColor,
                       child: CNEmptyState(
-                        title: '无法打开${widget.site.title}',
+                        title: trf('无法打开{title}', {'title': widget.site.title}),
                         description:
                             '${_failed?.host ?? widget.site.homeHost}\n$_message',
                         secondaryAction: _loadingBrowse
@@ -1206,7 +1215,7 @@ class _OfficialComicReaderState extends State<OfficialComicReader> {
                                   _web = null;
                                   _visit(url);
                                 },
-                                child: const Text('查看原网页'),
+                                child: Text(tr('查看原网页')),
                               )
                             : _currentChapter == null
                             ? null
@@ -1218,7 +1227,7 @@ class _OfficialComicReaderState extends State<OfficialComicReader> {
                                     ),
                                   );
                                 },
-                                child: const Text('返回作品目录'),
+                                child: Text(tr('返回作品目录')),
                               ),
                         primaryAction: FilledButton(
                           onPressed: () => _visit(
@@ -1226,7 +1235,7 @@ class _OfficialComicReaderState extends State<OfficialComicReader> {
                                 ? _initial
                                 : _failed ?? _initial,
                           ),
-                          child: const Text('重试'),
+                          child: Text(tr('重试')),
                         ),
                       ),
                     ),

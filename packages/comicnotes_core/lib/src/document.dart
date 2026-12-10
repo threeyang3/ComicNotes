@@ -1,3 +1,5 @@
+import 'package:comicnotes_l10n/comicnotes_l10n.dart';
+
 import 'ids.dart';
 import 'source_locator.dart';
 
@@ -358,13 +360,13 @@ class ShelfSeries {
 String? normalizeDocumentEdition(String? value) {
   final labels =
       (value ?? '')
-          .split(RegExp(r'[·、,/，]'))
-          .map((v) => v.trim().replaceAll('臺版', '台版'))
+          .split(RegExp(r'[·、,/，]')) // l10n-ignore
+          .map((v) => v.trim().replaceAll('臺版', '台版')) // l10n-ignore
           .where((v) => v.isNotEmpty)
           .toSet()
           .toList()
         ..sort();
   final result = labels.join(' · ');
-  if (result.length > 80) throw ArgumentError('版本名称不能超过 80 个字符');
+  if (result.length > 80) throw ArgumentError(tr('版本名称不能超过 80 个字符'));
   return result.isEmpty ? null : result;
 }

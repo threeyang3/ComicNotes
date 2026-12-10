@@ -1,6 +1,7 @@
 import 'dart:math' as math;
 import 'dart:typed_data';
 
+import 'package:comicnotes_l10n/comicnotes_l10n.dart';
 import 'package:comicnotes_sources/comicnotes_sources.dart';
 
 /// A fail-closed budget, not a cache. Reserve the entire requested range before
@@ -47,9 +48,10 @@ final class CompanionProbeLimitException implements Exception {
   const CompanionProbeLimitException();
 
   @override
-  String toString() =>
-      '无法在抽样限额内完成核验（最多 8 MiB、文件的 25%、64 次读取）。'
-      '已停止，不会下载整本。请保留原关联，仍可继续编辑书库资料。';
+  String toString() => tr(
+    '无法在抽样限额内完成核验（最多 8 MiB、文件的 25%、64 次读取）。'
+    '已停止，不会下载整本。请保留原关联，仍可继续编辑书库资料。',
+  );
 }
 
 /// Only the raw Range-capable source is wrapped. Never place a read-ahead cache
@@ -78,7 +80,7 @@ final class BoundedCompanionSource
 
   void _check() {
     cancellation.throwIfCancelled();
-    if (_closed) throw StateError('核验来源已关闭。');
+    if (_closed) throw StateError(tr('核验来源已关闭。'));
   }
 
   @override

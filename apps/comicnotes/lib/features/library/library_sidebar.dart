@@ -1,5 +1,6 @@
 import 'package:comicnotes_core/comicnotes_core.dart';
 import 'package:comicnotes_design/comicnotes_design.dart';
+import 'package:comicnotes_l10n/comicnotes_l10n.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
@@ -104,87 +105,88 @@ class LibrarySidebar extends StatelessWidget {
                   crossAxisAlignment: CrossAxisAlignment.stretch,
                   children: [
                     item(
-                      '主页',
+                      tr('主页'),
                       'house',
                       CupertinoIcons.house,
-                      selected == '主页' || selected == '搜索',
-                      () => onSelected('主页'),
+                      selected == '主页' || selected == '搜索', // l10n-ignore
+                      () => onSelected('主页'), // l10n-ignore
                     ),
                     const SizedBox(height: 8),
                     if (windowsWorkspace)
                       item(
-                        '媒体库',
+                        tr('媒体库'),
                         'books.vertical',
                         CupertinoIcons.rectangle_stack,
-                        selected == '媒体库',
-                        () => onSelected('媒体库'),
+                        selected == '媒体库', // l10n-ignore
+                        () => onSelected('媒体库'), // l10n-ignore
                       ),
                     item(
-                      '漫画',
+                      tr('漫画'),
                       'book',
                       CupertinoIcons.book,
-                      selected == '全部',
-                      () => onSelected('全部'),
+                      selected == '全部', // l10n-ignore
+                      () => onSelected('全部'), // l10n-ignore
                     ),
                     item(
-                      '在线漫画',
+                      tr('在线漫画'),
                       'globe',
                       CupertinoIcons.globe,
                       false,
-                      () => onSelected('在线漫画'),
+                      () => onSelected('在线漫画'), // l10n-ignore
                     ),
                     item(
-                      '在线收藏',
+                      tr('在线收藏'),
                       'star',
                       CupertinoIcons.star,
                       false,
-                      () => onSelected('在线收藏'),
+                      () => onSelected('在线收藏'), // l10n-ignore
                     ),
                     if (showArtbookSection)
                       item(
-                        '画集',
+                        tr('画集'),
                         'photo.on.rectangle',
                         CupertinoIcons.photo_on_rectangle,
-                        selected == '画集',
-                        () => onSelected('画集'),
+                        selected == '画集', // l10n-ignore
+                        () => onSelected('画集'), // l10n-ignore
                       ),
                     if (showLightNovelSection)
                       item(
-                        '轻小说',
+                        tr('轻小说'),
                         'text.book.closed',
                         CupertinoIcons.book,
-                        selected == '轻小说',
-                        () => onSelected('轻小说'),
+                        selected == '轻小说', // l10n-ignore
+                        () => onSelected('轻小说'), // l10n-ignore
                       ),
                     if (windowsWorkspace)
                       item(
-                        '题材标签',
+                        tr('题材标签'),
                         'tag',
                         CupertinoIcons.tag,
-                        selected == '题材标签' || selected.startsWith('tag:'),
-                        () => onSelected('题材标签'),
+                        selected == '题材标签' ||
+                            selected.startsWith('tag:'), // l10n-ignore
+                        () => onSelected('题材标签'), // l10n-ignore
                       ),
                     item(
-                      '欲读清单',
+                      tr('欲读清单'),
                       'bookmark',
                       CupertinoIcons.bookmark,
-                      selected == '欲读清单',
-                      () => onSelected('欲读清单'),
+                      selected == '欲读清单', // l10n-ignore
+                      () => onSelected('欲读清单'), // l10n-ignore
                     ),
                     const Divider(height: 16, indent: 8, endIndent: 8),
                     item(
-                      '文件',
+                      tr('文件'),
                       'folder',
                       CupertinoIcons.folder,
-                      selected == '已下载' || selected == '本地导入',
-                      () => onSelected('文件'),
+                      selected == '已下载' || selected == '本地导入', // l10n-ignore
+                      () => onSelected('文件'), // l10n-ignore
                     ),
                     item(
-                      '笔记',
+                      tr('笔记'),
                       'note.text',
                       CupertinoIcons.doc_text,
-                      selected == '笔记',
-                      () => onSelected('笔记'),
+                      selected == '笔记', // l10n-ignore
+                      () => onSelected('笔记'), // l10n-ignore
                     ),
                     const Divider(height: 20, indent: 8, endIndent: 8),
                     _shelvesHeading(context, activeShelf),
@@ -197,27 +199,27 @@ class LibrarySidebar extends StatelessWidget {
           ),
           if (windowsWorkspace) ...[
             item(
-              '阅读统计',
+              tr('阅读统计'),
               'chart.bar.xaxis',
               CupertinoIcons.chart_bar,
-              selected == '阅读统计',
-              () => onSelected('阅读统计'),
+              selected == '阅读统计', // l10n-ignore
+              () => onSelected('阅读统计'), // l10n-ignore
             ),
             if (showSources)
               item(
-                '网盘来源',
+                tr('网盘来源'),
                 'icloud',
                 CupertinoIcons.cloud,
-                selected == '网盘来源',
-                () => onSelected('网盘来源'),
+                selected == '网盘来源', // l10n-ignore
+                () => onSelected('网盘来源'), // l10n-ignore
               ),
           ],
           item(
-            '设置',
+            tr('设置'),
             'gearshape',
             CupertinoIcons.gear,
-            selected == '设置',
-            () => onSelected('设置'),
+            selected == '设置', // l10n-ignore
+            () => onSelected('设置'), // l10n-ignore
           ),
         ],
       ),
@@ -245,9 +247,9 @@ class LibrarySidebar extends StatelessWidget {
           backgroundColor: active ? palette.selected : null,
         ),
         child: iconsOnly
-            ? const Tooltip(
-                message: '我的书架',
-                child: CNSystemSymbol(
+            ? Tooltip(
+                message: tr('我的书架'),
+                child: const CNSystemSymbol(
                   'square.stack',
                   fallback: CupertinoIcons.square_stack,
                   size: 20,
@@ -264,7 +266,7 @@ class LibrarySidebar extends StatelessWidget {
                   ),
                   Expanded(
                     child: Text(
-                      '我的书架',
+                      tr('我的书架'),
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
                       style: windowsWorkspace
@@ -296,7 +298,7 @@ class LibrarySidebar extends StatelessWidget {
               libraryContextMenuItem(
                 value: true,
                 icon: CupertinoIcons.plus,
-                label: '新建书架',
+                label: tr('新建书架'),
               ),
             ],
           );
@@ -320,7 +322,7 @@ class LibrarySidebar extends StatelessWidget {
     final menuSize = Size.square(touch ? 44 : 28);
     final createButton = IconButton(
       key: const ValueKey('library-shelves-create'),
-      tooltip: '新建书架',
+      tooltip: tr('新建书架'),
       onPressed: onCreateShelf,
       padding: EdgeInsets.zero,
       style: IconButton.styleFrom(
@@ -346,7 +348,7 @@ class LibrarySidebar extends StatelessWidget {
     }
 
     final manage = CNPopupMenuButton<LibraryShelfAction>(
-      tooltip: '管理书架',
+      tooltip: tr('管理书架'),
       icon: const CNSystemSymbol(
         'ellipsis',
         fallback: CupertinoIcons.ellipsis,

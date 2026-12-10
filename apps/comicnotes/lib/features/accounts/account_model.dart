@@ -1,4 +1,5 @@
 import 'package:flutter/foundation.dart';
+import 'package:comicnotes_l10n/comicnotes_l10n.dart';
 
 class AccountRow {
   const AccountRow(
@@ -27,9 +28,9 @@ class AuthorizationDisplay {
 }
 
 abstract class AccountModel extends ChangeNotifier {
-  String get configurationHelp => '当前版本尚未配置登录入口。已保存的账号仍可尝试恢复，本地漫画不受影响。';
+  String get configurationHelp => tr('当前版本尚未配置登录入口。已保存的账号仍可尝试恢复，本地漫画不受影响。');
   bool get needsRecovery => true;
-  String get recoveryLabel => '重试恢复 / 保存';
+  String get recoveryLabel => tr('重试恢复 / 保存');
   bool get canAuthorize;
   bool get canQuickAuthorize => false;
   bool get canUsePersonalAuthorization => false;

@@ -3,6 +3,7 @@ import 'dart:convert';
 import 'dart:io';
 import 'dart:math';
 
+import 'package:comicnotes_l10n/comicnotes_l10n.dart';
 import 'package:flutter/foundation.dart';
 import 'package:path/path.dart' as p;
 
@@ -123,7 +124,7 @@ class IPadComputerImportSession extends ChangeNotifier {
           hosts!.single != url.authority ||
           (origins != null &&
               (origins.length != 1 || origins.single != url.origin))) {
-        throw const _UploadError(HttpStatus.forbidden, '这个接收网址不可用。');
+        throw _UploadError(HttpStatus.forbidden, tr('这个接收网址不可用。'));
       }
       final path = request.uri.path;
       if (request.method == 'GET' && path == url.path) {
@@ -132,7 +133,7 @@ class IPadComputerImportSession extends ChangeNotifier {
       } else if (request.method == 'POST' && path == '${url.path}upload') {
         await _receive(request);
       } else {
-        throw const _UploadError(HttpStatus.notFound, '这个接收网址不可用。');
+        throw _UploadError(HttpStatus.notFound, tr('这个接收网址不可用。'));
       }
     } on _UploadError catch (error) {
       response
@@ -141,15 +142,15 @@ class IPadComputerImportSession extends ChangeNotifier {
     } on FileSystemException {
       response
         ..statusCode = HttpStatus.insufficientStorage
-        ..write('未能保存文件。请检查 iPad 的可用空间。');
+        ..write(tr('未能保存文件。请检查 iPad 的可用空间。'));
     } on TimeoutException {
       response
         ..statusCode = HttpStatus.requestTimeout
-        ..write('接收超时。请重新发送。');
+        ..write(tr('接收超时。请重新发送。'));
     } on FormatException {
       response
         ..statusCode = HttpStatus.badRequest
-        ..write('接收请求格式不正确。请重新打开接收网页。');
+        ..write(tr('接收请求格式不正确。请重新打开接收网页。'));
     } on IOException {
       // The browser cancelled or the session ended. The upload was discarded.
     } finally {
@@ -163,7 +164,7 @@ class IPadComputerImportSession extends ChangeNotifier {
 
   Future<void> _receive(HttpRequest request) async {
     if (receiving) {
-      throw const _UploadError(HttpStatus.conflict, 'iPad 正在接收另一个文件。');
+      throw _UploadError(HttpStatus.conflict, tr('iPad 正在接收另一个文件。'));
     }
     final name = request.uri.queryParameters['name'];
     if (name == null ||
@@ -171,13 +172,13 @@ class IPadComputerImportSession extends ChangeNotifier {
         name.startsWith('.') ||
         name.contains(RegExp(r'[/\\\x00-\x1f\x7f]')) ||
         !isLocalComicPath(name)) {
-      throw const _UploadError(
+      throw _UploadError(
         HttpStatus.badRequest,
-        '请选择名称有效的 CBZ、PDF、图片 EPUB 或 MOBI 文件。',
+        tr('请选择名称有效的 CBZ、PDF、图片 EPUB 或 MOBI 文件。'),
       );
     }
     if (request.headers.contentType?.mimeType != 'application/octet-stream') {
-      throw const _UploadError(HttpStatus.badRequest, '请从接收网页选择文件。');
+      throw _UploadError(HttpStatus.badRequest, tr('请从接收网页选择文件。'));
     }
     final remaining = _capacityBytes - _receivedBytes;
     final length = request.headers.contentLength;
@@ -226,11 +227,12 @@ class IPadComputerImportSession extends ChangeNotifier {
   }
 }
 
-const _limitReached = _UploadError(
+_UploadError get _limitReached => _UploadError(
   HttpStatus.requestEntityTooLarge,
-  '本次可接收的数量或大小已达上限。请先在 iPad 整理这批文件，再开启新一轮接收。',
+  tr('本次可接收的数量或大小已达上限。请先在 iPad 整理这批文件，再开启新一轮接收。'),
 );
-const _incomplete = _UploadError(HttpStatus.badRequest, '未收到完整文件。请重新发送。');
+_UploadError get _incomplete =>
+    _UploadError(HttpStatus.badRequest, tr('未收到完整文件。请重新发送。'));
 
 class _UploadError implements Exception {
   const _UploadError(this.status, this.message);

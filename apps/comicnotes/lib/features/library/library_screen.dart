@@ -134,6 +134,7 @@ import 'package:comicnotes_annotations/comicnotes_annotations.dart';
 import 'package:comicnotes_core/comicnotes_core.dart';
 import 'package:comicnotes_database/comicnotes_database.dart';
 import 'package:comicnotes_documents/comicnotes_documents.dart';
+import 'package:comicnotes_l10n/comicnotes_l10n.dart';
 import 'package:comicnotes_library/comicnotes_library.dart';
 import '../reader/reader_launcher.dart';
 import '../light_novel/light_novel_edition_editor.dart'
@@ -183,7 +184,7 @@ typedef _SeriesReadingTarget = ({
   Annotation? annotation,
 });
 
-const _privateSpaceSection = '隐私空间';
+const _privateSpaceSection = '隐私空间'; // l10n-ignore
 
 class LibraryScreen extends StatefulWidget {
   LibraryScreen({
@@ -476,7 +477,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
             await widget.offline?.recover();
           } on OfflineException catch (error) {
             if (error.code != 'busy' && mounted) {
-              _showMessage('暂时无法重新检查已有下载。');
+              _showMessage(tr('暂时无法重新检查已有下载。'));
             }
           }
           if (mounted) setState(() {});
@@ -498,7 +499,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
       await show();
     } catch (_) {
       if (parentSettings) rethrow;
-      if (mounted) _showMessage('无法打开目录设置，请稍后重试。');
+      if (mounted) _showMessage(tr('无法打开目录设置，请稍后重试。'));
     } finally {
       _managingRemoteFolders = false;
     }
@@ -568,14 +569,14 @@ class _LibraryScreenState extends State<LibraryScreen> {
                 parentSettings: true,
               ),
         onNotes: () async {
-          if (await _returnToLibrary('笔记') && mounted) {
-            await _selectSection('笔记');
+          if (await _returnToLibrary(tr('笔记')) && mounted) {
+            await _selectSection('笔记'); // l10n-ignore
           }
         },
       );
   Future<void> _openGuideWebsite({bool native = false}) async {
     if (await openSeriesWebLink(userGuideWebsite)) return;
-    const message = '无法打开说明网站。请检查默认浏览器后重试。';
+    final message = tr('无法打开说明网站。请检查默认浏览器后重试。');
     if (native) {
       throw PlatformException(
         code: 'guide_website_unavailable',
@@ -587,11 +588,16 @@ class _LibraryScreenState extends State<LibraryScreen> {
 
   bool get _useNativeSettings =>
       !kIsWeb && defaultTargetPlatform == TargetPlatform.macOS;
-  String _filter = '主页';
-  String _fileSection = '已下载';
+  String _filter = '主页'; // l10n-ignore
+  String _fileSection = '已下载'; // l10n-ignore
   bool _sectionManagement = false;
   bool _beforeSearchManagement = false;
-  static const _manageableMediaSections = {'全部', '画集', '轻小说', '欲读清单'};
+  static const _manageableMediaSections = {
+    '全部', // l10n-ignore
+    '画集', // l10n-ignore
+    '轻小说', // l10n-ignore
+    '欲读清单', // l10n-ignore
+  };
   SettingsCategory? _initialSettingsCategory;
   LibraryReadingFilter _readingFilter = LibraryReadingFilter.all;
   LibraryPublicationFilter _publicationFilter = LibraryPublicationFilter.all;
@@ -609,7 +615,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
   bool _classicSingleBooks = false;
   Set<Object>? _batchSelection;
   CancellationController? _directoryEditionRequest;
-  String _beforeSearch = '主页';
+  String _beforeSearch = '主页'; // l10n-ignore
   LibrarySort _sort = LibrarySort.recentRead;
   int _listSortRevision = 0;
   SeriesVolumeSort _volumeSort = SeriesVolumeSort.numberAscending;
@@ -653,7 +659,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
       _bangumi?.cachedCollection(id)?.tags;
 
   MediaLibrarySnapshotData _readMediaSnapshot() {
-    final home = _filter == '主页';
+    final home = _filter == '主页'; // l10n-ignore
     final store = home ? null : widget.sources?.discovery?.store;
     final account = home ? null : _bangumi;
     if (_mediaSnapshot == null ||
@@ -681,14 +687,14 @@ class _LibraryScreenState extends State<LibraryScreen> {
   }
 
   bool _usesMediaLayout(String section, bool management) =>
-      section == '媒体库' ||
+      section == '媒体库' || // l10n-ignore
       (!management && _manageableMediaSections.contains(section));
 
   bool get _canToggleMediaUnit =>
       !_sectionManagement &&
       switch (_filter) {
-        '全部' || '画集' => true,
-        '轻小说' => _lightNovels.enabled,
+        '全部' || '画集' => true, // l10n-ignore
+        '轻小说' => _lightNovels.enabled, // l10n-ignore
         _ => false,
       };
 
@@ -706,7 +712,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
 
   void _refreshMediaSnapshot() {
     if (mounted &&
-        (_filter == '主页' || _showsMediaLibrary) &&
+        (_filter == '主页' || _showsMediaLibrary) && // l10n-ignore
         ModalRoute.of(context)?.isCurrent != false) {
       setState(() {});
     }
@@ -824,11 +830,11 @@ class _LibraryScreenState extends State<LibraryScreen> {
     _appPreferences.addListener(_refreshDisplayPreferences);
     _appPreferences.addListener(_publishMenuShortcuts);
     _filter = switch (_appPreferences.value.startupPage) {
-      AppStartupPage.home => '主页',
+      AppStartupPage.home => '主页', // l10n-ignore
       AppStartupPage.library ||
-      AppStartupPage.lastRead => _usesPhoneLayout ? '媒体库' : '全部',
-      AppStartupPage.search => '搜索',
-      AppStartupPage.notes => '笔记',
+      AppStartupPage.lastRead => _usesPhoneLayout ? '媒体库' : '全部', // l10n-ignore
+      AppStartupPage.search => '搜索', // l10n-ignore
+      AppStartupPage.notes => '笔记', // l10n-ignore
     };
     _startupRestorePending =
         _appPreferences.value.startupPage == AppStartupPage.lastRead;
@@ -881,7 +887,9 @@ class _LibraryScreenState extends State<LibraryScreen> {
           }
         });
         unawaited(_startLinksAndRestoreReading());
-        if (_filter == '搜索') _globalSearch.focusNode.requestFocus();
+        if (_filter == '搜索') {
+          _globalSearch.focusNode.requestFocus(); // l10n-ignore
+        }
       }
     });
   }
@@ -931,8 +939,9 @@ class _LibraryScreenState extends State<LibraryScreen> {
         .where((item) => item.series.id == seriesId)
         .firstOrNull;
     final media = switch (PublicationSection.forType(entry.publication.type)) {
-      PublicationSection.artbook => '画集',
-      _ when _lightNovels.isLightNovelSeries(entry.series.id) => '轻小说',
+      PublicationSection.artbook => '画集', // l10n-ignore
+      _ when _lightNovels.isLightNovelSeries(entry.series.id) =>
+        '轻小说', // l10n-ignore
       _ => null,
     };
     final selected = summary == null
@@ -996,7 +1005,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
       widget.privacy?.configured == true || widget.privacy?.unavailable == true;
 
   Future<void> _openPrivacySpaceFromHome() async {
-    if (_filter != '主页' ||
+    if (_filter != '主页' || // l10n-ignore
         !_hasPrivacySpace ||
         _opening ||
         ModalRoute.of(context)?.isCurrent == false) {
@@ -1011,7 +1020,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
       await const MethodChannel(
         'comicnotes/platform',
       ).invokeMethod<void>('showLibraryWindow');
-      if (!mounted || !await _returnToLibrary(_privateSpaceSection)) return;
+      if (!mounted || !await _returnToLibrary(tr('隐私空间'))) return;
     }
     if (mounted) await _selectSection(_privateSpaceSection);
   }
@@ -1020,7 +1029,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
     final privacy = widget.privacy;
     if (privacy == null) return false;
     if (privacy.unavailable) {
-      _showMessage('暂时无法读取隐私空间。请稍后重试。');
+      _showMessage(tr('暂时无法读取隐私空间。请稍后重试。'));
       return false;
     }
     if (privacy.unlocked) return true;
@@ -1045,7 +1054,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
       if (_catalog.findSeries(id) == null) return;
       privacy.setHidden(id, hidden);
     } catch (_) {
-      if (mounted) _showMessage('无法保存隐私空间变更，请重试。');
+      if (mounted) _showMessage(tr('无法保存隐私空间变更，请重试。'));
     } finally {
       if (_filter != _privateSpaceSection) privacy.lock();
       _privacyUpdating = false;
@@ -1083,7 +1092,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
       _dismissProtectedRoutes();
     }
     setState(() {
-      if (leaving) _filter = '主页';
+      if (leaving) _filter = '主页'; // l10n-ignore
     });
   }
 
@@ -1204,7 +1213,8 @@ class _LibraryScreenState extends State<LibraryScreen> {
     _refreshStorage();
   }
 
-  bool get _storageShelf => _filter == '已下载' || _filter == '本地导入';
+  bool get _storageShelf =>
+      _filter == '已下载' || _filter == '本地导入'; // l10n-ignore
   bool _downloadBusy() {
     final queue = widget.downloadQueue;
     return widget.offline?.active != null ||
@@ -1267,7 +1277,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
   Future<void> _entryFolderSettings(LibraryEntry entry) async {
     final folder = _readerPreferences.folderForEntry(entry);
     if (folder == null) {
-      _showMessage('请先在网盘浏览器中打开所属目录，再设置该文件夹。');
+      _showMessage(tr('请先在网盘浏览器中打开所属目录，再设置该文件夹。'));
       return;
     }
     await editFolderSettings(context, _readerPreferences, folder);
@@ -1358,7 +1368,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
             children: [
               if (readingHome) ...[
                 Text(
-                  '我的感受',
+                  tr('我的感受'),
                   style: CNTypography.headline.copyWith(
                     color: palette.textPrimary,
                   ),
@@ -1375,7 +1385,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
                     ListenableBuilder(
                       listenable: _readingStatistics,
                       builder: (context, _) => Tooltip(
-                        message: '阅读时间 · 查看统计',
+                        message: tr('阅读时间 · 查看统计'),
                         child: TextButton.icon(
                           key: const ValueKey('series-reading-time'),
                           icon: const Icon(CupertinoIcons.clock, size: 16),
@@ -1431,23 +1441,26 @@ class _LibraryScreenState extends State<LibraryScreen> {
   }) async {
     _cancelStartupRestore();
     if (value == '在线漫画' || value == '在线收藏') {
+      // l10n-ignore
       AdaptiveLibraryNavigation.maybeOf(context)?.controller.close();
-      await _openWebComics(favoritesOnly: value == '在线收藏');
+      await _openWebComics(favoritesOnly: value == '在线收藏'); // l10n-ignore
       return;
     }
     if (value == _privateSpaceSection && _filter == _privateSpaceSection) {
       return;
     }
     if (!_sectionIsVisible(value)) {
-      value = '主页';
+      value = '主页'; // l10n-ignore
       management = false;
     }
-    if (value == '文件') value = _fileSection;
+    if (value == '文件') value = _fileSection; // l10n-ignore
     if (value == '设置' && preferNativeSettings && _useNativeSettings) {
+      // l10n-ignore
       await _openSettings();
       return;
     }
     if (_filter == '笔记' && value != '笔记') {
+      // l10n-ignore
       if (!(await _notesKey.currentState?.confirmLeave() ?? true) || !mounted) {
         return;
       }
@@ -1460,19 +1473,24 @@ class _LibraryScreenState extends State<LibraryScreen> {
     // Navigation intent is synchronous; disposal happens in a later frame.
     ++_navigation;
     _cancelReaderOpening();
-    if (_filter == '网盘来源') widget.sources?.leave();
+    if (_filter == '网盘来源') widget.sources?.leave(); // l10n-ignore
     if (_filter == '搜索' && value != '搜索') {
-      if (value == '主页') _globalSearch.clear();
+      // l10n-ignore
+      if (value == '主页') _globalSearch.clear(); // l10n-ignore
       _globalSearch.focusNode.unfocus();
     }
     if (_filter != '搜索' && value == '搜索') {
+      // l10n-ignore
       _beforeSearch = _filter;
       _beforeSearchManagement = _sectionManagement;
     }
     if (value != '主页' && !_usesMediaLayout(value, management)) {
+      // l10n-ignore
       _releaseMediaSnapshot();
     }
-    if (_filter != '笔记' && value == '笔记') _notesWindowCount.value = null;
+    if (_filter != '笔记' && value == '笔记') {
+      _notesWindowCount.value = null; // l10n-ignore
+    }
     setState(() {
       _filter = value;
       _sectionManagement = management;
@@ -1485,15 +1503,18 @@ class _LibraryScreenState extends State<LibraryScreen> {
         _sort = sort;
         _listSortRevision++;
       }
-      if (value == '欲读清单') _classicSingleBooks = false;
+      if (value == '欲读清单') _classicSingleBooks = false; // l10n-ignore
       if (_storageShelf) {
         _fileSection = value;
         _classicSingleBooks = true;
       }
     });
     if (value == '搜索') {
+      // l10n-ignore
       await WidgetsBinding.instance.endOfFrame;
-      if (mounted && _filter == '搜索') _globalSearch.focusNode.requestFocus();
+      if (mounted && _filter == '搜索') {
+        _globalSearch.focusNode.requestFocus(); // l10n-ignore
+      }
     }
   }
 
@@ -1531,8 +1552,8 @@ class _LibraryScreenState extends State<LibraryScreen> {
 
   bool _sectionIsVisible(String section) => switch (section) {
     _privateSpaceSection => widget.privacy != null,
-    '画集' => _appPreferences.value.showArtbookSection,
-    '轻小说' => _appPreferences.value.showLightNovelSection,
+    '画集' => _appPreferences.value.showArtbookSection, // l10n-ignore
+    '轻小说' => _appPreferences.value.showLightNovelSection, // l10n-ignore
     _ => true,
   };
 
@@ -1559,15 +1580,18 @@ class _LibraryScreenState extends State<LibraryScreen> {
     bool includeRelatedReferences = false,
   }) => switch (section) {
     '全部' || '漫画' => _visibleLibraryEntries(entries).where(
+      // l10n-ignore
       (entry) =>
           !_isLightNovel(entry) &&
           !PublicationSection.artbook.includes(entry) &&
           (includeRelatedReferences ||
               !PublicationSection.reference.includes(entry)),
     ),
-    '画集' => entries.where(PublicationSection.isArtbookOrReference),
-    '轻小说' => entries.where(_isLightNovel),
-    '所有作品' => _visibleLibraryEntries(entries),
+    '画集' => entries.where(
+      PublicationSection.isArtbookOrReference,
+    ), // l10n-ignore
+    '轻小说' => entries.where(_isLightNovel), // l10n-ignore
+    '所有作品' => _visibleLibraryEntries(entries), // l10n-ignore
     _ when section.startsWith('tag:') => _visibleLibraryEntries(entries),
     _ => entries,
   };
@@ -1580,18 +1604,21 @@ class _LibraryScreenState extends State<LibraryScreen> {
       try {
         if (await _settingsWindow.show(category: category)) return;
       } catch (_) {
-        if (mounted) _showMessage('设置窗口未能打开，请关闭当前面板后重试。');
+        if (mounted) _showMessage(tr('设置窗口未能打开，请关闭当前面板后重试。'));
         return;
       }
     }
-    if (!await _returnToLibrary('设置')) return;
+    if (!await _returnToLibrary(tr('设置'))) return;
     _initialSettingsCategory = category;
-    await _selectSection('设置', preferNativeSettings: false);
+    await _selectSection('设置', preferNativeSettings: false); // l10n-ignore
   }
 
   Future<void> _openAuthor(String author) async {
-    if (!await _returnToLibrary('作者作品')) return;
-    await _selectSection('所有作品', author: LibraryAuthorFilter([author]));
+    if (!await _returnToLibrary(tr('作者作品'))) return;
+    await _selectSection(
+      '所有作品',
+      author: LibraryAuthorFilter([author]),
+    ); // l10n-ignore
     _noteLibraryAction('authorFromDetails');
   }
 
@@ -1603,7 +1630,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
         builder: (context) => Scaffold(
           appBar: LibraryCompactWindowToolbar(
             onBack: () => Navigator.pop(context),
-            title: const Text('下载队列'),
+            title: Text(tr('下载队列')),
             actions: const [],
           ),
           body: DownloadQueuePanel(
@@ -1619,8 +1646,8 @@ class _LibraryScreenState extends State<LibraryScreen> {
 
   Future<void> _openSearch() async {
     _cancelStartupRestore();
-    if (!await _returnToLibrary('搜索')) return;
-    await _selectSection('搜索');
+    if (!await _returnToLibrary(tr('搜索'))) return;
+    await _selectSection('搜索'); // l10n-ignore
   }
 
   Future<void> _openPhoneShelves() async {
@@ -1648,7 +1675,9 @@ class _LibraryScreenState extends State<LibraryScreen> {
     await WidgetsBinding.instance.endOfFrame;
     if (!mounted) return false;
     if (!popped || ModalRoute.of(context)?.isCurrent == false) {
-      _showMessage('请先保存并关闭当前编辑区，再打开$destination。');
+      _showMessage(
+        trf('请先保存并关闭当前编辑区，再打开{destination}。', {'destination': destination}),
+      );
       return false;
     }
     return true;
@@ -1658,15 +1687,16 @@ class _LibraryScreenState extends State<LibraryScreen> {
     if (note.kind == AnnotationKind.bookmark) {
       final entry = _entryForSource(note.documentId);
       if (entry == null) {
-        _showMessage('这条书签的原作暂不可用。');
+        _showMessage(tr('这条书签的原作暂不可用。'));
         return;
       }
       await _openEntry(entry, targetAnnotation: note, lookupOnly: true);
       return;
     }
-    await _selectSection('笔记');
+    await _selectSection('笔记'); // l10n-ignore
     await WidgetsBinding.instance.endOfFrame;
     if (mounted && _filter == '笔记') {
+      // l10n-ignore
       await _notesKey.currentState?.openAnnotation(note.id);
     }
   }
@@ -1695,7 +1725,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
 
   Widget _buildPrivacySpace() {
     final privacy = widget.privacy!;
-    const title = Text(_privateSpaceSection);
+    final title = Text(tr('隐私空间'));
     final compactToolbar =
         CNCompactWindowToolbar.usesCompactLayout(context) &&
         !CNTheme.usesTouchLayout(context);
@@ -1735,9 +1765,9 @@ class _LibraryScreenState extends State<LibraryScreen> {
             children: [
               Expanded(
                 child: series.isEmpty
-                    ? const CNEmptyState(
-                        title: '隐私空间还是空的',
-                        description: '在作品详情的操作菜单中选择「移入隐私空间」。',
+                    ? CNEmptyState(
+                        title: tr('隐私空间还是空的'),
+                        description: tr('在作品详情的操作菜单中选择「移入隐私空间」。'),
                       )
                     : LibrarySeriesGrid(
                         coverWidth: _coverWidth,
@@ -1790,9 +1820,9 @@ class _LibraryScreenState extends State<LibraryScreen> {
     late final storage = LibraryStorage(allEntries, offline: widget.offline);
     late final wantToRead = _catalog.wantToReadSeriesIds;
     final navigation = _navigation;
-    final artbookShelf = _filter == '画集';
+    final artbookShelf = _filter == '画集'; // l10n-ignore
     final importType = artbookShelf ? PublicationType.artbook : null;
-    final importTooltip = artbookShelf ? '导入画集' : '导入漫画';
+    final importTooltip = artbookShelf ? tr('导入画集') : tr('导入漫画');
     Future<void> importFiles() => _importCbz(publicationType: importType);
     Future<void> importFolder() => _importFolder(publicationType: importType);
     final rescanLocalFolder =
@@ -1840,7 +1870,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
           tagsBySeries: _filter.startsWith('tag:') ? tagsBySeries : const {},
           downloaded: _storageShelf ? storage.downloaded : const {},
           imported: _storageShelf ? storage.imported : const {},
-          wantToRead: _filter == '欲读清单' ? wantToRead : const {},
+          wantToRead: _filter == '欲读清单' ? wantToRead : const {}, // l10n-ignore
           reading: _readingFilter,
           publication: _publicationFilter,
           author: _authorFilter,
@@ -1914,19 +1944,20 @@ class _LibraryScreenState extends State<LibraryScreen> {
     final volumeCountMode = _appPreferences.value.seriesVolumeCountMode;
     final phone = _usesPhoneLayout;
     final touch = phone || CNTheme.usesTouchLayout(context);
-    final homePrivacyAccess = _filter == '主页' && _hasPrivacySpace && !_opening;
+    final homePrivacyAccess =
+        _filter == '主页' && _hasPrivacySpace && !_opening; // l10n-ignore
     final collapsed = _appPreferences.value.sidebarCollapsed;
     final showsMedia = _showsMediaLibrary;
-    final novelShelf = _filter == '轻小说';
+    final novelShelf = _filter == '轻小说'; // l10n-ignore
     final managementAction =
         !widget.iPhone && _manageableMediaSections.contains(_filter)
         ? IconButton(
             key: const ValueKey('library-section-management'),
             tooltip: _sectionManagement
-                ? '返回浏览'
+                ? tr('返回浏览')
                 : novelShelf
-                ? '轻小说管理'
-                : '管理视图',
+                ? tr('轻小说管理')
+                : tr('管理视图'),
             onPressed: _toggleSectionManagement,
             style: touch
                 ? LibraryPageTools.buttonStyle(context)
@@ -1942,7 +1973,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
         : null;
     final VoidCallback? openSources = widget.sources == null
         ? null
-        : () => _selectSection('网盘来源');
+        : () => _selectSection('网盘来源'); // l10n-ignore
     final VoidCallback? openOnlineCatalogs =
         OnlineCatalogService.maybeOf(_catalog) == null
         ? null
@@ -1952,7 +1983,9 @@ class _LibraryScreenState extends State<LibraryScreen> {
       onSelected: _selectSection,
       showSources: openSources != null,
     );
-    final search = _filter == '搜索'
+    final search =
+        _filter ==
+            '搜索' // l10n-ignore
         ? GlobalSearchField(
             controller: _globalSearch,
             compact: !touch,
@@ -1964,12 +1997,19 @@ class _LibraryScreenState extends State<LibraryScreen> {
             actions: [if (_sectionManagement) ?managementAction, ...actions],
             search: search,
             onCloseSearch: _closeSearch,
-            onSearch: showsMedia || _filter == '阅读统计' ? null : _openSearch,
-            onShelves: _filter == '主页' || _filter == '阅读统计'
+            onSearch: showsMedia || _filter == '阅读统计'
+                ? null
+                : _openSearch, // l10n-ignore
+            onShelves:
+                _filter == '主页' ||
+                    _filter ==
+                        '阅读统计' // l10n-ignore
                 ? null
                 : _openPhoneShelves,
-            onStatistics: _filter == '主页' ? () => _selectSection('阅读统计') : null,
-            onImport: _filter == '阅读统计' ? null : importFiles,
+            onStatistics: _filter == '主页'
+                ? () => _selectSection('阅读统计')
+                : null, // l10n-ignore
+            onImport: _filter == '阅读统计' ? null : importFiles, // l10n-ignore
             importTooltip: importTooltip,
             onOpenLocal: _pickLocalToOpen,
             onImportFolder: importFolder,
@@ -2007,25 +2047,25 @@ class _LibraryScreenState extends State<LibraryScreen> {
     final pageTitle =
         selectedShelf?.title ??
         switch (_filter) {
-          '已下载' || '本地导入' => '文件',
-          '全部' => '漫画',
-          '笔记' => '笔记工作区',
-          '媒体库' when phone => '书库',
+          '已下载' || '本地导入' => tr('文件'), // l10n-ignore
+          '全部' => tr('漫画'), // l10n-ignore
+          '笔记' => tr('笔记工作区'), // l10n-ignore
+          '媒体库' when phone => tr('书库'), // l10n-ignore
           final tag when tag.startsWith('tag:') => tag.substring(4),
-          final filter => filter,
+          final filter => tr(filter),
         };
     final browsePage =
         !showsMedia &&
         !const {
-          '主页',
-          '搜索',
-          '设置',
-          '阅读统计',
-          '笔记',
-          '题材标签',
-          '轻小说',
+          '主页', // l10n-ignore
+          '搜索', // l10n-ignore
+          '设置', // l10n-ignore
+          '阅读统计', // l10n-ignore
+          '笔记', // l10n-ignore
+          '题材标签', // l10n-ignore
+          '轻小说', // l10n-ignore
         }.contains(_filter) &&
-        (_filter != '网盘来源' || widget.sources == null);
+        (_filter != '网盘来源' || widget.sources == null); // l10n-ignore
     late final browseCount = _singleBooks
         ? entries.length
         : visibleSeries.length;
@@ -2042,7 +2082,10 @@ class _LibraryScreenState extends State<LibraryScreen> {
             unitAction: touch ? unitAction : null,
             title: pageTitle,
             count: browseCount,
-            onDownloadQueue: _filter == '已下载' && widget.downloadQueue != null
+            onDownloadQueue:
+                _filter == '已下载' &&
+                    widget.downloadQueue !=
+                        null // l10n-ignore
                 ? _openDownloadQueue
                 : null,
             onBatch: batchSelection != null
@@ -2064,7 +2107,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
                     try {
                       _appPreferences.setLibraryListView(!_listView);
                     } catch (_) {
-                      _showMessage('显示方式未能保存，请检查本机存储权限后重试。');
+                      _showMessage(tr('显示方式未能保存，请检查本机存储权限后重试。'));
                       return;
                     }
                     setState(() => _tableFilters = const []);
@@ -2094,7 +2137,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
       final palette = CNPalette.of(context);
       final selected = label == _filter;
       return Text(
-        label,
+        tr(label),
         key: ValueKey('library-files-$id'),
         style: TextStyle(
           color: selected ? palette.textPrimary : palette.textSecondary,
@@ -2107,12 +2150,12 @@ class _LibraryScreenState extends State<LibraryScreen> {
         ? CNSegmentedButton<String>(
             segments: [
               ButtonSegment(
-                value: '已下载',
-                label: fileTabLabel('已下载', 'downloaded'),
+                value: '已下载', // l10n-ignore
+                label: fileTabLabel('已下载', 'downloaded'), // l10n-ignore
               ),
               ButtonSegment(
-                value: '本地导入',
-                label: fileTabLabel('本地导入', 'imported'),
+                value: '本地导入', // l10n-ignore
+                label: fileTabLabel('本地导入', 'imported'), // l10n-ignore
               ),
             ],
             selected: {_filter},
@@ -2138,9 +2181,9 @@ class _LibraryScreenState extends State<LibraryScreen> {
               children: [
                 if (hasTagBack)
                   TextButton.icon(
-                    onPressed: () => _selectSection('题材标签'),
+                    onPressed: () => _selectSection('题材标签'), // l10n-ignore
                     icon: const Icon(CupertinoIcons.chevron_left, size: 13),
-                    label: const Text('全部题材标签'),
+                    label: Text(tr('全部题材标签')),
                   ),
                 if (touch) browseActions!,
                 ?fileTabs,
@@ -2159,10 +2202,12 @@ class _LibraryScreenState extends State<LibraryScreen> {
         ? publicMedia
         : summarizeSeries(_visibleLibraryEntries(mediaDocuments));
     late final mediaSectionSeries = switch (_filter) {
-      '全部' ||
-      '画集' ||
-      '轻小说' => summarizeSeries(_browseSectionEntries(_filter, mediaDocuments)),
-      '欲读清单' =>
+      '全部' || // l10n-ignore
+      '画集' || // l10n-ignore
+      '轻小说' => summarizeSeries(
+        _browseSectionEntries(_filter, mediaDocuments),
+      ), // l10n-ignore
+      '欲读清单' => // l10n-ignore
         visibleMedia
             .where((summary) => media.wantToRead.contains(summary.series.id))
             .toList(),
@@ -2170,41 +2215,46 @@ class _LibraryScreenState extends State<LibraryScreen> {
     };
     Widget? mediaEmptyState() => switch (_filter) {
       '全部' => CNEmptyState(
-        title: '把喜欢的漫画放进书库',
+        // l10n-ignore
+        title: tr('把喜欢的漫画放进书库'),
         primaryAction: FilledButton(
           onPressed: importFiles,
-          child: const Text('导入漫画'),
+          child: Text(tr('导入漫画')),
         ),
       ),
       '画集' => CNEmptyState(
-        title: '还没有画集',
+        // l10n-ignore
+        title: tr('还没有画集'),
         primaryAction: FilledButton(
           onPressed: importFiles,
-          child: const Text('导入画集'),
+          child: Text(tr('导入画集')),
         ),
       ),
       '轻小说' when !_lightNovels.enabled => CNEmptyState(
-        title: '开启轻小说书架',
-        description: '启用后可导入 EPUB、管理译本并保存文字笔记。',
+        // l10n-ignore
+        title: tr('开启轻小说书架'),
+        description: tr('启用后可导入 EPUB、管理译本并保存文字笔记。'),
         primaryAction: FilledButton(
           onPressed: () => showLightNovelModulePanel(context, _lightNovels),
-          child: const Text('启用轻小说模块'),
+          child: Text(tr('启用轻小说模块')),
         ),
       ),
       '轻小说' => CNEmptyState(
-        title: '把轻小说加入书架',
+        // l10n-ignore
+        title: tr('把轻小说加入书架'),
         primaryAction: FilledButton(
           onPressed: _importLightNovels,
-          child: const Text('导入 EPUB'),
+          child: Text(tr('导入 EPUB')),
         ),
         secondaryAction: TextButton(
           onPressed: _toggleSectionManagement,
-          child: const Text('轻小说管理'),
+          child: Text(tr('轻小说管理')),
         ),
       ),
-      '欲读清单' => const CNEmptyState(
-        title: '欲读清单还是空的',
-        description: '用封面的书签按钮收藏想读的作品。',
+      '欲读清单' => CNEmptyState(
+        // l10n-ignore
+        title: tr('欲读清单还是空的'),
+        description: tr('用封面的书签按钮收藏想读的作品。'),
       ),
       _ => null,
     };
@@ -2277,7 +2327,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
         _catalog.seriesSummaries.firstWhere(
           (s) => s.series.id == entry.series.id,
         ),
-        mediaScope: novelShelf ? '轻小说' : null,
+        mediaScope: novelShelf ? '轻小说' : null, // l10n-ignore
       ),
     );
 
@@ -2294,16 +2344,16 @@ class _LibraryScreenState extends State<LibraryScreen> {
         title: pageTitle,
         emptyState: mediaEmptyState(),
         combineSearchAndStatus:
-            _filter == '全部' &&
+            _filter == '全部' && // l10n-ignore
             !touch &&
             Theme.of(context).platform == TargetPlatform.macOS,
-        showWantedCategory: _filter != '欲读清单',
+        showWantedCategory: _filter != '欲读清单', // l10n-ignore
         extraActions: [
           if (touch) ?unitAction,
           ?managementAction,
           if (novelShelf && _lightNovels.enabled)
             IconButton(
-              tooltip: '导入 EPUB',
+              tooltip: tr('导入 EPUB'),
               onPressed: _importLightNovels,
               style: touch
                   ? LibraryPageTools.buttonStyle(context)
@@ -2342,8 +2392,8 @@ class _LibraryScreenState extends State<LibraryScreen> {
         onShowSeries: (summary) => _showSeries(
           summary,
           mediaScope: switch (_filter) {
-            '全部' when !singleBooks => '漫画',
-            '轻小说' => '轻小说',
+            '全部' when !singleBooks => '漫画', // l10n-ignore
+            '轻小说' => '轻小说', // l10n-ignore
             _ => null,
           },
         ),
@@ -2407,29 +2457,35 @@ class _LibraryScreenState extends State<LibraryScreen> {
               binding: _openPrivacySpaceFromHome,
         if (batchSelection != null)
           const SingleActivator(LogicalKeyboardKey.escape): _finishSelection,
-        if (_filter == '搜索')
+        if (_filter == '搜索') // l10n-ignore
           const SingleActivator(LogicalKeyboardKey.escape): _closeSearch,
       },
       child: Focus(
         autofocus: true,
         debugLabel: 'library-shell',
         child: Scaffold(
-          extendBody: phone && (_filter == '主页' || showsMedia),
+          extendBody: phone && (_filter == '主页' || showsMedia), // l10n-ignore
           backgroundColor: phone
               ? switch (_filter) {
-                  '主页' => libraryHomeCanvas(CNPalette.of(context)),
-                  '设置' => CNPalette.of(context).sidebar,
+                  '主页' => libraryHomeCanvas(
+                    CNPalette.of(context),
+                  ), // l10n-ignore
+                  '设置' => CNPalette.of(context).sidebar, // l10n-ignore
                   _ => CNPalette.of(context).canvas,
                 }
               : null,
           bottomNavigationBar:
               phone && MediaQuery.viewInsetsOf(context).bottom == 0
               ? PhoneLibraryNavigation(
-                  section: _filter == '搜索' ? _beforeSearch : _filter,
+                  section: _filter == '搜索'
+                      ? _beforeSearch
+                      : _filter, // l10n-ignore
                   showSources: openSources != null,
                   onSelect: (value) {
                     if (value == _filter) return;
-                    if (value == '设置') _initialSettingsCategory = null;
+                    if (value == '设置') {
+                      _initialSettingsCategory = null; // l10n-ignore
+                    }
                     _selectSection(value);
                   },
                 )
@@ -2438,9 +2494,11 @@ class _LibraryScreenState extends State<LibraryScreen> {
               ? null
               : LibraryWindowToolbar(
                   title: pageTitle,
-                  quietDestinations: _filter == '主页',
+                  quietDestinations: _filter == '主页', // l10n-ignore
                   countLabel: countLabel,
-                  liveCount: _filter == '笔记' ? _notesWindowCount : null,
+                  liveCount: _filter == '笔记'
+                      ? _notesWindowCount
+                      : null, // l10n-ignore
                   windowsTitlebar: windowsTitlebar,
                   onWindowsDragRegionChanged: windowsRoute == null
                       ? null
@@ -2513,10 +2571,14 @@ class _LibraryScreenState extends State<LibraryScreen> {
                   ),
                 ),
               _LibraryWorkspacePane(
-                heading: windowsChrome && (_filter != '笔记' || trailing != null)
+                heading:
+                    windowsChrome &&
+                        (_filter != '笔记' || trailing != null) // l10n-ignore
                     ? WindowsLibraryPageHeading(
                         key: const ValueKey('library-page-header'),
-                        title: _filter == '笔记' ? null : pageTitle,
+                        title: _filter == '笔记'
+                            ? null
+                            : pageTitle, // l10n-ignore
                         countLabel: countLabel,
                         actions: actions,
                         trailing: trailing,
@@ -2525,7 +2587,9 @@ class _LibraryScreenState extends State<LibraryScreen> {
                         alignWithMediaContent: mediaContent != null,
                       )
                     : null,
-                child: _filter == '设置'
+                child:
+                    _filter ==
+                        '设置' // l10n-ignore
                     ? SettingsPage(
                         phone: phone,
                         showHeading: touch,
@@ -2581,7 +2645,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
                                 _downloadBusy,
                                 privacy: widget.privacy,
                               ),
-                        onNotes: () => _selectSection('笔记'),
+                        onNotes: () => _selectSection('笔记'), // l10n-ignore
                       )
                     : showsMedia
                     ? mediaContent ?? buildMediaLibrary()
@@ -2607,14 +2671,16 @@ class _LibraryScreenState extends State<LibraryScreen> {
                             : null,
                         onShowBookDetails: _showSeries,
                       )
-                    : _filter == '阅读统计'
+                    : _filter ==
+                          '阅读统计' // l10n-ignore
                     ? ReadingStatisticsPage(
                         privacy: widget.privacy,
                         showHeading: touch,
                         store: _readingStatistics,
                         pageTools: pageTools,
                       )
-                    : _filter == '主页'
+                    : _filter ==
+                          '主页' // l10n-ignore
                     ? LibraryHome(
                         phone: phone,
                         showHeading: touch,
@@ -2641,8 +2707,10 @@ class _LibraryScreenState extends State<LibraryScreen> {
                           annotations: widget.annotationStore,
                           privacy: widget.privacy,
                           annotationChanges: _seriesNotesRevision,
-                          onShowStatistics: () => _selectSection('阅读统计'),
-                          onShowNotes: () => _selectSection('笔记'),
+                          onShowStatistics: () =>
+                              _selectSection('阅读统计'), // l10n-ignore
+                          onShowNotes: () =>
+                              _selectSection('笔记'), // l10n-ignore
                           onOpenNote: _openSearchNote,
                         ),
                         onRead: _openEntry,
@@ -2650,25 +2718,28 @@ class _LibraryScreenState extends State<LibraryScreen> {
                         onShowSeries: _showSeries,
                         onToggleWantToRead: (summary) =>
                             _toggleWantToRead(summary.series.id),
-                        onShowLibrary: () => _selectSection('媒体库'),
+                        onShowLibrary: () =>
+                            _selectSection('媒体库'), // l10n-ignore
                         onImport: importFiles,
                         onBrowseSources: openSources,
                         onTitleLongPress: touch && homePrivacyAccess
                             ? _openPrivacySpaceFromHome
                             : null,
-                        onShowWantToRead: () => _selectSection('欲读清单'),
+                        onShowWantToRead: () =>
+                            _selectSection('欲读清单'), // l10n-ignore
                         onShowReading: () => _selectSection(
-                          '所有作品',
+                          '所有作品', // l10n-ignore
                           reading: LibraryReadingFilter.reading,
                           sort: LibrarySort.recentRead,
                         ),
                         onShowRecentAdded: () => _selectSection(
-                          '所有作品',
+                          '所有作品', // l10n-ignore
                           sort: LibrarySort.recentAdded,
                         ),
                         opening: _opening,
                       )
-                    : _filter == '搜索'
+                    : _filter ==
+                          '搜索' // l10n-ignore
                     ? GlobalSearchPage(
                         privacy: widget.privacy,
                         pageTools: pageTools,
@@ -2683,7 +2754,8 @@ class _LibraryScreenState extends State<LibraryScreen> {
                         onOpenContent: _openSearchContent,
                         embedded: true,
                       )
-                    : _filter == '笔记'
+                    : _filter ==
+                          '笔记' // l10n-ignore
                     ? NotesGallery(
                         privacy: widget.privacy,
                         phone: phone,
@@ -2713,7 +2785,8 @@ class _LibraryScreenState extends State<LibraryScreen> {
                           lookupOnly: true,
                         ),
                       )
-                    : _filter == '题材标签'
+                    : _filter ==
+                          '题材标签' // l10n-ignore
                     ? GenreTagsPage(
                         showHeading: touch,
                         pageTools: pageTools,
@@ -2721,7 +2794,9 @@ class _LibraryScreenState extends State<LibraryScreen> {
                         tagCounts: countTags(),
                         onSelected: (tag) => _selectSection('tag:$tag'),
                       )
-                    : _filter == '网盘来源' && widget.sources != null
+                    : _filter == '网盘来源' &&
+                          widget.sources !=
+                              null // l10n-ignore
                     ? SourcesScreen(
                         privacy: widget.privacy,
                         phone: phone,
@@ -2746,9 +2821,10 @@ class _LibraryScreenState extends State<LibraryScreen> {
                           if (!mounted ||
                               navigation != _navigation ||
                               _filter != '网盘来源') {
+                            // l10n-ignore
                             return;
                           }
-                          _selectSection('全部');
+                          _selectSection('全部'); // l10n-ignore
                           final summary = _catalog.seriesSummaries.firstWhere(
                             (s) => s.series.id == entry.series.id,
                           );
@@ -2773,24 +2849,30 @@ class _LibraryScreenState extends State<LibraryScreen> {
                                                     .artbook
                                                     .includes,
                                               )
-                                              ? '没有符合当前筛选条件的画集'
-                                              : '还没有画集',
-                                          description: '导入画集时可以指定所属作品或独立系列。',
+                                              ? tr('没有符合当前筛选条件的画集')
+                                              : tr('还没有画集'),
+                                          description: tr(
+                                            '导入画集时可以指定所属作品或独立系列。',
+                                          ),
                                           primaryAction: FilledButton(
                                             onPressed: importFiles,
-                                            child: const Text('导入画集'),
+                                            child: Text(tr('导入画集')),
                                           ),
                                         )
                                       : LibraryEmptyState(
                                           storageScope: _storageShelf
                                               ? _filter
                                               : null,
-                                          wantToRead: _filter == '欲读清单',
+                                          wantToRead:
+                                              _filter == '欲读清单', // l10n-ignore
                                           readingFilter: _readingFilter,
                                           publicationFilter: _publicationFilter,
                                           authorFiltered: !_authorFilter.isAll,
-                                          onAll: () => _selectSection('全部'),
-                                          filtered: _filter != '全部',
+                                          onAll: () => _selectSection(
+                                            '全部',
+                                          ), // l10n-ignore
+                                          filtered:
+                                              _filter != '全部', // l10n-ignore
                                           onAddToShelf: selectedShelf == null
                                               ? null
                                               : () => _openShelfAdd(
@@ -2881,13 +2963,18 @@ class _LibraryScreenState extends State<LibraryScreen> {
       int? mediaCount,
     }) {
       final countLabel = mediaCount != null
-          ? '$mediaCount ${_singleBooks ? '本' : '部作品'}'
+          ? (_singleBooks
+                ? trf('{count} 本', {'count': mediaCount})
+                : trf('{count} 部作品', {'count': mediaCount}))
           : browsePage
-          ? (_singleBooks ? '$browseCount 本' : '$browseCount 个系列')
+          ? (_singleBooks
+                ? trf('{count} 本', {'count': browseCount})
+                : trf('{count} 个系列', {'count': browseCount}))
           : null;
       final actions =
           mediaActions ??
-          (_filter == '阅读统计'
+          (_filter ==
+                  '阅读统计' // l10n-ignore
               ? ReadingStatisticsHelpButton(
                   style: LibraryWindowToolbar.buttonStyle(context),
                 )
@@ -2947,7 +3034,8 @@ class _LibraryScreenState extends State<LibraryScreen> {
       return shell;
     }
     return PopScope<Object?>(
-      canPop: _filter == '主页' && batchSelection == null && !_opening,
+      canPop:
+          _filter == '主页' && batchSelection == null && !_opening, // l10n-ignore
       onPopInvokedWithResult: (didPop, _) {
         if (didPop) return;
         final navigation = AdaptiveLibraryNavigation.maybeOf(context);
@@ -2959,16 +3047,20 @@ class _LibraryScreenState extends State<LibraryScreen> {
         } else if (batchSelection != null) {
           _finishSelection();
         } else if (_filter == '搜索') {
+          // l10n-ignore
           _closeSearch();
         } else if (_filter.startsWith('tag:')) {
-          unawaited(_selectSection('题材标签'));
+          unawaited(_selectSection('题材标签')); // l10n-ignore
         } else if (_sectionManagement) {
           _toggleSectionManagement();
         } else if (_filter != '主页') {
+          // l10n-ignore
           final root = widget.androidPhone
               ? PhoneLibraryNavigation.rootSection(_filter)
               : _filter;
-          unawaited(_selectSection(root == _filter ? '主页' : root));
+          unawaited(
+            _selectSection(root == _filter ? '主页' : root),
+          ); // l10n-ignore
         }
       },
       child: shell,
@@ -2992,7 +3084,9 @@ class _LibraryScreenState extends State<LibraryScreen> {
       crossAxisAlignment: WrapCrossAlignment.center,
       children: [
         Text(
-          '已选 ${selected.length} ${_singleBooks ? '本' : '个系列'}',
+          _singleBooks
+              ? trf('已选 {count} 本', {'count': selected.length})
+              : trf('已选 {count} 个系列', {'count': selected.length}),
           style: const TextStyle(fontWeight: FontWeight.w600),
         ),
         if (!_listView)
@@ -3002,14 +3096,14 @@ class _LibraryScreenState extends State<LibraryScreen> {
                 : () => setState(
                     () => _batchSelection = allSelected ? {} : {...candidates},
                   ),
-            child: Text(allSelected ? '取消全选' : '全选'),
+            child: Text(allSelected ? tr('取消全选') : tr('全选')),
           ),
         FilledButton(
           onPressed: selected.isEmpty ? null : onManage,
-          child: const Text('管理所选…'),
+          child: Text(tr('管理所选…')),
         ),
         IconButton(
-          tooltip: '批量修改卷名',
+          tooltip: tr('批量修改卷名'),
           style: CNCompactWindowToolbar.buttonStyle(context),
           onPressed: entries.isEmpty
               ? null
@@ -3026,7 +3120,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
         ),
         if (_canCropCovers)
           IconButton(
-            tooltip: '批量裁剪封面',
+            tooltip: tr('批量裁剪封面'),
             style: CNCompactWindowToolbar.buttonStyle(context),
             onPressed: entries.isEmpty
                 ? null
@@ -3085,7 +3179,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
 
   Future<bool> _fillDirectoryEditions(Iterable<DocumentId> documents) async {
     if (_directoryEditionRequest != null) {
-      _showMessage('正在识别目录版别。');
+      _showMessage(tr('正在识别目录版别。'));
       return false;
     }
     final request = _directoryEditionRequest = CancellationController();
@@ -3102,15 +3196,16 @@ class _LibraryScreenState extends State<LibraryScreen> {
       if (result.updated > 0) _refreshStorage();
       _showMessage(
         [
-          '补齐 ${result.updated} 个文件',
-          '跳过 ${result.unchanged} 个',
-          if (result.unable > 0) '无法确认目录或版别 ${result.unable} 个',
-          if (result.failed > 0) '失败 ${result.failed} 个',
+          trf('补齐 {count} 个文件', {'count': result.updated}),
+          trf('跳过 {count} 个', {'count': result.unchanged}),
+          if (result.unable > 0)
+            trf('无法确认目录或版别 {count} 个', {'count': result.unable}),
+          if (result.failed > 0) trf('失败 {count} 个', {'count': result.failed}),
         ].join(' · '),
       );
       return result.updated > 0;
     } catch (_) {
-      _showMessage('未能完成目录版别补齐，请重试。', kind: CNNoticeKind.error);
+      _showMessage(tr('未能完成目录版别补齐，请重试。'), kind: CNNoticeKind.error);
       return false;
     } finally {
       _directoryEditionRequest = null;
@@ -3139,7 +3234,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
       _catalog.setWantToRead(id, !_catalog.wantToReadSeriesIds.contains(id));
       setState(() {});
     } catch (_) {
-      _showMessage('欲读清单未能更新，请重试。');
+      _showMessage(tr('欲读清单未能更新，请重试。'));
     }
   }
 
@@ -3151,7 +3246,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
       );
       setState(() {});
     } catch (_) {
-      _showMessage('列宽未能保存，请重试。');
+      _showMessage(tr('列宽未能保存，请重试。'));
     }
   }
 
@@ -3172,14 +3267,14 @@ class _LibraryScreenState extends State<LibraryScreen> {
     try {
       _appPreferences.setLibraryPreviewWidth(width);
     } catch (_) {
-      _showMessage('详情栏宽度未能保存，请重试。');
+      _showMessage(tr('详情栏宽度未能保存，请重试。'));
     }
   }
 
   void _refreshDisplayPreferences() {
     if (!mounted) return;
     if (!_sectionIsVisible(_filter)) {
-      unawaited(_selectSection('主页'));
+      unawaited(_selectSection('主页')); // l10n-ignore
       return;
     }
     setState(() {});
@@ -3200,16 +3295,16 @@ class _LibraryScreenState extends State<LibraryScreen> {
         for (final entry in added) entry.series.id,
       });
     } catch (_) {
-      _showMessage('EPUB 已导入，轻小说分类未能保存。可从“管理轻小说系列”重新添加。');
+      _showMessage(tr('EPUB 已导入，轻小说分类未能保存。可从“管理轻小说系列”重新添加。'));
     }
-    await _selectSection('轻小说');
+    await _selectSection('轻小说'); // l10n-ignore
   }
 
   void _setCoverWidth(double value) {
     try {
       _appPreferences.setLibraryCoverWidth(value);
     } catch (_) {
-      _showMessage('封面尺寸未能保存，请检查本机存储权限后重试。');
+      _showMessage(tr('封面尺寸未能保存，请检查本机存储权限后重试。'));
     }
   }
 
@@ -3217,7 +3312,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
     try {
       _appPreferences.setMediaLibraryCoverWidth(value);
     } catch (_) {
-      _showMessage('封面尺寸未能保存，请检查本机存储权限后重试。');
+      _showMessage(tr('封面尺寸未能保存，请检查本机存储权限后重试。'));
     }
   }
 
@@ -3225,7 +3320,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
     try {
       _appPreferences.toggleMediaLibraryCardField(field);
     } catch (_) {
-      _showMessage('卡片显示设置未能保存，请检查本机存储权限后重试。');
+      _showMessage(tr('卡片显示设置未能保存，请检查本机存储权限后重试。'));
     }
   }
 
@@ -3235,7 +3330,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
         !_appPreferences.value.sidebarCollapsed,
       );
     } catch (_) {
-      _showMessage('侧栏状态未能保存，请检查本机存储权限后重试。');
+      _showMessage(tr('侧栏状态未能保存，请检查本机存储权限后重试。'));
     }
   }
 
@@ -3245,7 +3340,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
         !_appPreferences.value.sidebarShelvesExpanded,
       );
     } catch (_) {
-      _showMessage('书架展开状态未能保存，请检查本机存储权限后重试。');
+      _showMessage(tr('书架展开状态未能保存，请检查本机存储权限后重试。'));
     }
   }
 
@@ -3285,7 +3380,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
                       label:
                           styles[column.name]?.title ??
                           (column == LibraryListColumn.title && !_singleBooks
-                              ? '作品'
+                              ? tr('作品')
                               : _singleBooks
                               ? column.label
                               : column.seriesLabel),
@@ -3305,7 +3400,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
       columns: fields,
       filters: _listView ? _tableFilters : const [],
       initialColumn: initialColumn,
-      showPublicationStatus: _filter != '画集',
+      showPublicationStatus: _filter != '画集', // l10n-ignore
     );
     if (result == null || !mounted) return;
     setState(() {
@@ -3336,7 +3431,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
       initialOrder: singleBooks
           ? preferences.singleBookColumnOrder
           : preferences.seriesColumnOrder,
-      showPublicationStatus: _filter != '画集',
+      showPublicationStatus: _filter != '画集', // l10n-ignore
     );
     if (!mounted || result == null) return;
     try {
@@ -3348,7 +3443,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
       );
       setState(() {});
     } catch (_) {
-      _showMessage('栏目设置未能保存，请重试。');
+      _showMessage(tr('栏目设置未能保存，请重试。'));
     }
   }
 
@@ -3358,14 +3453,14 @@ class _LibraryScreenState extends State<LibraryScreen> {
     try {
       if (await removeDownloadedCopy(context, offline, entry.document.id) &&
           mounted) {
-        _showMessage('已移除下载，书库记录、笔记和阅读进度已保留。', kind: CNNoticeKind.success);
+        _showMessage(tr('已移除下载，书库记录、笔记和阅读进度已保留。'), kind: CNNoticeKind.success);
       }
     } catch (error) {
       if (mounted) {
         _showMessage(
           error is OfflineException && error.code == 'inUse'
-              ? '请先关闭正在打开或阅读的漫画，再删除文件。'
-              : '移除下载未完成，请重试。',
+              ? tr('请先关闭正在打开或阅读的漫画，再删除文件。')
+              : tr('移除下载未完成，请重试。'),
           kind: CNNoticeKind.warning,
         );
       }
@@ -3430,9 +3525,9 @@ class _LibraryScreenState extends State<LibraryScreen> {
     final remaining = ids.length - removed;
     _showMessage(
       [
-        if (removed > 0) '已移除 $removed 个下载。',
-        if (remaining > 0) '$remaining 个下载未移除。',
-        if (inUse) '请先关闭正在打开或阅读的卷册。',
+        if (removed > 0) trf('已移除 {count} 个下载。', {'count': removed}),
+        if (remaining > 0) trf('{count} 个下载未移除。', {'count': remaining}),
+        if (inUse) tr('请先关闭正在打开或阅读的卷册。'),
       ].join(''),
       kind: remaining == 0 ? CNNoticeKind.success : CNNoticeKind.warning,
     );
@@ -3449,21 +3544,21 @@ class _LibraryScreenState extends State<LibraryScreen> {
         widget.offline?.active == id ||
         widget.downloadQueue?.active?.documentId == id;
     if (inUse()) {
-      _showMessage('请先完成或取消当前阅读、下载，再删除书库记录。');
+      _showMessage(tr('请先完成或取消当前阅读、下载，再删除书库记录。'));
       return;
     }
     final syncEnabled = widget.readingProgressSync?.librarySyncEnabled == true;
     final confirmed = await cnConfirm(
       context,
-      title: '永久删除书库记录？',
+      title: tr('永久删除书库记录？'),
       message: [
         volumeDisplayName(entry, includeSeries: true),
         syncEnabled
-            ? '这本漫画会从已开启书库同步的 Mac 上移除。'
-            : '这本漫画会从此 Mac 的书库中移除。开启书库同步后，删除也会同步。',
-        '原文件和笔记会保留。',
+            ? tr('这本漫画会从已开启书库同步的 Mac 上移除。')
+            : tr('这本漫画会从此 Mac 的书库中移除。开启书库同步后，删除也会同步。'),
+        tr('原文件和笔记会保留。'),
       ].join('\n'),
-      confirm: '永久删除书库记录',
+      confirm: tr('永久删除书库记录'),
       destructive: true,
     );
     if (!confirmed || !mounted || inUse()) return;
@@ -3472,9 +3567,9 @@ class _LibraryScreenState extends State<LibraryScreen> {
       widget.downloadQueue?.remove(id);
       widget.baiduImportUpload?.remove(id);
       _refreshStorage();
-      _showMessage('已永久删除书库记录。', kind: CNNoticeKind.success);
+      _showMessage(tr('已永久删除书库记录。'), kind: CNNoticeKind.success);
     } catch (_) {
-      _showMessage('书库记录未能删除，请重试。', kind: CNNoticeKind.error);
+      _showMessage(tr('书库记录未能删除，请重试。'), kind: CNNoticeKind.error);
     }
   }
 
@@ -3488,14 +3583,14 @@ class _LibraryScreenState extends State<LibraryScreen> {
     );
     final confirmed = await cnConfirm(
       context,
-      title: hasReference ? '移除本地来源？' : '删除本地导入文件？',
+      title: hasReference ? tr('移除本地来源？') : tr('删除本地导入文件？'),
       message: hasReference
           ? [
-              '移除此书与外部原文件的关联。原文件、书库记录、笔记和阅读进度均会保留。',
-              if (hasCopy) '复制到漫笺的副本也会移除。',
+              tr('移除此书与外部原文件的关联。原文件、书库记录、笔记和阅读进度均会保留。'),
+              if (hasCopy) tr('复制到漫笺的副本也会移除。'),
             ].join('\n')
-          : '仅移除应用内的导入文件，保留书库记录、笔记和阅读进度。你当初选择的外部原文件不会删除。若没有其他副本，之后将暂时无法阅读。',
-      confirm: hasReference ? '移除本地来源' : '仅删除本地文件',
+          : tr('仅移除应用内的导入文件，保留书库记录、笔记和阅读进度。你当初选择的外部原文件不会删除。若没有其他副本，之后将暂时无法阅读。'),
+      confirm: hasReference ? tr('移除本地来源') : tr('仅删除本地文件'),
       destructive: true,
     );
     if (!confirmed || !mounted) return;
@@ -3504,8 +3599,8 @@ class _LibraryScreenState extends State<LibraryScreen> {
       if (mounted) {
         _showMessage(
           result.deletedFiles > 0
-              ? '已删除本地导入文件，笔记和阅读进度已保留。'
-              : '已移除本地来源，原文件、笔记和阅读进度均保留。',
+              ? tr('已删除本地导入文件，笔记和阅读进度已保留。')
+              : tr('已移除本地来源，原文件、笔记和阅读进度均保留。'),
         );
       }
     } catch (error) {
@@ -3513,14 +3608,20 @@ class _LibraryScreenState extends State<LibraryScreen> {
         final partial =
             error is LocalImportRemovalException &&
                 (error.deletedFiles > 0 || error.detachedFiles > 0)
-            ? '已删除 ${error.deletedFiles} 个文件，已移除 ${error.detachedFiles} 个本地来源；其余操作未完成，可重试。书库记录、笔记和进度已保留。'
+            ? trf(
+                '已删除 {deleted} 个文件，已移除 {detached} 个本地来源；其余操作未完成，可重试。书库记录、笔记和进度已保留。',
+                {
+                  'deleted': error.deletedFiles,
+                  'detached': error.detachedFiles,
+                },
+              )
             : null;
         _showMessage(
           (error is OfflineException && error.code == 'inUse') ||
                   (error is LocalImportRemovalException &&
                       error.code == 'inUse')
-              ? '请先关闭正在打开或阅读的漫画，再删除文件。'
-              : partial ?? '本地文件移除未完成，请重试；书库记录、笔记和阅读进度已保留。',
+              ? tr('请先关闭正在打开或阅读的漫画，再删除文件。')
+              : partial ?? tr('本地文件移除未完成，请重试；书库记录、笔记和阅读进度已保留。'),
         );
       }
     } finally {
@@ -3569,7 +3670,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
       _readingScopeFor(
         summary,
         media: switch (_filter) {
-          '画集' || '轻小说' => _filter,
+          '画集' || '轻小说' => _filter, // l10n-ignore
           _ => null,
         },
       );
@@ -3643,7 +3744,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
     return () => showDialog<void>(
       context: context,
       builder: (dialogContext) => CNDialog(
-        title: const Text('离线下载'),
+        title: Text(tr('离线下载')),
         content: SizedBox(
           width: 400,
           child: OfflineActions(
@@ -3656,7 +3757,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
         actions: [
           TextButton(
             onPressed: () => Navigator.pop(dialogContext),
-            child: const Text('关闭'),
+            child: Text(tr('关闭')),
           ),
         ],
       ),
@@ -3738,7 +3839,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
         await _showKindleJob(location, job);
       }
     } catch (_) {
-      if (mounted) _showMessage('无法打开 Kindle 发送窗口，请检查本机保存的发件设置。');
+      if (mounted) _showMessage(tr('无法打开 Kindle 发送窗口，请检查本机保存的发件设置。'));
     } finally {
       _kindleOpening = false;
     }
@@ -3786,7 +3887,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
     } catch (_) {
       cnShowNotice(
         context,
-        const CNNotice(title: '阅读状态未能保存，请重试。', kind: CNNoticeKind.error),
+        CNNotice(title: tr('阅读状态未能保存，请重试。'), kind: CNNoticeKind.error),
         replaceCurrent: true,
       );
       return false;
@@ -3806,7 +3907,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
         upload.jobs.any((job) => job.documentId == id)) {
       final sources = widget.sources;
       if (sources == null) {
-        _showMessage('请先在设置中选择百度网盘上传目录。');
+        _showMessage(tr('请先在设置中选择百度网盘上传目录。'));
       } else {
         await showBaiduImportUploadPanel(context, upload, sources: sources);
       }
@@ -3814,10 +3915,13 @@ class _LibraryScreenState extends State<LibraryScreen> {
     }
     final confirmed = await cnConfirm(
       context,
-      title: '上传到百度网盘？',
-      message:
-          '将「${volumeDisplayName(entry, includeSeries: true)}」上传到「${upload.accountLabel(destination.sourceId)} · ${destination.directory}」。',
-      confirm: '加入上传队列',
+      title: tr('上传到百度网盘？'),
+      message: trf('将「{title}」上传到「{account} · {directory}」。', {
+        'title': volumeDisplayName(entry, includeSeries: true),
+        'account': upload.accountLabel(destination.sourceId),
+        'directory': destination.directory,
+      }),
+      confirm: tr('加入上传队列'),
     );
     if (!confirmed || !context.mounted) return;
     try {
@@ -3848,13 +3952,13 @@ class _LibraryScreenState extends State<LibraryScreen> {
             ),
             destination,
           )) {
-        _showMessage('已加入百度网盘上传队列。', kind: CNNoticeKind.success);
+        _showMessage(tr('已加入百度网盘上传队列。'), kind: CNNoticeKind.success);
         return;
       }
     } catch (_) {
       // The source or import can change while the confirmation is open.
     }
-    _showMessage('未能加入上传队列，请检查当前文件与上传目录。', kind: CNNoticeKind.error);
+    _showMessage(tr('未能加入上传队列，请检查当前文件与上传目录。'), kind: CNNoticeKind.error);
   }
 
   bool get _canCropCovers =>
@@ -3874,7 +3978,9 @@ class _LibraryScreenState extends State<LibraryScreen> {
       _catalog,
       current,
       onlineCover: cover is String ? Uri.tryParse(cover) : null,
-      showPublicationStatus: _filter == '画集' ? false : showPublicationStatus,
+      showPublicationStatus: _filter == '画集'
+          ? false
+          : showPublicationStatus, // l10n-ignore
     )) {
       _refreshStorage();
     }
@@ -3905,7 +4011,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
         _refreshStorage();
       }
     } on Exception {
-      if (mounted) _showMessage('卷名未能保存，请重试。');
+      if (mounted) _showMessage(tr('卷名未能保存，请重试。'));
     }
   }
 
@@ -4040,11 +4146,14 @@ class _LibraryScreenState extends State<LibraryScreen> {
     final navigation = ++_navigation;
     final storageScope = fullSeries || privateWorkspace
         ? null
-        : mediaScope ?? (_storageShelf || _filter == '画集' ? _filter : null);
+        : mediaScope ??
+              (_storageShelf || _filter == '画集'
+                  ? _filter
+                  : null); // l10n-ignore
     final editionScope = (
       seriesId: seriesId.value,
       media: switch (storageScope) {
-        '画集' || '轻小说' => storageScope,
+        '画集' || '轻小说' => storageScope, // l10n-ignore
         _ => null,
       },
     );
@@ -4168,7 +4277,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
                         publications.contains(entry.publication.id) &&
                         !editedDocuments.contains(entry.document.id),
                   )
-                  ? '同一卷册的其他版本也会使用此$field。'
+                  ? trf('同一卷册的其他版本也会使用此{field}。', {'field': field})
                   : null;
             }
 
@@ -4278,8 +4387,8 @@ class _LibraryScreenState extends State<LibraryScreen> {
               } catch (_) {
                 cnShowNotice(
                   context,
-                  const CNNotice(
-                    title: '阅读状态未能全部保存，请重试。',
+                  CNNotice(
+                    title: tr('阅读状态未能全部保存，请重试。'),
                     kind: CNNoticeKind.error,
                   ),
                   replaceCurrent: true,
@@ -4352,7 +4461,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
               onFolderSettingsVolume: _entryFolderSettings,
               onRenameVolume: (entry) => _renamePublication(
                 entry,
-                scopeNotice: sharedScopeNotice([entry], '卷名'),
+                scopeNotice: sharedScopeNotice([entry], tr('卷名')),
               ),
               onEditEditorial: _catalog is SqliteLibraryCatalog
                   ? (entry) => _editEditorial(
@@ -4363,12 +4472,12 @@ class _LibraryScreenState extends State<LibraryScreen> {
                   : null,
               onRenameVolumes: (entries) => _renamePublications(
                 entries,
-                scopeNotice: sharedScopeNotice(entries, '卷名'),
+                scopeNotice: sharedScopeNotice(entries, tr('卷名')),
               ),
               onCropVolumes: _canCropCovers
                   ? (entries) => _cropPublications(
                       entries,
-                      scopeNotice: sharedScopeNotice(entries, '封面'),
+                      scopeNotice: sharedScopeNotice(entries, tr('封面')),
                     )
                   : null,
               loadFilePaths: _loadFilePaths,
@@ -4447,7 +4556,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
               onCropBookCover: _canCropCovers
                   ? (entry) => _cropCover(
                       entry,
-                      scopeNotice: sharedScopeNotice([entry], '封面'),
+                      scopeNotice: sharedScopeNotice([entry], tr('封面')),
                     )
                   : null,
               onResetBookCover: _resetBookCover,
@@ -4538,8 +4647,8 @@ class _LibraryScreenState extends State<LibraryScreen> {
                 } on FileSystemException {
                   cnShowNotice(
                     context,
-                    const CNNotice(
-                      title: '版本选择未能保存，请检查本机存储权限后重试。',
+                    CNNotice(
+                      title: tr('版本选择未能保存，请检查本机存储权限后重试。'),
                       kind: CNNoticeKind.error,
                     ),
                     replaceCurrent: true,
@@ -4557,7 +4666,9 @@ class _LibraryScreenState extends State<LibraryScreen> {
                       context,
                       _catalog,
                       current,
-                      showPublicationStatus: storageScope == '画集'
+                      showPublicationStatus:
+                          storageScope ==
+                              '画集' // l10n-ignore
                           ? false
                           : null,
                       onlineCover: Uri.tryParse(
@@ -4606,10 +4717,10 @@ class _LibraryScreenState extends State<LibraryScreen> {
                             entries: entries,
                             currentGroup: currentGroup,
                             scopeLabel: [
-                              ?storageScope,
+                              if (storageScope != null) tr(storageScope),
                               if (!editionFilter.isAll) editionFilter.label,
                               if (storageScope == null && editionFilter.isAll)
-                                '全系列',
+                                tr('全系列'),
                             ].join(' · '),
                           ) &&
                           context.mounted) {
@@ -4655,13 +4766,19 @@ class _LibraryScreenState extends State<LibraryScreen> {
                         if (!context.mounted) return;
                         refresh(() => coverRefresh++);
                         _showMessage(
-                          '卷册封面已就绪 ${result.ready} 张'
-                          '${result.failed == 0 ? '' : ' · ${result.failed} 张未能取得'}',
+                          result.failed == 0
+                              ? trf('卷册封面已就绪 {ready} 张', {
+                                  'ready': result.ready,
+                                })
+                              : trf('卷册封面已就绪 {ready} 张 · {failed} 张未能取得', {
+                                  'ready': result.ready,
+                                  'failed': result.failed,
+                                }),
                         );
                       } catch (_) {
                         if (context.mounted) {
                           _showMessage(
-                            '卷册封面修复失败，请重试。',
+                            tr('卷册封面修复失败，请重试。'),
                             kind: CNNoticeKind.error,
                           );
                         }
@@ -4704,8 +4821,15 @@ class _LibraryScreenState extends State<LibraryScreen> {
                             );
                         if (context.mounted) {
                           _showMessage(
-                            '补齐 ${result.updated} 卷 · 无需更新 ${result.unchanged} 卷'
-                            ' · 无可用侧车 ${result.missing} 卷 · 失败 ${result.failed} 卷',
+                            trf(
+                              '补齐 {updated} 卷 · 无需更新 {unchanged} 卷 · 无可用侧车 {missing} 卷 · 失败 {failed} 卷',
+                              {
+                                'updated': result.updated,
+                                'unchanged': result.unchanged,
+                                'missing': result.missing,
+                                'failed': result.failed,
+                              },
+                            ),
                           );
                         }
                       } finally {
@@ -4777,8 +4901,8 @@ class _LibraryScreenState extends State<LibraryScreen> {
                 } catch (_) {
                   cnShowNotice(
                     context,
-                    const CNNotice(
-                      title: '书架操作失败，请重试。',
+                    CNNotice(
+                      title: tr('书架操作失败，请重试。'),
                       kind: CNNoticeKind.error,
                     ),
                     replaceCurrent: true,
@@ -4872,7 +4996,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
     _catalog.deleteShelf(shelf.id);
     setState(() {
       if (_filter == 'shelf:${shelf.id.value}') {
-        _filter = widget.androidPhone ? '媒体库' : '全部';
+        _filter = widget.androidPhone ? '媒体库' : '全部'; // l10n-ignore
         _sectionManagement = false;
         _batchSelection = null;
       }
@@ -4889,15 +5013,15 @@ class _LibraryScreenState extends State<LibraryScreen> {
     var title = '';
     if (CNNativeForms.available) {
       final values = await CNNativeForms.show(
-        title: '新建书架',
+        title: tr('新建书架'),
         inlineTitle: true,
-        submit: '创建',
+        submit: tr('创建'),
         fields: [
           {
             'id': 'title',
-            'label': '书架名称',
+            'label': tr('书架名称'),
             'required': true,
-            'placeholder': '例如：想读的漫画',
+            'placeholder': tr('例如：想读的漫画'),
           },
         ],
       );
@@ -4907,24 +5031,25 @@ class _LibraryScreenState extends State<LibraryScreen> {
         context: formContext,
         builder: (context) {
           return CNDialog(
-            title: const Text('新建书架'),
+            title: Text(tr('新建书架')),
             content: Form(
               key: formKey,
               child: TextFormField(
                 autofocus: true,
-                decoration: const InputDecoration(
-                  labelText: '书架名称',
-                  hintText: '例如：想读的漫画',
+                decoration: InputDecoration(
+                  labelText: tr('书架名称'),
+                  hintText: tr('例如：想读的漫画'),
                 ),
-                validator: (value) =>
-                    value == null || value.trim().isEmpty ? '请输入书架名称' : null,
+                validator: (value) => value == null || value.trim().isEmpty
+                    ? tr('请输入书架名称')
+                    : null,
                 onSaved: (value) => title = value?.trim() ?? '',
               ),
             ),
             actions: [
               TextButton(
                 onPressed: () => Navigator.pop(context),
-                child: const Text('取消'),
+                child: Text(tr('取消')),
               ),
               FilledButton(
                 onPressed: () {
@@ -4932,7 +5057,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
                   formKey.currentState!.save();
                   Navigator.pop(context);
                 },
-                child: const Text('创建'),
+                child: Text(tr('创建')),
               ),
             ],
           );
@@ -4957,7 +5082,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
     } catch (_) {
       cnShowNotice(
         formContext,
-        const CNNotice(title: '新建书架失败，请重试。', kind: CNNoticeKind.error),
+        CNNotice(title: tr('新建书架失败，请重试。'), kind: CNNoticeKind.error),
         replaceCurrent: true,
       );
       return;
@@ -4970,17 +5095,22 @@ class _LibraryScreenState extends State<LibraryScreen> {
     PublicationDraft? draft;
     if (CNNativeForms.available) {
       final data = await CNNativeForms.show(
-        title: '添加条目',
-        submit: '添加到书库',
-        message: '建立书目信息；阅读漫画请使用“导入漫画”。',
+        title: tr('添加条目'),
+        submit: tr('添加到书库'),
+        message: tr('建立书目信息；阅读漫画请使用“导入漫画”。'),
         fields: [
-          {'id': 'series', 'label': '系列名称', 'required': true},
-          {'id': 'title', 'label': '卷册名称', 'required': true},
-          {'id': 'author', 'label': '作者（可选）'},
-          {'id': 'pages', 'label': '页数', 'value': '1', 'positiveInteger': true},
+          {'id': 'series', 'label': tr('系列名称'), 'required': true},
+          {'id': 'title', 'label': tr('卷册名称'), 'required': true},
+          {'id': 'author', 'label': tr('作者（可选）')},
+          {
+            'id': 'pages',
+            'label': tr('页数'),
+            'value': '1',
+            'positiveInteger': true,
+          },
           {
             'id': 'format',
-            'label': '格式',
+            'label': tr('格式'),
             'value': 'cbz',
             'options': [
               for (final format in DocumentFormat.values)
@@ -5040,7 +5170,9 @@ class _LibraryScreenState extends State<LibraryScreen> {
         ),
       ),
     );
-    _selectSection(publicationType == PublicationType.artbook ? '画集' : '全部');
+    _selectSection(
+      publicationType == PublicationType.artbook ? '画集' : '全部',
+    ); // l10n-ignore
   }
 
   LocalComicImporter _localImporter({
@@ -5090,7 +5222,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
           entry.key: FolderLocation.local(p.dirname(entry.value)),
       });
     } catch (_) {
-      _showMessage('漫画已导入，文件夹阅读设置未能保存。');
+      _showMessage(tr('漫画已导入，文件夹阅读设置未能保存。'));
     }
   }
 
@@ -5139,7 +5271,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
         folderSelection: selection,
       );
     } catch (_) {
-      if (mounted) _showMessage('无法打开本地文件夹，请重新选择并检查访问权限。');
+      if (mounted) _showMessage(tr('无法打开本地文件夹，请重新选择并检查访问权限。'));
     } finally {
       if (selection != null) await _localFiles.release(selection);
       _importingLocal = false;
@@ -5160,11 +5292,11 @@ class _LibraryScreenState extends State<LibraryScreen> {
       if (!mounted) return;
       final path = selection?.paths.singleOrNull;
       if (path == null || !await Directory(path).exists()) {
-        _showMessage('上次导入的文件夹无法访问，请重新选择目录并检查权限。');
+        _showMessage(tr('上次导入的文件夹无法访问，请重新选择目录并检查权限。'));
         return;
       }
       if (normalizedLocalComicPath(path) != previous.path) {
-        _showMessage('上次导入的文件夹位置已变化，请重新选择目录后再扫描。');
+        _showMessage(tr('上次导入的文件夹位置已变化，请重新选择目录后再扫描。'));
         return;
       }
       if (mounted) {
@@ -5179,7 +5311,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
         );
       }
     } catch (_) {
-      if (mounted) _showMessage('上次导入的文件夹无法访问，请重新选择目录并检查权限。');
+      if (mounted) _showMessage(tr('上次导入的文件夹无法访问，请重新选择目录并检查权限。'));
     } finally {
       if (selection != null) await _localFiles.release(selection);
       _importingLocal = false;
@@ -5199,7 +5331,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
     bool rescan = false,
   }) async {
     if (widget.documentsDirectory == null) {
-      _showMessage('当前预览未配置漫画存储位置');
+      _showMessage(tr('当前预览未配置漫画存储位置'));
       return;
     }
     final importer = _localImporter(temporarySources: temporarySources);
@@ -5245,7 +5377,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
           ),
         );
       } catch (_) {
-        if (mounted) _showMessage('漫画已导入，未能保存此文件夹的重扫权限。');
+        if (mounted) _showMessage(tr('漫画已导入，未能保存此文件夹的重扫权限。'));
       }
     }
     if (mounted) _refreshStorage();
@@ -5273,7 +5405,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
     try {
       selection = await _localFiles.pick(forReading: true);
     } catch (_) {
-      _showMessage('无法选择本地漫画，请检查文件位置和访问权限。');
+      _showMessage(tr('无法选择本地漫画，请检查文件位置和访问权限。'));
     } finally {
       _importingLocal = false;
     }
@@ -5291,7 +5423,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
   }) async {
     _cancelStartupRestore();
     if (!mounted || _importingLocal) {
-      if (mounted) _showMessage('请完成当前导入，再打开这批文件。');
+      if (mounted) _showMessage(tr('请完成当前导入，再打开这批文件。'));
       return null;
     }
     _importingLocal = true;
@@ -5306,7 +5438,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
       final files = selection.paths.where(isLocalComicPath).toList();
       if (folder != null || files.length > 1) {
         if (temporary) {
-          _showMessage('临时阅读时，请选择一本漫画。');
+          _showMessage(tr('临时阅读时，请选择一本漫画。'));
           return null;
         }
         if (await _leaveForSource() && mounted) {
@@ -5321,7 +5453,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
         return null;
       }
       if (files.isEmpty) {
-        _showMessage('请选择 CBZ、PDF、EPUB 或 MOBI 文件。');
+        _showMessage(tr('请选择 CBZ、PDF、EPUB 或 MOBI 文件。'));
         return null;
       }
 
@@ -5376,7 +5508,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
         _showMessage(
           mode == LocalImportMode.reference
               ? _referenceImportMessage(error)
-              : '无法打开所选漫画，请检查文件是否完整及访问权限。',
+              : tr('无法打开所选漫画，请检查文件是否完整及访问权限。'),
         );
       }
     } finally {
@@ -5414,12 +5546,12 @@ class _LibraryScreenState extends State<LibraryScreen> {
           .toList();
       if (files.isEmpty) {
         _showMessage(
-          onlyEpub ? '请选择 EPUB 小说文件。' : '请选择 CBZ、PDF、EPUB 或 MOBI 文件。',
+          onlyEpub ? tr('请选择 EPUB 小说文件。') : tr('请选择 CBZ、PDF、EPUB 或 MOBI 文件。'),
         );
         return;
       }
       if (reattachTo != null && files.length != 1) {
-        _showMessage('重新关联文件时，请只选择一本漫画。');
+        _showMessage(tr('重新关联文件时，请只选择一本漫画。'));
         return;
       }
       if (files.length > 1 || (publicationType != null && reattachTo == null)) {
@@ -5452,9 +5584,9 @@ class _LibraryScreenState extends State<LibraryScreen> {
               Theme.of(context).platform == TargetPlatform.macOS)) {
         final copy = await cnConfirm(
           context,
-          title: '复制到漫笺？',
-          message: '所选位置未提供可保存的文件授权。复制后，这本漫画可在漫笺中离线阅读。',
-          confirm: '复制到漫笺',
+          title: tr('复制到漫笺？'),
+          message: tr('所选位置未提供可保存的文件授权。复制后，这本漫画可在漫笺中离线阅读。'),
+          confirm: tr('复制到漫笺'),
         );
         if (!copy || !mounted) return;
       }
@@ -5473,7 +5605,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
               ? _referenceImportMessage(error)
               : error is ComicDocumentException
               ? error.message
-              : '导入未完成，请检查文件、权限和剩余空间。',
+              : tr('导入未完成，请检查文件、权限和剩余空间。'),
         );
       }
     } finally {
@@ -5491,7 +5623,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
     String? selectionLease,
   }) async {
     if (widget.documentsDirectory == null) {
-      _showMessage('当前预览未配置漫画存储位置');
+      _showMessage(tr('当前预览未配置漫画存储位置'));
       return null;
     }
     final upload = widget.baiduImportUpload;
@@ -5548,10 +5680,10 @@ class _LibraryScreenState extends State<LibraryScreen> {
     if (!mounted) return result;
     if (!_publicEntry(result.entry) &&
         !_canOpenSeries(result.entry.series.id)) {
-      _showMessage('无法在此处打开所选文件。');
+      _showMessage(tr('无法在此处打开所选文件。'));
       return null;
     }
-    if (reattachTo == null) _selectSection('全部');
+    if (reattachTo == null) _selectSection('全部'); // l10n-ignore
     _refreshStorage();
     String? message;
     if (uploadAfterImport) {
@@ -5562,17 +5694,25 @@ class _LibraryScreenState extends State<LibraryScreen> {
           p.basename(path),
           destination!,
         )) {
-          message = '已加入百度网盘上传队列。';
+          message = tr('已加入百度网盘上传队列。');
         }
       } catch (_) {
-        message = '未能加入上传队列，本机导入已保存。';
+        message = tr('未能加入上传队列，本机导入已保存。');
       }
     }
     _showMessage(
       message ??
           (result.existing
-              ? '这本漫画已在书库中。'
-              : '已导入 ${volumeDisplayName(result.entry, includeSeries: true)} · ${result.entry.document.pageCount} ${result.entry.document.isReflowableEpub ? '节' : '页'}'),
+              ? tr('这本漫画已在书库中。')
+              : result.entry.document.isReflowableEpub
+              ? trf('已导入 {title} · {count} 节', {
+                  'title': volumeDisplayName(result.entry, includeSeries: true),
+                  'count': result.entry.document.pageCount,
+                })
+              : trf('已导入 {title} · {count} 页', {
+                  'title': volumeDisplayName(result.entry, includeSeries: true),
+                  'count': result.entry.document.pageCount,
+                })),
     );
     return result;
   }
@@ -5580,7 +5720,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
   String _referenceImportMessage(Object error) => switch (error) {
     ComicDocumentException() => error.message,
     SourceException() || DocumentCapabilityException() => sourceMessage(error),
-    _ => '无法直接读取所选原文件，请检查文件位置和访问权限。',
+    _ => tr('无法直接读取所选原文件，请检查文件位置和访问权限。'),
   };
 
   NoteAttachments? get _noteAttachments => widget.documentsDirectory == null
@@ -5688,7 +5828,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
         choices: recoveryChoices,
         isCurrent: isCurrent,
       );
-      if (recovered && isCurrent()) _showMessage('已恢复此卷，可以继续阅读。');
+      if (recovered && isCurrent()) _showMessage(tr('已恢复此卷，可以继续阅读。'));
     } else if (selected == LibraryFileLocationAction.renewAuthorization &&
         reconnectSource != null) {
       return _renewSource(reconnectSource.id, isCurrent: isCurrent);
@@ -5725,12 +5865,12 @@ class _LibraryScreenState extends State<LibraryScreen> {
     final providers = {
       for (final replica in replicas)
         registry.require(replica.sourceId) is QuarkStorageSource
-            ? '夸克网盘'
-            : '百度网盘',
+            ? tr('夸克网盘')
+            : tr('百度网盘'),
     };
-    final label = providers.length == 1 ? providers.single : '网盘';
+    final label = providers.length == 1 ? providers.single : tr('网盘');
     return (
-      label: '更换$label来源…',
+      label: trf('更换{label}来源…', {'label': label}),
       run: () => unawaited(_relocateRemote(entry.document.id)),
     );
   }
@@ -5750,7 +5890,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
         : await showDialog<DocumentReplica>(
             context: context,
             builder: (context) => CNDialog(
-              title: const Text('选择要更换的网盘来源'),
+              title: Text(tr('选择要更换的网盘来源')),
               content: SizedBox(
                 width: 420,
                 height: (replicas.length * 72.0).clamp(0.0, 320.0),
@@ -5766,7 +5906,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
                                   )
                                   .firstOrNull
                                   ?.name ??
-                              '网盘来源',
+                              tr('网盘来源'),
                         ),
                         subtitle: Text(replica.location),
                         onTap: () => Navigator.pop(context, replica),
@@ -5777,7 +5917,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
               actions: [
                 TextButton(
                   onPressed: () => Navigator.pop(context),
-                  child: const Text('取消'),
+                  child: Text(tr('取消')),
                 ),
               ],
             ),
@@ -5791,7 +5931,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
       replica: replica,
       isCurrent: isCurrent,
     );
-    if (changed && isCurrent()) _showMessage('已更换网盘来源。');
+    if (changed && isCurrent()) _showMessage(tr('已更换网盘来源。'));
   }
 
   Future<bool?> _offerDownloadAfterRangeFailure(
@@ -5817,9 +5957,9 @@ class _LibraryScreenState extends State<LibraryScreen> {
     if (availableDownloads().isEmpty) return null;
     final confirmed = await cnConfirm(
       context,
-      title: '此文件暂时无法在线读取',
-      message: '来源不支持分段读取。可以下载整册后在本机阅读。',
-      confirm: '加入下载队列',
+      title: tr('此文件暂时无法在线读取'),
+      message: tr('来源不支持分段读取。可以下载整册后在本机阅读。'),
+      confirm: tr('加入下载队列'),
     );
     if (!confirmed || !context.mounted || !isCurrent()) return false;
     final candidates = availableDownloads();
@@ -5931,7 +6071,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
       } catch (_) {
         // A disposable index failure cannot authorize another file version.
       }
-      _showMessage('这条正文结果的原文件已变化或不在书库，请重新收录后再搜索。');
+      _showMessage(tr('这条正文结果的原文件已变化或不在书库，请重新收录后再搜索。'));
       return;
     }
     await _openEntry(entry, targetContent: hit, lookupOnly: true);
@@ -6138,7 +6278,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
       lookupOnly: lookupOnly,
       fromStart: fromStart,
       onReturnHome: () {
-        if (mounted) unawaited(_selectSection('主页'));
+        if (mounted) unawaited(_selectSection('主页')); // l10n-ignore
       },
       onUnavailableFile: (entry) async {
         await _showFileLocations(entry);
@@ -6157,7 +6297,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
           if (readerShown) {
             // A failed in-reader volume switch keeps the current reader and
             // its draft alive. Do not schedule a surprise open when it closes.
-            _showMessage('在线文件版本已变化，旧记录已保留。请从在线书库详情确认新的阅读版本。');
+            _showMessage(tr('在线文件版本已变化，旧记录已保留。请从在线书库详情确认新的阅读版本。'));
             return false;
           }
           final resource = online!.store.resourceForDocument(entry.document.id);
@@ -6180,7 +6320,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
                     )
                     .firstOrNull;
                 if (choice == null) {
-                  _showMessage('来源没有提供原阅读格式。请在在线书库中重新选择入口。');
+                  _showMessage(tr('来源没有提供原阅读格式。请在在线书库中重新选择入口。'));
                   return false;
                 }
                 final next = await online.prepare(
@@ -6204,7 +6344,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
           if (resource != null && isCurrent()) {
             if (await confirmCatalogDownload(context, online, resource) &&
                 isCurrent()) {
-              _showMessage('已加入下载队列；可在“已下载”中启动和查看。');
+              _showMessage(tr('已加入下载队列；可在“已下载”中启动和查看。'));
             }
             return false;
           }
@@ -6228,9 +6368,9 @@ class _LibraryScreenState extends State<LibraryScreen> {
           if (source != null) {
             final confirmed = await cnConfirm(
               context,
-              title: '网盘会话失效',
-              message: '更新「${source.name}」的授权后可继续阅读。',
-              confirm: '更新授权',
+              title: tr('网盘会话失效'),
+              message: trf('更新「{name}」的授权后可继续阅读。', {'name': source.name}),
+              confirm: tr('更新授权'),
             );
             if (!confirmed || !context.mounted) return false;
             return _renewSource(source.id, isCurrent: isCurrent);
@@ -6346,7 +6486,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
         final link = NoteSourceLink.parse(raw);
         final entry = _entryForSource(link.documentId);
         if (entry == null) {
-          _showMessage('这份原作不在当前漫笺资料库中。已保存的摘录仍可在笔记工作区查看。');
+          _showMessage(tr('这份原作不在当前漫笺资料库中。已保存的摘录仍可在笔记工作区查看。'));
           return;
         }
         final note = widget.annotationStore
@@ -6357,11 +6497,11 @@ class _LibraryScreenState extends State<LibraryScreen> {
         if (note != null &&
             (note.documentId != link.documentId ||
                 note.pageId != link.pageId)) {
-          _showMessage('来源链接与当前笔记不一致，未跳转到其他页面。');
+          _showMessage(tr('来源链接与当前笔记不一致，未跳转到其他页面。'));
           return;
         }
         if (entry.document.id != link.documentId && note == null) {
-          _showMessage('这则笔记尚未同步到本机，无法核实本机副本中的页面。');
+          _showMessage(tr('这则笔记尚未同步到本机，无法核实本机副本中的页面。'));
           return;
         }
         uri = link.uri;
@@ -6377,7 +6517,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
         switch (link) {
           case SeriesResourceLink(:final seriesId):
             if (!_publicSeries(seriesId)) {
-              _showMessage('当前漫笺资料库中找不到链接对应的作品。');
+              _showMessage(tr('当前漫笺资料库中找不到链接对应的作品。'));
               return;
             }
             final summary = _catalog.seriesSummaries
@@ -6385,7 +6525,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
                 .firstOrNull;
             final series = summary?.series ?? _catalog.findSeries(seriesId);
             if (series == null) {
-              _showMessage('当前漫笺资料库中找不到链接对应的作品。');
+              _showMessage(tr('当前漫笺资料库中找不到链接对应的作品。'));
               return;
             }
             open = () => _showSeries(
@@ -6400,14 +6540,14 @@ class _LibraryScreenState extends State<LibraryScreen> {
           case DocumentResourceLink(:final documentId):
             final entry = _entryForSource(documentId);
             if (entry == null) {
-              _showMessage('当前漫笺资料库中找不到链接指定的单本文件。');
+              _showMessage(tr('当前漫笺资料库中找不到链接指定的单本文件。'));
               return;
             }
             open = () => _openEntry(entry, fromStart: true);
         }
       }
     } on FormatException {
-      _showMessage('无法识别这个漫笺链接。请重新复制链接。');
+      _showMessage(tr('无法识别这个漫笺链接。请重新复制链接。'));
       return;
     }
     if (_sourceDeparture == null &&
@@ -6453,21 +6593,21 @@ class _LibraryScreenState extends State<LibraryScreen> {
         ? null
         : _entryForSource(DocumentId(document));
     if (workflow.requiresDocument && entry == null) {
-      _showMessage('当前书库找不到指定卷册。');
+      _showMessage(tr('当前书库找不到指定卷册。'));
       return;
     }
     _lockPrivacySection();
     final section = switch (workflow) {
-      AgentWorkflow.home => '主页',
-      AgentWorkflow.library => '所有作品',
-      AgentWorkflow.wantToRead => '欲读清单',
-      AgentWorkflow.downloaded => '已下载',
-      AgentWorkflow.localImports => '本地导入',
-      AgentWorkflow.tags => '题材标签',
-      AgentWorkflow.notes => '笔记',
-      AgentWorkflow.statistics => '阅读统计',
-      AgentWorkflow.sources => '网盘来源',
-      AgentWorkflow.search => '搜索',
+      AgentWorkflow.home => '主页', // l10n-ignore
+      AgentWorkflow.library => '所有作品', // l10n-ignore
+      AgentWorkflow.wantToRead => '欲读清单', // l10n-ignore
+      AgentWorkflow.downloaded => '已下载', // l10n-ignore
+      AgentWorkflow.localImports => '本地导入', // l10n-ignore
+      AgentWorkflow.tags => '题材标签', // l10n-ignore
+      AgentWorkflow.notes => '笔记', // l10n-ignore
+      AgentWorkflow.statistics => '阅读统计', // l10n-ignore
+      AgentWorkflow.sources => '网盘来源', // l10n-ignore
+      AgentWorkflow.search => '搜索', // l10n-ignore
       _ => null,
     };
     if (section != null) {
@@ -6587,7 +6727,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
           entry!,
         ], offline: widget.offline).managedImports[entry.document.id];
         if (replica == null) {
-          _showMessage('请先导入要上传的本机文件。');
+          _showMessage(tr('请先导入要上传的本机文件。'));
           return;
         }
         await _uploadImportedVolume(context, entry, replica);
@@ -6601,9 +6741,10 @@ class _LibraryScreenState extends State<LibraryScreen> {
           AgentWorkflow.restoreNotes ||
           AgentWorkflow.noteTags ||
           AgentWorkflow.noteTrash:
-        await _selectSection('笔记');
+        await _selectSection('笔记'); // l10n-ignore
         await WidgetsBinding.instance.endOfFrame;
         if (mounted && _filter == '笔记') {
+          // l10n-ignore
           await _notesKey.currentState?.openAgentAction(workflow.name);
         }
       default:
@@ -6613,7 +6754,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
 
   Future<bool> _leaveForSource() async {
     bool blocked() {
-      _showMessage('请先完成当前操作，再打开漫笺链接。');
+      _showMessage(tr('请先完成当前操作，再打开漫笺链接。'));
       return false;
     }
 
@@ -6648,7 +6789,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
     try {
       _appPreferences.setShelfIcon(id, selected);
     } catch (_) {
-      _showMessage('无法保存书架图标，请重试。');
+      _showMessage(tr('无法保存书架图标，请重试。'));
     }
   }
 

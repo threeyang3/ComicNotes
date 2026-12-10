@@ -1,13 +1,14 @@
+import 'package:comicnotes_l10n/comicnotes_l10n.dart';
 import 'package:flutter/cupertino.dart' show CupertinoIcons;
 import 'package:flutter/material.dart';
 
 import '../settings/app_preferences.dart';
 
 String noteLayoutDescription(NoteGalleryLayout layout) => switch (layout) {
-  NoteGalleryLayout.grid => '网格：等宽缩略图整齐排列',
-  NoteGalleryLayout.masonry => '等宽瀑布流：列宽一致，卡片高低随图片变化',
-  NoteGalleryLayout.masonryHeight => '等高瀑布流：行高一致，卡片宽窄随图片变化',
-  NoteGalleryLayout.list => '列表：缩略图旁显示笔记文字',
+  NoteGalleryLayout.grid => tr('网格：等宽缩略图整齐排列'),
+  NoteGalleryLayout.masonry => tr('等宽瀑布流：列宽一致，卡片高低随图片变化'),
+  NoteGalleryLayout.masonryHeight => tr('等高瀑布流：行高一致，卡片宽窄随图片变化'),
+  NoteGalleryLayout.list => tr('列表：缩略图旁显示笔记文字'),
 };
 
 /// Thumbnail, waterfall, and image-and-text row: each glyph
@@ -147,7 +148,7 @@ class _NoteThumbnailScaleState extends State<NoteThumbnailScale> {
       child: Row(
         children: [
           IconButton(
-            tooltip: '缩小笔记卡片',
+            tooltip: tr('缩小笔记卡片'),
             constraints: const BoxConstraints.tightFor(width: 24, height: 32),
             padding: EdgeInsets.zero,
             onPressed: _index == 0
@@ -168,10 +169,11 @@ class _NoteThumbnailScaleState extends State<NoteThumbnailScale> {
                 max: (sizes.length - 1).toDouble(),
                 divisions: sizes.length - 1,
                 value: _draft ?? _index.toDouble(),
-                label:
-                    '卡片 ${sizes[(_draft ?? _index.toDouble()).round()].round()}',
+                label: trf('卡片 {size}', {
+                  'size': sizes[(_draft ?? _index.toDouble()).round()].round(),
+                }),
                 semanticFormatterCallback: (value) =>
-                    '卡片大小 ${sizes[value.round()].round()}',
+                    trf('卡片大小 {size}', {'size': sizes[value.round()].round()}),
                 onChanged: (value) => setState(() => _draft = value),
                 onChangeEnd: (value) {
                   setState(() => _draft = null);
@@ -181,7 +183,7 @@ class _NoteThumbnailScaleState extends State<NoteThumbnailScale> {
             ),
           ),
           IconButton(
-            tooltip: '放大笔记卡片',
+            tooltip: tr('放大笔记卡片'),
             constraints: const BoxConstraints.tightFor(width: 24, height: 32),
             padding: EdgeInsets.zero,
             onPressed: _index == sizes.length - 1

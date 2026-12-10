@@ -1,5 +1,6 @@
 import 'dart:math' as math;
 
+import 'package:comicnotes_l10n/comicnotes_l10n.dart';
 import 'package:comicnotes_library/comicnotes_library.dart';
 
 import '../settings/app_preferences.dart' show SeriesVolumeCountMode;
@@ -8,11 +9,11 @@ import 'publication_section.dart';
 import 'volume_display_name.dart' show confirmedVolumeNumber;
 
 const _editionQualifiers = [
-  ['简体版', '繁体版'],
-  ['连载版', '单行本', '完全版', '文库版', '新装版', '爱藏版', '豪华版', '合订本'],
-  ['彩版', '黑白'],
-  ['电子版', '扫描版'],
-  ['单页', '双页'],
+  ['简体版', '繁体版'], // l10n-ignore
+  ['连载版', '单行本', '完全版', '文库版', '新装版', '爱藏版', '豪华版', '合订本'], // l10n-ignore
+  ['彩版', '黑白'], // l10n-ignore
+  ['电子版', '扫描版'], // l10n-ignore
+  ['单页', '双页'], // l10n-ignore
   ['1080P', '2K', '4K', '8K'],
 ];
 
@@ -54,7 +55,9 @@ int seriesVolumeCount(SeriesSummary summary, SeriesVolumeCountMode mode) {
     (edition) => _splitEdition(
       edition,
       (volume) =>
-          volume.labels.contains('民间') ? volume.translatorGroup ?? '' : null,
+          volume.labels.contains('民间') // l10n-ignore
+          ? volume.translatorGroup ?? ''
+          : null, // l10n-ignore
     ),
   );
   editions = editions.expand(
@@ -88,8 +91,8 @@ String seriesCollectionCountLabel(
 ) {
   final count = seriesVolumeCount(summary, mode);
   return count == 0 && summary.publications.isNotEmpty
-      ? '${summary.publicationCount} 册'
-      : '$count 卷';
+      ? trf('{count} 册', {'count': summary.publicationCount})
+      : trf('{count} 卷', {'count': count});
 }
 
 Iterable<List<_VolumeSlot>> _splitEdition(

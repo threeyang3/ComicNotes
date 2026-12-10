@@ -3,6 +3,7 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 import 'discovery_store.dart';
+import 'package:comicnotes_l10n/comicnotes_l10n.dart';
 
 String matchName(String text) =>
     text.toLowerCase().replaceAll(RegExp(r'[\s《》「」『』·._\-（）()\[\]]'), '');
@@ -15,7 +16,11 @@ String? _cover(Object? value) {
   final uri = url == null ? null : Uri.tryParse(url);
   if (uri == null ||
       uri.scheme != 'https' ||
-      uri.host != 'lain.bgm.tv' ||
+      !const {
+        'lain.bgm.tv',
+        'cover.openbd.jp',
+        'ndlsearch.ndl.go.jp',
+      }.contains(uri.host) ||
       uri.userInfo.isNotEmpty ||
       uri.path.endsWith('/no_icon_subject.png')) {
     return null;
@@ -51,8 +56,8 @@ DateTime? _wikiDate(Object? value) {
   final text = _text(value);
   if (text == null) return null;
   final normalized = text
-      .replaceAll('年', '-')
-      .replaceAll('月', '-')
+      .replaceAll('年', '-') // l10n-ignore
+      .replaceAll('月', '-') // l10n-ignore
       .replaceAll('日', ' ');
   final match = RegExp(
     r'^(\d{4})-(\d{1,2})-(\d{1,2})(?=$|\s|[（(])',
@@ -81,22 +86,25 @@ class SeriesMetadata {
   SeriesMetadata(this.data);
   final Map<String, dynamic> data;
   int get id => data['id'] as int;
+  String get provider => _text(data['provider']) ?? 'bangumi';
+  bool get isJapaneseWikipedia => provider == 'ja_wikipedia';
+  String get providerLabel => isJapaneseWikipedia ? tr('日文维基百科') : 'Bangumi';
   String get originalTitle => _text(data['name']) ?? '';
   String get title => _text(data['name_cn']) ?? originalTitle;
   String get author => _text(data['author']) ?? '';
   String get category => switch (data['series']) {
-    true => '漫画系列',
-    false => '漫画单行本',
-    _ => '漫画',
+    true => tr('漫画系列'),
+    false => tr('漫画单行本'),
+    _ => tr('漫画'),
   };
   String? get publisher => _text(data['publisher']);
   String? get releaseDate => _text(data['releaseDate']);
-  String get url => 'https://bgm.tv/subject/$id';
+  String get url => _text(data['url']) ?? 'https://bgm.tv/subject/$id';
   String? get image => _cover(data['image']);
   String? get thumbnail => _cover(data['thumbnail']) ?? image;
   String? get publicationLabel => switch (data['publicationStatus']) {
-    'completed' => '连载已完结',
-    'ongoing' => '连载中',
+    'completed' => tr('连载已完结'),
+    'ongoing' => tr('连载中'),
     _ => null,
   };
 
@@ -113,21 +121,24 @@ class SeriesMetadata {
     // Bangumi's `series` identifies a book series' main entry, not manga.
     // Standalone works such as Goodbye, Eri legitimately have series: false.
     if (!_isManga(raw)) {
-      throw const FormatException('请选择漫画条目（系列、单行本或短篇），不支持动画、小说或画集。');
+      throw FormatException(tr('请选择漫画条目（系列、单行本或短篇），不支持动画、小说或画集。'));
     }
     if (_positiveInt(raw['id']) == null ||
         (_text(raw['name']) == null && _text(raw['name_cn']) == null)) {
-      throw const FormatException('Bangumi 条目缺少名称或 ID。');
+      throw FormatException(tr('Bangumi 条目缺少名称或 ID。'));
     }
     final infobox = _infobox(raw);
     final aliases = <String>{};
-    aliases.addAll(_fieldValues(infobox['别名']));
+    aliases.addAll(_fieldValues(infobox['别名'])); // l10n-ignore
     for (final entry in infobox.entries) {
       final value = entry.value;
+      // l10n-ignore
       if (entry.key.startsWith('版本:') && value is List) {
+        // l10n-ignore
+        // l10n-ignore
         for (final item in value) {
           if (item case {
-            'k': '别名' || '版本名',
+            'k': '别名' || '版本名', // l10n-ignore
             'v': final String alias,
           } when alias.trim().isNotEmpty) {
             aliases.add(alias.trim());
@@ -136,27 +147,35 @@ class SeriesMetadata {
       }
     }
     final authors = {
-      for (final key in ['作者', '作画', '原作']) ..._fieldValues(infobox[key]),
+      for (final key in const ['作者', '作画', '原作'])
+        ..._fieldValues(infobox[key]), // l10n-ignore
     };
     final metaTags = raw['meta_tags'] is List ? raw['meta_tags'] as List : [];
     final series = switch (raw['series']) {
       final bool value => value,
+      // l10n-ignore
       _ => switch ((metaTags.contains('系列'), metaTags.contains('单行本'))) {
+        // l10n-ignore
+        // l10n-ignore
         (true, false) => true,
         (false, true) => false,
         _ => null,
       },
     };
-    final volumeText = _text(infobox['册数']) ?? _text(infobox['卷数']) ?? '';
+    final volumeText =
+        _text(infobox['册数']) ?? _text(infobox['卷数']) ?? ''; // l10n-ignore
     final volumeMatch = RegExp(
-      r'^(?:既刊\s*)?(\d+)\s*(?:[卷巻册冊])?\s*(?:既刊)?$',
+      r'^(?:既刊\s*)?(\d+)\s*(?:[卷巻册冊])?\s*(?:既刊)?$', // l10n-ignore
     ).firstMatch(volumeText);
     final volumeCount = volumeText.isEmpty
         ? _positiveInt(raw['volumes'])
         : _positiveInt(int.tryParse(volumeMatch?[1] ?? ''));
-    final ongoing = metaTags.any(const ['连载中', '連載中'].contains);
-    final completed = metaTags.any(const ['已完结', '完结', '完結'].contains);
-    final endDate = _wikiDate(infobox['连载结束']) ?? _wikiDate(infobox['结束']);
+    final ongoing = metaTags.any(const ['连载中', '連載中'].contains); // l10n-ignore
+    final completed = metaTags.any(
+      const ['已完结', '完结', '完結'].contains,
+    ); // l10n-ignore
+    final endDate =
+        _wikiDate(infobox['连载结束']) ?? _wikiDate(infobox['结束']); // l10n-ignore
     final status = switch (endDate) {
       final DateTime date when !date.isAfter(DateTime.now()) => 'completed',
       _ when ongoing && !completed => 'ongoing',
@@ -174,7 +193,7 @@ class SeriesMetadata {
       'aliases': aliases.toList(),
       'author': authors.join(' / '),
       'publisher': _publisher(infobox),
-      'releaseDate': _text(raw['date']) ?? _text(infobox['发售日']),
+      'releaseDate': _text(raw['date']) ?? _text(infobox['发售日']), // l10n-ignore
       'publicationStatus': status,
       'volumeCount': volumeCount,
       'summary': raw['summary'] ?? '',
@@ -235,16 +254,17 @@ class BangumiMetadataProvider implements SeriesMetadataProvider {
     if (response.statusCode != 200) {
       await response.drain<void>();
       throw HttpException(switch (response.statusCode) {
-        429 => 'Bangumi 请求过于频繁，请稍后重试。',
-        404 when uri.path.startsWith('/v0/subjects/') =>
+        429 => tr('Bangumi 请求过于频繁，请稍后重试。'),
+        404 when uri.path.startsWith('/v0/subjects/') => tr(
           '未找到该 Bangumi 条目，请检查链接或 ID；条目也可能尚未公开。',
-        final code => 'Bangumi 暂不可用（$code）',
+        ),
+        final code => trf('Bangumi 暂不可用（{code}）', {'code': code}),
       });
     }
     final bytes = <int>[];
     await for (final chunk in response.timeout(const Duration(seconds: 20))) {
       if (bytes.length + chunk.length > maxBytes) {
-        throw const FormatException('在线资料超过大小限制。');
+        throw FormatException(tr('在线资料超过大小限制。'));
       }
       bytes.addAll(chunk);
     }
@@ -305,7 +325,7 @@ class BangumiMetadataProvider implements SeriesMetadataProvider {
                 ? int.tryParse(uri.pathSegments[1])
                 : null);
         if (id == null || id <= 0) {
-          throw const FormatException('请输入有效的 Bangumi 漫画条目链接或正整数 ID。');
+          throw FormatException(tr('请输入有效的 Bangumi 漫画条目链接或正整数 ID。'));
         }
         final key = 'subject:v3:$id';
         final cached = refresh ? null : store.cached(key);
