@@ -3,6 +3,13 @@
 <body><a class="skip-link" href="#main">跳到正文</a><header class="site-header"><div class="container header-inner"><a class="brand" href="../index.html" aria-label="漫笺首页"><img src="../assets/app-icon.png" alt="" width="40" height="40"><span>漫笺 <small>MANJIAN 1.0</small></span></a><button class="nav-toggle" aria-expanded="false" aria-controls="site-nav" hidden>菜单</button><nav id="site-nav" class="site-nav" aria-label="主导航"><a href="../index.html#highlights">核心亮点</a><a href="../index.html#library">沉浸书库</a><a href="../index.html#reader">阅读与笔记</a><a href="../index.html#power">翻译与生态</a><a href="index.html">使用指南</a><a class="nav-cta" href="../index.html#downloads">下载 1.0.0 ↓</a></nav></div></header>
 <main class="container guide-layout" id="main"><aside class="guide-sidebar"><h2>漫笺说明中心</h2><nav aria-label="使用指南"><a href="index.html">说明目录</a><a href="getting-started.html">开始使用</a><a href="windows-desktop-preview.html">Windows 桌面说明</a><a href="android-tablet-testing.html">Android 手机与平板</a><a href="library-and-reading.html">书库与阅读</a><a href="media-library-and-cinematic-detail.html">媒体库与作品详情</a><a href="epub-reading.html">文字 EPUB 阅读</a><a href="light-novel-module.html">轻小说模块</a><a href="japanese-translation.html" aria-current="page">日语阅读辅助</a><a href="content-search.html">正文搜索</a><a href="online-catalogs.html">在线书库</a><a href="notes-and-export.html">笔记与导出</a><a href="data-and-sync.html">数据与同步</a><a href="metadata-and-chapters.html">聚合目录与卷册元数据</a><a href="manjian-agent.html">本机 MCP</a><a href="features.html">功能地图</a><a href="project-status.html">当前开发状态</a><a href="third-party-notices.html">第三方许可与来源</a><a href="faq.html">常见问题</a></nav><p class="sidebar-note">漫笺 1.0.0（1.0.0+58）<br>核对于 2026-12-08<br>macOS · Windows · Android</p></aside><article class="prose"><div class="breadcrumb">MANJIAN 1.0 / 使用指南</div><h1 id="日语阅读辅助漫画与-epub">日语阅读辅助（漫画与 EPUB）</h1><nav class="guide-toc" aria-label="本页目录"><strong>本页内容</strong><ul><li><a href="#使用">使用</a></li><li><a href="#开启后的快捷操作">开启后的快捷操作</a></li><li><a href="#三种翻译方式">三种翻译方式</a></li><li><a href="#ocr-选择词句查询与生词本">OCR 选择、词句查询与生词本</a></li><li><a href="#epub-轻小说日语阅读辅助">EPUB 轻小说日语阅读辅助</a></li><li><a href="#内置与自定义提示词">内置与自定义提示词</a></li><li><a href="#保存缓存与轻量实现">保存、缓存与轻量实现</a></li><li><a href="#开发与本地验证">开发与本地验证</a></li></ul></nav>
 <p>日文识别、翻译和词句学习是阅读过程中的可选辅助。漫画入口在阅读器顶栏的「翻译」按钮，文字 EPUB 入口在「文字与排版」底部。辅助操作条默认关闭，可以按需选择原图区域或正文词句。</p>
+<p><strong>适用范围</strong>：支持<strong>本地文件</strong>（CBZ / PDF / 图片 EPUB / MOBI）、<strong>所有已入库的网盘文件</strong>（115 / 百度 / 夸克 / OneDrive / 坚果云 / WebDAV，含在线流式与离线下载）、<strong>OPDS 在线书库</strong>及<strong>文字 EPUB 轻小说</strong>；在线漫画网站浏览路由需先「下载章节」导入本地书库后使用。</p>
+<p><img src="../assets/jp-translation-overlay-real.jpg" alt="真实日文漫画页内译文气泡实拍：贴合原气泡、纯净译文模式"></p>
+<p><em>macOS 实拍（《トモちゃんは女の子！》日文原版）：译文气泡严格贴合原日文对白框，通过自适应缩字不遮挡人物与分镜；角标默认仅在光标悬停时浮现。</em></p>
+<p><img src="../assets/jp-translation-bilingual-real.jpg" alt="真实日文漫画页内双语对照与单气泡折叠实拍"></p>
+<p><em>双语对照与单气泡独立隐藏：同气泡内自动排版日汉双语（超窄气泡自动折叠原文防溢出）；点击任意气泡即可单独折叠为角落小序号，露出完整日文原字。</em></p>
+<p><img src="../assets/japanese-translation-real.jpg" alt="漫笺 1.0 日文阅读翻译弹窗实拍：三引擎切换、原译对照、人工修订与词句操作"></p>
+<p><em>完整翻译弹窗：支持切换 Apple 系统翻译 / DeepL / AI 翻译、单条定位原文、人工修订保留（与机器译文对照显示）以及词句查询与收入生词本。</em></p>
 <h2 id="使用">使用</h2>
 <ol>
 <li>打开漫画，点击顶栏「翻译」，选择「开启翻译辅助」即可显示底部操作条。也可以直接选择「框选翻译」，同时开启辅助并在一个实际页面内拖动框选文字。跨页拖动会限制在起始页，屏幕会显示相应提示。</li>
@@ -37,6 +44,22 @@
 <tr>
 <td>上次结果</td>
 <td>重新打开仍属于当前实际页和旋转状态的结果</td>
+</tr>
+<tr>
+<td>页内译文 / 已隐藏译文</td>
+<td>一键显示或隐藏漫画页面上的全部译文气泡（与单气泡折叠独立）</td>
+</tr>
+<tr>
+<td>仅译文 / 双语对照</td>
+<td>切换页内气泡仅显示中文译文，或同时显示日文原文与中文译文</td>
+</tr>
+<tr>
+<td>角标：悬停 / 常驻 / 隐藏</td>
+<td>控制气泡右上角序号与显隐图标的展示时机（默认光标悬停浮现，画面更纯净）</td>
+</tr>
+<tr>
+<td>单气泡点击 / 全部展开</td>
+<td>点击任意页内气泡可将其单独折叠为角落小序号，再次点击展开；也可点「全部展开」一键恢复</td>
 </tr>
 <tr>
 <td>继续框选</td>
