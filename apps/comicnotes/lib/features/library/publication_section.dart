@@ -1,4 +1,5 @@
 import 'package:comicnotes_core/comicnotes_core.dart';
+import 'package:comicnotes_l10n/comicnotes_l10n.dart';
 import 'package:comicnotes_library/comicnotes_library.dart';
 
 enum PublicationSection {
@@ -7,9 +8,10 @@ enum PublicationSection {
   artbook('画集', PublicationType.artbook),
   reference('资料', PublicationType.fanbook);
 
-  const PublicationSection(this.label, this.publicationType);
+  const PublicationSection(this._label, this.publicationType);
 
-  final String label;
+  final String _label;
+  String get label => tr(_label);
   final PublicationType publicationType;
 
   static PublicationSection forType(PublicationType type) => switch (type) {

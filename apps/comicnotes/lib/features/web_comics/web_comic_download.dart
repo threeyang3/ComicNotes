@@ -10,6 +10,7 @@ import 'package:path/path.dart' as p;
 import 'package:xml/xml.dart';
 
 import 'web_comic_document.dart';
+import 'package:comicnotes_l10n/comicnotes_l10n.dart';
 
 typedef DownloadedWebPart = ({
   String source,
@@ -47,7 +48,7 @@ String webDownloadFilename(String series, String title) {
         .runes
         .take(54),
   );
-  return '漫画 $name.cbz';
+  return trf('漫画 {name}.cbz', {'name': name});
 }
 
 /// Each archive lives in a private staging directory until the normal library
@@ -63,7 +64,7 @@ Future<void> downloadWebComic({
   bool closeDocuments = true,
   Directory? temporaryParent,
 }) async {
-  if (chapters.isEmpty) throw const FormatException('请选择要下载的章节。');
+  if (chapters.isEmpty) throw FormatException(tr('请选择要下载的章节。'));
   token.throwIfCancelled();
   final dir = await (temporaryParent ?? Directory.systemTemp).createTemp(
     'manjian-web-download-',
@@ -81,7 +82,9 @@ Future<void> downloadWebComic({
         try {
           token.throwIfCancelled();
           if (doc.pageCount < 1) {
-            throw FormatException('「${chapter.title}」没有页图。');
+            throw FormatException(
+              trf('「{title}」没有页图。', {'title': chapter.title}),
+            );
           }
           if (doc is WebComicDocument) {
             var start = count;
@@ -116,7 +119,7 @@ Future<void> downloadWebComic({
       return rightToLeft == true;
     });
     token.throwIfCancelled();
-    onProgress('正在加入本机书库', count, count);
+    onProgress(tr('正在加入本机书库'), count, count);
     await importFile(file.path, token, parts);
   } finally {
     await dir.delete(recursive: true);
@@ -136,12 +139,15 @@ Future<void> _writeCbz(
   SendPort? commands;
   Future<dynamic> receive() async {
     if (!await messages.moveNext() || messages.current == null) {
-      throw StateError('归档进程已结束。');
+      throw StateError(tr('归档进程已结束。'));
     }
     final response = messages.current;
     if (response is FormatException) throw response;
     if (response is List) {
-      throw FileSystemException('无法写入归档：${response.first}', path);
+      throw FileSystemException(
+        trf('无法写入归档：{first}', {'first': response.first}),
+        path,
+      );
     }
     return response;
   }
@@ -204,7 +210,9 @@ void _archiveMain((SendPort, String, String, String) args) async {
         [0x89, 0x50, 0x4e, 0x47, ...] => 'png',
         [71, 73, 70, 56, ...] => 'gif',
         [82, 73, 70, 70, _, _, _, _, 87, 69, 66, 80, ...] => 'webp',
-        _ => throw FormatException('第 ${count + 1} 页不是支持的图片。'),
+        _ => throw FormatException(
+          trf('第 {count} 页不是支持的图片。', {'count': count + 1}),
+        ),
       };
       final entry = '${(++count).toString().padLeft(7, '0')}.$ext';
       zip.add(ArchiveFile.noCompress(entry, bytes.length, bytes));

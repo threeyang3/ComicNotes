@@ -5,6 +5,7 @@ import 'dart:ui' as ui;
 import 'package:comicnotes_core/comicnotes_core.dart';
 import 'package:comicnotes_design/comicnotes_design.dart';
 import 'package:comicnotes_editorial_native/comicnotes_editorial_native.dart';
+import 'package:comicnotes_l10n/comicnotes_l10n.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
@@ -128,18 +129,18 @@ class _EditorialOcrPanelState extends State<EditorialOcrPanel> {
       final limit =
           _capabilities?.maximumInputBytes ?? NativeEditorial.maximumInputBytes;
       if (document.pageAt(_page).size > limit) {
-        throw StateError('这一页超过系统识别输入上限，请使用较小的页面副本。');
+        throw StateError(tr('这一页超过系统识别输入上限，请使用较小的页面副本。'));
       }
       final bytes = await document.readPage(_page);
       if (!mounted || generation != _generation) return;
-      if (bytes.length > limit) throw StateError('这一页超过系统识别输入上限。');
+      if (bytes.length > limit) throw StateError(tr('这一页超过系统识别输入上限。'));
       buffer = await ui.ImmutableBuffer.fromUint8List(bytes);
       descriptor = await ui.ImageDescriptor.encoded(buffer);
       final width = descriptor.width, height = descriptor.height;
       if (width > 65536 ||
           height > 65536 ||
           width * height > 64 * 1024 * 1024) {
-        throw StateError('图片像素尺寸超过识别上限，未解码完整大图。');
+        throw StateError(tr('图片像素尺寸超过识别上限，未解码完整大图。'));
       }
       final scale = math.min(1.0, 1200 / math.max(width, height));
       codec = await descriptor.instantiateCodec(
@@ -227,9 +228,9 @@ class _EditorialOcrPanelState extends State<EditorialOcrPanel> {
         pageCount: document.pageCount,
         tocIndex: tocPage,
         read: (index) async {
-          if (!active()) throw StateError('页码核对已取消。');
+          if (!active()) throw StateError(tr('页码核对已取消。'));
           final bytes = await document.readPage(index);
-          if (!active()) throw StateError('页码核对已取消。');
+          if (!active()) throw StateError(tr('页码核对已取消。'));
           final request = _ownedRequest = generateUuidV4();
           try {
             final probe = await session.native.recognize(
@@ -251,7 +252,7 @@ class _EditorialOcrPanelState extends State<EditorialOcrPanel> {
     }
     if (!active()) return;
     if (!session.documentIsCurrent) {
-      setState(() => _error = '本卷文件已变化，请重新打开整理器后核对目录。');
+      setState(() => _error = tr('本卷文件已变化，请重新打开整理器后核对目录。'));
       return;
     }
     widget.onCandidates(alignedTocCandidates(document, tocPage, aligned));
@@ -344,8 +345,10 @@ class _EditorialOcrPanelState extends State<EditorialOcrPanel> {
           child: Text(
             _error ??
                 (Platform.isWindows
-                    ? '当前设备没有可用的本机文字识别。请在 Windows「设置 → 时间和语言 → 语言和区域」中安装所需语言的光学字符识别组件。章节和资料仍可手动编辑。'
-                    : '当前设备没有可用的本机文字识别。章节和资料仍可在其他标签中编辑。'),
+                    ? tr(
+                        '当前设备没有可用的本机文字识别。请在 Windows「设置 → 时间和语言 → 语言和区域」中安装所需语言的光学字符识别组件。章节和资料仍可手动编辑。',
+                      )
+                    : tr('当前设备没有可用的本机文字识别。章节和资料仍可在其他标签中编辑。')),
           ),
         ),
       );
@@ -362,7 +365,7 @@ class _EditorialOcrPanelState extends State<EditorialOcrPanel> {
             crossAxisAlignment: WrapCrossAlignment.center,
             children: [
               IconButton(
-                tooltip: '上一页',
+                tooltip: tr('上一页'),
                 onPressed: _page > 0 && !_loading && !_recognizing
                     ? () {
                         _page--;
@@ -375,9 +378,14 @@ class _EditorialOcrPanelState extends State<EditorialOcrPanel> {
                   size: 16,
                 ),
               ),
-              Text('第 ${_page + 1} / ${widget.session.document.pageCount} 页'),
+              Text(
+                trf('第 {page} / {total} 页', {
+                  'page': _page + 1,
+                  'total': widget.session.document.pageCount,
+                }),
+              ),
               IconButton(
-                tooltip: '下一页',
+                tooltip: tr('下一页'),
                 onPressed:
                     _page + 1 < widget.session.document.pageCount &&
                         !_loading &&
@@ -395,7 +403,7 @@ class _EditorialOcrPanelState extends State<EditorialOcrPanel> {
               ),
               CNDropdownButton<String>(
                 value: _language,
-                hint: const Text('请选择识别语言'),
+                hint: Text(tr('请选择识别语言')),
                 items: [
                   for (final language in capability!.languages)
                     DropdownMenuItem(value: language, child: Text(language)),
@@ -408,7 +416,7 @@ class _EditorialOcrPanelState extends State<EditorialOcrPanel> {
                       }),
               ),
               IconButton(
-                tooltip: '顺时针旋转',
+                tooltip: tr('顺时针旋转'),
                 icon: const CNSystemSymbol(
                   'rotate.right',
                   fallback: CupertinoIcons.rotate_right,
@@ -429,7 +437,7 @@ class _EditorialOcrPanelState extends State<EditorialOcrPanel> {
                         _region = const Rect.fromLTWH(0, 0, 1, 1);
                         _result = null;
                       }),
-                child: const Text('选择整页'),
+                child: Text(tr('选择整页')),
               ),
               FilledButton.icon(
                 onPressed:
@@ -444,7 +452,7 @@ class _EditorialOcrPanelState extends State<EditorialOcrPanel> {
                   fallback: CupertinoIcons.viewfinder,
                   size: 16,
                 ),
-                label: const Text('识别选区'),
+                label: Text(tr('识别选区')),
               ),
               if (_recognizing)
                 TextButton(
@@ -452,21 +460,21 @@ class _EditorialOcrPanelState extends State<EditorialOcrPanel> {
                     _generation++;
                     unawaited(_cancelOwned());
                   },
-                  child: const Text('取消识别'),
+                  child: Text(tr('取消识别')),
                 ),
             ],
           ),
         ),
         if (_language == null)
-          const Padding(
-            padding: EdgeInsets.symmetric(horizontal: 12),
-            child: Text('当前系统不支持日语，请明确选择本页的识别语言。'),
+          Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 12),
+            child: Text(tr('当前系统不支持日语，请明确选择本页的识别语言。')),
           ),
-        const Padding(
-          padding: EdgeInsets.symmetric(horizontal: 12),
+        Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 12),
           child: Text(
-            '拖动框选文字。双页与分半阅读使用当前实际页面的完整预览，按这里的选区识别。',
-            style: TextStyle(fontSize: 12),
+            tr('拖动框选文字。双页与分半阅读使用当前实际页面的完整预览，按这里的选区识别。'),
+            style: const TextStyle(fontSize: 12),
           ),
         ),
         if (_error != null)
@@ -486,12 +494,12 @@ class _EditorialOcrPanelState extends State<EditorialOcrPanel> {
                   ? const SizedBox.shrink()
                   : Padding(padding: const EdgeInsets.all(12), child: _image());
               final text = result == null
-                  ? const Center(child: Text('识别在本机完成，结果不会自动写入章节。'))
+                  ? Center(child: Text(tr('识别在本机完成，结果不会自动写入章节。')))
                   : ListView(
                       padding: const EdgeInsets.all(12),
                       children: [
                         if (result.text.isEmpty)
-                          const Text('没有识别到文字。')
+                          Text(tr('没有识别到文字。'))
                         else if (result.languages.any(
                           (language) => language.startsWith('ja'),
                         ))
@@ -521,7 +529,7 @@ class _EditorialOcrPanelState extends State<EditorialOcrPanel> {
                                 fallback: CupertinoIcons.doc_on_doc,
                                 size: 16,
                               ),
-                              label: const Text('复制文字'),
+                              label: Text(tr('复制文字')),
                             ),
                             TextButton(
                               onPressed: result.text.trim().isEmpty
@@ -530,13 +538,13 @@ class _EditorialOcrPanelState extends State<EditorialOcrPanel> {
                                       result.text.split('\n').first,
                                       _page,
                                     ),
-                              child: const Text('创建章节'),
+                              child: Text(tr('创建章节')),
                             ),
                             TextButton(
                               onPressed: _recognizing
                                   ? null
                                   : () => _reviewCandidates(result),
-                              child: const Text('审核章节候选'),
+                              child: Text(tr('审核章节候选')),
                             ),
                             if (result.languages.any(
                               (language) => language.startsWith('ja'),
@@ -551,7 +559,7 @@ class _EditorialOcrPanelState extends State<EditorialOcrPanel> {
                                   fallback: CupertinoIcons.book,
                                   size: 16,
                                 ),
-                                label: const Text('生词本'),
+                                label: Text(tr('生词本')),
                               ),
                           ],
                         ),

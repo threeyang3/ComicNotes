@@ -5,6 +5,7 @@ import 'dart:typed_data';
 import 'dart:ui' as ui;
 
 import 'package:comicnotes_core/comicnotes_core.dart';
+import 'package:comicnotes_l10n/comicnotes_l10n.dart';
 import 'package:crypto/crypto.dart';
 import 'package:path/path.dart' as p;
 
@@ -51,7 +52,7 @@ class SeriesBackgroundStore {
     SeriesBackgroundSource? source,
   }) => _serialize(() async {
     if (await file.length() > maxInputBytes) {
-      throw const FormatException('请选取不超过 40 MB 的背景图片');
+      throw FormatException(tr('请选取不超过 40 MB 的背景图片'));
     }
     return _import(id, await file.readAsBytes(), settings, source);
   });
@@ -71,7 +72,7 @@ class SeriesBackgroundStore {
     final directory = _seriesDirectory(id);
     await _requireManagedDirectories(directory);
     final old = await _readBackground(directory);
-    if (old?.asset == null) throw StateError('请先选取一张背景图片');
+    if (old?.asset == null) throw StateError(tr('请先选取一张背景图片'));
     final manifest = SeriesBackgroundManifest(
       mode: SeriesBackgroundMode.image,
       asset: old!.manifest.asset,
@@ -121,7 +122,7 @@ class SeriesBackgroundStore {
 
   Future<T> _serialize<T>(Future<T> Function() action) {
     if (_disposed) {
-      return Future<T>.error(StateError('作品背景设置已关闭'));
+      return Future<T>.error(StateError(tr('作品背景设置已关闭')));
     }
     final operation = _pending.then((_) => action());
     _pending = operation.then<void>(
@@ -157,7 +158,7 @@ class SeriesBackgroundStore {
 
   Future<void> _requireManagedDirectories(Directory directory) async {
     if (!await _managedDirectoriesAreValid(directory)) {
-      throw FileSystemException('作品背景目录不可用，无法保存或移除背景', directory.path);
+      throw FileSystemException(tr('作品背景目录不可用，无法保存或移除背景'), directory.path);
     }
   }
 
@@ -167,12 +168,12 @@ class SeriesBackgroundStore {
     SeriesBackgroundSettings settings,
     SeriesBackgroundSource? source,
   ) async {
-    if (bytes.isEmpty) throw const FormatException('背景图片为空');
+    if (bytes.isEmpty) throw FormatException(tr('背景图片为空'));
     if (bytes.length > maxInputBytes) {
-      throw const FormatException('请选取不超过 40 MB 的背景图片');
+      throw FormatException(tr('请选取不超过 40 MB 的背景图片'));
     }
     if (source != null && !source.isValid) {
-      throw const FormatException('图片来源信息无效，请使用公开且不含凭据的 HTTPS 地址');
+      throw FormatException(tr('图片来源信息无效，请使用公开且不含凭据的 HTTPS 地址'));
     }
     final token = generateUuidV4();
     final assetName = '$token.png';
@@ -236,7 +237,7 @@ class SeriesBackgroundStore {
   List<int> _encodeManifest(SeriesBackgroundManifest value) {
     final bytes = utf8.encode(jsonEncode(value.toJson()));
     if (bytes.length > SeriesBackgroundManifest.maxBytes) {
-      throw const FormatException('图片来源信息过长，请缩短后重试');
+      throw FormatException(tr('图片来源信息过长，请缩短后重试'));
     }
     return bytes;
   }
@@ -304,7 +305,7 @@ Future<Uint8List> _encodeBackground(Uint8List bytes) async {
         height <= 0 ||
         math.max(width, height) > SeriesBackgroundStore.maxSourceEdge ||
         width * height > SeriesBackgroundStore.maxSourcePixels) {
-      throw const FormatException('图片尺寸过大，请先缩小后再设置背景');
+      throw FormatException(tr('图片尺寸过大，请先缩小后再设置背景'));
     }
     final scale = math.min(
       1.0,
@@ -316,7 +317,7 @@ Future<Uint8List> _encodeBackground(Uint8List bytes) async {
     );
     image = (await codec.getNextFrame()).image;
     final png = await image.toByteData(format: ui.ImageByteFormat.png);
-    if (png == null) throw const FormatException('无法生成背景图片');
+    if (png == null) throw FormatException(tr('无法生成背景图片'));
     return png.buffer.asUint8List(png.offsetInBytes, png.lengthInBytes);
   } finally {
     image?.dispose();

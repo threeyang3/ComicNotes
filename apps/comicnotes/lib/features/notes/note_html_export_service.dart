@@ -3,6 +3,7 @@ import 'dart:io';
 
 import 'package:comicnotes_annotations/comicnotes_annotations.dart';
 import 'package:comicnotes_core/comicnotes_core.dart';
+import 'package:comicnotes_l10n/comicnotes_l10n.dart';
 import 'package:path/path.dart' as p;
 
 import 'note_export_directory.dart';
@@ -47,7 +48,7 @@ class NoteHtmlExportService {
 
     check();
     final notes = List<Annotation>.unmodifiable(annotations);
-    if (notes.isEmpty) throw StateError('没有可导出的笔记');
+    if (notes.isEmpty) throw StateError(tr('没有可导出的笔记'));
     final ids = <AnnotationId>{};
     if (notes.any((note) => !ids.add(note.id))) {
       throw ArgumentError('Duplicate annotation identity');
@@ -76,7 +77,7 @@ class NoteHtmlExportService {
             final resolved = await resolveImage(note);
             check();
             if (resolved.bytes.length > 256 * 1024 * 1024) {
-              throw const FormatException('图片超过 256 MiB 的导出读取上限');
+              throw FormatException(tr('图片超过 256 MiB 的导出读取上限'));
             }
             if (resolved.provenance?['pageIndex'] case final int page) {
               pageIndex = page;
@@ -86,7 +87,7 @@ class NoteHtmlExportService {
             imageData = base64Encode(pixels);
             warning = resolved.warning;
             if (resolved.quality == AnnotationImageQuality.displayCache) {
-              warning ??= '图片来自导入或渲染缓存';
+              warning ??= tr('图片来自导入或渲染缓存');
             }
             if (warning != null) warnings.add(warning);
           }
@@ -107,7 +108,8 @@ class NoteHtmlExportService {
             block.writeln('<p class="body">${_escape.convert(note.body)}</p>');
           }
           if (note.tags.isNotEmpty) {
-            block.writeln('<ul class="tags" aria-label="标签">');
+            final tagsLabel = tr('标签');
+            block.writeln('<ul class="tags" aria-label="$tagsLabel">');
             for (final tag in note.tags) {
               block.writeln('<li>${_escape.convert(tag)}</li>');
             }
@@ -115,35 +117,53 @@ class NoteHtmlExportService {
           }
           final source =
               sourceTitles[note.documentId.value] ?? note.documentId.value;
+          final sourceLabel = tr('出处');
+          final pageHeading = tr('页面');
+          final documentIdLabel = tr('文档 ID');
+          final pageIdLabel = tr('页面 ID');
+          final noteIdLabel = tr('笔记 ID');
+          final reviewStatusLabel = tr('整理状态');
+          final reviewStatusValue =
+              note.reviewStatus == AnnotationReviewStatus.organized
+              ? tr('已整理')
+              : tr('待整理');
+          final updatedAtLabel = tr('更新时间');
+          final backToSourceLabel = tr('回到原作');
           block.writeln('<dl>');
-          block.writeln('<dt>出处</dt><dd>${_escape.convert(source)}</dd>');
+          block.writeln(
+            '<dt>$sourceLabel</dt><dd>${_escape.convert(source)}</dd>',
+          );
           if (note.spread case final spread?) {
-            block.writeln('<dt>页面</dt><dd>${capturedSpreadLabel(spread)}</dd>');
+            block.writeln(
+              '<dt>$pageHeading</dt><dd>${capturedSpreadLabel(spread)}</dd>',
+            );
           } else if (pageIndex != null) {
-            block.writeln('<dt>页面</dt><dd>第 ${pageIndex + 1} 页</dd>');
+            final pageLabel = trf('第 {page} 页', {'page': pageIndex + 1});
+            block.writeln('<dt>$pageHeading</dt><dd>$pageLabel</dd>');
           }
           if (note.point case final point?) {
+            final pointLabel = tr('点批注（页面归一化坐标）');
             block.writeln(
-              '<dt>点批注（页面归一化坐标）</dt><dd>${notePointCoordinates(point)}</dd>',
+              '<dt>$pointLabel</dt><dd>${notePointCoordinates(point)}</dd>',
             );
           }
           block.writeln(
-            '<dt>文档 ID</dt><dd>${_escape.convert(note.documentId.value)}</dd>',
+            '<dt>$documentIdLabel</dt><dd>${_escape.convert(note.documentId.value)}</dd>',
           );
           block.writeln(
-            '<dt>页面 ID</dt><dd>${_escape.convert(notePageIds(note))}</dd>',
+            '<dt>$pageIdLabel</dt><dd>${_escape.convert(notePageIds(note))}</dd>',
           );
-          block.writeln('<dt>笔记 ID</dt><dd>$identity</dd>');
+          block.writeln('<dt>$noteIdLabel</dt><dd>$identity</dd>');
           block.writeln(
-            '<dt>整理状态</dt><dd>${note.reviewStatus == AnnotationReviewStatus.organized ? '已整理' : '待整理'}</dd>',
+            '<dt>$reviewStatusLabel</dt><dd>$reviewStatusValue</dd>',
           );
           block.writeln(
-            '<dt>更新时间</dt><dd><time datetime="${note.updatedAt.toUtc().toIso8601String()}">'
+            '<dt>$updatedAtLabel</dt><dd><time datetime="${note.updatedAt.toUtc().toIso8601String()}">'
             '${note.updatedAt.toUtc().toIso8601String()}</time></dd>',
           );
           block.writeln('</dl>');
           block.writeln(
-            '<p><a href="${_escape.convert(NoteSourceLink.fromAnnotation(note).uri.toString())}">回到原作</a></p>',
+            '<p><a href="${_escape.convert(NoteSourceLink.fromAnnotation(note).uri.toString())}">$backToSourceLabel</a></p>',
           );
           if (warning != null) {
             block.writeln('<p class="warning">${_escape.convert(warning)}</p>');
@@ -169,14 +189,16 @@ class NoteHtmlExportService {
   }
 
   static String _kind(Annotation note) => switch (note.kind) {
-    AnnotationKind.region => '画面摘录',
-    AnnotationKind.pageNote => note.point == null ? '整页笔记' : '点批注',
-    AnnotationKind.bookmark => '页面书签',
+    AnnotationKind.region => tr('画面摘录'),
+    AnnotationKind.pageNote => note.point == null ? tr('整页笔记') : tr('点批注'),
+    AnnotationKind.bookmark => tr('页面书签'),
   };
 
-  static String _header(String title, int count) =>
-      '''<!doctype html>
-<html lang="zh-CN"><head><meta charset="utf-8">
+  static String _header(String title, int count) {
+    final summary = trf('{count} 则笔记 · 漫笺快照', {'count': count});
+    final lang = AppLocale.current == AppLanguage.ja ? 'ja' : 'zh-CN';
+    return '''<!doctype html>
+<html lang="$lang"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src data:; style-src 'unsafe-inline'">
 <title>${_escape.convert(title)}</title>
@@ -199,6 +221,7 @@ dt { color: #64646b; } dd { margin: 0; }
 @media (prefers-color-scheme: dark) { body { background: #1e1e1e; color: #f2f2f7; } article { background: #282828; border-color: #484848; } .tags li { background: #343434; } header p, dt { color: #b5b5bc; } .warning { color: #d8b775; } }
 @media (max-width: 480px) { main { padding: 20px 12px; } article { padding: 16px; } dl { grid-template-columns: 1fr; row-gap: 0; } dd { margin-bottom: 8px; } }
 @media print { :root { color-scheme: light; } body { background: #fff; color: #000; } main { max-width: none; padding: 0; } article { background: #fff; border: 0; border-radius: 0; border-top: 1px solid #ccc; padding: 20px 0; } img { max-height: 230mm; object-fit: contain; } figure, h2, dl { break-inside: avoid; } h2 { break-after: avoid; } .tags li { background: #eee; } header p, dt { color: #444; } }
-</style></head><body><main><header><h1>${_escape.convert(title)}</h1><p>$count 则笔记 · 漫笺快照</p></header>
+</style></head><body><main><header><h1>${_escape.convert(title)}</h1><p>$summary</p></header>
 ''';
+  }
 }

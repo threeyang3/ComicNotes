@@ -1,6 +1,7 @@
 import 'dart:math' as math;
 
 import 'package:comicnotes_design/comicnotes_design.dart';
+import 'package:comicnotes_l10n/comicnotes_l10n.dart';
 import 'package:comicnotes_library/comicnotes_library.dart';
 import 'package:flutter/material.dart';
 
@@ -117,7 +118,7 @@ class SeriesDetailHeader extends StatelessWidget {
 
   Widget _wantToReadAction(BuildContext context) {
     final palette = CNPalette.of(context);
-    final tooltip = wantToRead ? '移出欲读清单' : '加入欲读清单';
+    final tooltip = wantToRead ? tr('移出欲读清单') : tr('加入欲读清单');
     return IconButton(
       tooltip: tooltip,
       isSelected: wantToRead,
@@ -150,7 +151,9 @@ class SeriesDetailHeader extends StatelessWidget {
         current != null &&
         fileAvailability(current) != LibraryFileAvailability.readable;
     final pageCount = current?.document.pageCount ?? 0;
-    final pageUnit = current?.document.isReflowableEpub == true ? '节' : '页';
+    final pageUnit = current?.document.isReflowableEpub == true
+        ? tr('节')
+        : tr('页');
     final pageIndex = current?.progress?.pageIndex;
     final volume = current == null ? null : volumeDisplayName(current);
     final pageRange = pageIndex == null
@@ -162,15 +165,15 @@ class SeriesDetailHeader extends StatelessWidget {
         ?progressVolume,
         '$pageRange${pageCount > 0 ? '' : ' $pageUnit'}',
       ] else ...[
-        if (pageCount > 0) '$pageCount $pageUnit' else '未读',
+        if (pageCount > 0) '$pageCount $pageUnit' else tr('未读'),
       ],
     ].join(' · ');
     final positionSemantics = [
       if (pageRange != null) ...[
         ?progressVolume,
-        '第 $pageRange $pageUnit',
+        trf('第 {range} {unit}', {'range': pageRange, 'unit': pageUnit}),
       ] else ...[
-        '未读',
+        tr('未读'),
         if (pageCount > 0) '$pageCount $pageUnit',
       ],
     ].join(' · ');
@@ -183,9 +186,9 @@ class SeriesDetailHeader extends StatelessWidget {
             : _SeriesReadingAction(
                 onPressed: reading,
                 label: unavailable
-                    ? '暂不可读'
+                    ? tr('暂不可读')
                     : readingActionLabel ??
-                          (onContinue == null ? '开始阅读' : '继续阅读'),
+                          (onContinue == null ? tr('开始阅读') : tr('继续阅读')),
                 unavailable: unavailable,
               );
         final secondaryActions = [
@@ -361,7 +364,7 @@ class SeriesDetailHeader extends StatelessWidget {
                       CNProgressBar(
                         value: current!.progressFraction,
                         height: 4,
-                        semanticLabel: '当前卷阅读进度',
+                        semanticLabel: tr('当前卷阅读进度'),
                       ),
                     if (readingContext case final contextLabel?)
                       Align(
@@ -762,7 +765,7 @@ class SeriesDetailCoverRail extends StatelessWidget {
                         child: Padding(
                           padding: const EdgeInsets.all(6),
                           child: Semantics(
-                            label: '系列封面',
+                            label: tr('系列封面'),
                             button: true,
                             onTap: onManageCover,
                             excludeSemantics: true,
@@ -777,7 +780,7 @@ class SeriesDetailCoverRail extends StatelessWidget {
                                     context,
                                   ).surfaceElevated.withValues(alpha: .88),
                                   child: IconButton(
-                                    tooltip: '系列封面',
+                                    tooltip: tr('系列封面'),
                                     onPressed: onManageCover,
                                     style: touch
                                         ? seriesVolumeTouchStyle(context)
@@ -835,14 +838,18 @@ class _LocalReadingStatus extends StatelessWidget {
       for (final entry in entries)
         if (entry.isRead) entry.publication.id,
     }.length;
-    if (complete == total) return '已读';
+    if (complete == total) return tr('已读');
     if (complete == 0 && !entries.any((entry) => entry.isReading)) {
-      return '未读';
+      return tr('未读');
     }
     final unit = editions.any((edition) => edition.otherEntries.isNotEmpty)
-        ? '项'
-        : '卷';
-    return '在读 · 已读 $complete / $total $unit';
+        ? tr('项')
+        : tr('卷');
+    return trf('在读 · 已读 {complete} / {total} {unit}', {
+      'complete': complete,
+      'total': total,
+      'unit': unit,
+    });
   }
 
   @override
@@ -856,7 +863,7 @@ class _LocalReadingStatus extends StatelessWidget {
     for (final entry in entries) {
       final labels = editionLabelsForEntry(entry);
       versions.add((labels.toList()..sort()).join(' · '));
-      for (final label in labels.isEmpty ? const ['未注明版本'] : labels) {
+      for (final label in labels.isEmpty ? [tr('未注明版本')] : labels) {
         labelsByDisplay.putIfAbsent(editionTagDisplayLabel(label), () => label);
       }
     }
@@ -1021,7 +1028,7 @@ class _SeriesSynopsisState extends State<SeriesSynopsis> {
           _layoutCacheKey = cacheKey;
           _layoutCache = (canExpand: canExpand, compact: compact);
         }
-        final toggleTooltip = _expanded ? '收起简介' : '展开简介';
+        final toggleTooltip = _expanded ? tr('收起简介') : tr('展开简介');
         final touch = CNTheme.usesTouchLayout(context);
         final toggleMark = Container(
           constraints: BoxConstraints(
@@ -1092,7 +1099,7 @@ class _SeriesSynopsisState extends State<SeriesSynopsis> {
               Semantics(
                 header: true,
                 child: Text(
-                  '作品简介',
+                  tr('作品简介'),
                   style: CNTypography.label.copyWith(
                     color: palette.textPrimary,
                   ),

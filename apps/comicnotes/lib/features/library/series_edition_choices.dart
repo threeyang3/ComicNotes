@@ -1,4 +1,5 @@
 import 'package:comicnotes_design/comicnotes_design.dart';
+import 'package:comicnotes_l10n/comicnotes_l10n.dart';
 import 'package:flutter/material.dart';
 
 import 'series_volume_editions.dart';
@@ -58,7 +59,7 @@ class SeriesEditionChoices extends StatelessWidget {
               if (catalog.counts[group] case final count?) ...[
                 const SizedBox(width: 8),
                 Text(
-                  '$count 个文件',
+                  trf('{count} 个文件', {'count': count}),
                   style: CNTypography.caption.copyWith(
                     color: palette.textSecondary,
                   ),
@@ -78,7 +79,7 @@ class SeriesEditionChoices extends StatelessWidget {
         crossAxisAlignment: WrapCrossAlignment.center,
         children: [
           Text(
-            '版本',
+            tr('版本'),
             style: CNTypography.caption.copyWith(color: palette.textSecondary),
           ),
           for (final group in visible) button(group),
@@ -88,7 +89,7 @@ class SeriesEditionChoices extends StatelessWidget {
                 final group = await showDialog<SeriesEditionFilter>(
                   context: context,
                   builder: (context) => CNDialog(
-                    title: const Text('选择版本'),
+                    title: Text(tr('选择版本')),
                     content: Column(
                       mainAxisSize: MainAxisSize.min,
                       children: [
@@ -96,7 +97,11 @@ class SeriesEditionChoices extends StatelessWidget {
                           ListTile(
                             selected: group == selected,
                             title: Text(group.label),
-                            subtitle: Text('${catalog.counts[group]} 个文件'),
+                            subtitle: Text(
+                              trf('{count} 个文件', {
+                                'count': catalog.counts[group],
+                              }),
+                            ),
                             trailing: group == selected
                                 ? const Icon(CupertinoIcons.check_mark)
                                 : null,
@@ -107,14 +112,14 @@ class SeriesEditionChoices extends StatelessWidget {
                     actions: [
                       TextButton(
                         onPressed: () => Navigator.pop(context),
-                        child: const Text('取消'),
+                        child: Text(tr('取消')),
                       ),
                     ],
                   ),
                 );
                 if (context.mounted && group != null) onChanged(group);
               },
-              child: const Text('更多版本…'),
+              child: Text(tr('更多版本…')),
             ),
           button(const SeriesEditionFilter.all()),
         ],

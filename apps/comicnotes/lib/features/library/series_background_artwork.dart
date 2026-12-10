@@ -3,6 +3,7 @@ import 'dart:math' as math;
 import 'dart:typed_data';
 import 'dart:ui' as ui;
 
+import 'package:comicnotes_l10n/comicnotes_l10n.dart';
 import 'package:flutter/material.dart';
 
 import '../covers/cover_image.dart';
@@ -260,7 +261,7 @@ double _focal(double value, double fallback) =>
 
 Future<ui.Image> _decodePreview(Uint8List bytes) async {
   if (bytes.isEmpty || bytes.length > 40 * 1024 * 1024) {
-    throw const FormatException('背景图片大小无效');
+    throw FormatException(tr('背景图片大小无效'));
   }
   final buffer = await ui.ImmutableBuffer.fromUint8List(bytes);
   ui.ImageDescriptor? descriptor;
@@ -274,7 +275,7 @@ Future<ui.Image> _decodePreview(Uint8List bytes) async {
         width > 32768 ||
         height > 32768 ||
         width * height > 64 * 1024 * 1024) {
-      throw const FormatException('背景图片尺寸过大');
+      throw FormatException(tr('背景图片尺寸过大'));
     }
     final scale = math.min(1.0, math.min(1024 / width, 768 / height));
     codec = await descriptor.instantiateCodec(

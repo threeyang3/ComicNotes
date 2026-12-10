@@ -6,6 +6,7 @@ import 'package:flutter/material.dart';
 
 import '../sources/source_errors.dart';
 import 'online_catalog_service.dart';
+import 'package:comicnotes_l10n/comicnotes_l10n.dart';
 
 Future<CatalogConnection?> showCatalogConnectionDialog(
   BuildContext context,
@@ -32,7 +33,7 @@ Future<bool?> showRenameCatalogConnectionDialog(
     context: context,
     builder: (context) => StatefulBuilder(
       builder: (context, setState) => CNDialog(
-        title: const Text('修改连接名称'),
+        title: Text(tr('修改连接名称')),
         content: TextFormField(
           initialValue: connection.name,
           autofocus: true,
@@ -43,7 +44,7 @@ Future<bool?> showRenameCatalogConnectionDialog(
         actions: [
           TextButton(
             onPressed: () => Navigator.pop(context),
-            child: const Text('取消'),
+            child: Text(tr('取消')),
           ),
           FilledButton(
             onPressed: () {
@@ -54,7 +55,7 @@ Future<bool?> showRenameCatalogConnectionDialog(
                 setState(() => error = sourceMessage(problem));
               }
             },
-            child: const Text('保存'),
+            child: Text(tr('保存')),
           ),
         ],
       ),
@@ -66,16 +67,16 @@ Future<bool> confirmCatalogDisconnect(BuildContext context) async =>
     await showDialog<bool>(
       context: context,
       builder: (context) => CNDialog(
-        title: const Text('断开在线书库？'),
-        content: const Text('清除此连接的登录和在线会话。收藏、进度、笔记及已完成的离线文件会保留。'),
+        title: Text(tr('断开在线书库？')),
+        content: Text(tr('清除此连接的登录和在线会话。收藏、进度、笔记及已完成的离线文件会保留。')),
         actions: [
           TextButton(
             onPressed: () => Navigator.pop(context),
-            child: const Text('取消'),
+            child: Text(tr('取消')),
           ),
           FilledButton(
             onPressed: () => Navigator.pop(context, true),
-            child: const Text('断开连接'),
+            child: Text(tr('断开连接')),
           ),
         ],
       ),
@@ -123,9 +124,9 @@ class _ConnectionDialogState extends State<_ConnectionDialog> {
     });
     try {
       final username = _basic ? _username.text.trim() : '';
-      if (_basic && username.isEmpty) throw const FormatException('请填写用户名。');
+      if (_basic && username.isEmpty) throw FormatException(tr('请填写用户名。'));
       final uri = Uri.tryParse(_url.text.trim());
-      if (uri == null) throw const FormatException('请填写完整的 OPDS 地址。');
+      if (uri == null) throw FormatException(tr('请填写完整的 OPDS 地址。'));
       final connection = CatalogConnection(
         id: widget.existing?.id ?? generateUuidV4(),
         name: _name.text.trim(),
@@ -156,11 +157,11 @@ class _ConnectionDialogState extends State<_ConnectionDialog> {
     canPop: !_saving,
     child: CNDialog(
       title: Text(switch (widget.existing) {
-        null => '添加在线书库',
+        null => tr('添加在线书库'),
         final existing
             when !widget.browseOnSave &&
                 widget.service.store.isConnected(existing.id) =>
-          '更新登录凭据',
+          tr('更新登录凭据'),
         _ => '重新连接原账号',
       }),
       content: Column(
@@ -171,9 +172,9 @@ class _ConnectionDialogState extends State<_ConnectionDialog> {
             controller: _name,
             enabled: !_saving,
             maxLength: 120,
-            decoration: const InputDecoration(
+            decoration: InputDecoration(
               labelText: '名称',
-              hintText: '例如：家里的漫画书库',
+              hintText: tr('例如：家里的漫画书库'),
             ),
           ),
           const SizedBox(height: 12),
@@ -182,10 +183,10 @@ class _ConnectionDialogState extends State<_ConnectionDialog> {
             enabled: !_saving && widget.existing == null,
             keyboardType: TextInputType.url,
             autocorrect: false,
-            decoration: const InputDecoration(
-              labelText: 'OPDS 1.2 地址',
+            decoration: InputDecoration(
+              labelText: tr('OPDS 1.2 地址'),
               hintText: 'https://example.com/opds',
-              helperText: '使用服务器提供的 v1 地址，不在地址中填写账号或密钥。',
+              helperText: tr('使用服务器提供的 v1 地址，不在地址中填写账号或密钥。'),
               helperMaxLines: 3,
             ),
           ),
@@ -196,14 +197,14 @@ class _ConnectionDialogState extends State<_ConnectionDialog> {
             onChanged: _saving || widget.existing != null
                 ? null
                 : (value) => setState(() => _basic = value),
-            title: const Text('使用用户名和密码'),
+            title: Text(tr('使用用户名和密码')),
           ),
           if (_basic) ...[
             TextField(
               controller: _username,
               enabled: !_saving,
               autocorrect: false,
-              decoration: const InputDecoration(labelText: '用户名'),
+              decoration: InputDecoration(labelText: tr('用户名')),
             ),
             const SizedBox(height: 12),
             TextField(
@@ -211,9 +212,9 @@ class _ConnectionDialogState extends State<_ConnectionDialog> {
               enabled: !_saving,
               obscureText: true,
               enableSuggestions: false,
-              decoration: const InputDecoration(
-                labelText: '密码',
-                helperText: '只保存在此设备的系统安全存储中。',
+              decoration: InputDecoration(
+                labelText: tr('密码'),
+                helperText: tr('只保存在此设备的系统安全存储中。'),
               ),
             ),
           ],
@@ -224,11 +225,11 @@ class _ConnectionDialogState extends State<_ConnectionDialog> {
             onChanged: _saving
                 ? null
                 : (value) => setState(() => _http = value ?? false),
-            title: const Text('允许此连接使用 HTTP'),
-            subtitle: const Text('仅在信任的局域网中使用。HTTP 会明文传输账号及阅读内容。'),
+            title: Text(tr('允许此连接使用 HTTP')),
+            subtitle: Text(tr('仅在信任的局域网中使用。HTTP 会明文传输账号及阅读内容。')),
           ),
           if (widget.existing != null)
-            const Text('地址和账号范围保持不变。换服务器或账号时，请添加新的连接。'),
+            Text(tr('地址和账号范围保持不变。换服务器或账号时，请添加新的连接。')),
           if (_error != null)
             Padding(
               padding: const EdgeInsets.only(top: 12),
@@ -242,12 +243,12 @@ class _ConnectionDialogState extends State<_ConnectionDialog> {
       actions: [
         TextButton(
           onPressed: _saving ? null : () => Navigator.pop(context),
-          child: const Text('取消'),
+          child: Text(tr('取消')),
         ),
         FilledButton(
           onPressed: _saving ? null : _save,
           child: Text(
-            _saving ? '正在保存…' : (widget.browseOnSave ? '保存并浏览' : '保存'),
+            _saving ? '正在保存…' : (widget.browseOnSave ? tr('保存并浏览') : '保存'),
           ),
         ),
       ],
@@ -309,7 +310,7 @@ class _PromotionDialogState extends State<_PromotionDialog> {
   void _commit() {
     if (_seriesId case final id?
         when widget.isSeriesVisible?.call(id) == false) {
-      setState(() => _error = '请重新选择馆藏作品。');
+      setState(() => _error = tr('请重新选择馆藏作品。'));
       return;
     }
     try {
@@ -326,7 +327,7 @@ class _PromotionDialogState extends State<_PromotionDialog> {
       setState(
         () => _error = problem is StateError
             ? problem.message
-            : '未能加入馆藏，请检查输入并重试。',
+            : tr('未能加入馆藏，请检查输入并重试。'),
       );
     }
   }
@@ -337,22 +338,19 @@ class _PromotionDialogState extends State<_PromotionDialog> {
         .where((item) => item.series.id == _seriesId)
         .firstOrNull;
     return CNDialog(
-      title: const Text('确认加入馆藏'),
+      title: Text(tr('确认加入馆藏')),
       content: Column(
         mainAxisSize: MainAxisSize.min,
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          const Text('保留当前阅读版本、进度和笔记。只确认归属，不替换已有文件或已整理的资料。'),
+          Text(tr('保留当前阅读版本、进度和笔记。只确认归属，不替换已有文件或已整理的资料。')),
           const SizedBox(height: 16),
           CNDropdownButtonFormField<SeriesId?>(
             initialValue: _seriesId,
             isExpanded: true,
             decoration: const InputDecoration(labelText: '作品'),
             items: [
-              const DropdownMenuItem<SeriesId?>(
-                value: null,
-                child: Text('新建作品'),
-              ),
+              DropdownMenuItem<SeriesId?>(value: null, child: Text(tr('新建作品'))),
               for (final item in _series)
                 DropdownMenuItem(
                   value: item.series.id,
@@ -372,18 +370,18 @@ class _PromotionDialogState extends State<_PromotionDialog> {
           if (_seriesId == null)
             TextField(
               controller: _newTitle,
-              decoration: const InputDecoration(labelText: '作品名称'),
+              decoration: InputDecoration(labelText: tr('作品名称')),
             ),
           if (selected != null)
             CNDropdownButtonFormField<PublicationId?>(
               key: ValueKey(_seriesId),
               initialValue: _publicationId,
               isExpanded: true,
-              decoration: const InputDecoration(labelText: '卷册归属'),
+              decoration: InputDecoration(labelText: tr('卷册归属')),
               items: [
-                const DropdownMenuItem<PublicationId?>(
+                DropdownMenuItem<PublicationId?>(
                   value: null,
-                  child: Text('作为独立条目加入（卷号未知）'),
+                  child: Text(tr('作为独立条目加入（卷号未知）')),
                 ),
                 for (final item in selected.publications)
                   DropdownMenuItem(
@@ -401,10 +399,10 @@ class _PromotionDialogState extends State<_PromotionDialog> {
           if (_publicationId == null)
             TextField(
               controller: _publicationTitle,
-              decoration: const InputDecoration(labelText: '条目标题'),
+              decoration: InputDecoration(labelText: tr('条目标题')),
             ),
           const SizedBox(height: 12),
-          const Text('在线条目及其笔记暂仅在本机保留，完整书库备份包含这些记录。'),
+          Text(tr('在线条目及其笔记暂仅在本机保留，完整书库备份包含这些记录。')),
           if (_error != null)
             Padding(
               padding: const EdgeInsets.only(top: 12),
@@ -418,9 +416,9 @@ class _PromotionDialogState extends State<_PromotionDialog> {
       actions: [
         TextButton(
           onPressed: () => Navigator.pop(context, false),
-          child: const Text('取消'),
+          child: Text(tr('取消')),
         ),
-        FilledButton(onPressed: _commit, child: const Text('确认加入')),
+        FilledButton(onPressed: _commit, child: Text(tr('确认加入'))),
       ],
     );
   }
@@ -435,23 +433,28 @@ Future<bool> confirmCatalogDownload(
       .documentById(resource.documentId)
       ?.expectedRemoteSize;
   final sizeMessage = size != null && size > 0
-      ? '服务器报告的文件大小约 ${(size / (1024 * 1024)).toStringAsFixed(1)} MiB。'
-      : '当前尚未确认文件大小。';
+      ? trf('服务器报告的文件大小约 {toStringAsFixed} MiB。', {
+          'toStringAsFixed': (size / (1024 * 1024)).toStringAsFixed(1),
+        })
+      : tr('当前尚未确认文件大小。');
   final confirmed = await showDialog<bool>(
     context: context,
     builder: (_) => CNDialog(
-      title: const Text('准备完整文件'),
+      title: Text(tr('准备完整文件')),
       content: Text(
-        '将获取整本文件。$sizeMessage 可能需要较长时间和较多空间。\n\n下载通过现有队列进行，完成校验后才可离线阅读。下载不会自动加入馆藏。',
+        trf(
+          '将获取整本文件。{sizeMessage} 可能需要较长时间和较多空间。\n\n下载通过现有队列进行，完成校验后才可离线阅读。下载不会自动加入馆藏。',
+          {'sizeMessage': sizeMessage},
+        ),
       ),
       actions: [
         TextButton(
           onPressed: () => Navigator.pop(context, false),
-          child: const Text('取消'),
+          child: Text(tr('取消')),
         ),
         FilledButton(
           onPressed: () => Navigator.pop(context, true),
-          child: const Text('加入下载队列'),
+          child: Text(tr('加入下载队列')),
         ),
       ],
     ),
@@ -465,18 +468,20 @@ Future<bool> confirmCatalogNewVersion(BuildContext context) async =>
     await showDialog<bool>(
       context: context,
       builder: (context) => CNDialog(
-        title: const Text('建立新的阅读版本？'),
-        content: const Text(
-          '用于服务器替换文件、插页或重排后的人工确认。旧进度、笔记和摘录保留在旧版本，不会按页码或百分比迁移。新版本从第一页开始，馆藏归属需要另行确认。',
+        title: Text(tr('建立新的阅读版本？')),
+        content: Text(
+          tr(
+            '用于服务器替换文件、插页或重排后的人工确认。旧进度、笔记和摘录保留在旧版本，不会按页码或百分比迁移。新版本从第一页开始，馆藏归属需要另行确认。',
+          ),
         ),
         actions: [
           TextButton(
             onPressed: () => Navigator.pop(context, false),
-            child: const Text('取消'),
+            child: Text(tr('取消')),
           ),
           FilledButton(
             onPressed: () => Navigator.pop(context, true),
-            child: const Text('保留旧记录并打开新版本'),
+            child: Text(tr('保留旧记录并打开新版本')),
           ),
         ],
       ),

@@ -1,3 +1,4 @@
+// l10n-ignore-file
 import 'package:path/path.dart' as p;
 
 import 'edition_tags.dart'

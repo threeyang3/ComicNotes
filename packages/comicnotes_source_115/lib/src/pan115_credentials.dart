@@ -68,19 +68,19 @@ final class Pan115Credentials {
         AccountProblem.timeout => _timeout,
         AccountProblem.unavailable => _unavailable,
         AccountProblem.writeFailed when _permanentProblem == null =>
-          const SourceException(
+          SourceException(
             kind: SourceErrorKind.unavailable,
-            message: '暂时无法保存115续期状态，请重试。',
+            message: tr('暂时无法保存115续期状态，请重试。'),
             retryable: true,
           ),
-        AccountProblem.writeFailed => const SourceException(
+        AccountProblem.writeFailed => SourceException(
           kind: SourceErrorKind.unauthorized,
-          message: '115 登录信息未能保存，请更新授权。',
+          message: tr('115 登录信息未能保存，请更新授权。'),
           retryable: false,
         ),
-        AccountProblem.repairRequired => const SourceException(
+        AccountProblem.repairRequired => SourceException(
           kind: SourceErrorKind.unauthorized,
-          message: '无法确认115续期结果，请更新授权。',
+          message: tr('无法确认115续期结果，请更新授权。'),
           retryable: false,
         ),
         _ => _protocol,

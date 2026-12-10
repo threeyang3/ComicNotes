@@ -1,16 +1,26 @@
+import 'package:comicnotes_l10n/comicnotes_l10n.dart';
 import 'package:comicnotes_sources/comicnotes_sources.dart';
 
 import '../discovery/bangumi_account.dart';
 import '../sources/sources_controller.dart';
 import 'settings_status.dart';
 
-const _cloudLabels = {
-  'baidu': '百度网盘',
-  '115': '115网盘',
-  'nutstore': '坚果云',
+const _rawCloudLabels = {
+  'baidu': '百度网盘', // l10n-ignore
+  '115': '115网盘', // l10n-ignore
+  'nutstore': '坚果云', // l10n-ignore
   'onedrive': 'OneDrive',
   'webdav': 'WebDAV',
-  'quark': '夸克网盘',
+  'quark': '夸克网盘', // l10n-ignore
+};
+
+Map<String, String> get _cloudLabels => {
+  'baidu': tr('百度网盘'),
+  '115': tr('115网盘'),
+  'nutstore': tr('坚果云'),
+  'onedrive': 'OneDrive',
+  'webdav': 'WebDAV',
+  'quark': tr('夸克网盘'),
 };
 
 /// The username or display name already saved when the source was connected.
@@ -20,13 +30,19 @@ String? savedCloudAccountName(SourceAccount account) {
     return id.isEmpty ? null : id;
   }
   final label = _cloudLabels[account.provider];
+  final rawLabel = _rawCloudLabels[account.provider];
   final name = account.displayName.trim();
   if (label == null ||
       name.isEmpty ||
       name == id ||
       name == label ||
-      (account.provider == 'baidu' && name == '百度账号 $id') ||
-      (account.provider == 'quark' && name == '夸克网盘（实验性）')) {
+      name == rawLabel ||
+      (account.provider == 'baidu' &&
+          (name == '百度账号 $id' || // l10n-ignore
+              name == trf('百度账号 {accountId}', {'accountId': id}))) ||
+      (account.provider == 'quark' &&
+          (name == '夸克网盘（实验性）' || // l10n-ignore
+              name == tr('夸克网盘（实验性）')))) {
     return null;
   }
   return name;
@@ -48,9 +64,9 @@ List<SettingsStatus> cloudAccountSettingsStatuses(SourcesController? sources) {
   if (providers.isEmpty) {
     return [
       restoring
-          ? const SettingsStatus(text: '正在恢复连接', tone: SettingsStatusTone.busy)
-          : const SettingsStatus(
-              text: '未连接任何网盘',
+          ? SettingsStatus(text: tr('正在恢复连接'), tone: SettingsStatusTone.busy)
+          : SettingsStatus(
+              text: tr('未连接任何网盘'),
               tone: SettingsStatusTone.neutral,
             ),
     ];
@@ -91,12 +107,12 @@ SettingsStatus _cloudProviderStatus(
     }
   }
   final (text, tone) = switch ((restoring, needsAttention, connected)) {
-    (true, _, _) => ('正在恢复', SettingsStatusTone.busy),
-    (_, true, 0) => ('连接需处理', SettingsStatusTone.caution),
-    (_, true, _) => ('部分连接需处理', SettingsStatusTone.caution),
-    (_, _, 0) => ('未连接', SettingsStatusTone.neutral),
-    (_, _, 1) => ('已连接', SettingsStatusTone.good),
-    _ => ('$connected 个账号已连接', SettingsStatusTone.good),
+    (true, _, _) => (tr('正在恢复'), SettingsStatusTone.busy),
+    (_, true, 0) => (tr('连接需处理'), SettingsStatusTone.caution),
+    (_, true, _) => (tr('部分连接需处理'), SettingsStatusTone.caution),
+    (_, _, 0) => (tr('未连接'), SettingsStatusTone.neutral),
+    (_, _, 1) => (tr('已连接'), SettingsStatusTone.good),
+    _ => (trf('{count} 个账号已连接', {'count': connected}), SettingsStatusTone.good),
   };
   return SettingsStatus(
     label: label,
@@ -123,23 +139,20 @@ SettingsStatus bangumiSettingsStatus(BangumiAccount model) {
   };
   if (model.busy) {
     return SettingsStatus(
-      text: '正在处理',
+      text: tr('正在处理'),
       tone: SettingsStatusTone.busy,
       accountNames: accountNames,
     );
   }
   if (profile != null) {
     return SettingsStatus(
-      text: '已连接',
+      text: tr('已连接'),
       tone: SettingsStatusTone.good,
       accountNames: accountNames,
     );
   }
   if (model.restoreError != null || model.hasSavedCredentials) {
-    return const SettingsStatus(
-      text: '连接需处理',
-      tone: SettingsStatusTone.caution,
-    );
+    return SettingsStatus(text: tr('连接需处理'), tone: SettingsStatusTone.caution);
   }
-  return const SettingsStatus(text: '未连接', tone: SettingsStatusTone.neutral);
+  return SettingsStatus(text: tr('未连接'), tone: SettingsStatusTone.neutral);
 }

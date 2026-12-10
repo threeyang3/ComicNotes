@@ -20,6 +20,7 @@ import 'package:comicnotes_library/comicnotes_library.dart';
 import 'package:comicnotes_design/comicnotes_design.dart';
 import 'sources_controller.dart';
 import 'source_errors.dart';
+import 'package:comicnotes_l10n/comicnotes_l10n.dart';
 
 part 'sources_phone.dart';
 
@@ -139,35 +140,43 @@ class _SourcesScreenState extends State<SourcesScreen> {
         ? matches.single.series.title
         : dialog.suggestedSeries;
     final values = await CNNativeForms.show(
-      title: dialog.count == null ? '加入资料库' : '导入 ${dialog.count} 本漫画',
+      title: dialog.count == null
+          ? tr('加入资料库')
+          : trf('导入 {count} 本漫画', {'count': dialog.count}),
       message: [
         ?dialog.folderMessage,
-        '加入书库后后台准备页数和封面，打开时优先加载。',
-        '初始预览（按所选系列统一命名）',
+        tr('加入书库后后台准备页数和封面，打开时优先加载。'),
+        tr('初始预览（按所选系列统一命名）'),
         for (final (file, hint) in dialog.books.take(3))
           '${_previewTitle(seriesTitle, hint)}\n${_previewDetails(file, hint)}',
-        if (dialog.books.length > 3) '另有 ${dialog.books.length - 3} 本',
+        if (dialog.books.length > 3)
+          trf('另有 {booksLength} 本', {'booksLength': dialog.books.length - 3}),
       ].join('\n\n'),
-      submit: '加入书库',
+      submit: tr('加入书库'),
       fields: [
         {
           'id': 'series',
           'label': '目标系列',
           'value': selected,
           'options': [
-            {'value': '', 'label': '新建系列'},
+            {'value': '', 'label': tr('新建系列')},
             for (final s in dialog.publicSeries)
               {'value': s.series.id.value, 'label': s.series.title},
           ],
         },
         {
           'id': 'newSeries',
-          'label': '新系列名称（仅新建时填写）',
+          'label': tr('新系列名称（仅新建时填写）'),
           'value': dialog.suggestedSeries,
           'requiredWhen': 'series',
         },
         if (dialog.count == null)
-          {'id': 'title', 'label': '卷册标题', 'value': title, 'required': true},
+          {
+            'id': 'title',
+            'label': tr('卷册标题'),
+            'value': title,
+            'required': true,
+          },
       ],
     );
     if (values == null) return null;
@@ -210,7 +219,7 @@ class _SourcesScreenState extends State<SourcesScreen> {
     if (books.isEmpty) {
       cnShowNotice(
         context,
-        const CNNotice(title: '此文件夹及其子文件夹没有可导入的漫画。', kind: CNNoticeKind.info),
+        CNNotice(title: tr('此文件夹及其子文件夹没有可导入的漫画。'), kind: CNNoticeKind.info),
         replaceCurrent: true,
       );
       return;
@@ -276,12 +285,19 @@ class _SourcesScreenState extends State<SourcesScreen> {
     final failed = results.where((r) => r.error != null).length;
     if (CNNativeForms.available) {
       await CNNativePanel(
-        title: '导入结果',
+        title: tr('导入结果'),
         items: [
           {
             'type': 'heading',
-            'label':
-                '新增 $added 本，已在资料库 $existing 本，失败 $failed 本，未处理 ${files.length - results.length} 本。',
+            'label': trf(
+              '新增 {added} 本，已在资料库 {existing} 本，失败 {failed} 本，未处理 {resultsLength} 本。',
+              {
+                'added': added,
+                'existing': existing,
+                'failed': failed,
+                'resultsLength': files.length - results.length,
+              },
+            ),
           },
           for (final item in results) {'label': _batchResultLabel(item)},
         ],
@@ -292,7 +308,7 @@ class _SourcesScreenState extends State<SourcesScreen> {
     await showDialog<void>(
       context: context,
       builder: (context) => CNDialog(
-        title: const Text('导入结果'),
+        title: Text(tr('导入结果')),
         content: SizedBox(
           width: 460,
           child: SingleChildScrollView(
@@ -301,7 +317,15 @@ class _SourcesScreenState extends State<SourcesScreen> {
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
                 Text(
-                  '新增 $added 本，已在资料库 $existing 本，失败 $failed 本，未处理 ${files.length - results.length} 本。',
+                  trf(
+                    '新增 {added} 本，已在资料库 {existing} 本，失败 {failed} 本，未处理 {resultsLength} 本。',
+                    {
+                      'added': added,
+                      'existing': existing,
+                      'failed': failed,
+                      'resultsLength': files.length - results.length,
+                    },
+                  ),
                 ),
                 const SizedBox(height: 12),
                 for (final item in results)
@@ -316,7 +340,7 @@ class _SourcesScreenState extends State<SourcesScreen> {
         actions: [
           TextButton(
             onPressed: () => Navigator.pop(context),
-            child: const Text('完成'),
+            child: Text(tr('完成')),
           ),
         ],
       ),
@@ -418,35 +442,35 @@ class _SourcesScreenState extends State<SourcesScreen> {
       final actions = [
         if (widget.onOnlineCatalogs != null)
           IconButton(
-            tooltip: '在线书库（OPDS）',
+            tooltip: tr('在线书库（OPDS）'),
             style: touchStyle,
             onPressed: widget.onOnlineCatalogs,
             icon: const Icon(CupertinoIcons.globe, size: 20),
           ),
         if (model.discovery != null)
           CNPopupMenuButton<String>(
-            tooltip: '漫画目录',
+            tooltip: tr('漫画目录'),
             style: touchStyle,
             icon: const Icon(CupertinoIcons.folder_badge_plus, size: 20),
             itemBuilder: (_) => [
               PopupMenuItem(
                 value: 'add',
                 enabled: hasDirectoryBinding && model.path.isNotEmpty,
-                child: const Text('添加为漫画目录'),
+                child: Text(tr('添加为漫画目录')),
               ),
-              const PopupMenuItem(value: 'manage', child: Text('管理漫画目录')),
+              PopupMenuItem(value: 'manage', child: Text(tr('管理漫画目录'))),
             ],
             onSelected: (action) => _openDiscovery(add: action == 'add'),
           ),
         if (sources.isNotEmpty && widget.onSettings != null)
           IconButton(
-            tooltip: '管理网盘账号',
+            tooltip: tr('管理网盘账号'),
             style: touchStyle,
             onPressed: model.adding ? null : widget.onSettings,
             icon: const Icon(CupertinoIcons.person_crop_circle, size: 19),
           ),
         IconButton(
-          tooltip: '刷新目录',
+          tooltip: tr('刷新目录'),
           style: touchStyle,
           onPressed: !hasDirectoryBinding || model.adding
               ? null
@@ -494,7 +518,7 @@ class _SourcesScreenState extends State<SourcesScreen> {
                 Padding(
                   padding: const EdgeInsets.only(top: 8),
                   child: Text(
-                    '全盘搜索：$query（首批结果）',
+                    trf('全盘搜索：{query}（首批结果）', {'query': query}),
                     maxLines: 1,
                     overflow: TextOverflow.ellipsis,
                     style: TextStyle(
@@ -544,8 +568,12 @@ class _SourcesScreenState extends State<SourcesScreen> {
                       padding: const EdgeInsets.symmetric(vertical: 10),
                       child: Text(
                         _selected.isEmpty
-                            ? '${visible.length} 个项目'
-                            : '已选择 ${_selected.length} 本',
+                            ? trf('{visibleLength} 个项目', {
+                                'visibleLength': visible.length,
+                              })
+                            : trf('已选择 {_selectedLength} 本', {
+                                '_selectedLength': _selected.length,
+                              }),
                         style: TextStyle(
                           fontSize: 12,
                           color: palette.textSecondary,
@@ -564,8 +592,8 @@ class _SourcesScreenState extends State<SourcesScreen> {
                                         model.state != DirectoryState.empty)
                                 ? null
                                 : () => _addFolder(model.path.last),
-                            child: const Text(
-                              '导入当前文件夹',
+                            child: Text(
+                              tr('导入当前文件夹'),
                               style: TextStyle(fontSize: 12),
                             ),
                           ),
@@ -574,8 +602,8 @@ class _SourcesScreenState extends State<SourcesScreen> {
                             onPressed: model.adding
                                 ? null
                                 : () => _selectAll(selectable),
-                            child: const Text(
-                              '选择可导入漫画',
+                            child: Text(
+                              tr('选择可导入漫画'),
                               style: TextStyle(fontSize: 12),
                             ),
                           ),
@@ -584,8 +612,8 @@ class _SourcesScreenState extends State<SourcesScreen> {
                             onPressed: model.adding
                                 ? null
                                 : () => setState(_selected.clear),
-                            child: const Text(
-                              '清除选择',
+                            child: Text(
+                              tr('清除选择'),
                               style: TextStyle(fontSize: 12),
                             ),
                           ),
@@ -594,7 +622,9 @@ class _SourcesScreenState extends State<SourcesScreen> {
                                 ? null
                                 : _addSelected,
                             child: Text(
-                              '导入所选 ${_selected.length} 本',
+                              trf('导入所选 {_selectedLength} 本', {
+                                '_selectedLength': _selected.length,
+                              }),
                               style: const TextStyle(fontSize: 12),
                             ),
                           ),
@@ -636,18 +666,20 @@ class _SourcesScreenState extends State<SourcesScreen> {
         ),
       ),
       DirectoryState.empty => CNEmptyState(
-        title: '空目录',
+        title: tr('空目录'),
         icon: widget.phone
             ? _phoneEmptyIcon('folder', CupertinoIcons.folder, palette.accent)
             : const Icon(CupertinoIcons.folder, size: 32),
       ),
       DirectoryState.idle => CNEmptyState(
         title: model.restoring
-            ? '正在恢复来源，请稍候…'
+            ? tr('正在恢复来源，请稍候…')
             : !hasSources
-            ? '尚无网盘来源'
-            : '选择一个来源',
-        description: !model.restoring && !hasSources ? '连接网盘账号后即可浏览漫画。' : null,
+            ? tr('尚无网盘来源')
+            : tr('选择一个来源'),
+        description: !model.restoring && !hasSources
+            ? tr('连接网盘账号后即可浏览漫画。')
+            : null,
         icon: widget.phone
             ? _phoneEmptyIcon('icloud', CupertinoIcons.cloud, palette.accent)
             : Icon(CupertinoIcons.cloud, size: 32, color: palette.textTertiary),
@@ -662,12 +694,12 @@ class _SourcesScreenState extends State<SourcesScreen> {
                         size: 15,
                       )
                     : const Icon(CupertinoIcons.plus, size: 16),
-                label: const Text('连接网盘账号'),
+                label: Text(tr('连接网盘账号')),
               )
             : null,
       ),
       DirectoryState.error => CNEmptyState(
-        title: '无法打开网盘来源',
+        title: tr('无法打开网盘来源'),
         description: model.error?.isNotEmpty == true ? model.error : null,
         icon: widget.phone
             ? _phoneEmptyIcon(
@@ -690,8 +722,8 @@ class _SourcesScreenState extends State<SourcesScreen> {
             : null,
       ),
       DirectoryState.ready when visible.isEmpty => CNEmptyState(
-        title: _query.isEmpty ? '此目录没有漫画' : '没有匹配的文件',
-        description: _query.isEmpty ? '可以返回上一级浏览其他文件夹。' : '试试其他名称。',
+        title: _query.isEmpty ? tr('此目录没有漫画') : tr('没有匹配的文件'),
+        description: _query.isEmpty ? tr('可以返回上一级浏览其他文件夹。') : tr('试试其他名称。'),
       ),
       DirectoryState.ready => null,
     };
@@ -730,15 +762,22 @@ class _SourcesScreenState extends State<SourcesScreen> {
           Expanded(
             child: Text(
               model.scanningFolder
-                  ? '正在查找文件夹中的漫画…'
+                  ? tr('正在查找文件夹中的漫画…')
                   : model.batchTotal == 0
-                  ? '正在加入书库…'
-                  : '正在导入 ${model.batchCompleted + 1} / ${model.batchTotal} · ${model.importingName ?? ''}',
+                  ? tr('正在加入书库…')
+                  : trf(
+                      '正在导入 {batchCompleted} / {batchTotal} · {importingName}',
+                      {
+                        'batchCompleted': model.batchCompleted + 1,
+                        'batchTotal': model.batchTotal,
+                        'importingName': model.importingName ?? '',
+                      },
+                    ),
               overflow: TextOverflow.ellipsis,
               style: const TextStyle(fontSize: 12),
             ),
           ),
-          TextButton(onPressed: model.cancelAdd, child: const Text('取消添加')),
+          TextButton(onPressed: model.cancelAdd, child: Text(tr('取消添加'))),
         ],
       ),
     ],
@@ -856,7 +895,7 @@ class _SourcesScreenState extends State<SourcesScreen> {
     final path = Row(
       children: [
         IconButton(
-          tooltip: '上一级',
+          tooltip: tr('上一级'),
           visualDensity: VisualDensity.compact,
           onPressed: !canNavigate || model.path.length < 2
               ? null
@@ -886,7 +925,7 @@ class _SourcesScreenState extends State<SourcesScreen> {
                         Padding(
                           padding: const EdgeInsets.symmetric(horizontal: 8),
                           child: Text(
-                            i == 0 ? '根目录' : model.path[i].name,
+                            i == 0 ? tr('根目录') : model.path[i].name,
                             style: TextStyle(
                               fontSize: 13,
                               fontWeight: FontWeight.w600,
@@ -911,7 +950,7 @@ class _SourcesScreenState extends State<SourcesScreen> {
                                   _navigate();
                                   model.goTo(i);
                                 },
-                          child: Text(i == 0 ? '根目录' : model.path[i].name),
+                          child: Text(i == 0 ? tr('根目录') : model.path[i].name),
                         ),
                     ],
                   ],
@@ -922,7 +961,7 @@ class _SourcesScreenState extends State<SourcesScreen> {
         ),
         if (settings != null && folder != null)
           IconButton(
-            tooltip: '文件夹设置',
+            tooltip: tr('文件夹设置'),
             onPressed: canNavigate
                 ? () async {
                     if (await editFolderSettings(context, settings, folder) &&
@@ -962,8 +1001,8 @@ class _SourcesScreenState extends State<SourcesScreen> {
       context,
       compact: !widget.phone,
       hint: model.canSearchQuark
-          ? (widget.phone ? '筛选目录，轻点搜索查全盘' : '筛选目录，回车搜全盘')
-          : '搜索当前目录',
+          ? (widget.phone ? tr('筛选目录，轻点搜索查全盘') : tr('筛选目录，回车搜全盘'))
+          : tr('搜索当前目录'),
       onClear: _query.isEmpty
           ? null
           : () {
@@ -1001,9 +1040,9 @@ class _SourcesScreenState extends State<SourcesScreen> {
         child: _SourceColumns(
           compact: compact,
           name: Text('名称', style: style),
-          size: Text('大小', textAlign: TextAlign.right, style: style),
-          status: Text('状态', style: style),
-          actions: Text('操作', textAlign: TextAlign.center, style: style),
+          size: Text(tr('大小'), textAlign: TextAlign.right, style: style),
+          status: Text(tr('状态'), style: style),
+          actions: Text(tr('操作'), textAlign: TextAlign.center, style: style),
         ),
       ),
     );
@@ -1078,11 +1117,11 @@ class _SourcesScreenState extends State<SourcesScreen> {
     final status = directory
         ? null
         : unavailable != null
-        ? '暂不支持'
+        ? tr('暂不支持')
         : issue != null
-        ? '匹配冲突'
+        ? tr('匹配冲突')
         : saved != null
-        ? '已入库'
+        ? tr('已入库')
         : null;
     if (widget.phone) {
       final detail = [
@@ -1211,7 +1250,7 @@ class _SourcesScreenState extends State<SourcesScreen> {
                                   DirectoryCrumb(entry.name, entry.locator),
                                 )
                               : null,
-                          child: const Text('导入文件夹'),
+                          child: Text(tr('导入文件夹')),
                         ),
                         Icon(
                           CupertinoIcons.chevron_right,
@@ -1228,12 +1267,14 @@ class _SourcesScreenState extends State<SourcesScreen> {
                           TextButton(
                             style: actionStyle,
                             onPressed: read,
-                            child: const Text('临时阅读'),
+                            child: Text(tr('临时阅读')),
                           ),
                         TextButton(
                           style: actionStyle,
                           onPressed: action,
-                          child: Text(saved != null ? '在书库显示' : '加入资料库'),
+                          child: Text(
+                            saved != null ? tr('在书库显示') : tr('加入资料库'),
+                          ),
                         ),
                       ],
                     )
@@ -1298,8 +1339,8 @@ String _batchResultLabel(BatchImportItem item) {
       ?fileEdition(result.entry),
       result.entry.document.format.name.toUpperCase(),
     ].join(' · '),
-    '原文件：${item.file.name}',
-    result.created ? '已加入书库' : '已在资料库，保留原有系列与进度',
+    trf('原文件：{fileName}', {'fileName': item.file.name}),
+    result.created ? tr('已加入书库') : tr('已在资料库，保留原有系列与进度'),
   ].join('\n');
 }
 
@@ -1324,9 +1365,9 @@ String _previewDetails(
     [
       ?hint.edition,
       if (format != null) format.name.toUpperCase(),
-      if (number == null) '卷号待确认',
+      if (number == null) tr('卷号待确认'),
     ].join(' · '),
-    '原文件：${file.name}',
+    trf('原文件：{fileName}', {'fileName': file.name}),
   ].join('\n');
 }
 
@@ -1357,8 +1398,9 @@ class _AddRemoteDialog extends StatefulWidget {
   Iterable<SeriesSummary> get publicSeries => catalog.seriesSummaries.where(
     (summary) => privacy?.isPrivate(summary.series.id) != true,
   );
-  String? get folderMessage =>
-      folderName == null ? null : '来自「$folderName」，包含子文件夹中的漫画。';
+  String? get folderMessage => folderName == null
+      ? null
+      : trf('来自「{folderName}」，包含子文件夹中的漫画。', {'folderName': folderName});
   String get initialVolumeTitle => books.first.$2.withEdition(null).publication;
 
   @override
@@ -1414,7 +1456,9 @@ class _AddRemoteDialogState extends State<_AddRemoteDialog> {
         .title;
     final previewSeries = selectedSeries ?? _series.text.trim();
     final editedTitle = widget.count == null ? _title.text : null;
-    final title = widget.count == null ? '加入资料库' : '导入 ${widget.count} 本漫画';
+    final title = widget.count == null
+        ? tr('加入资料库')
+        : trf('导入 {count} 本漫画', {'count': widget.count});
     final form = Form(
       key: _form,
       child: Column(
@@ -1424,7 +1468,7 @@ class _AddRemoteDialogState extends State<_AddRemoteDialog> {
             Text(message),
             const SizedBox(height: 8),
           ],
-          const Text('加入书库后后台准备页数和封面，打开时优先加载。在线阅读需要联网。'),
+          Text(tr('加入书库后后台准备页数和封面，打开时优先加载。在线阅读需要联网。')),
           const SizedBox(height: 20),
           CNDropdownButtonFormField<SeriesId>(
             key: ValueKey(_selected),
@@ -1432,7 +1476,7 @@ class _AddRemoteDialogState extends State<_AddRemoteDialog> {
             decoration: const InputDecoration(labelText: '目标系列'),
             initialValue: _selected,
             items: [
-              const DropdownMenuItem(value: null, child: Text('新建系列')),
+              DropdownMenuItem(value: null, child: Text(tr('新建系列'))),
               for (final summary in widget.publicSeries)
                 DropdownMenuItem(
                   value: summary.series.id,
@@ -1448,9 +1492,10 @@ class _AddRemoteDialogState extends State<_AddRemoteDialog> {
             const SizedBox(height: 16),
             TextFormField(
               controller: _series,
-              decoration: const InputDecoration(labelText: '新系列标题'),
+              decoration: InputDecoration(labelText: tr('新系列标题')),
               onChanged: (_) => setState(() {}),
-              validator: (v) => v == null || v.trim().isEmpty ? '请填写标题' : null,
+              validator: (v) =>
+                  v == null || v.trim().isEmpty ? tr('请填写标题') : null,
             ),
           ],
           if (widget.count == null) ...[
@@ -1458,9 +1503,10 @@ class _AddRemoteDialogState extends State<_AddRemoteDialog> {
             TextFormField(
               controller: _title,
               autofocus: !widget.phone,
-              decoration: const InputDecoration(labelText: '卷册标题'),
+              decoration: InputDecoration(labelText: tr('卷册标题')),
               onChanged: (_) => setState(() {}),
-              validator: (v) => v == null || v.trim().isEmpty ? '请填写标题' : null,
+              validator: (v) =>
+                  v == null || v.trim().isEmpty ? tr('请填写标题') : null,
               onFieldSubmitted: (_) => _submit(),
             ),
           ],
@@ -1479,11 +1525,16 @@ class _AddRemoteDialogState extends State<_AddRemoteDialog> {
                 overflow: TextOverflow.ellipsis,
               ),
             ),
-          if (widget.books.length > 3) Text('另有 ${widget.books.length - 3} 本'),
+          if (widget.books.length > 3)
+            Text(
+              trf('另有 {booksLength} 本', {
+                'booksLength': widget.books.length - 3,
+              }),
+            ),
         ],
       ),
     );
-    final submit = FilledButton(onPressed: _submit, child: const Text('加入书库'));
+    final submit = FilledButton(onPressed: _submit, child: Text(tr('加入书库')));
     if (widget.phone) {
       final palette = CNPalette.of(context);
       return Padding(
@@ -1515,7 +1566,7 @@ class _AddRemoteDialogState extends State<_AddRemoteDialog> {
                         ),
                         CNGlassCapsule(
                           child: IconButton(
-                            tooltip: '取消',
+                            tooltip: tr('取消'),
                             onPressed: () => Navigator.pop(context),
                             style: _phoneSourceIconButtonStyle,
                             icon: const CNSystemSymbol(
@@ -1556,7 +1607,7 @@ class _AddRemoteDialogState extends State<_AddRemoteDialog> {
       actions: [
         TextButton(
           onPressed: () => Navigator.pop(context),
-          child: const Text('取消'),
+          child: Text(tr('取消')),
         ),
         submit,
       ],

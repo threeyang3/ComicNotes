@@ -1,6 +1,7 @@
 import 'dart:convert';
 import 'dart:math';
 
+import 'package:comicnotes_l10n/comicnotes_l10n.dart';
 import 'package:html/dom.dart' as dom;
 import 'package:html/parser.dart' as html;
 import 'package:xml/xml.dart';
@@ -30,9 +31,9 @@ final class OpdsParser {
     final root = document.rootElement;
     if (root.namespaceUri != atomNamespace ||
         !const {'feed', 'entry'}.contains(root.localName)) {
-      throw const CatalogException(
+      throw CatalogException(
         kind: CatalogErrorKind.unsupported,
-        message: '当前仅支持 OPDS 1.2 Atom 目录',
+        message: tr('当前仅支持 OPDS 1.2 Atom 目录'),
       );
     }
     final base = _base(root, baseUri);
@@ -48,7 +49,7 @@ final class OpdsParser {
     final entries = <CatalogEntry>[];
     final seen = <String>{};
     for (final element in _children(root, 'entry')) {
-      if (entries.length >= maxEntries) throw _invalid('目录单页条目超过限制');
+      if (entries.length >= maxEntries) throw _invalid(tr('目录单页条目超过限制'));
       final entry = _entry(element, _base(element, base), baseUri);
       if (!entry.identityIsStable || seen.add(entry.id)) entries.add(entry);
     }
@@ -72,7 +73,7 @@ final class OpdsParser {
     final root = _document(xml).rootElement;
     if (root.localName != 'OpenSearchDescription' ||
         root.namespaceUri != openSearchNamespace) {
-      throw _invalid('服务器返回的搜索描述无效');
+      throw _invalid(tr('服务器返回的搜索描述无效'));
     }
     final base = _base(root, baseUri);
     for (final child in root.childElements) {
@@ -113,9 +114,9 @@ final class OpdsParser {
         continue;
       }
     }
-    throw const CatalogException(
+    throw CatalogException(
       kind: CatalogErrorKind.unsupported,
-      message: '服务器未提供可用的 OPDS 搜索模板',
+      message: tr('服务器未提供可用的 OPDS 搜索模板'),
     );
   }
 
@@ -139,9 +140,9 @@ final class OpdsParser {
         _ => null,
       };
       if (value == null && !optional) {
-        throw const CatalogException(
+        throw CatalogException(
           kind: CatalogErrorKind.unsupported,
-          message: '搜索模板需要当前不支持的参数',
+          message: tr('搜索模板需要当前不支持的参数'),
         );
       }
       return Uri.encodeComponent(value ?? '');
@@ -151,13 +152,13 @@ final class OpdsParser {
 
   XmlDocument _document(String xml) {
     if (xml.length > maxBytes || utf8.encode(xml).length > maxBytes) {
-      throw _invalid('目录响应超过大小限制');
+      throw _invalid(tr('目录响应超过大小限制'));
     }
     if (RegExp(
       r'<!\s*(DOCTYPE|ENTITY)\b',
       caseSensitive: false,
     ).hasMatch(xml)) {
-      throw _invalid('不接受包含 DTD 或实体声明的目录');
+      throw _invalid(tr('不接受包含 DTD 或实体声明的目录'));
     }
     try {
       var events = 0;
@@ -167,21 +168,21 @@ final class OpdsParser {
         validateDocument: true,
         validateNesting: true,
       )) {
-        if (++events > maxEvents) throw _invalid('目录节点超过限制');
+        if (++events > maxEvents) throw _invalid(tr('目录节点超过限制'));
         if (event is XmlStartElementEvent) {
-          if (depth + 1 > maxDepth) throw _invalid('目录层级超过限制');
+          if (depth + 1 > maxDepth) throw _invalid(tr('目录层级超过限制'));
           if (!event.isSelfClosing) depth++;
         } else if (event is XmlEndElementEvent) {
           depth--;
         } else if (event is XmlDoctypeEvent) {
-          throw _invalid('不接受包含 DTD 的目录');
+          throw _invalid(tr('不接受包含 DTD 的目录'));
         }
       }
       return XmlDocument.parse(xml);
     } on CatalogException {
       rethrow;
     } catch (_) {
-      throw _invalid('目录 XML 无法解析');
+      throw _invalid(tr('目录 XML 无法解析'));
     }
   }
 
@@ -205,7 +206,7 @@ final class OpdsParser {
       );
       final href = child.getAttribute('href');
       if (count == null || count < 1 || count > maxPageCount) {
-        throw _invalid('按页资源的页数无效或超过限制');
+        throw _invalid(tr('按页资源的页数无效或超过限制'));
       }
       if (href == null || !href.contains('{pageNumber}')) continue;
       final template = _resolveTemplate(_base(child, base), href);
@@ -330,24 +331,24 @@ final class OpdsParser {
     if (value == null) return inherited;
     try {
       final resolved = inherited.resolve(value);
-      if (!_isHttpUri(resolved)) throw _invalid('目录 xml:base 地址无效');
+      if (!_isHttpUri(resolved)) throw _invalid(tr('目录 xml:base 地址无效'));
       return resolved;
     } on FormatException {
-      throw _invalid('目录 xml:base 地址无效');
+      throw _invalid(tr('目录 xml:base 地址无效'));
     }
   }
 
   String _resolveTemplate(Uri base, String template) {
-    if (template.length > 8192) throw _invalid('目录地址模板超过限制');
+    if (template.length > 8192) throw _invalid(tr('目录地址模板超过限制'));
     try {
       final uri = base.resolve(template);
-      if (!_isHttpUri(uri)) throw _invalid('目录地址模板无效');
+      if (!_isHttpUri(uri)) throw _invalid(tr('目录地址模板无效'));
       return uri
           .toString()
           .replaceAll(RegExp('%7B', caseSensitive: false), '{')
           .replaceAll(RegExp('%7D', caseSensitive: false), '}');
     } on FormatException {
-      throw _invalid('目录地址模板无效');
+      throw _invalid(tr('目录地址模板无效'));
     }
   }
 
@@ -390,7 +391,7 @@ final class OpdsParser {
           continue;
         }
         if (++nodes > 4096 || item.depth > maxDepth) {
-          throw _invalid('目录简介的 HTML 超过处理限制');
+          throw _invalid(tr('目录简介的 HTML 超过处理限制'));
         }
         if (node is dom.Text) {
           plain.write(node.data);

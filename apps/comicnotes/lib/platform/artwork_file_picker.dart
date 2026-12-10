@@ -1,5 +1,6 @@
 import 'dart:io';
 
+import 'package:comicnotes_l10n/comicnotes_l10n.dart';
 import 'package:file_selector/file_selector.dart';
 import 'package:flutter/services.dart';
 
@@ -12,22 +13,22 @@ Future<XFile?> pickArtworkFile(String confirmButtonText) async {
       return bytes == null ? null : XFile.fromData(bytes);
     } on PlatformException catch (error) {
       if (error.code == 'image_too_large') {
-        throw const FormatException('请选取不超过 40 MB 的图片。');
+        throw FormatException(tr('请选取不超过 40 MB 的图片。'));
       }
       rethrow;
     }
   }
   return openFile(
     confirmButtonText: confirmButtonText,
-    acceptedTypeGroups: const [
+    acceptedTypeGroups: [
       XTypeGroup(
-        label: '图片',
-        uniformTypeIdentifiers: [
+        label: tr('图片'),
+        uniformTypeIdentifiers: const [
           'public.png',
           'public.jpeg',
           'org.webmproject.webp',
         ],
-        extensions: ['png', 'jpg', 'jpeg', 'webp'],
+        extensions: const ['png', 'jpg', 'jpeg', 'webp'],
       ),
     ],
   );

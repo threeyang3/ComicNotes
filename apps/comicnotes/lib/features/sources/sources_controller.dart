@@ -16,6 +16,7 @@ import '../library/import_title.dart';
 import '../folders/folder_settings.dart';
 import '../reader/reader_preferences_store.dart';
 import 'remote_import_titles.dart';
+import 'package:comicnotes_l10n/comicnotes_l10n.dart';
 
 class BrowseSourceInfo {
   const BrowseSourceInfo(
@@ -152,7 +153,7 @@ class SourcesController extends ChangeNotifier {
     } on FileSystemException {
       // The comic is already committed. A preference write must not turn a
       // successful import into a failed item which users retry or duplicate.
-      error = '漫画已加入书库，但本机文件夹设置未能保存。请检查可用空间后重试。';
+      error = tr('漫画已加入书库，但本机文件夹设置未能保存。请检查可用空间后重试。');
     }
   }
 
@@ -409,7 +410,7 @@ class SourcesController extends ChangeNotifier {
         }
       } else if (source.requiresReauthorization) {
         if (previous != null) _releaseDirectory();
-        error = '需要重新授权，请打开账号管理。';
+        error = tr('需要重新授权，请打开账号管理。');
         _directoryNeedsAuthorization = true;
         state = DirectoryState.error;
         _notify();
@@ -417,7 +418,7 @@ class SourcesController extends ChangeNotifier {
       }
     }
     leave();
-    error = '来源已断开或会话已更新，请重新进入。';
+    error = tr('来源已断开或会话已更新，请重新进入。');
     state = DirectoryState.error;
     _notify();
   }

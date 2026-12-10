@@ -7,6 +7,7 @@ import 'package:sqlite3/sqlite3.dart';
 
 import 'database_schema.dart';
 import 'sqlite_document_store.dart';
+import 'package:comicnotes_l10n/comicnotes_l10n.dart';
 
 /// A retained observation, independent of collection membership and downloads.
 final class CatalogSavedEntry {
@@ -112,7 +113,7 @@ final class SqliteCatalogStore {
     if (previous != null &&
         (previous.uri != connection.uri ||
             previous.accountScope != connection.accountScope)) {
-      throw StateError('更换服务器地址或账号需要建立新的连接，原个人记录将保留。');
+      throw StateError(tr('更换服务器地址或账号需要建立新的连接，原个人记录将保留。'));
     }
     final now = DateTime.now().toUtc().toIso8601String();
     _db.execute(
@@ -151,7 +152,7 @@ final class SqliteCatalogStore {
     if (entry.id.isEmpty ||
         entry.id.length > 8192 ||
         entry.title.length > 4096) {
-      throw ArgumentError('目录条目标识或标题超出存储限制');
+      throw ArgumentError(tr('目录条目标识或标题超出存储限制'));
     }
     final current = savedEntry(connection.id, entry.id);
     // Access URLs can contain temporary secrets. Only display metadata enters
@@ -160,7 +161,7 @@ final class SqliteCatalogStore {
     final metadata = current?.entry.mergeDetails(observed) ?? observed;
     final snapshot = jsonEncode(metadata.toJson());
     if (utf8.encode(snapshot).length > 128 * 1024) {
-      throw ArgumentError('目录条目元数据过大');
+      throw ArgumentError(tr('目录条目元数据过大'));
     }
     final now = DateTime.now().toUtc().toIso8601String();
     _db.execute(
@@ -255,21 +256,21 @@ final class SqliteCatalogStore {
     int? expectedRevision,
   }) => _transaction(() {
     final previous = savedEntry(connectionId, entryId);
-    if (previous == null) throw StateError('外部条目不存在');
+    if (previous == null) throw StateError(tr('外部条目不存在'));
     if (expectedRevision != null &&
         previous.snapshotRevision != expectedRevision) {
-      throw StateError('条目已变化，请重新打开编辑窗口');
+      throw StateError(tr('条目已变化，请重新打开编辑窗口'));
     }
     if (title != null && (title.trim().isEmpty || title.length > 4096)) {
-      throw ArgumentError('标题不能为空或过长');
+      throw ArgumentError(tr('标题不能为空或过长'));
     }
     if (summary != null && summary.length > 64000) {
-      throw ArgumentError('简介过长');
+      throw ArgumentError(tr('简介过长'));
     }
     if (coverUri != null &&
         coverUri.scheme != 'file' &&
         coverUri.scheme != 'comicnotes-document') {
-      throw ArgumentError('本地封面须使用已保存的本机图片');
+      throw ArgumentError(tr('本地封面须使用已保存的本机图片'));
     }
     _db.execute(
       '''UPDATE catalog_entries SET
@@ -364,13 +365,13 @@ final class SqliteCatalogStore {
         contentVersion.length > 256 ||
         !RegExp(r'^[A-Za-z0-9:_-]+$').hasMatch(resourceKey) ||
         !RegExp(r'^[A-Za-z0-9:_-]+$').hasMatch(contentVersion)) {
-      throw ArgumentError('阅读资源和版本须使用不含访问地址的稳定本机标识');
+      throw ArgumentError(tr('阅读资源和版本须使用不含访问地址的稳定本机标识'));
     }
     if (document.pageCount != pages.length ||
         document.pageCount > 50000 ||
         pages.map((page) => page.id).toSet().length != pages.length ||
         pages.indexed.any((pair) => pair.$1 != pair.$2.pageIndex)) {
-      throw ArgumentError('文档页数与稳定页面映射不一致');
+      throw ArgumentError(tr('文档页数与稳定页面映射不一致'));
     }
     final existing = _db
         .select(
@@ -384,12 +385,12 @@ final class SqliteCatalogStore {
       if (resource.format != document.format ||
           resource.pageCount != document.pageCount ||
           resource.fingerprint != document.fingerprint) {
-        throw StateError('已保存的内容版本发生变化，请保留旧记录并确认新版本。');
+        throw StateError(tr('已保存的内容版本发生变化，请保留旧记录并确认新版本。'));
       }
       return resource;
     }
     if (_documents.documentById(document.id) != null) {
-      throw StateError('不能将已有文档改绑到另一个在线条目或内容版本。');
+      throw StateError(tr('不能将已有文档改绑到另一个在线条目或内容版本。'));
     }
     remember(connection, entry);
     final now = DateTime.now().toUtc().toIso8601String();
@@ -538,7 +539,8 @@ final class SqliteCatalogStore {
     final result = _transaction(() {
       final resource = resourceForDocument(id);
       final reading = readingEntry(id);
-      if (resource == null || reading == null) throw StateError('外部阅读记录不存在');
+      if (resource == null || reading == null)
+        throw StateError(tr('外部阅读记录不存在'));
       final saved = savedEntry(resource.connectionId, resource.entryId)!;
       final current = _db
           .select(
@@ -551,7 +553,7 @@ final class SqliteCatalogStore {
       if (current != null) return _promotedEntry(reading, current);
       if (expectedSnapshotRevision != null &&
           saved.snapshotRevision != expectedSnapshotRevision) {
-        throw StateError('条目已更新，请重新确认加入馆藏预览。');
+        throw StateError(tr('条目已更新，请重新确认加入馆藏预览。'));
       }
       Row? publication;
       if (publicationId != null) {
@@ -560,7 +562,7 @@ final class SqliteCatalogStore {
         ]).firstOrNull;
         if (publication == null ||
             (seriesId != null && publication['series_id'] != seriesId!.value)) {
-          throw StateError('目标卷册已不存在或已变更归属，请重新选择。');
+          throw StateError(tr('目标卷册已不存在或已变更归属，请重新选择。'));
         }
         seriesId = SeriesId(publication['series_id'] as String);
       }
@@ -568,7 +570,7 @@ final class SqliteCatalogStore {
       if (seriesId == null) {
         final title = newSeriesTitle?.trim();
         if (title == null || title.isEmpty || title.length > 4096) {
-          throw ArgumentError('请确认新作品的名称');
+          throw ArgumentError(tr('请确认新作品的名称'));
         }
         seriesId = SeriesId(generateUuidV4());
         _db.execute(
@@ -583,12 +585,12 @@ final class SqliteCatalogStore {
       } else if (_db.select('SELECT 1 FROM series WHERE id=?', [
         seriesId!.value,
       ]).isEmpty) {
-        throw StateError('目标作品已不存在，请重新选择。');
+        throw StateError(tr('目标作品已不存在，请重新选择。'));
       }
       if (publication == null) {
         final title = publicationTitle?.trim() ?? saved.title;
         if (title.isEmpty || title.length > 4096) {
-          throw ArgumentError('请确认条目标题');
+          throw ArgumentError(tr('请确认条目标题'));
         }
         publicationId = PublicationId(generateUuidV4());
         _db.execute(
@@ -669,7 +671,7 @@ final class SqliteCatalogStore {
         saved.uri != connection.uri ||
         saved.accountScope != connection.accountScope ||
         !isConnected(connection.id)) {
-      throw StateError('在线连接已变更，请重新打开目录。');
+      throw StateError(tr('在线连接已变更，请重新打开目录。'));
     }
   }
 
@@ -686,14 +688,14 @@ final class SqliteCatalogStore {
         uri.hasFragment ||
         (uri.scheme != 'https' && uri.scheme != 'http') ||
         (uri.scheme == 'http' && !connection.allowInsecureHttp)) {
-      throw ArgumentError('在线连接配置无效；HTTP 须对该连接明确授权。');
+      throw ArgumentError(tr('在线连接配置无效；HTTP 须对该连接明确授权。'));
     }
     final sensitive = RegExp(
       r'(token|password|passwd|secret|credential|api[_-]?key|signature|authorization)',
       caseSensitive: false,
     );
     if (uri.queryParameters.keys.any(sensitive.hasMatch)) {
-      throw ArgumentError('连接地址不能包含凭据，请使用用户名密码配置。');
+      throw ArgumentError(tr('连接地址不能包含凭据，请使用用户名密码配置。'));
     }
   }
 

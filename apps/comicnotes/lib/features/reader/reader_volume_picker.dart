@@ -1,4 +1,5 @@
 import 'package:comicnotes_design/comicnotes_design.dart';
+import 'package:comicnotes_l10n/comicnotes_l10n.dart';
 import 'package:comicnotes_library/comicnotes_library.dart';
 import 'package:flutter/material.dart';
 
@@ -74,7 +75,7 @@ Future<ReaderVolumeSelection?> showReaderVolumePicker(
             children: [
               Expanded(
                 child: Text(
-                  '选择卷册',
+                  tr('选择卷册'),
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
                   style: CNTypography.title.copyWith(
@@ -89,7 +90,7 @@ Future<ReaderVolumeSelection?> showReaderVolumePicker(
                   alignment: Alignment.centerRight,
                   child: CNPopupMenuButton<_EditionFilter>(
                     key: const ValueKey('reader-volume-edition'),
-                    tooltip: '选择版别',
+                    tooltip: tr('选择版别'),
                     position: PopupMenuPosition.under,
                     constraints: const BoxConstraints(
                       minWidth: 148,
@@ -137,7 +138,7 @@ Future<ReaderVolumeSelection?> showReaderVolumePicker(
               ),
               const SizedBox(width: 4),
               IconButton(
-                tooltip: '取消换卷',
+                tooltip: tr('取消换卷'),
                 style: mac ? CNCompactWindowToolbar.buttonStyle(context) : null,
                 onPressed: () => Navigator.pop(context),
                 icon: const Icon(CupertinoIcons.xmark, size: 14),
@@ -158,9 +159,9 @@ Future<ReaderVolumeSelection?> showReaderVolumePicker(
                     padding: const EdgeInsets.fromLTRB(10, 4, 10, 12),
                     children: [
                       for (final (label, entries) in [
-                        ('编号卷册', numbered),
-                        ('其他卷册', other),
-                        ('其他版别', otherEditions),
+                        (tr('编号卷册'), numbered),
+                        (tr('其他卷册'), other),
+                        (tr('其他版别'), otherEditions),
                       ])
                         if (entries.isNotEmpty) ...[
                           Padding(
@@ -206,7 +207,7 @@ class _EditionFilterLabel extends StatelessWidget {
       return EditionTags(edition: edition, compact: compact);
     }
     return Text(
-      filter.all ? '全部版别' : '未标注版别',
+      filter.all ? tr('全部版别') : tr('未标注版别'),
       maxLines: 1,
       overflow: TextOverflow.ellipsis,
       style: CNTypography.bodySecondary.copyWith(
@@ -281,7 +282,9 @@ class _VolumeRow extends StatelessWidget {
               child: EditionTags.labels(editionTags),
             ),
           Text(
-            needsNumberConfirmation ? '卷号待确认 · $details' : details,
+            needsNumberConfirmation
+                ? trf('卷号待确认 · {details}', {'details': details})
+                : details,
             maxLines: 1,
             overflow: TextOverflow.ellipsis,
             style: CNTypography.bodySecondary.copyWith(
@@ -293,7 +296,7 @@ class _VolumeRow extends StatelessWidget {
       ),
       trailing: isCurrent
           ? Text(
-              '当前阅读',
+              tr('当前阅读'),
               style: TextStyle(
                 color: palette.accent,
                 fontSize: 12,

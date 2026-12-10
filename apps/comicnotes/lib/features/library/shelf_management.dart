@@ -1,5 +1,6 @@
 import 'package:comicnotes_core/comicnotes_core.dart';
 import 'package:comicnotes_design/comicnotes_design.dart';
+import 'package:comicnotes_l10n/comicnotes_l10n.dart';
 import 'package:comicnotes_library/comicnotes_library.dart';
 import 'package:flutter/material.dart';
 
@@ -19,30 +20,30 @@ List<PopupMenuEntry<LibraryShelfAction>> libraryShelfActionItems(
   libraryContextMenuItem(
     value: LibraryShelfAction.rename,
     icon: CupertinoIcons.pencil,
-    label: '重命名书架',
+    label: tr('重命名书架'),
   ),
   libraryContextMenuItem(
     value: LibraryShelfAction.changeIcon,
     icon: CupertinoIcons.paintbrush,
-    label: '更换书架图标…',
+    label: tr('更换书架图标…'),
   ),
   libraryContextMenuItem(
     value: LibraryShelfAction.moveUp,
     enabled: shelves.first.id != shelf.id,
     icon: CupertinoIcons.arrow_up,
-    label: '上移',
+    label: tr('上移'),
   ),
   libraryContextMenuItem(
     value: LibraryShelfAction.moveDown,
     enabled: shelves.last.id != shelf.id,
     icon: CupertinoIcons.arrow_down,
-    label: '下移',
+    label: tr('下移'),
   ),
   const PopupMenuDivider(),
   libraryContextMenuItem(
     value: LibraryShelfAction.delete,
     icon: CupertinoIcons.trash,
-    label: '删除书架',
+    label: tr('删除书架'),
     foregroundColor: Theme.of(context).colorScheme.error,
   ),
 ];
@@ -89,7 +90,7 @@ Future<ShelfGlyph?> chooseLibraryShelfIcon(
     context: context,
     builder: (context) => StatefulBuilder(
       builder: (context, setState) => CNDialog(
-        title: const Text('更换书架图标'),
+        title: Text(tr('更换书架图标')),
         maxWidth: 380,
         content: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
@@ -125,11 +126,11 @@ Future<ShelfGlyph?> chooseLibraryShelfIcon(
         actions: [
           TextButton(
             onPressed: () => Navigator.pop(context),
-            child: const Text('取消'),
+            child: Text(tr('取消')),
           ),
           FilledButton(
             onPressed: () => Navigator.pop(context, selected),
-            child: const Text('保存'),
+            child: Text(tr('保存')),
           ),
         ],
       ),
@@ -145,12 +146,12 @@ Future<void> renameLibraryShelf(
   String? title;
   if (CNNativeForms.available) {
     final values = await CNNativeForms.show(
-      title: '重命名书架',
+      title: tr('重命名书架'),
       inlineTitle: true,
       fields: [
         {
           'id': 'title',
-          'label': '书架名称',
+          'label': tr('书架名称'),
           'value': shelf.title,
           'required': true,
         },
@@ -163,27 +164,28 @@ Future<void> renameLibraryShelf(
     title = await showDialog<String>(
       context: context,
       builder: (context) => CNDialog(
-        title: const Text('重命名书架'),
+        title: Text(tr('重命名书架')),
         content: Form(
           key: form,
           child: TextFormField(
             initialValue: shelf.title,
             autofocus: true,
-            decoration: const InputDecoration(labelText: '书架名称'),
+            decoration: InputDecoration(labelText: tr('书架名称')),
             onChanged: (v) => value = v,
-            validator: (v) => v == null || v.trim().isEmpty ? '请输入书架名称' : null,
+            validator: (v) =>
+                v == null || v.trim().isEmpty ? tr('请输入书架名称') : null,
           ),
         ),
         actions: [
           TextButton(
             onPressed: () => Navigator.pop(context),
-            child: const Text('取消'),
+            child: Text(tr('取消')),
           ),
           FilledButton(
             onPressed: () {
               if (form.currentState!.validate()) Navigator.pop(context, value);
             },
-            child: const Text('保存'),
+            child: Text(tr('保存')),
           ),
         ],
       ),
@@ -246,11 +248,11 @@ class _ShelfBatchScreenState extends State<ShelfBatchScreen> {
       if (remove &&
           !await cnConfirm(
             context,
-            title: '从书架移出所选漫画？',
+            title: tr('从书架移出所选漫画？'),
             message: widget.singleBooks
-                ? '只移出所选文件，保留书库、进度和笔记。整系列中移出的单本将记为例外，后续新卷仍会自动加入。'
-                : '移出所选系列及其在此书架的单本收藏，保留书库、进度和笔记。',
-            confirm: '移出',
+                ? tr('只移出所选文件，保留书库、进度和笔记。整系列中移出的单本将记为例外，后续新卷仍会自动加入。')
+                : tr('移出所选系列及其在此书架的单本收藏，保留书库、进度和笔记。'),
+            confirm: tr('移出'),
           )) {
         return;
       }
@@ -273,7 +275,7 @@ class _ShelfBatchScreenState extends State<ShelfBatchScreen> {
       if (mounted) {
         cnShowNotice(
           context,
-          const CNNotice(title: '书架操作失败，请重试。', kind: CNNoticeKind.error),
+          CNNotice(title: tr('书架操作失败，请重试。'), kind: CNNoticeKind.error),
           replaceCurrent: true,
         );
       }
@@ -306,7 +308,7 @@ class _ShelfBatchScreenState extends State<ShelfBatchScreen> {
   Widget build(BuildContext context) {
     final shelves = widget.catalog.shelves;
     final rows = _groups.entries.toList();
-    final title = widget.selectionFixed ? '管理所选漫画' : '批量管理漫画';
+    final title = widget.selectionFixed ? tr('管理所选漫画') : tr('批量管理漫画');
     return Scaffold(
       appBar: CNCompactWindowToolbar.usesCompactLayout(context)
           ? LibraryCompactWindowToolbar(
@@ -331,7 +333,9 @@ class _ShelfBatchScreenState extends State<ShelfBatchScreen> {
               crossAxisAlignment: WrapCrossAlignment.center,
               children: [
                 Text(
-                  '已选 ${_selected.length} ${widget.singleBooks ? '本' : '个系列'}',
+                  widget.singleBooks
+                      ? trf('已选 {count} 本', {'count': _selected.length})
+                      : trf('已选 {count} 个系列', {'count': _selected.length}),
                 ),
                 if (!widget.selectionFixed)
                   TextButton(
@@ -346,14 +350,14 @@ class _ShelfBatchScreenState extends State<ShelfBatchScreen> {
                           }),
                     child: Text(
                       _selected.length == _groups.length && _groups.isNotEmpty
-                          ? '取消全选'
-                          : '全选',
+                          ? tr('取消全选')
+                          : tr('全选'),
                     ),
                   ),
                 SizedBox(
                   width: 190,
                   child: CNDropdownButtonFormField<ShelfId>(
-                    decoration: const InputDecoration(labelText: '目标书架'),
+                    decoration: InputDecoration(labelText: tr('目标书架')),
                     items: [
                       for (final shelf in shelves)
                         DropdownMenuItem(
@@ -373,21 +377,23 @@ class _ShelfBatchScreenState extends State<ShelfBatchScreen> {
                   onPressed: _busy || _selected.isEmpty || _target == null
                       ? null
                       : () => _apply(false),
-                  child: const Text('加入书架'),
+                  child: Text(tr('加入书架')),
                 ),
                 if (widget.currentShelf != null)
                   TextButton(
                     onPressed: _busy || _selected.isEmpty
                         ? null
                         : () => _apply(true),
-                    child: const Text('移出当前书架'),
+                    child: Text(tr('移出当前书架')),
                   ),
                 if (widget.onBackfillEditions != null)
                   TextButton(
                     onPressed: _busy || _selected.isEmpty
                         ? null
                         : _fillEditions,
-                    child: Text(_fillingEditions ? '正在识别目录版别…' : '从目录补齐版别'),
+                    child: Text(
+                      _fillingEditions ? tr('正在识别目录版别…') : tr('从目录补齐版别'),
+                    ),
                   ),
               ],
             ),
@@ -396,14 +402,14 @@ class _ShelfBatchScreenState extends State<ShelfBatchScreen> {
             padding: const EdgeInsets.symmetric(horizontal: 20),
             child: Text(
               widget.singleBooks
-                  ? '按文件选择，不会带入同系列的其他卷或版本。'
-                  : '按系列选择，加入或移出均作用于整个系列，不受当前筛选条件限制。加入后也会收录后续新卷。',
+                  ? tr('按文件选择，不会带入同系列的其他卷或版本。')
+                  : tr('按系列选择，加入或移出均作用于整个系列，不受当前筛选条件限制。加入后也会收录后续新卷。'),
             ),
           ),
           if (shelves.isEmpty)
-            const Padding(
-              padding: EdgeInsets.symmetric(horizontal: 20),
-              child: Text('请先在侧栏新建书架。'),
+            Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 20),
+              child: Text(tr('请先在侧栏新建书架。')),
             ),
           Expanded(
             child: ListView.builder(
@@ -423,7 +429,9 @@ class _ShelfBatchScreenState extends State<ShelfBatchScreen> {
                     : Text(
                         widget.singleBooks
                             ? entry.document.title ?? entry.document.format.name
-                            : '当前列表显示 ${row.value.length} 个文件 · 操作整个系列',
+                            : trf('当前列表显示 {count} 个文件 · 操作整个系列', {
+                                'count': row.value.length,
+                              }),
                       );
                 return widget.selectionFixed
                     ? ListTile(title: title, subtitle: subtitle)

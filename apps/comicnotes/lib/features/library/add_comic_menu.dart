@@ -1,4 +1,5 @@
 import 'package:comicnotes_design/comicnotes_design.dart';
+import 'package:comicnotes_l10n/comicnotes_l10n.dart';
 import 'package:flutter/material.dart';
 
 enum AddComicMethod { files, folder, cloud, manual }
@@ -10,7 +11,7 @@ Future<AddComicMethod?> showAddComicMenu(
 }) => showDialog<AddComicMethod>(
   context: context,
   builder: (context) => CNDialog(
-    title: const Text('添加漫画'),
+    title: Text(tr('添加漫画')),
     maxWidth: 440,
     content: Column(
       mainAxisSize: MainAxisSize.min,
@@ -19,28 +20,28 @@ Future<AddComicMethod?> showAddComicMenu(
           (
             AddComicMethod.files,
             CupertinoIcons.doc_on_doc,
-            '导入本地文件…',
-            '选择一本或多本漫画',
+            tr('导入本地文件…'),
+            tr('选择一本或多本漫画'),
           ),
           (
             AddComicMethod.folder,
             CupertinoIcons.folder,
-            '导入本地文件夹…',
-            '扫描、识别并批量添加，可包含子文件夹',
+            tr('导入本地文件夹…'),
+            tr('扫描、识别并批量添加，可包含子文件夹'),
           ),
           if (cloud)
             (
               AddComicMethod.cloud,
               CupertinoIcons.cloud,
-              '从网盘添加…',
-              '浏览已连接的网盘，或添加网盘账号',
+              tr('从网盘添加…'),
+              tr('浏览已连接的网盘，或添加网盘账号'),
             ),
           if (manual)
             (
               AddComicMethod.manual,
               CupertinoIcons.pencil,
-              '手动创建条目…',
-              '先记录书目信息，稍后关联文件',
+              tr('手动创建条目…'),
+              tr('先记录书目信息，稍后关联文件'),
             ),
         ])
           ListTile(
@@ -55,7 +56,7 @@ Future<AddComicMethod?> showAddComicMenu(
     actions: [
       TextButton(
         onPressed: () => Navigator.pop(context),
-        child: const Text('取消'),
+        child: Text(tr('取消')),
       ),
     ],
   ),

@@ -6,6 +6,7 @@ import 'package:sqlite3/sqlite3.dart';
 
 import 'annotation_sync_state.dart';
 import 'database_schema.dart';
+import 'package:comicnotes_l10n/comicnotes_l10n.dart';
 
 class SqliteAnnotationStore implements AnnotationStore {
   SqliteAnnotationStore(Database database) : _database = database {
@@ -428,7 +429,7 @@ class SqliteAnnotationStore implements AnnotationStore {
 
   void _save(Annotation annotation) {
     if (_isPermanentlyDeleted(annotation.id)) {
-      throw StateError('该笔记已永久删除');
+      throw StateError(tr('该笔记已永久删除'));
     }
     _database.execute(
       '''INSERT OR IGNORE INTO catalog_local_annotation_ids

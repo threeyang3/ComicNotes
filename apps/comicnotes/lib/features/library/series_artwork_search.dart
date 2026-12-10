@@ -3,6 +3,7 @@ import 'dart:collection';
 import 'dart:math' as math;
 
 import 'package:comicnotes_design/comicnotes_design.dart';
+import 'package:comicnotes_l10n/comicnotes_l10n.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart' show ScrollCacheExtent;
 import 'package:flutter/services.dart';
@@ -158,7 +159,7 @@ class _SeriesArtworkSearchState extends State<SeriesArtworkSearch> {
       if (!_isCurrent(generation)) return;
       setState(() {
         _choosingId = null;
-        _error = '横幅加载失败。${_message(error)}';
+        _error = trf('横幅加载失败。{message}', {'message': _message(error)});
       });
       return;
     }
@@ -175,21 +176,21 @@ class _SeriesArtworkSearchState extends State<SeriesArtworkSearch> {
 
   String _message(Object error) => error is SeriesArtworkException
       ? error.message
-      : '暂时无法读取背景，请稍后重试或选取本地图片。';
+      : tr('暂时无法读取背景，请稍后重试或选取本地图片。');
 
   String _emptySearchMessage(SeriesArtworkSearchResult result) {
     final outcome = result.foundManga
-        ? '找到作品，但没有可用横幅。可选取本地图片。'
-        : '未匹配到作品。可换个名称搜索或选取本地图片。';
+        ? tr('找到作品，但没有可用横幅。可选取本地图片。')
+        : tr('未匹配到作品。可换个名称搜索或选取本地图片。');
     final failedSources = result.failedSources;
     if (failedSources.isEmpty) {
-      final source = _provider?.label ?? '在线来源';
+      final source = _provider?.label ?? tr('在线来源');
       return '$source $outcome';
     }
     final details = failedSources.values.map(_message).toSet().join('。');
     if (_provider != null ||
         failedSources.length == SeriesArtworkProvider.values.length) {
-      return '横幅搜索失败。$details。';
+      return trf('横幅搜索失败。{details}。', {'details': details});
     }
     return '$details。$outcome';
   }
@@ -211,9 +212,9 @@ class _SeriesArtworkSearchState extends State<SeriesArtworkSearch> {
               SeriesArtworkCatalog.maxQueryLength,
             ),
           ],
-          decoration: const InputDecoration(
-            hintText: '作品名称或原文名称',
-            prefixIcon: Icon(CupertinoIcons.search, size: 18),
+          decoration: InputDecoration(
+            hintText: tr('作品名称或原文名称'),
+            prefixIcon: const Icon(CupertinoIcons.search, size: 18),
             isDense: true,
           ),
           onChanged: (_) => setState(() {}),
@@ -225,17 +226,17 @@ class _SeriesArtworkSearchState extends State<SeriesArtworkSearch> {
               ? _search
               : null,
           icon: const Icon(CupertinoIcons.search, size: 16),
-          label: const Text('搜索横幅'),
+          label: Text(tr('搜索横幅')),
         );
         final narrow = constraints.maxWidth < 360 || scaler.scale(14) > 20;
         final status =
             _error ??
             (_searching
-                ? '正在搜索漫画横幅…'
+                ? tr('正在搜索漫画横幅…')
                 : _choosingId != null
-                ? '正在载入候选背景…'
+                ? tr('正在载入候选背景…')
                 : _selectedId != null
-                ? '已载入候选背景，请确认预览后应用。'
+                ? tr('已载入候选背景，请确认预览后应用。')
                 : null);
         return Column(
           mainAxisSize: MainAxisSize.min,
@@ -247,7 +248,7 @@ class _SeriesArtworkSearchState extends State<SeriesArtworkSearch> {
               crossAxisAlignment: WrapCrossAlignment.center,
               children: [
                 Text(
-                  '横幅来源',
+                  tr('横幅来源'),
                   style: TextStyle(
                     fontWeight: FontWeight.w600,
                     color: palette.textPrimary,
@@ -255,9 +256,9 @@ class _SeriesArtworkSearchState extends State<SeriesArtworkSearch> {
                 ),
                 CNSegmentedButton<String>(
                   segments: [
-                    const ButtonSegment(
+                    ButtonSegment(
                       value: _automaticSource,
-                      label: Text('自动'),
+                      label: Text(tr('自动')),
                     ),
                     for (final provider in SeriesArtworkProvider.values)
                       ButtonSegment(
@@ -274,7 +275,7 @@ class _SeriesArtworkSearchState extends State<SeriesArtworkSearch> {
               ],
             ),
             const SizedBox(height: 4),
-            Text('按作品名称搜索，选中后预览。部分漫画没有横幅。', style: caption),
+            Text(tr('按作品名称搜索，选中后预览。部分漫画没有横幅。'), style: caption),
             const SizedBox(height: 10),
             if (narrow)
               Column(
@@ -370,12 +371,12 @@ class _ArtworkCard extends StatelessWidget {
     final height = candidate.height;
     final info = width != null && height != null
         ? '${candidate.provider} · $width × $height'
-        : '${candidate.provider} · 点击预览';
+        : trf('{provider} · 点击预览', {'provider': candidate.provider});
     final fallback = Center(
       child: Icon(CupertinoIcons.photo, color: palette.textSecondary, size: 26),
     );
     return Tooltip(
-      message: '预览 ${candidate.title}',
+      message: trf('预览 {title}', {'title': candidate.title}),
       child: Material(
         color: palette.surfaceElevated,
         shape: RoundedRectangleBorder(
@@ -391,7 +392,7 @@ class _ArtworkCard extends StatelessWidget {
           child: Semantics(
             button: true,
             selected: selected,
-            label: '预览 ${candidate.title}',
+            label: trf('预览 {title}', {'title': candidate.title}),
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
@@ -444,7 +445,7 @@ class _ArtworkCard extends StatelessWidget {
                       ),
                       const SizedBox(height: 3),
                       Text(
-                        candidate.secondaryTitle ?? '漫画作品',
+                        candidate.secondaryTitle ?? tr('漫画作品'),
                         maxLines: 1,
                         overflow: TextOverflow.ellipsis,
                         style: TextStyle(

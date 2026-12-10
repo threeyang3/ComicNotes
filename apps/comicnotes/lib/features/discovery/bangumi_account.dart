@@ -4,6 +4,7 @@ import 'dart:io';
 
 import 'package:comicnotes_sources/comicnotes_sources.dart';
 import 'package:flutter/foundation.dart';
+import 'package:comicnotes_l10n/comicnotes_l10n.dart';
 
 class BangumiProfile {
   const BangumiProfile({
@@ -32,11 +33,11 @@ class BangumiCollection {
       hasComment = data.containsKey('comment'),
       comment = data['comment'] is String ? data['comment'] as String : null,
       statusLabel = switch (data['type']) {
-        1 => '想读',
+        1 => tr('想读'),
         2 => '已读',
         3 => '在读',
-        4 => '搁置',
-        5 => '弃读',
+        4 => tr('搁置'),
+        5 => tr('弃读'),
         _ => null,
       };
 
@@ -53,8 +54,8 @@ class BangumiCollection {
 
 class BangumiAccountException implements Exception {
   const BangumiAccountException(this.message) : _unauthorized = false;
-  const BangumiAccountException._expired()
-    : message = 'Bangumi 访问令牌无效或已过期，请重新连接。',
+  BangumiAccountException._expired()
+    : message = tr('Bangumi 访问令牌无效或已过期，请重新连接。'),
       _unauthorized = true;
 
   final String message;
@@ -74,8 +75,8 @@ class BangumiAccount extends ChangeNotifier {
   static const _reference = 'comicnotes/bangumi/personal';
   static const _profileId = 'bangumi-personal-access-token';
   static const _timeout = Duration(seconds: 15);
-  static const _invalidResponse = BangumiAccountException(
-    'Bangumi 返回的账号资料无法读取。',
+  static final _invalidResponse = BangumiAccountException(
+    tr('Bangumi 返回的账号资料无法读取。'),
   );
   static final _bearer = RegExp(r'^[A-Za-z0-9._~+/\-]+=*$');
 
@@ -113,18 +114,18 @@ class BangumiAccount extends ChangeNotifier {
       try {
         final saved = await _keychain(
           () => _credentials.read(_reference),
-          '无法读取 Bangumi 登录信息。',
+          tr('无法读取 Bangumi 登录信息。'),
         );
         if (_disposed) return;
         _hasSavedCredentials = saved != null;
         if (saved == null) return;
         if (saved.authProfileId != _profileId) {
-          throw const BangumiAccountException('Bangumi 登录信息无法读取，请重新连接。');
+          throw BangumiAccountException(tr('Bangumi 登录信息无法读取，请重新连接。'));
         }
         final token = _validateToken(saved.accessToken);
         final current = await _identify(token);
         if (saved.accountId != '${current.id}') {
-          throw const BangumiAccountException('Bangumi 账号与保存的登录信息不一致，请重新连接。');
+          throw BangumiAccountException(tr('Bangumi 账号与保存的登录信息不一致，请重新连接。'));
         }
         if (!_disposed) _session = _BangumiSession(current, token);
       } on BangumiAccountException catch (error) {
@@ -154,7 +155,7 @@ class BangumiAccount extends ChangeNotifier {
           revision: 1,
         ),
       ),
-      '无法保存 Bangumi 登录信息。',
+      tr('无法保存 Bangumi 登录信息。'),
     );
     if (_disposed) return;
     _hasSavedCredentials = true;
@@ -165,7 +166,7 @@ class BangumiAccount extends ChangeNotifier {
   Future<void> signOut() => _mutate(() async {
     await _keychain(
       () => _credentials.delete(_reference),
-      '无法移除 Bangumi 登录信息。',
+      tr('无法移除 Bangumi 登录信息。'),
     );
     _session = null;
     _hasSavedCredentials = false;
@@ -174,7 +175,7 @@ class BangumiAccount extends ChangeNotifier {
 
   Future<void> _mutate(Future<void> Function() action) async {
     if (_disposed) return;
-    if (_busy) throw const BangumiAccountException('Bangumi 账号操作正在进行。');
+    if (_busy) throw BangumiAccountException(tr('Bangumi 账号操作正在进行。'));
     _busy = true;
     notifyListeners();
     try {
@@ -190,9 +191,9 @@ class BangumiAccount extends ChangeNotifier {
       return await action();
     } on AccountException catch (error) {
       throw BangumiAccountException(switch (error.problem) {
-        AccountProblem.locked => '系统钥匙串已锁定，请解锁后重试。',
-        AccountProblem.denied => '系统钥匙串未允许访问 Bangumi 登录信息。',
-        _ => '$failure 请检查系统钥匙串后重试。',
+        AccountProblem.locked => tr('系统钥匙串已锁定，请解锁后重试。'),
+        AccountProblem.denied => tr('系统钥匙串未允许访问 Bangumi 登录信息。'),
+        _ => trf('{failure} 请检查系统钥匙串后重试。', {'failure': failure}),
       });
     }
   }
@@ -200,7 +201,7 @@ class BangumiAccount extends ChangeNotifier {
   static String _validateToken(String input) {
     final token = input.trim();
     if (token.length > 4096 || !_bearer.hasMatch(token)) {
-      throw const BangumiAccountException('请输入 Bangumi 个人访问令牌。');
+      throw BangumiAccountException(tr('请输入 Bangumi 个人访问令牌。'));
     }
     return token;
   }
@@ -233,7 +234,7 @@ class BangumiAccount extends ChangeNotifier {
     final session = _session;
     if (session == null || _disposed) return null;
     if (subjectId <= 0) {
-      throw const BangumiAccountException('Bangumi 条目 ID 无效。');
+      throw BangumiAccountException(tr('Bangumi 条目 ID 无效。'));
     }
     final cached = session.collections[subjectId];
     if (!refresh && cached != null) return cached;
@@ -320,12 +321,14 @@ class BangumiAccount extends ChangeNotifier {
         if (missingIsEmpty && status == HttpStatus.notFound) return null;
         if (status == HttpStatus.unauthorized ||
             status == HttpStatus.forbidden) {
-          throw const BangumiAccountException._expired();
+          throw BangumiAccountException._expired();
         }
         if (status == HttpStatus.tooManyRequests) {
-          throw const BangumiAccountException('Bangumi 请求过于频繁，请稍后重试。');
+          throw BangumiAccountException(tr('Bangumi 请求过于频繁，请稍后重试。'));
         }
-        throw BangumiAccountException('Bangumi 账号资料暂不可用（$status）。');
+        throw BangumiAccountException(
+          trf('Bangumi 账号资料暂不可用（{status}）。', {'status': status}),
+        );
       }
       final bytes = <int>[];
       await for (final chunk in response.timeout(_timeout)) {
@@ -338,9 +341,9 @@ class BangumiAccount extends ChangeNotifier {
     } on FormatException {
       throw _invalidResponse;
     } on TimeoutException {
-      throw const BangumiAccountException('Bangumi 连接超时，请稍后重试。');
+      throw BangumiAccountException(tr('Bangumi 连接超时，请稍后重试。'));
     } on IOException {
-      throw const BangumiAccountException('无法连接 Bangumi，请检查网络后重试。');
+      throw BangumiAccountException(tr('无法连接 Bangumi，请检查网络后重试。'));
     }
   }
 

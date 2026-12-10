@@ -2,6 +2,7 @@ import 'package:comicnotes_design/comicnotes_design.dart';
 import 'package:flutter/material.dart';
 
 import 'light_novel_store.dart';
+import 'package:comicnotes_l10n/comicnotes_l10n.dart';
 
 typedef LightNovelNoteDraft = ({String body, List<String> tags});
 
@@ -10,7 +11,7 @@ Future<LightNovelNoteDraft?> showLightNovelNoteEditor(
   required String quote,
   String body = '',
   List<String> tags = const [],
-  String title = '添加文字笔记',
+  String? title,
   void Function(LightNovelNoteDraft)? onSave,
 }) => showDialog<LightNovelNoteDraft>(
   context: context,
@@ -18,7 +19,7 @@ Future<LightNovelNoteDraft?> showLightNovelNoteEditor(
     quote: quote,
     body: body,
     tags: tags,
-    title: title,
+    title: title ?? tr('添加文字笔记'),
     onSave: onSave,
   ),
 );
@@ -33,7 +34,7 @@ Future<void> editLightNovelNote(
     quote: note.anchor.quote,
     body: note.body,
     tags: note.tags,
-    title: '编辑文字笔记',
+    title: tr('编辑文字笔记'),
     onSave: (draft) => store.updateNote(
       note.id,
       body: draft.body,
@@ -74,24 +75,24 @@ class _NoteDialogState extends State<_NoteDialog> {
 
   void _submit() {
     final tags = _tags.text
-        .split(RegExp('[,，]'))
+        .split(RegExp('[,，]')) // l10n-ignore
         .map((tag) => tag.trim())
         .where((tag) => tag.isNotEmpty)
         .toSet()
         .toList();
     if (tags.length > 16 || tags.any((tag) => tag.length > 64)) {
-      setState(() => _error = '最多 16 个标签，每个标签不超过 64 字。');
+      setState(() => _error = tr('最多 16 个标签，每个标签不超过 64 字。'));
       return;
     }
     if (_body.text.trim().isEmpty && widget.quote.trim().isEmpty) {
-      setState(() => _error = '请填写笔记内容。');
+      setState(() => _error = tr('请填写笔记内容。'));
       return;
     }
     final draft = (body: _body.text.trim(), tags: tags);
     try {
       widget.onSave?.call(draft);
     } catch (_) {
-      setState(() => _error = '笔记未能保存，草稿仍保留。请检查模块状态和本机存储权限后重试。');
+      setState(() => _error = tr('笔记未能保存，草稿仍保留。请检查模块状态和本机存储权限后重试。'));
       return;
     }
     Navigator.pop(context, draft);
@@ -124,9 +125,9 @@ class _NoteDialogState extends State<_NoteDialog> {
               minLines: 3,
               maxLines: 8,
               maxLength: 16000,
-              decoration: const InputDecoration(
+              decoration: InputDecoration(
                 labelText: '笔记',
-                hintText: '写下感想、伏笔或人物线索…',
+                hintText: tr('写下感想、伏笔或人物线索…'),
                 counterText: '',
               ),
             ),
@@ -135,9 +136,9 @@ class _NoteDialogState extends State<_NoteDialog> {
               key: const ValueKey('novel-note-tags'),
               controller: _tags,
               maxLength: 1040,
-              decoration: const InputDecoration(
+              decoration: InputDecoration(
                 labelText: '标签',
-                hintText: '用逗号分隔，如：人物，伏笔',
+                hintText: tr('用逗号分隔，如：人物，伏笔'),
                 counterText: '',
               ),
             ),
@@ -153,9 +154,9 @@ class _NoteDialogState extends State<_NoteDialog> {
     actions: [
       TextButton(
         onPressed: () => Navigator.pop(context),
-        child: const Text('取消'),
+        child: Text(tr('取消')),
       ),
-      FilledButton(onPressed: _submit, child: const Text('保存')),
+      FilledButton(onPressed: _submit, child: Text(tr('保存'))),
     ],
   );
 }

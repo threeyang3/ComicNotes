@@ -20,6 +20,7 @@ import 'quark_source_sync_configs.dart';
 import 'reading_data_versions.dart';
 import 'reading_progress_sync.dart';
 import 'source_sync_configs.dart';
+import 'package:comicnotes_l10n/comicnotes_l10n.dart';
 
 class NutstoreSyncTarget {
   const NutstoreSyncTarget(
@@ -47,9 +48,10 @@ class NutstoreSyncTarget {
 
 class NutstoreSyncController extends ChangeNotifier {
   static const _forbiddenRetryDelay = Duration(hours: 6);
-  static const _forbiddenMessage =
-      '坚果云拒绝同步（HTTP 403）。请检查账户流量额度和目录权限。'
-      '自动重试已推迟 6 小时，恢复后可点「立即同步」。';
+  static final _forbiddenMessage = tr(
+    '坚果云拒绝同步（HTTP 403）。请检查账户流量额度和目录权限。'
+    '自动重试已推迟 6 小时，恢复后可点「立即同步」。',
+  );
 
   NutstoreSyncController({
     required this.settings,
@@ -95,7 +97,7 @@ class NutstoreSyncController extends ChangeNotifier {
 
   void resolveOrganizationConflict(OrganizationConflict conflict, int choice) {
     final current = target;
-    if (busy || current == null) throw StateError('请先启用同步');
+    if (busy || current == null) throw StateError(tr('请先启用同步'));
     final organization =
         conflict.table == 'series_remarks' ||
             conflict.table == 'publication_remarks'
@@ -127,7 +129,7 @@ class NutstoreSyncController extends ChangeNotifier {
     final current = target;
     if (busy || current == null || !canChooseFolder(current.sourceId)) {
       throw StateError(
-        folderSource == null ? '请先连接坚果云同步账号' : '请先启用 iCloud Drive 同步',
+        folderSource == null ? tr('请先连接坚果云同步账号') : tr('请先启用 iCloud Drive 同步'),
       );
     }
     _configuring = true;
@@ -354,7 +356,7 @@ class NutstoreSyncController extends ChangeNotifier {
       throw const FormatException('Invalid Nutstore sync setting');
     } catch (_) {
       if (_disposed) return;
-      message = '$_service同步设置无法读取，请重新选择目录。';
+      message = trf('{_service}同步设置无法读取，请重新选择目录。', {'_service': _service});
       notifyListeners();
     }
   }
@@ -406,7 +408,7 @@ class NutstoreSyncController extends ChangeNotifier {
       message = null;
       _startPolling();
     } on FileSystemException {
-      message = '无法保存$_service同步设置，请检查本机资料库权限。';
+      message = trf('无法保存{_service}同步设置，请检查本机资料库权限。', {'_service': _service});
       return;
     } finally {
       _configuring = false;
@@ -436,7 +438,7 @@ class NutstoreSyncController extends ChangeNotifier {
       lastSyncedAt = null;
       lastPublishedSnapshotAt = null;
     } on FileSystemException {
-      message = '无法停用$_service同步，请检查本机资料库权限。';
+      message = trf('无法停用{_service}同步，请检查本机资料库权限。', {'_service': _service});
     } finally {
       _configuring = false;
       if (!_disposed) notifyListeners();
@@ -538,8 +540,8 @@ class NutstoreSyncController extends ChangeNotifier {
     }
     if (!canChooseFolder(current.sourceId)) {
       message = folderSource == null
-          ? '等待连接原来的坚果云账号。'
-          : '请重新授权访问原来的 iCloud Drive 文件夹。';
+          ? tr('等待连接原来的坚果云账号。')
+          : tr('请重新授权访问原来的 iCloud Drive 文件夹。');
       notifyListeners();
       return;
     }
@@ -592,30 +594,34 @@ class NutstoreSyncController extends ChangeNotifier {
         message = _forbiddenMessage;
         await _saveSyncStatus(current);
       } else if (folderSource != null && error.message == 'cloud_pending') {
-        message = 'iCloud Drive 正在下载同步文件，请稍后重试。';
+        message = tr('iCloud Drive 正在下载同步文件，请稍后重试。');
       } else {
         message = switch (error.kind) {
           SourceErrorKind.unauthorized =>
             folderSource == null
-                ? '坚果云连接已失效，请重新连接。'
-                : 'iCloud Drive 授权已失效，请重新选择文件夹。',
-          SourceErrorKind.offline => '当前离线，本机改动会保留。',
-          SourceErrorKind.timeout => '$_service响应超时，请稍后重试。',
+                ? tr('坚果云连接已失效，请重新连接。')
+                : tr('iCloud Drive 授权已失效，请重新选择文件夹。'),
+          SourceErrorKind.offline => tr('当前离线，本机改动会保留。'),
+          SourceErrorKind.timeout => trf('{_service}响应超时，请稍后重试。', {
+            '_service': _service,
+          }),
           SourceErrorKind.cancelled =>
             folderSource == null
-                ? '同步已中断，请确认坚果云连接。'
-                : '同步已中断，请确认 iCloud Drive 访问状态。',
-          _ => '$_service未能完成读写，请稍后重试。',
+                ? tr('同步已中断，请确认坚果云连接。')
+                : tr('同步已中断，请确认 iCloud Drive 访问状态。'),
+          _ => trf('{_service}未能完成读写，请稍后重试。', {'_service': _service}),
         };
       }
     } on FormatException {
-      message = '同步已暂停。目录中有无法识别或已损坏的同步文件，原文件已保留。';
+      message = tr('同步已暂停。目录中有无法识别或已损坏的同步文件，原文件已保留。');
     } catch (_) {
-      message = '同步未完成，本机资料可继续使用。';
+      message = tr('同步未完成，本机资料可继续使用。');
     } finally {
       if (migrate && identical(target, current)) {
         lastPublishedSnapshotAt = oldPublishedAt;
-        message = '迁移未完成，仍使用兼容同步。\n${message ?? ''}'.trimRight();
+        message = trf('迁移未完成，仍使用兼容同步。\n{message}', {
+          'message': message ?? '',
+        }).trimRight();
       }
       removeSession();
       _operation = null;
@@ -640,7 +646,7 @@ class NutstoreSyncController extends ChangeNotifier {
       publish: false,
     );
     if (!imported) {
-      message ??= '兼容目录的资料未能完整读取。';
+      message ??= tr('兼容目录的资料未能完整读取。');
       return;
     }
     final incremental = source.syncStorage(
@@ -657,7 +663,7 @@ class NutstoreSyncController extends ChangeNotifier {
       migrationSource: compatible,
     );
     if (!published) {
-      message ??= '增量基准未能完整发布。';
+      message ??= tr('增量基准未能完整发布。');
       return;
     }
     token.throwIfCancelled();
@@ -704,7 +710,7 @@ class NutstoreSyncController extends ChangeNotifier {
       if (bytes == null) {
         if ((!publish || migrationSource != null) &&
             names.library.contains(name)) {
-          message = '同步清单在迁移期间发生变化，请重试。';
+          message = tr('同步清单在迁移期间发生变化，请重试。');
           return false;
         }
         continue;
@@ -1006,11 +1012,11 @@ class NutstoreSyncController extends ChangeNotifier {
     final allRemoteAssetsAvailable =
         noteChanges.pendingAttachments + missingCovers == 0;
     if (noteChanges.conflicts > 0 || notes.conflicts.isNotEmpty) {
-      message = '检测到笔记编辑冲突，可在同步设置中选择版本。';
+      message = tr('检测到笔记编辑冲突，可在同步设置中选择版本。');
     } else if (organizationConflicts.isNotEmpty) {
-      message = '检测到书库整理冲突，可在同步设置中选择版本。';
+      message = tr('检测到书库整理冲突，可在同步设置中选择版本。');
     } else if (!allRemoteAssetsAvailable || missingLocalAttachments > 0) {
-      message = '部分笔记图片或封面暂不可用，稍后会再次检查。';
+      message = tr('部分笔记图片或封面暂不可用，稍后会再次检查。');
     }
     var pan115SyncComplete = false;
     try {
@@ -1035,7 +1041,7 @@ class NutstoreSyncController extends ChangeNotifier {
       token.throwIfCancelled();
     }
     if (!pan115SyncComplete) {
-      const warning = '部分115网盘来源未能同步。可稍后点「立即同步」重试。';
+      final warning = tr('部分115网盘来源未能同步。可稍后点「立即同步」重试。');
       message = message == null ? warning : '$message\n$warning';
     }
     var quarkSyncComplete = false;
@@ -1060,7 +1066,7 @@ class NutstoreSyncController extends ChangeNotifier {
       token.throwIfCancelled();
     }
     if (!quarkSyncComplete) {
-      const warning = '部分夸克网盘来源未能同步。可稍后点「立即同步」重试。';
+      final warning = tr('部分夸克网盘来源未能同步。可稍后点「立即同步」重试。');
       message = message == null ? warning : '$message\n$warning';
     }
     var accountSyncComplete = !quarkAccountSyncEnabled;
@@ -1079,7 +1085,7 @@ class NutstoreSyncController extends ChangeNotifier {
         token.throwIfCancelled();
       }
       if (!accountSyncComplete) {
-        const warning = '部分夸克账号配置未能同步。可稍后点「立即同步」重试。';
+        final warning = tr('部分夸克账号配置未能同步。可稍后点「立即同步」重试。');
         message = message == null ? warning : '$message\n$warning';
       }
       try {
@@ -1104,7 +1110,7 @@ class NutstoreSyncController extends ChangeNotifier {
         token.throwIfCancelled();
       }
       if (!localSyncComplete) {
-        const warning = '部分通过连接密码绑定的夸克卷册未能同步。可稍后点「立即同步」重试。';
+        final warning = tr('部分通过连接密码绑定的夸克卷册未能同步。可稍后点「立即同步」重试。');
         message = message == null ? warning : '$message\n$warning';
       }
     }
@@ -1124,7 +1130,7 @@ class NutstoreSyncController extends ChangeNotifier {
       token.throwIfCancelled();
     }
     if (!relocationSyncComplete) {
-      const warning = '部分网盘换源记录未能同步。可稍后点「立即同步」重试。';
+      final warning = tr('部分网盘换源记录未能同步。可稍后点「立即同步」重试。');
       message = message == null ? warning : '$message\n$warning';
     }
     var chapterSyncComplete = false;
@@ -1143,7 +1149,7 @@ class NutstoreSyncController extends ChangeNotifier {
       token.throwIfCancelled();
     }
     if (!chapterSyncComplete) {
-      const warning = '部分章节目录未能同步，已保留原有目录。可稍后点「立即同步」重试。';
+      final warning = tr('部分章节目录未能同步，已保留原有目录。可稍后点「立即同步」重试。');
       message = message == null ? warning : '$message\n$warning';
     }
     var remarkSyncComplete = false;
@@ -1162,10 +1168,10 @@ class NutstoreSyncController extends ChangeNotifier {
       token.throwIfCancelled();
     }
     if (!remarkSyncComplete) {
-      const warning = '部分卷册或系列备注未能同步，已保留原有内容。可稍后点「立即同步」重试。';
+      final warning = tr('部分卷册或系列备注未能同步，已保留原有内容。可稍后点「立即同步」重试。');
       message = message == null ? warning : '$message\n$warning';
     } else if (catalog.remarkOrganization.conflicts.isNotEmpty) {
-      const warning = '检测到备注编辑冲突，可在同步设置的「检查书库整理冲突」中选择版本。';
+      final warning = tr('检测到备注编辑冲突，可在同步设置的「检查书库整理冲突」中选择版本。');
       message = message == null ? warning : '$message\n$warning';
     }
     var readingDataComplete = false;
@@ -1182,10 +1188,10 @@ class NutstoreSyncController extends ChangeNotifier {
       token.throwIfCancelled();
     }
     if (!readingDataComplete) {
-      const warning = '部分 EPUB 阅读位置、书签或文字笔记未能同步，已保留原资料。可稍后重试。';
+      final warning = tr('部分 EPUB 阅读位置、书签或文字笔记未能同步，已保留原资料。可稍后重试。');
       message = message == null ? warning : '$message\n$warning';
     } else if (_readingData?.conflicts.isNotEmpty == true) {
-      const warning = '检测到 EPUB 书签或文字笔记冲突，可在同步设置中检查保留的版本。';
+      final warning = tr('检测到 EPUB 书签或文字笔记冲突，可在同步设置中检查保留的版本。');
       message = message == null ? warning : '$message\n$warning';
     }
     String? personalDataWarning;
@@ -1211,7 +1217,7 @@ class NutstoreSyncController extends ChangeNotifier {
     if (personalDataWarning case final warning?) {
       message = message == null ? warning : '$message\n$warning';
     } else if (_personalData?.conflicts.isNotEmpty == true) {
-      const warning = '检测到个人资料编辑冲突，可在同步设置的「检查个人资料冲突」中核对保留的版本。';
+      final warning = tr('检测到个人资料编辑冲突，可在同步设置的「检查个人资料冲突」中核对保留的版本。');
       message = message == null ? warning : '$message\n$warning';
     }
     return allRemoteAssetsAvailable &&
@@ -1734,7 +1740,7 @@ class NutstoreSyncController extends ChangeNotifier {
     if (outgoing.any(
       (directory) => directory.editorial?.hasConflicts == true,
     )) {
-      const warning = '检测到目录或资料的并发修订，已保留各版本，请在「整理资料与目录」中比较并确认。';
+      final warning = tr('检测到目录或资料的并发修订，已保留各版本，请在「整理资料与目录」中比较并确认。');
       message = message == null ? warning : '$message\n$warning';
     }
     return !legacy.incomplete && !edits.incomplete;

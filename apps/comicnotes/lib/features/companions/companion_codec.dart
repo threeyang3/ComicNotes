@@ -1,6 +1,7 @@
 import 'dart:convert';
 
 import 'package:comicnotes_core/comicnotes_core.dart';
+import 'package:comicnotes_l10n/comicnotes_l10n.dart';
 import 'package:crypto/crypto.dart';
 
 const companionSuffix = '.manjian.json';
@@ -14,7 +15,7 @@ String companionCanonical(Object? value) {
   Object? sorted(Object? current) {
     if (current is Map) {
       if (current.keys.any((key) => key is! String)) {
-        throw const FormatException('资料对象的键必须为文字。');
+        throw FormatException(tr('资料对象的键必须为文字。'));
       }
       final keys = current.keys.cast<String>().toList()..sort();
       return {for (final key in keys) key: sorted(current[key])};
@@ -31,7 +32,7 @@ String companionDigest(Object? value) =>
 
 Map<String, Object?> companionObject(Object? value, Set<String> keys) {
   if (value is! Map || value.keys.any((key) => !keys.contains(key))) {
-    throw const FormatException('外挂资料包含未知结构；已保留原文件。');
+    throw FormatException(tr('外挂资料包含未知结构；已保留原文件。'));
   }
   return Map<String, Object?>.from(value);
 }
@@ -41,7 +42,7 @@ String companionText(Object? value, {int limit = 2048}) {
       value.isEmpty ||
       value.length > limit ||
       value.contains('\u0000')) {
-    throw const FormatException('外挂资料文字无效。');
+    throw FormatException(tr('外挂资料文字无效。'));
   }
   return value;
 }
@@ -49,7 +50,7 @@ String companionText(Object? value, {int limit = 2048}) {
 String companionHash(Object? value) {
   final text = companionText(value, limit: 64);
   if (!companionShaPattern.hasMatch(text)) {
-    throw const FormatException('外挂资料摘要无效。');
+    throw FormatException(tr('外挂资料摘要无效。'));
   }
   return text;
 }

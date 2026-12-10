@@ -4,6 +4,7 @@ import 'dart:io';
 import 'dart:typed_data';
 
 import 'package:comicnotes_annotations/comicnotes_annotations.dart';
+import 'package:comicnotes_l10n/comicnotes_l10n.dart';
 import 'package:crypto/crypto.dart';
 
 import 'note_export_service.dart';
@@ -78,22 +79,20 @@ class EagleClient {
         final response = await request.close();
         final text = await utf8.decoder.bind(response).join();
         if (response.statusCode != HttpStatus.ok) {
-          throw const EagleApiException(
-            'Eagle 接口暂不可用，请确认 Eagle 已打开资料库并更新到可用版本。',
-          );
+          throw EagleApiException(tr('Eagle 接口暂不可用，请确认 Eagle 已打开资料库并更新到可用版本。'));
         }
         final value = jsonDecode(text);
         if (value is! Map || value['status'] != 'success') {
-          throw const EagleApiException('Eagle 未确认导入成功，请在 Eagle 中检查后重试。');
+          throw EagleApiException(tr('Eagle 未确认导入成功，请在 Eagle 中检查后重试。'));
         }
         return Map<String, dynamic>.from(value);
       })().timeout(timeout);
     } on SocketException {
-      throw const EagleApiException('无法连接 Eagle。请先打开 Eagle 和目标资料库，然后重试。');
+      throw EagleApiException(tr('无法连接 Eagle。请先打开 Eagle 和目标资料库，然后重试。'));
     } on TimeoutException {
-      throw const EagleApiException('Eagle 响应超时。请检查已导入的项目后重试，已有条目会跳过。');
+      throw EagleApiException(tr('Eagle 响应超时。请检查已导入的项目后重试，已有条目会跳过。'));
     } on FormatException {
-      throw const EagleApiException('Eagle 返回了无法识别的结果，请更新 Eagle 后重试。');
+      throw EagleApiException(tr('Eagle 返回了无法识别的结果，请更新 Eagle 后重试。'));
     }
   }
 
@@ -136,7 +135,7 @@ class EagleClient {
 
     visit((data['folders'] as List?)?.cast<Object?>() ?? const [], '');
     return EagleConnection(
-      libraryName: data['name'] as String? ?? '当前 Eagle 资料库',
+      libraryName: data['name'] as String? ?? tr('当前 Eagle 资料库'),
       libraryPath: data['path'] as String?,
       folders: List.unmodifiable(folders),
       usesModernApi: modern != null,
@@ -148,11 +147,11 @@ class EagleClient {
       requirePath: target.libraryPath != null,
     );
     if (current._identity != target._identity) {
-      throw const EagleApiException('Eagle 当前资料库已变化，已停止导入。请重新选择目标。');
+      throw EagleApiException(tr('Eagle 当前资料库已变化，已停止导入。请重新选择目标。'));
     }
     if (folderId != null &&
         !current.folders.any((folder) => folder.id == folderId)) {
-      throw const EagleApiException('目标文件夹已不可用，请重新选择 Eagle 文件夹。');
+      throw EagleApiException(tr('目标文件夹已不可用，请重新选择 Eagle 文件夹。'));
     }
   }
 
@@ -181,7 +180,7 @@ class EagleClient {
         ? (response['data'] as Map)['data']
         : response['data'];
     if (data is! List) {
-      throw const EagleApiException('无法读取 Eagle 已有条目，未开始导入。');
+      throw EagleApiException(tr('无法读取 Eagle 已有条目，未开始导入。'));
     }
     return data
         .map((value) => Map<String, dynamic>.from(value as Map))
@@ -214,7 +213,7 @@ class EagleClient {
       if (data is! Map ||
           data['id'] is! String ||
           (data['id'] as String).isEmpty) {
-        throw const EagleApiException('Eagle 已受理，但未返回可验证的条目标识。请检查 Eagle 后重试。');
+        throw EagleApiException(tr('Eagle 已受理，但未返回可验证的条目标识。请检查 Eagle 后重试。'));
       }
       return data['id'] as String;
     }
@@ -293,7 +292,7 @@ class EagleExportService {
   }) async {
     final destination = (client.baseUri.port, target._identity);
     if (!_activeLibraries.add(destination)) {
-      throw const EagleApiException('此 Eagle 资料库正在导入，请等待当前导入结束。');
+      throw EagleApiException(tr('此 Eagle 资料库正在导入，请等待当前导入结束。'));
     }
     try {
       return await _export(
@@ -395,19 +394,28 @@ class EagleExportService {
               sourceTitles[note.documentId.value] ?? note.documentId.value;
           final page =
               resolved.provenance?['pageIndex'] as int? ?? note.pageIndex;
-          final caption = '$source${page == null ? '' : ' · 第 ${page + 1} 页'}';
+          final caption = page == null
+              ? source
+              : trf('{source} · 第 {page} 页', {
+                  'source': source,
+                  'page': page + 1,
+                });
           final sourceLink = NoteSourceLink.fromAnnotation(note).uri.toString();
           final annotation = [
             if (note.body.trim().isNotEmpty) note.body,
-            '出处：$caption',
-            '回到原作：$sourceLink',
-            '文档 ID：${note.documentId.value}',
-            '页面 ID：${note.pageId.value}',
-            '笔记 ID：${note.id.value}',
-            if (note.region != null) '选区：${jsonEncode(note.region!.toJson())}',
+            trf('出处：{caption}', {'caption': caption}),
+            trf('回到原作：{link}', {'link': sourceLink}),
+            trf('文档 ID：{id}', {'id': note.documentId.value}),
+            trf('页面 ID：{id}', {'id': note.pageId.value}),
+            trf('笔记 ID：{id}', {'id': note.id.value}),
+            if (note.region != null)
+              trf('选区：{region}', {'region': jsonEncode(note.region!.toJson())}),
             if (note.point case final point?)
-              '点批注（页面归一化坐标）：${notePointCoordinates(point)}',
-            if (resolved.warning != null) '图片说明：${resolved.warning}',
+              trf('点批注（页面归一化坐标）：{coordinates}', {
+                'coordinates': notePointCoordinates(point),
+              }),
+            if (resolved.warning != null)
+              trf('图片说明：{warning}', {'warning': resolved.warning}),
             '[manjian-note:${_key(note)}]',
           ].join('\n\n');
           final name = AnnotationExportService.filename(caption);
@@ -439,7 +447,7 @@ class EagleExportService {
           break;
         } catch (_) {
           failures.add(
-            EagleExportFailure(note.id.value, '无法读取或准备这则笔记的截图，文字和原笔记未修改。'),
+            EagleExportFailure(note.id.value, tr('无法读取或准备这则笔记的截图，文字和原笔记未修改。')),
           );
         }
       }
@@ -499,8 +507,8 @@ class EagleExportService {
       }
       final remaining = deadline.difference(DateTime.now());
       if (remaining <= Duration.zero) {
-        throw const EagleApiException(
-          'Eagle 已受理图片，但尚未确认导入完成。已停止后续导入，请在 Eagle 中检查后重试。',
+        throw EagleApiException(
+          tr('Eagle 已受理图片，但尚未确认导入完成。已停止后续导入，请在 Eagle 中检查后重试。'),
         );
       }
       await Future<void>.delayed(

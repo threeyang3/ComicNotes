@@ -30,7 +30,9 @@ Future<_HomeContents> _copySearchPage(
     limit: 512 * 1024,
   );
   if (response.status != 200) {
-    throw ComicDocumentException('网站搜索返回 HTTP ${response.status}，请稍后重试。');
+    throw ComicDocumentException(
+      trf('网站搜索返回 HTTP {status}，请稍后重试。', {'status': response.status}),
+    );
   }
   final json = jsonDecode(utf8.decode(response.bytes));
   if (json case {
@@ -75,13 +77,22 @@ Future<_HomeContents> _copySearchPage(
     }.toList()..sort();
     return _HomeContents(
       page,
-      [(title: '“$query” 的搜索结果（$total）', more: null, books: books)],
       [
-        for (final filter in const {
+        (
+          title: trf('“{query}” 的搜索结果（{total}）', {
+            'query': query,
+            'total': total,
+          }),
+          more: null,
+          books: books,
+        ),
+      ],
+      [
+        for (final filter in {
           '': '全部',
           'name': '名称',
           'author': '作者',
-          'local': '汉化组',
+          'local': tr('汉化组'),
         }.entries)
           (
             label: filter.value,
@@ -92,7 +103,7 @@ Future<_HomeContents> _copySearchPage(
       ],
       search,
       'q',
-      '搜索作品',
+      tr('搜索作品'),
       [
         if (pages > 1)
           for (final i in numbers)
@@ -101,5 +112,5 @@ Future<_HomeContents> _copySearchPage(
       const {},
     );
   }
-  throw const FormatException('网站搜索响应无效。');
+  throw FormatException(tr('网站搜索响应无效。'));
 }

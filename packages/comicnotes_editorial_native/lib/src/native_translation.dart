@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:io';
 
+import 'package:comicnotes_l10n/comicnotes_l10n.dart';
 import 'package:flutter/services.dart';
 
 enum NativeTranslationStatus { installed, supported, unsupported }
@@ -58,19 +59,19 @@ class NativeTranslation {
         'installed' => NativeTranslationStatus.installed,
         'supported' => NativeTranslationStatus.supported,
         'unsupported' => NativeTranslationStatus.unsupported,
-        _ => throw const FormatException('系统翻译能力信息无效。'),
+        _ => throw FormatException(tr('系统翻译能力信息无效。')),
       };
       final message = value['message'];
       if (message is! String || message.length > 1024) {
-        throw const FormatException('系统翻译能力说明无效。');
+        throw FormatException(tr('系统翻译能力说明无效。'));
       }
       return NativeTranslationAvailability(status: status, message: message);
     } on MissingPluginException {
       return NativeTranslationAvailability(
         status: NativeTranslationStatus.unsupported,
         message: Platform.isAndroid
-            ? '设备上的本机翻译服务不可用。'
-            : '系统翻译需要 macOS 15 或 iPadOS 18 及以上版本。',
+            ? tr('设备上的本机翻译服务不可用。')
+            : tr('系统翻译需要 macOS 15 或 iPadOS 18 及以上版本。'),
       );
     }
   }
@@ -110,7 +111,7 @@ class NativeTranslation {
         ) ||
         items.values.fold<int>(0, (sum, text) => sum + text.length) >
             maximumTextLength) {
-      throw const FormatException('系统翻译文字或条目数量超出限制。');
+      throw FormatException(tr('系统翻译文字或条目数量超出限制。'));
     }
     // Copy before yielding: callers may edit their source map while translating.
     final submitted = Map<String, String>.unmodifiable(items);
@@ -130,7 +131,7 @@ class NativeTranslation {
     );
     final raw = value['items'];
     if (raw is! List || raw.length != submitted.length) {
-      throw const FormatException('系统翻译未返回所有条目。');
+      throw FormatException(tr('系统翻译未返回所有条目。'));
     }
     final translations = <String, String>{};
     var totalLength = 0;
@@ -143,11 +144,11 @@ class NativeTranslation {
           text is! String ||
           text.trim().isEmpty ||
           text.length > maximumTextLength) {
-        throw const FormatException('系统翻译条目缺失、重复或格式无效。');
+        throw FormatException(tr('系统翻译条目缺失、重复或格式无效。'));
       }
       totalLength += text.length;
       if (totalLength > maximumTextLength * 4) {
-        throw const FormatException('系统译文超出限制。');
+        throw FormatException(tr('系统译文超出限制。'));
       }
       translations[id] = text;
     }
@@ -174,12 +175,12 @@ class NativeTranslation {
     String? requestId,
   }) async {
     if (busy) {
-      throw PlatformException(code: 'busy', message: '请先取消或完成当前系统翻译。');
+      throw PlatformException(code: 'busy', message: tr('请先取消或完成当前系统翻译。'));
     }
     final id =
         requestId ??
         'translation-${DateTime.now().microsecondsSinceEpoch}-${_sequence++}';
-    if (!_validId(id)) throw const FormatException('系统翻译请求标识无效。');
+    if (!_validId(id)) throw FormatException(tr('系统翻译请求标识无效。'));
     _activeRequestId = id;
     _cancelledRequestId = null;
     try {
@@ -187,19 +188,19 @@ class NativeTranslation {
           .invokeMethod<Object?>(method, {...arguments, 'requestId': id})
           .timeout(timeout);
       if (_cancelledRequestId == id) {
-        throw PlatformException(code: 'cancelled', message: '系统翻译已取消。');
+        throw PlatformException(code: 'cancelled', message: tr('系统翻译已取消。'));
       }
       final value = _map(raw);
       _checkEnvelope(value, sourceLanguage, targetLanguage);
       if (value['requestId'] != id) {
-        throw const FormatException('系统翻译结果与当前请求不一致，未采用。');
+        throw FormatException(tr('系统翻译结果与当前请求不一致，未采用。'));
       }
       return value;
     } on TimeoutException {
       // Keep the timeout bounded even if the platform is not responding. The
       // late result is ignored and its host is asked to release the session.
       unawaited(cancel(id).catchError((Object _) {}));
-      throw PlatformException(code: 'timeout', message: '系统翻译超时，请重试。');
+      throw PlatformException(code: 'timeout', message: tr('系统翻译超时，请重试。'));
     } finally {
       if (_activeRequestId == id) _activeRequestId = null;
     }
@@ -212,14 +213,14 @@ bool _validId(String value) =>
 Map<String, Object?> _pair(String source, String target) {
   final identifier = RegExp(r'^[A-Za-z]{2,3}(?:-[A-Za-z0-9]{2,8}){0,3}$');
   if (!identifier.hasMatch(source) || !identifier.hasMatch(target)) {
-    throw const FormatException('系统翻译语言标识无效。');
+    throw FormatException(tr('系统翻译语言标识无效。'));
   }
   return {'sourceLanguage': source, 'targetLanguage': target};
 }
 
 Map<String, Object?> _map(Object? value) {
   if (value is! Map || value.keys.any((key) => key is! String)) {
-    throw const FormatException('系统翻译返回的结构无效。');
+    throw FormatException(tr('系统翻译返回的结构无效。'));
   }
   return Map<String, Object?>.from(value);
 }
@@ -233,6 +234,6 @@ void _checkEnvelope(
       value['engine'] != NativeTranslation.engineId ||
       value['sourceLanguage'] != sourceLanguage ||
       value['targetLanguage'] != targetLanguage) {
-    throw const FormatException('系统翻译协议或语言与请求不一致。');
+    throw FormatException(tr('系统翻译协议或语言与请求不一致。'));
   }
 }

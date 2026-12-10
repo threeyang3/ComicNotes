@@ -708,7 +708,13 @@ void main() {
       await _choose(tester, 'appearance', '深色');
       expect(find.textContaining('设置未能保存'), findsOneWidget);
       expect(app.value.theme, ThemeMode.system);
-      expect(find.text('跟随系统'), findsOneWidget);
+      expect(
+        find.descendant(
+          of: find.byKey(const ValueKey('setting-appearance')),
+          matching: find.text('跟随系统'),
+        ),
+        findsOneWidget,
+      );
       expect(tester.takeException(), isNull);
       await tester.pumpWidget(const SizedBox.shrink());
     },

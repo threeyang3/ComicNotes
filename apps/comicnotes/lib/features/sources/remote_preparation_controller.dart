@@ -9,6 +9,7 @@ import '../covers/cover_cache.dart';
 import '../documents/document_capabilities.dart';
 import '../editorial/editorial_session.dart' show fillComicSourceMetadata;
 import 'source_errors.dart';
+import 'package:comicnotes_l10n/comicnotes_l10n.dart';
 
 /// One background inspection at a time. Foreground opens bypass that queue;
 /// an already running inspection of the same book is shared, not duplicated.
@@ -81,12 +82,12 @@ class RemotePreparationController extends ChangeNotifier {
     final unavailable = capabilities.unavailableReason(document.format);
     if (unavailable != null) return unavailable;
     return !document.needsPreparation
-        ? '${document.pageCount} 页'
+        ? trf('{pageCount} 页', {'pageCount': document.pageCount})
         : _inFlight.containsKey(document.id)
-        ? '正在解析页数与封面…'
+        ? tr('正在解析页数与封面…')
         : document.preparationError != null
         ? '解析失败 · 点击重试'
-        : '等待后台解析 · 可直接打开';
+        : tr('等待后台解析 · 可直接打开');
   }
 
   LibraryEntry? _entry(DocumentId id) => catalog.browseDocument(id);
@@ -416,7 +417,7 @@ class RemotePreparationController extends ChangeNotifier {
     final read = readMangaTagMetadata;
     final store = catalog;
     if (read == null || store is! SqliteLibraryCatalog) {
-      throw StateError('当前资料库无法补齐 MangaTag 资料。');
+      throw StateError(tr('当前资料库无法补齐 MangaTag 资料。'));
     }
     var updated = 0, unchanged = 0, missing = 0, failed = 0;
     for (final id in documents.toSet()) {
@@ -506,9 +507,9 @@ class RemotePreparationController extends ChangeNotifier {
       if (_isCatalogDocument(id)) {
         final openCatalog = openCatalogDocument;
         if (openCatalog == null) {
-          throw const SourceException(
+          throw SourceException(
             kind: SourceErrorKind.unavailable,
-            message: '在线书库尚未就绪，请稍后重新打开。',
+            message: tr('在线书库尚未就绪，请稍后重新打开。'),
             retryable: true,
           );
         }

@@ -1,3 +1,5 @@
+import 'package:comicnotes_l10n/comicnotes_l10n.dart';
+
 import 'companion_codec.dart';
 
 /// Evidence collected from the file, never inferred from a sidecar's claims.
@@ -34,7 +36,7 @@ final class CompanionIdentity {
                 firstPageDigests.any(
                   (hash) => !companionShaPattern.hasMatch(hash),
                 )))) {
-      throw const FormatException('漫画内容身份证据不完整。');
+      throw FormatException(tr('漫画内容身份证据不完整。'));
     }
   }
 
@@ -109,7 +111,7 @@ final class CompanionIdentity {
         (!sampled &&
             (raw.containsKey('fileSize') ||
                 raw.containsKey('firstPageDigests')))) {
-      throw const FormatException('外挂资料的核验方式或页数无效。');
+      throw FormatException(tr('外挂资料的核验方式或页数无效。'));
     }
     return CompanionIdentity(
       format: companionText(raw['format']),

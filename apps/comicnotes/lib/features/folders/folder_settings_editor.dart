@@ -6,6 +6,7 @@ import 'package:flutter/material.dart';
 
 import '../reader/reader_preferences_store.dart';
 import 'folder_settings.dart';
+import 'package:comicnotes_l10n/comicnotes_l10n.dart';
 
 Future<bool> editFolderSettings(
   BuildContext context,
@@ -22,26 +23,27 @@ Future<bool> editFolderSettings(
             'custom';
   var cover = previous.cover?.name ?? 'inherit';
   final readingOptions = <String, String>{
-    'inherit': '继承上级／全局设置',
+    'inherit': tr('继承上级／全局设置'),
     for (final preset in ReaderPreset.values) preset.name: preset.label,
-    if (reading == 'custom') 'custom': '保留当前阅读设置',
+    if (reading == 'custom') 'custom': tr('保留当前阅读设置'),
   };
   final coverOptions = <String, String>{
-    'inherit': '继承上级设置',
+    'inherit': tr('继承上级设置'),
     for (final policy in FolderCoverPolicy.values) policy.name: policy.label,
   };
-  const help =
-      '应用于此文件夹及子文件夹。系列阅读设置、手工选择或裁剪的封面优先。'
-      '设置保存在本机，不修改漫画原文件。';
+  final help = tr(
+    '应用于此文件夹及子文件夹。系列阅读设置、手工选择或裁剪的封面优先。'
+    '设置保存在本机，不修改漫画原文件。',
+  );
   bool saved;
   if (CNNativeForms.available) {
     final result = await CNNativeForms.show(
-      title: '文件夹设置',
+      title: tr('文件夹设置'),
       message: '${location.displayPath}\n\n$help',
       fields: [
         {
           'id': 'reading',
-          'label': '阅读预设',
+          'label': tr('阅读预设'),
           'value': reading,
           'options': [
             for (final item in readingOptions.entries)
@@ -50,7 +52,7 @@ Future<bool> editFolderSettings(
         },
         {
           'id': 'cover',
-          'label': '默认封面',
+          'label': tr('默认封面'),
           'value': cover,
           'options': [
             for (final item in coverOptions.entries)
@@ -68,7 +70,7 @@ Future<bool> editFolderSettings(
         await showDialog<bool>(
           context: context,
           builder: (context) => CNDialog(
-            title: const Text('文件夹设置'),
+            title: Text(tr('文件夹设置')),
             content: SizedBox(
               width: 460,
               child: SingleChildScrollView(
@@ -78,13 +80,13 @@ Future<bool> editFolderSettings(
                   children: [
                     SelectableText(location.displayPath),
                     const SizedBox(height: 12),
-                    const Text(help),
+                    Text(help),
                     const SizedBox(height: 20),
                     CNDropdownButtonFormField<String>(
                       key: const ValueKey('folder-reading-preset'),
                       initialValue: reading,
                       isExpanded: true,
-                      decoration: const InputDecoration(labelText: '阅读预设'),
+                      decoration: InputDecoration(labelText: tr('阅读预设')),
                       items: [
                         for (final item in readingOptions.entries)
                           DropdownMenuItem(
@@ -99,7 +101,7 @@ Future<bool> editFolderSettings(
                       key: const ValueKey('folder-cover-policy'),
                       initialValue: cover,
                       isExpanded: true,
-                      decoration: const InputDecoration(labelText: '默认封面'),
+                      decoration: InputDecoration(labelText: tr('默认封面')),
                       items: [
                         for (final item in coverOptions.entries)
                           DropdownMenuItem(
@@ -116,11 +118,11 @@ Future<bool> editFolderSettings(
             actions: [
               TextButton(
                 onPressed: () => Navigator.pop(context, false),
-                child: const Text('取消'),
+                child: Text(tr('取消')),
               ),
               FilledButton(
                 onPressed: () => Navigator.pop(context, true),
-                child: const Text('保存'),
+                child: Text(tr('保存')),
               ),
             ],
           ),
@@ -154,8 +156,8 @@ Future<bool> editFolderSettings(
     if (context.mounted) {
       cnShowNotice(
         context,
-        const CNNotice(
-          title: '文件夹设置未能保存，请检查本机可用空间后重试。',
+        CNNotice(
+          title: tr('文件夹设置未能保存，请检查本机可用空间后重试。'),
           kind: CNNoticeKind.error,
         ),
         replaceCurrent: true,

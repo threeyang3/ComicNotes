@@ -4,6 +4,7 @@ import 'package:comicnotes_core/comicnotes_core.dart';
 import 'package:crypto/crypto.dart';
 
 import 'sync_timestamp.dart';
+import 'package:comicnotes_l10n/comicnotes_l10n.dart';
 
 /// Identity never falls back to a title, a viewport page, or a signed URL.
 final class ReadingDataIdentity {
@@ -367,7 +368,7 @@ final class ReadingDataVersions {
       rows.add(row);
       final reduced = _reduce(rows);
       if (reduced.length > maximumVersionsPerRecord) {
-        throw const FormatException('阅读资料冲突版本过多，请先处理已有冲突。');
+        throw FormatException(tr('阅读资料冲突版本过多，请先处理已有冲突。'));
       }
       count += reduced.length - previousCount;
       if (count > maximumRecords) {
@@ -391,7 +392,7 @@ final class ReadingDataVersions {
     final rows = _rows[identityKey];
     final choice = rows?.where((row) => row.key == selectedKey).firstOrNull;
     if (rows == null || choice == null || rows.length < 2) {
-      throw StateError('阅读资料已更新，请重新检查冲突。');
+      throw StateError(tr('阅读资料已更新，请重新检查冲突。'));
     }
     return _checked({
       ..._rows,
@@ -416,7 +417,7 @@ final class ReadingDataVersions {
     final clock = _joinClock(previous);
     clock[deviceId] = (clock[deviceId] ?? 0) + 1;
     if (clock.length > 64 || clock[deviceId]! >= 9007199254740991) {
-      throw const FormatException('阅读资料的设备修订过多，未覆盖原有内容。');
+      throw FormatException(tr('阅读资料的设备修订过多，未覆盖原有内容。'));
     }
     var timestamp = now.toUtc();
     for (final row in previous) {
@@ -439,7 +440,7 @@ final class ReadingDataVersions {
     var bytes = 0;
     for (final entries in groups) {
       if (entries.length > maximumVersionsPerRecord) {
-        throw const FormatException('阅读资料冲突版本过多，请先处理已有冲突。');
+        throw FormatException(tr('阅读资料冲突版本过多，请先处理已有冲突。'));
       }
       for (final row in entries) {
         count++;
@@ -451,7 +452,7 @@ final class ReadingDataVersions {
 
   static void _requireBudget(int count, int bytes) {
     if (count > maximumRecords || bytes > maximumBytes) {
-      throw const FormatException('阅读资料同步记录超过上限，未删除已有内容。');
+      throw FormatException(tr('阅读资料同步记录超过上限，未删除已有内容。'));
     }
   }
 

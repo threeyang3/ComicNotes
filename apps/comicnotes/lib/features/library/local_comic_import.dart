@@ -5,6 +5,7 @@ import 'dart:typed_data';
 import 'package:comicnotes_core/comicnotes_core.dart';
 import 'package:comicnotes_database/comicnotes_database.dart';
 import 'package:comicnotes_documents/comicnotes_documents.dart';
+import 'package:comicnotes_l10n/comicnotes_l10n.dart';
 import 'package:comicnotes_library/comicnotes_library.dart';
 import 'package:crypto/crypto.dart';
 import 'package:path/path.dart' as p;
@@ -48,10 +49,14 @@ String normalizedLocalComicPath(String path) => p.normalize(p.absolute(path));
 
 String? _editionFromLanguage(String? language, DocumentFormat format) =>
     switch (language?.trim().replaceAll('_', '-').toLowerCase()) {
-      'zh-tw' || 'zh-hant-tw' => '台版',
-      'ja' || 'ja-jp' || 'jpn' when format == DocumentFormat.epub => '日版',
-      'zh-hk' || 'zh-hant-hk' when format == DocumentFormat.epub => '港版',
-      'zh-cn' || 'zh-hans-cn' when format == DocumentFormat.epub => '简体版',
+      'zh-tw' || 'zh-hant-tw' => '台版', // l10n-ignore
+      'ja' ||
+      'ja-jp' ||
+      'jpn' when format == DocumentFormat.epub => '日版', // l10n-ignore
+      'zh-hk' ||
+      'zh-hant-hk' when format == DocumentFormat.epub => '港版', // l10n-ignore
+      'zh-cn' ||
+      'zh-hans-cn' when format == DocumentFormat.epub => '简体版', // l10n-ignore
       _ => null,
     };
 
@@ -174,7 +179,11 @@ Future<LocalFolderScan> scanLocalComicFolder(
         }
       }
     } on Exception {
-      result.issues.add('无法读取目录：${LocalFileAccess.displayLocation(folder)}');
+      result.issues.add(
+        trf('无法读取目录：{location}', {
+          'location': LocalFileAccess.displayLocation(folder),
+        }),
+      );
     }
     onProgress?.call(result);
     await Future<void>.delayed(Duration.zero);
@@ -737,7 +746,7 @@ class LocalComicImporter {
       String? chapterVersion;
       if (mode == LocalImportMode.reference) {
         if (temporarySources) {
-          throw const ComicDocumentException('接收的文件需要复制到漫笺。');
+          throw ComicDocumentException(tr('接收的文件需要复制到漫笺。'));
         }
         if (selectionLease != null) {
           originalReference = await originalFiles.createReference(
@@ -759,11 +768,11 @@ class LocalComicImporter {
           if (!allowPathReference ||
               !p.isAbsolute(selectedPath) ||
               LocalFileAccess.isAndroidSelection(selectedPath)) {
-            throw const ComicDocumentException('请从系统文件选择器重新选择原文件，以保存访问授权。');
+            throw ComicDocumentException(tr('请从系统文件选择器重新选择原文件，以保存访问授权。'));
           }
           if (await FileSystemEntity.type(origin, followLinks: false) !=
               FileSystemEntityType.file) {
-            throw const ComicDocumentException('找不到可引用的普通文件，请检查文件位置和访问权限。');
+            throw ComicDocumentException(tr('找不到可引用的普通文件，请检查文件位置和访问权限。'));
           }
           cancellation?.throwIfCancelled();
           imported = await LocalDocumentFactory.inspectOriginal(
@@ -1096,7 +1105,7 @@ class LocalComicImporter {
             }
             final existing = catalog.browseDocument(documentId);
             if (existing == null || !await isReadable(documentId)) {
-              throw const ComicDocumentException('书库文件已不可读，请重新选择导入。');
+              throw ComicDocumentException(tr('书库文件已不可读，请重新选择导入。'));
             }
             return LocalComicImportResult(existing, existing: true);
           }
@@ -1106,7 +1115,7 @@ class LocalComicImporter {
             }
             series = _findSeries(seriesId);
             if (series == null) {
-              throw const ComicDocumentException('书库系列已不存在，请重新导入。');
+              throw ComicDocumentException(tr('书库系列已不存在，请重新导入。'));
             }
             if (catalog is SqliteLibraryCatalog) {
               final restorable = matches.where((match) {
@@ -1205,7 +1214,7 @@ class LocalComicImporter {
             );
           }
           if (reattachTo != null && attached == null) {
-            throw const ComicDocumentException('所选文件与书库记录的版本不一致，请选择同一版本的原文件。');
+            throw ComicDocumentException(tr('所选文件与书库记录的版本不一致，请选择同一版本的原文件。'));
           }
           if (attached == null) database.add(entry);
           if (info != null) {
@@ -1233,7 +1242,7 @@ class LocalComicImporter {
       } else if (reattachTo == null) {
         catalog.add(entry);
       } else {
-        throw const ComicDocumentException('无法重新绑定该文件。');
+        throw ComicDocumentException(tr('无法重新绑定该文件。'));
       }
       committed = true;
       final actualId = attached ?? id;

@@ -26,7 +26,12 @@ class _CatalogHeader extends StatelessWidget {
       children: [
         Text(heading, style: theme.titleLarge),
         if (count > 0)
-          Text(more ? '已载入 $count 部' : '$count 部', style: theme.labelMedium),
+          Text(
+            more
+                ? trf('已载入 {count} 部', {'count': count})
+                : trf('{count} 部', {'count': count}),
+            style: theme.labelMedium,
+          ),
       ],
     );
     final field = TextField(
@@ -35,9 +40,9 @@ class _CatalogHeader extends StatelessWidget {
       onSubmitted: (_) => submit?.call(),
       decoration: InputDecoration(
         isDense: true,
-        hintText: '搜索作品',
+        hintText: tr('搜索作品'),
         suffixIcon: IconButton(
-          tooltip: '搜索',
+          tooltip: tr('搜索'),
           icon: const Icon(CupertinoIcons.search, size: 18),
           onPressed: submit,
         ),
@@ -46,7 +51,7 @@ class _CatalogHeader extends StatelessWidget {
     final switcher = toggle == null
         ? null
         : IconButton(
-            tooltip: gallery ? '切换到紧凑目录' : '切换到封面画廊',
+            tooltip: gallery ? tr('切换到紧凑目录') : tr('切换到封面画廊'),
             onPressed: toggle,
             icon: Icon(
               gallery
@@ -120,7 +125,7 @@ class _CatalogResults extends StatelessWidget {
         itemBuilder: (context, row) {
           if (row == rows) {
             return Center(
-              child: TextButton(onPressed: next, child: const Text('更多结果')),
+              child: TextButton(onPressed: next, child: Text(tr('更多结果'))),
             );
           }
           return Padding(

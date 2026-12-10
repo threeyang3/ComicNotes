@@ -14,6 +14,7 @@ import 'web_comic_document.dart';
 import 'web_comic_download.dart';
 import 'web_comic_download_dialog.dart';
 import 'web_comic_store.dart';
+import 'package:comicnotes_l10n/comicnotes_l10n.dart';
 
 class WebReaderChapter<T extends Object> {
   WebReaderChapter({
@@ -207,7 +208,7 @@ Future<void> openWebComicReader<T extends Object>(
     final operation = pending = reuse
         ? warm.operation
         : CancellationController();
-    refresh(() => loading = '正在打开 ${name ?? "章节"}…');
+    refresh(() => loading = trf('正在打开 {name}…', {'name': name ?? "章节"}));
     WebReaderChapter<T>? candidate;
     try {
       final prepared = reuse ? await warm.ready : null;
@@ -250,7 +251,7 @@ Future<void> openWebComicReader<T extends Object>(
       if (!operation.token.isCancelled &&
           location.mounted &&
           ModalRoute.of(location)?.isCurrent == true) {
-        cnShowNotice(location, const CNNotice(title: '未能打开章节，可以重试。'));
+        cnShowNotice(location, CNNotice(title: tr('未能打开章节，可以重试。')));
       }
     } finally {
       candidate?._close();
@@ -306,7 +307,7 @@ Future<void> openWebComicReader<T extends Object>(
                 final index = await showDialog<int>(
                   context: context,
                   builder: (_) => WebChapterChoices(
-                    label: '选择章节',
+                    label: tr('选择章节'),
                     count: chapters.count,
                     selected: chapters.selected,
                     title: chapters.title,

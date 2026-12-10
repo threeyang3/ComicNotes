@@ -14,6 +14,7 @@ import 'online_catalog_controller.dart';
 import 'online_catalog_dialogs.dart';
 import 'online_catalog_service.dart';
 import 'online_catalog_versions_dialog.dart';
+import 'package:comicnotes_l10n/comicnotes_l10n.dart';
 
 class CatalogReadRequest {
   const CatalogReadRequest(this.documentId, {this.pageIndex});
@@ -162,7 +163,7 @@ class _OnlineCatalogScreenState extends State<OnlineCatalogScreen> {
             if (mounted) _model.setReading(false);
           }
         } else {
-          _notice('当前阅读版本已不在馆藏中。');
+          _notice(tr('当前阅读版本已不在馆藏中。'));
         }
       case null:
         break;
@@ -215,7 +216,7 @@ class _OnlineCatalogScreenState extends State<OnlineCatalogScreen> {
       return CatalogReadRequest(resource.documentId);
     },
     reviewChanged: () async {
-      _notice('在线文件版本已变化，请在详情中确认阅读版本。');
+      _notice(tr('在线文件版本已变化，请在详情中确认阅读版本。'));
       await _showEntry(connection, entry);
     },
   );
@@ -227,7 +228,7 @@ class _OnlineCatalogScreenState extends State<OnlineCatalogScreen> {
     final actions = [
       if (widget.onDownloads != null)
         IconButton(
-          tooltip: '下载队列',
+          tooltip: tr('下载队列'),
           onPressed: _opening ? null : widget.onDownloads,
           style: compact ? CNCompactWindowToolbar.buttonStyle(context) : null,
           icon: const Icon(CupertinoIcons.tray_arrow_down, size: 18),
@@ -243,10 +244,14 @@ class _OnlineCatalogScreenState extends State<OnlineCatalogScreen> {
               )
             : null,
         icon: Icon(CupertinoIcons.plus, size: compact ? 14 : 18),
-        label: const Text('添加连接'),
+        label: Text(tr('添加连接')),
       ),
     ];
-    const title = Text('在线书库', maxLines: 1, overflow: TextOverflow.ellipsis);
+    final title = Text(
+      tr('在线书库'),
+      maxLines: 1,
+      overflow: TextOverflow.ellipsis,
+    );
     return compact
         ? LibraryCompactWindowToolbar(
             onBack: () => Navigator.maybePop(context),
@@ -281,9 +286,9 @@ class _OnlineCatalogScreenState extends State<OnlineCatalogScreen> {
                   CNSegmentedButton<OnlineCatalogView>(
                     showSelectedIcon: false,
                     segments: [
-                      for (final (view, label) in const [
+                      for (final (view, label) in [
                         (OnlineCatalogView.browse, '目录'),
-                        (OnlineCatalogView.favorites, '外部收藏'),
+                        (OnlineCatalogView.favorites, tr('外部收藏')),
                         (OnlineCatalogView.recent, '最近阅读'),
                       ])
                         ButtonSegment(
@@ -323,8 +328,8 @@ class _OnlineCatalogScreenState extends State<OnlineCatalogScreen> {
                         key: ValueKey('catalog-connection-${selected?.id}'),
                         initialValue: selected?.id,
                         isExpanded: true,
-                        decoration: const InputDecoration(
-                          labelText: '连接',
+                        decoration: InputDecoration(
+                          labelText: tr('连接'),
                           isDense: true,
                         ),
                         items: [
@@ -332,7 +337,15 @@ class _OnlineCatalogScreenState extends State<OnlineCatalogScreen> {
                             DropdownMenuItem(
                               value: connection.id,
                               child: Text(
-                                '${connection.name}${widget.service.store.isConnected(connection.id) ? '' : ' · 已断开'}',
+                                trf('{connectionName}{id}', {
+                                  'connectionName': connection.name,
+                                  'id':
+                                      widget.service.store.isConnected(
+                                        connection.id,
+                                      )
+                                      ? ''
+                                      : ' · 已断开',
+                                }),
                                 maxLines: 1,
                                 overflow: TextOverflow.ellipsis,
                               ),
@@ -353,17 +366,20 @@ class _OnlineCatalogScreenState extends State<OnlineCatalogScreen> {
                     ),
                   if (selected != null)
                     CNPopupMenuButton<String>(
-                      tooltip: '连接设置',
+                      tooltip: tr('连接设置'),
                       enabled: !_opening,
                       icon: const Icon(CupertinoIcons.ellipsis, size: 18),
                       onSelected: _connectionAction,
-                      itemBuilder: (_) => const [
-                        PopupMenuItem(value: 'rename', child: Text('修改名称')),
+                      itemBuilder: (_) => [
+                        PopupMenuItem(value: 'rename', child: Text(tr('修改名称'))),
                         PopupMenuItem(
                           value: 'reconnect',
-                          child: Text('重新连接原账号'),
+                          child: Text(tr('重新连接原账号')),
                         ),
-                        PopupMenuItem(value: 'disconnect', child: Text('断开连接')),
+                        PopupMenuItem(
+                          value: 'disconnect',
+                          child: Text(tr('断开连接')),
+                        ),
                       ],
                     ),
                 ],
@@ -373,7 +389,7 @@ class _OnlineCatalogScreenState extends State<OnlineCatalogScreen> {
                 Row(
                   children: [
                     IconButton(
-                      tooltip: '返回上一级目录',
+                      tooltip: tr('返回上一级目录'),
                       onPressed:
                           !_opening && _model.canGoBack && !_model.loading
                           ? _model.back
@@ -389,12 +405,12 @@ class _OnlineCatalogScreenState extends State<OnlineCatalogScreen> {
                         decoration: InputDecoration(
                           isDense: true,
                           labelText: _model.serverSearchAvailable
-                              ? '搜索服务器'
-                              : '筛选当前目录',
+                              ? tr('搜索服务器')
+                              : tr('筛选当前目录'),
                           suffixIcon: IconButton(
                             tooltip: _model.serverSearchAvailable
-                                ? '搜索服务器'
-                                : '筛选当前目录',
+                                ? tr('搜索服务器')
+                                : tr('筛选当前目录'),
                             onPressed: () => _model.search(_search.text),
                             icon: const Icon(CupertinoIcons.search, size: 18),
                           ),
@@ -402,7 +418,7 @@ class _OnlineCatalogScreenState extends State<OnlineCatalogScreen> {
                       ),
                     ),
                     IconButton(
-                      tooltip: '刷新当前目录',
+                      tooltip: tr('刷新当前目录'),
                       onPressed: _opening || _model.loading
                           ? null
                           : _model.refresh,
@@ -414,9 +430,9 @@ class _OnlineCatalogScreenState extends State<OnlineCatalogScreen> {
                   ],
                 ),
               if (!browsing)
-                const Padding(
+                Padding(
                   padding: EdgeInsets.symmetric(vertical: 8),
-                  child: Text('仅保留你收藏或读过的条目。下载与收藏都不会自动加入馆藏。'),
+                  child: Text(tr('仅保留你收藏或读过的条目。下载与收藏都不会自动加入馆藏。')),
                 ),
               if (browsing && _model.feed != null)
                 Padding(
@@ -431,7 +447,7 @@ class _OnlineCatalogScreenState extends State<OnlineCatalogScreen> {
               if (_model.loading || _opening)
                 LinearProgressIndicator(
                   minHeight: 2,
-                  semanticsLabel: _opening ? '正在打开漫画' : '正在加载目录',
+                  semanticsLabel: _opening ? tr('正在打开漫画') : tr('正在加载目录'),
                 ),
               if (_model.error != null)
                 Padding(
@@ -447,11 +463,11 @@ class _OnlineCatalogScreenState extends State<OnlineCatalogScreen> {
                 child: connections.isEmpty && browsing
                     ? _CatalogEmpty(
                         icon: CupertinoIcons.globe,
-                        title: '从在线书库开始',
-                        message: '添加 OPDS 1.2 连接后，可以浏览目录、按页阅读或按需下载。',
+                        title: tr('从在线书库开始'),
+                        message: tr('添加 OPDS 1.2 连接后，可以浏览目录、按页阅读或按需下载。'),
                         action: TextButton(
                           onPressed: () => _connect(),
-                          child: const Text('添加第一个连接'),
+                          child: Text(tr('添加第一个连接')),
                         ),
                       )
                     : browsing
@@ -465,7 +481,7 @@ class _OnlineCatalogScreenState extends State<OnlineCatalogScreen> {
                     onPressed: _opening || _model.loading
                         ? null
                         : _model.loadMore,
-                    child: const Text('加载下一页'),
+                    child: Text(tr('加载下一页')),
                   ),
                 ),
             ],
@@ -478,10 +494,10 @@ class _OnlineCatalogScreenState extends State<OnlineCatalogScreen> {
   Widget _catalogList() {
     final entries = _model.entries;
     if (entries.isEmpty && !_model.loading) {
-      return const _CatalogEmpty(
+      return _CatalogEmpty(
         icon: CupertinoIcons.book,
-        title: '暂无条目',
-        message: '可切换连接、返回目录或调整筛选。',
+        title: tr('暂无条目'),
+        message: tr('可切换连接、返回目录或调整筛选。'),
       );
     }
     return ListView.separated(
@@ -527,10 +543,10 @@ class _OnlineCatalogScreenState extends State<OnlineCatalogScreen> {
                 choices.any(
                       (choice) => choice.format == DocumentFormat.remotePages,
                     )
-                    ? '按页在线阅读'
+                    ? tr('按页在线阅读')
                     : choices.isNotEmpty
-                    ? '可尝试在线读取 · 支持完整下载'
-                    : '查看获取方式',
+                    ? tr('可尝试在线读取 · 支持完整下载')
+                    : tr('查看获取方式'),
             ].join(' · '),
             maxLines: 2,
             overflow: TextOverflow.ellipsis,
@@ -542,7 +558,7 @@ class _OnlineCatalogScreenState extends State<OnlineCatalogScreen> {
                   onPressed: _opening
                       ? null
                       : () => _readFromFeed(connection, entry, quickRead),
-                  child: const Text('阅读'),
+                  child: Text(tr('阅读')),
                 ),
           onTap: _opening || connection == null
               ? null
@@ -558,9 +574,9 @@ class _OnlineCatalogScreenState extends State<OnlineCatalogScreen> {
       return _CatalogEmpty(
         icon: CupertinoIcons.bookmark,
         title: _model.view == OnlineCatalogView.favorites
-            ? '还没有外部收藏'
-            : '还没有在线阅读记录',
-        message: '浏览目录后再按需保留，不需要先补齐元数据。',
+            ? tr('还没有外部收藏')
+            : tr('还没有在线阅读记录'),
+        message: tr('浏览目录后再按需保留，不需要先补齐元数据。'),
       );
     }
     final connections = {
@@ -587,7 +603,13 @@ class _OnlineCatalogScreenState extends State<OnlineCatalogScreen> {
           leading: _TextCover(title: item.title),
           title: Text(item.title, maxLines: 2, overflow: TextOverflow.ellipsis),
           subtitle: Text(
-            '${connection?.name ?? '原在线书库'} · ${widget.service.store.isConnected(item.connectionId) ? '外部记录' : '连接已断开 · 记录保留'}',
+            trf('{connectionName} · {connectionId}', {
+              'connectionName': connection?.name ?? '原在线书库',
+              'connectionId':
+                  widget.service.store.isConnected(item.connectionId)
+                  ? '外部记录'
+                  : '连接已断开 · 记录保留',
+            }),
           ),
           trailing: canResume
               ? TextButton(
@@ -596,7 +618,7 @@ class _OnlineCatalogScreenState extends State<OnlineCatalogScreen> {
                       : () => _openReading(
                           () async => CatalogReadRequest(lastRead),
                         ),
-                  child: const Text('继续阅读'),
+                  child: Text(tr('继续阅读')),
                 )
               : const Icon(CupertinoIcons.chevron_right, size: 16),
           onTap: _opening || connection == null
@@ -743,9 +765,9 @@ class _CatalogEntryDialogState extends State<_CatalogEntryDialog> {
       return existing;
     }
     if (choice == null) {
-      throw const CatalogException(
+      throw CatalogException(
         kind: CatalogErrorKind.unsupported,
-        message: '没有可用的按页或完整漫画文件入口。购买、借阅、样章与文字 EPUB 不会自动转换为完整漫画。',
+        message: tr('没有可用的按页或完整漫画文件入口。购买、借阅、样章与文字 EPUB 不会自动转换为完整漫画。'),
       );
     }
     return service.prepare(connection, _entry, choice, newVersion: newVersion);
@@ -815,7 +837,7 @@ class _CatalogEntryDialogState extends State<_CatalogEntryDialog> {
     final resource = _selectedResource;
     if (resource == null ||
         !service.store.isInCollection(resource.documentId)) {
-      setState(() => _error = '当前阅读版本已不在馆藏中。');
+      setState(() => _error = tr('当前阅读版本已不在馆藏中。'));
       return;
     }
     Navigator.pop(context, _CatalogCollectionResult(resource.documentId));
@@ -867,14 +889,14 @@ class _CatalogEntryDialogState extends State<_CatalogEntryDialog> {
       final save = await showDialog<bool>(
         context: context,
         builder: (context) => CNDialog(
-          title: const Text('本机显示资料'),
+          title: Text(tr('本机显示资料')),
           content: Column(
             mainAxisSize: MainAxisSize.min,
             children: [
               TextField(
                 controller: title,
                 maxLength: 300,
-                decoration: const InputDecoration(labelText: '本地名称'),
+                decoration: InputDecoration(labelText: tr('本地名称')),
               ),
               const SizedBox(height: 12),
               TextField(
@@ -882,9 +904,9 @@ class _CatalogEntryDialogState extends State<_CatalogEntryDialog> {
                 minLines: 3,
                 maxLines: 8,
                 maxLength: 8000,
-                decoration: const InputDecoration(
-                  labelText: '本地简介',
-                  helperText: '刷新来源不会覆盖这些修改。',
+                decoration: InputDecoration(
+                  labelText: tr('本地简介'),
+                  helperText: tr('刷新来源不会覆盖这些修改。'),
                 ),
               ),
             ],
@@ -892,11 +914,11 @@ class _CatalogEntryDialogState extends State<_CatalogEntryDialog> {
           actions: [
             TextButton(
               onPressed: () => Navigator.pop(context, false),
-              child: const Text('取消'),
+              child: Text(tr('取消')),
             ),
             FilledButton(
               onPressed: () => Navigator.pop(context, true),
-              child: const Text('保存'),
+              child: Text(tr('保存')),
             ),
           ],
         ),
@@ -964,7 +986,10 @@ class _CatalogEntryDialogState extends State<_CatalogEntryDialog> {
               ),
               const SizedBox(height: CNSpace.xs),
               Text(
-                '${connection.name} · ${inCollection ? '已加入馆藏' : '外部条目'}',
+                trf('{connectionName} · {inCollection}', {
+                  'connectionName': connection.name,
+                  'inCollection': inCollection ? '已加入馆藏' : '外部条目',
+                }),
                 style: secondary,
                 maxLines: 2,
                 overflow: TextOverflow.ellipsis,
@@ -1040,7 +1065,7 @@ class _CatalogEntryDialogState extends State<_CatalogEntryDialog> {
                   initialValue: selected?.resourceKey,
                   isExpanded: true,
                   key: ValueKey('catalog-format-${selected?.resourceKey}'),
-                  decoration: const InputDecoration(labelText: '阅读格式'),
+                  decoration: InputDecoration(labelText: tr('阅读格式')),
                   items: [
                     for (final choice in choices)
                       DropdownMenuItem(
@@ -1061,7 +1086,9 @@ class _CatalogEntryDialogState extends State<_CatalogEntryDialog> {
               Padding(
                 padding: const EdgeInsets.only(bottom: CNSpace.xs),
                 child: Text(
-                  '已保留版本：${catalogVersionLabel(selectedResource)}',
+                  trf('已保留版本：{selectedResource}', {
+                    'selectedResource': catalogVersionLabel(selectedResource),
+                  }),
                   style: secondary,
                 ),
               ),
@@ -1069,20 +1096,22 @@ class _CatalogEntryDialogState extends State<_CatalogEntryDialog> {
               Padding(
                 padding: const EdgeInsets.only(bottom: CNSpace.xs),
                 child: Text(
-                  '读到第 ${progress.pageIndex + 1} 页',
+                  trf('读到第 {pageIndex} 页', {
+                    'pageIndex': progress.pageIndex + 1,
+                  }),
                   style: secondary,
                 ),
               ),
             Text(
               offline
-                  ? '已有经过校验的完整离线副本。'
+                  ? tr('已有经过校验的完整离线副本。')
                   : !currentVersion
-                  ? '旧版本的笔记和进度仍保留。没有原版本的离线副本时，不能用新内容替代阅读。'
+                  ? tr('旧版本的笔记和进度仍保留。没有原版本的离线副本时，不能用新内容替代阅读。')
                   : selected?.format == DocumentFormat.remotePages
-                  ? '按需获取当前页面。整册离线下载需要服务器另外提供完整文件入口。'
+                  ? tr('按需获取当前页面。整册离线下载需要服务器另外提供完整文件入口。')
                   : selected != null
-                  ? '先尝试有校验的分段读取。需要完整下载时会另行确认；文字 EPUB 不在本轮支持范围。'
-                  : '此条目没有可直接读取的漫画入口。购买、借阅、样章或无法区分的同格式多版本会保留为书目。',
+                  ? tr('先尝试有校验的分段读取。需要完整下载时会另行确认；文字 EPUB 不在本轮支持范围。')
+                  : tr('此条目没有可直接读取的漫画入口。购买、借阅、样章或无法区分的同格式多版本会保留为书目。'),
               style: secondary,
             ),
             if (_entry.pse?.lastReadIndex case final int page
@@ -1093,7 +1122,7 @@ class _CatalogEntryDialogState extends State<_CatalogEntryDialog> {
                   onPressed: canRead && progress == null
                       ? () => _read(serverPosition: true)
                       : null,
-                  child: Text('从服务器记录的第 ${page + 1} 页开始'),
+                  child: Text(trf('从服务器记录的第 {page} 页开始', {'page': page + 1})),
                 ),
               ),
             if (_error != null)
@@ -1109,7 +1138,7 @@ class _CatalogEntryDialogState extends State<_CatalogEntryDialog> {
                 alignment: Alignment.centerLeft,
                 child: TextButton(
                   onPressed: _busy ? null : _newVersion,
-                  child: const Text('保留旧记录并打开新版本'),
+                  child: Text(tr('保留旧记录并打开新版本')),
                 ),
               ),
             if (_queued)
@@ -1119,13 +1148,13 @@ class _CatalogEntryDialogState extends State<_CatalogEntryDialog> {
                   crossAxisAlignment: WrapCrossAlignment.center,
                   spacing: 8,
                   children: [
-                    const Text('已加入现有下载队列。'),
+                    Text(tr('已加入现有下载队列。')),
                     TextButton(
                       onPressed: () {
                         service.downloadQueue.start();
                         setState(() => _queued = false);
                       },
-                      child: const Text('启动下载队列'),
+                      child: Text(tr('启动下载队列')),
                     ),
                   ],
                 ),
@@ -1148,7 +1177,7 @@ class _CatalogEntryDialogState extends State<_CatalogEntryDialog> {
                         : CupertinoIcons.bookmark,
                     size: 18,
                   ),
-                  label: Text(saved?.favorite == true ? '取消收藏' : '收藏'),
+                  label: Text(saved?.favorite == true ? tr('取消收藏') : tr('收藏')),
                 ),
                 TextButton(
                   style: quietAction,
@@ -1161,7 +1190,7 @@ class _CatalogEntryDialogState extends State<_CatalogEntryDialog> {
                       : inCollection
                       ? () => _read()
                       : _promote,
-                  child: Text(inCollection ? '打开已有馆藏' : '加入馆藏'),
+                  child: Text(inCollection ? tr('打开已有馆藏') : tr('加入馆藏')),
                 ),
                 if (selected?.format != DocumentFormat.remotePages &&
                     selected != null)
@@ -1175,10 +1204,10 @@ class _CatalogEntryDialogState extends State<_CatalogEntryDialog> {
                             !currentVersion
                         ? null
                         : _download,
-                    child: const Text('下载完整文件'),
+                    child: Text(tr('下载完整文件')),
                   ),
                 CNPopupMenuButton<String>(
-                  tooltip: '更多条目操作',
+                  tooltip: tr('更多条目操作'),
                   icon: const Icon(CupertinoIcons.ellipsis, size: 18),
                   style: IconButton.styleFrom(
                     foregroundColor: palette.textSecondary,
@@ -1186,28 +1215,25 @@ class _CatalogEntryDialogState extends State<_CatalogEntryDialog> {
                   enabled: !_busy && !_loading,
                   itemBuilder: (_) => [
                     if (inCollection && widget.canOpenCollection)
-                      const PopupMenuItem(
+                      PopupMenuItem(
                         value: 'collection',
-                        child: Text('查看所属作品'),
+                        child: Text(tr('查看所属作品')),
                       ),
                     if (resources.isNotEmpty)
-                      const PopupMenuItem(
+                      PopupMenuItem(
                         value: 'versions',
-                        child: Text('选择已保留的阅读版本'),
+                        child: Text(tr('选择已保留的阅读版本')),
                       ),
-                    const PopupMenuItem(
-                      value: 'edit',
-                      child: Text('修改本机名称与简介'),
-                    ),
+                    PopupMenuItem(value: 'edit', child: Text(tr('修改本机名称与简介'))),
                     if (connected)
-                      const PopupMenuItem(
+                      PopupMenuItem(
                         value: 'refresh',
-                        child: Text('刷新来源资料'),
+                        child: Text(tr('刷新来源资料')),
                       ),
                     if (resources.isNotEmpty && selected != null && connected)
-                      const PopupMenuItem(
+                      PopupMenuItem(
                         value: 'version',
-                        child: Text('建立新的阅读版本'),
+                        child: Text(tr('建立新的阅读版本')),
                       ),
                   ],
                   onSelected: (value) {
@@ -1240,7 +1266,7 @@ class _CatalogEntryDialogState extends State<_CatalogEntryDialog> {
         actions: [
           TextButton(
             onPressed: _busy ? null : () => Navigator.pop(context),
-            child: const Text('关闭'),
+            child: Text(tr('关闭')),
           ),
           FilledButton(
             onPressed: canRead ? () => _read() : null,
@@ -1248,7 +1274,7 @@ class _CatalogEntryDialogState extends State<_CatalogEntryDialog> {
               _busy
                   ? '正在保存…'
                   : offline
-                  ? '离线阅读'
+                  ? tr('离线阅读')
                   : '阅读',
             ),
           ),

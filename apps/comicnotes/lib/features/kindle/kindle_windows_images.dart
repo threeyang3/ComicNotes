@@ -6,6 +6,7 @@ import 'dart:ui' as ui;
 import 'package:image/image.dart' as img;
 
 import 'kindle_options.dart';
+import 'package:comicnotes_l10n/comicnotes_l10n.dart';
 
 Future<List<({Uint8List bytes, int width, int height})>>
 renderWindowsKindleImages(
@@ -25,7 +26,7 @@ renderWindowsKindleImages(
       !quality.isFinite ||
       quality < 0 ||
       quality > 1) {
-    throw const FormatException('无效的漫画页或转换参数。');
+    throw FormatException(tr('无效的漫画页或转换参数。'));
   }
   final width = math.max(1, (options.size.width * scale).round());
   final height = math.max(1, (options.size.height * scale).round());
@@ -70,7 +71,7 @@ Future<({TransferableTypedData pixels, int width, int height})> _decodePage(
         width > 32768 ||
         height > 32768 ||
         width * height > 64 * 1024 * 1024) {
-      throw const FormatException('漫画页的像素尺寸超过转换上限。');
+      throw FormatException(tr('漫画页的像素尺寸超过转换上限。'));
     }
     // A decoded landscape spread can yield two full-resolution device pages.
     // A portrait page needs only one target edge.
@@ -88,7 +89,7 @@ Future<({TransferableTypedData pixels, int width, int height})> _decodePage(
     );
     image = (await codec.getNextFrame()).image;
     final pixels = await image.toByteData(format: ui.ImageByteFormat.rawRgba);
-    if (pixels == null) throw const FormatException('无法读取页面像素。');
+    if (pixels == null) throw FormatException(tr('无法读取页面像素。'));
     return (
       pixels: TransferableTypedData.fromList([
         pixels.buffer.asUint8List(pixels.offsetInBytes, pixels.lengthInBytes),

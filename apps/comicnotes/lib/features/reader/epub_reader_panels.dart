@@ -22,7 +22,7 @@ extension _EpubReaderPanels on _EpubReaderScreenState {
                     ),
                   ),
                   IconButton(
-                    tooltip: '关闭$title',
+                    tooltip: trf('关闭{title}', {'title': title}),
                     onPressed: () => _togglePanel(panel),
                     icon: const CNSystemSymbol(
                       'xmark',
@@ -105,13 +105,13 @@ extension _EpubReaderPanels on _EpubReaderScreenState {
                 ? null
                 : _addBookmark,
             icon: const Icon(CupertinoIcons.bookmark, size: 17),
-            label: const Text('添加当前位置'),
+            label: Text(tr('添加当前位置')),
           ),
         ),
         if (bookmarks.isEmpty)
-          const Padding(
-            padding: EdgeInsets.fromLTRB(24, 24, 24, 0),
-            child: Text('还没有书签。书签会跟随文字位置，改变字号后仍可跳回。'),
+          Padding(
+            padding: const EdgeInsets.fromLTRB(24, 24, 24, 0),
+            child: Text(tr('还没有书签。书签会跟随文字位置，改变字号后仍可跳回。')),
           )
         else
           Expanded(
@@ -129,7 +129,7 @@ extension _EpubReaderPanels on _EpubReaderScreenState {
                   subtitle: Text(
                     chapter >= 0 && chapter < _publication.spine.length
                         ? _publication.spine[chapter].title
-                        : '已保存的位置',
+                        : tr('已保存的位置'),
                     maxLines: 1,
                     overflow: TextOverflow.ellipsis,
                   ),
@@ -137,7 +137,7 @@ extension _EpubReaderPanels on _EpubReaderScreenState {
                       ? null
                       : () => _display(bookmark.location.displayTarget),
                   trailing: PopupMenuButton<String>(
-                    tooltip: '书签操作',
+                    tooltip: tr('书签操作'),
                     icon: const Icon(CupertinoIcons.ellipsis, size: 18),
                     onSelected: (action) async {
                       if (action == 'rename') {
@@ -155,9 +155,9 @@ extension _EpubReaderPanels on _EpubReaderScreenState {
                         }
                       }
                     },
-                    itemBuilder: (_) => const [
-                      PopupMenuItem(value: 'rename', child: Text('重命名')),
-                      PopupMenuItem(value: 'remove', child: Text('删除书签')),
+                    itemBuilder: (_) => [
+                      PopupMenuItem(value: 'rename', child: Text(tr('重命名'))),
+                      PopupMenuItem(value: 'remove', child: Text(tr('删除书签'))),
                     ],
                   ),
                 );
@@ -174,7 +174,7 @@ extension _EpubReaderPanels on _EpubReaderScreenState {
       final name = await showDialog<String>(
         context: context,
         builder: (context) => CNDialog(
-          title: const Text('重命名书签'),
+          title: Text(tr('重命名书签')),
           content: SizedBox(
             width: 320,
             child: TextFormField(
@@ -183,17 +183,17 @@ extension _EpubReaderPanels on _EpubReaderScreenState {
               maxLength: 160,
               onChanged: (value) => candidate = value,
               onFieldSubmitted: (value) => Navigator.pop(context, value),
-              decoration: const InputDecoration(labelText: '书签名称'),
+              decoration: InputDecoration(labelText: tr('书签名称')),
             ),
           ),
           actions: [
             TextButton(
               onPressed: () => Navigator.pop(context),
-              child: const Text('取消'),
+              child: Text(tr('取消')),
             ),
             FilledButton(
               onPressed: () => Navigator.pop(context, candidate),
-              child: const Text('保存'),
+              child: Text(tr('保存')),
             ),
           ],
         ),
@@ -212,29 +212,29 @@ extension _EpubReaderPanels on _EpubReaderScreenState {
     return ListView(
       padding: const EdgeInsets.fromLTRB(20, 18, 20, 24),
       children: [
-        _settingLabel('阅读方式'),
+        _settingLabel(tr('阅读方式')),
         CNSegmentedButton<String>(
           showSelectedIcon: false,
-          segments: const [
-            ButtonSegment(value: 'paginated', label: Text('分页')),
-            ButtonSegment(value: 'scrolled', label: Text('滚动')),
+          segments: [
+            ButtonSegment(value: 'paginated', label: Text(tr('分页'))),
+            ButtonSegment(value: 'scrolled', label: Text(tr('滚动'))),
           ],
           selected: {_settings.flow},
           onSelectionChanged: (value) =>
               _changeSettings(_settings.copyWith(flow: value.single)),
         ),
         const SizedBox(height: 24),
-        _settingLabel('字体'),
+        _settingLabel(tr('字体')),
         CNDropdownButtonFormField<String>(
           key: ValueKey(_settings.fontFamily),
           initialValue: _settings.fontFamily,
           isExpanded: true,
           decoration: const InputDecoration(isDense: true),
-          items: const [
-            DropdownMenuItem(value: 'system', child: Text('系统默认')),
-            DropdownMenuItem(value: 'serif', child: Text('衬线字体')),
-            DropdownMenuItem(value: 'sans', child: Text('无衬线字体')),
-            DropdownMenuItem(value: 'publisher', child: Text('书籍原字体')),
+          items: [
+            DropdownMenuItem(value: 'system', child: Text(tr('系统默认'))),
+            DropdownMenuItem(value: 'serif', child: Text(tr('衬线字体'))),
+            DropdownMenuItem(value: 'sans', child: Text(tr('无衬线字体'))),
+            DropdownMenuItem(value: 'publisher', child: Text(tr('书籍原字体'))),
           ],
           onChanged: (value) {
             if (value != null) {
@@ -244,7 +244,7 @@ extension _EpubReaderPanels on _EpubReaderScreenState {
         ),
         const SizedBox(height: 18),
         _settingSlider(
-          label: '字号',
+          label: tr('字号'),
           text: '${_settings.fontSize.round()}',
           value: _settings.fontSize,
           min: 12,
@@ -254,7 +254,7 @@ extension _EpubReaderPanels on _EpubReaderScreenState {
               _changeSettings(_settings.copyWith(fontSize: value)),
         ),
         _settingSlider(
-          label: '行距',
+          label: tr('行距'),
           text: _settings.lineHeight.toStringAsFixed(1),
           value: _settings.lineHeight,
           min: 1.2,
@@ -264,7 +264,7 @@ extension _EpubReaderPanels on _EpubReaderScreenState {
               _changeSettings(_settings.copyWith(lineHeight: value)),
         ),
         _settingSlider(
-          label: '页边距',
+          label: tr('页边距'),
           text: '${_settings.margin.round()}',
           value: _settings.margin,
           min: 8,
@@ -273,21 +273,21 @@ extension _EpubReaderPanels on _EpubReaderScreenState {
           change: (value) => _changeSettings(_settings.copyWith(margin: value)),
         ),
         const SizedBox(height: 12),
-        _settingLabel('背景'),
+        _settingLabel(tr('背景')),
         Row(
           spacing: touch ? 4 : 14,
           children: [
-            for (final theme in const [
-              (value: 'light', title: '白色', color: Colors.white),
-              (value: 'paper', title: '纸色', color: Color(0xFFF8F3E8)),
-              (value: 'dark', title: '深色', color: Color(0xFF1D2025)),
+            for (final theme in [
+              (value: 'light', title: tr('白色'), color: Colors.white),
+              (value: 'paper', title: tr('纸色'), color: Color(0xFFF8F3E8)),
+              (value: 'dark', title: tr('深色'), color: Color(0xFF1D2025)),
             ])
               Semantics(
                 button: true,
                 selected: _settings.theme == theme.value,
-                label: theme.title,
+                label: tr(theme.title),
                 child: Tooltip(
-                  message: theme.title,
+                  message: tr(theme.title),
                   excludeFromSemantics: true,
                   child: InkWell(
                     customBorder: const CircleBorder(),
@@ -329,7 +329,7 @@ extension _EpubReaderPanels on _EpubReaderScreenState {
         const SizedBox(height: 24),
         TextButton(
           onPressed: () => _changeSettings(const EpubReaderSettings()),
-          child: const Text('恢复默认排版'),
+          child: Text(tr('恢复默认排版')),
         ),
         if (_studyAvailable) ...[
           const SizedBox(height: 12),

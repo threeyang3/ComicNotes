@@ -4,6 +4,7 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:comicnotes_annotations/comicnotes_annotations.dart';
+import 'package:comicnotes_l10n/comicnotes_l10n.dart';
 import 'package:comicnotes_translation/comicnotes_translation.dart';
 import 'package:crypto/crypto.dart';
 import 'package:flutter/foundation.dart';
@@ -215,7 +216,7 @@ class ContentSearchStore extends ChangeNotifier {
     );
     if (bytes.length > maximumMarkupBytes) {
       forget(identity);
-      _issue('部分章节超过 512 KiB，尚未收录；不会截断章节或继续读取其他章节。');
+      _issue(tr('部分章节超过 512 KiB，尚未收录；不会截断章节或继续读取其他章节。'));
       return Future.value(false);
     }
     final digest = sha256.convert(bytes).toString();
@@ -240,7 +241,7 @@ class ContentSearchStore extends ChangeNotifier {
     _cancelCapture(identity);
     if (existing != null) forget(identity);
     if (_pending.length >= 2) {
-      _issue('部分章节暂未收录；可在稍后重新打开该章。');
+      _issue(tr('部分章节暂未收录；可在稍后重新打开该章。'));
       return Future.value(false);
     }
     final request = _EpubCapture(
@@ -288,7 +289,7 @@ class ContentSearchStore extends ChangeNotifier {
             ),
           );
         } catch (_) {
-          if (!_disposed) _issue('部分正文暂未收录；原书和阅读记录不受影响。');
+          if (!_disposed) _issue(tr('部分正文暂未收录；原书和阅读记录不受影响。'));
           next.result.complete(false);
         } finally {
           _activeCapture = null;
@@ -333,7 +334,7 @@ class ContentSearchStore extends ChangeNotifier {
       merged[block.id] = block;
     }
     if (merged.length > maximumOcrBlocks) {
-      _issue('本页识别区域超过索引上限，部分内容尚未收录。');
+      _issue(tr('本页识别区域超过索引上限，部分内容尚未收录。'));
       return false;
     }
     final ordered = merged.values.toList()
@@ -349,7 +350,7 @@ class ContentSearchStore extends ChangeNotifier {
       pageId: pageId,
       pageIndex: pageIndex,
       digest: pageDigest,
-      title: '第 ${pageIndex + 1} 页 · 已识别文字',
+      title: trf('第 {page} 页 · 已识别文字', {'page': pageIndex + 1}),
       body: ordered.map((block) => block.text).join('\n'),
       fragments: jsonEncode(ordered.map((block) => block.toJson()).toList()),
     );
@@ -372,7 +373,7 @@ class ContentSearchStore extends ChangeNotifier {
     final identity = _key(documentId, fingerprint, kind, unitKey);
     if (text.length > maximumUnitCharacters || bytes > maximumTextBytes) {
       forget(identity);
-      _issue('部分正文超过单次收录上限，未收录；原书不受影响。');
+      _issue(tr('部分正文超过单次收录上限，未收录；原书不受影响。'));
       return false;
     }
     _transaction(() {

@@ -10,6 +10,7 @@ import 'package:comicnotes_library/comicnotes_library.dart';
 import 'package:crypto/crypto.dart';
 
 import '../offline/download_queue.dart';
+import 'package:comicnotes_l10n/comicnotes_l10n.dart';
 
 /// A binding only; construction performs no network or credential reads.
 /// The normal document opener remains responsible for local replicas and the
@@ -89,9 +90,9 @@ class OnlineCatalogService {
       _vaultQueues.putIfAbsent(connectionId, CommitQueue.new);
   void _checkAlive() {
     if (_disposed) {
-      throw const CatalogException(
+      throw CatalogException(
         kind: CatalogErrorKind.cancelled,
-        message: '在线书库会话已关闭。',
+        message: tr('在线书库会话已关闭。'),
       );
     }
   }
@@ -99,9 +100,9 @@ class OnlineCatalogService {
   void _checkGeneration(String connectionId, int generation) {
     _checkAlive();
     if ((_generations[connectionId] ?? 0) != generation) {
-      throw const CatalogException(
+      throw CatalogException(
         kind: CatalogErrorKind.cancelled,
-        message: '连接状态已变化，请重新操作。',
+        message: tr('连接状态已变化，请重新操作。'),
       );
     }
   }
@@ -115,9 +116,9 @@ class OnlineCatalogService {
         connection.name.trim().isEmpty ||
         connection.name.length > 120 ||
         connection.uri.hasQuery) {
-      throw const CatalogException(
+      throw CatalogException(
         kind: CatalogErrorKind.unsafeUrl,
-        message: '请填写名称和不含查询参数的 OPDS 地址；账号密码单独保存。',
+        message: tr('请填写名称和不含查询参数的 OPDS 地址；账号密码单独保存。'),
       );
     }
     CatalogHttpClient(connection: connection).dispose();
@@ -133,24 +134,24 @@ class OnlineCatalogService {
         username.contains('\n') ||
         username.contains('\r') ||
         accountScope(username) != connection.accountScope) {
-      throw const CatalogException(
+      throw CatalogException(
         kind: CatalogErrorKind.unsafeUrl,
-        message: '账号范围不一致；更换账号请添加新的连接。',
+        message: tr('账号范围不一致；更换账号请添加新的连接。'),
       );
     }
     final previous = store.connectionById(connection.id);
     if (previous != null &&
         (previous.uri != connection.uri ||
             previous.accountScope != connection.accountScope)) {
-      throw const CatalogException(
+      throw CatalogException(
         kind: CatalogErrorKind.unsafeUrl,
-        message: '地址或账号改变时请新建连接，保留原来的阅读记录。',
+        message: tr('地址或账号改变时请新建连接，保留原来的阅读记录。'),
       );
     }
     if (username.isNotEmpty && password.isEmpty) {
-      throw const CatalogException(
+      throw CatalogException(
         kind: CatalogErrorKind.unauthorized,
-        message: '请填写密码；密码只保存在系统安全存储中。',
+        message: tr('请填写密码；密码只保存在系统安全存储中。'),
       );
     }
     if (previous != null) store.disconnect(connection.id);
@@ -244,9 +245,9 @@ class OnlineCatalogService {
         current.uri != connection.uri ||
         current.accountScope != connection.accountScope ||
         current.allowInsecureHttp != connection.allowInsecureHttp) {
-      throw const CatalogException(
+      throw CatalogException(
         kind: CatalogErrorKind.cancelled,
-        message: '连接配置已变化，请重新选择当前连接。',
+        message: tr('连接配置已变化，请重新选择当前连接。'),
       );
     }
     return current;
@@ -255,9 +256,9 @@ class OnlineCatalogService {
   SourceSession _activate(CatalogConnection connection) {
     _currentConnection(connection);
     if (!store.isConnected(connection.id)) {
-      throw const CatalogException(
+      throw CatalogException(
         kind: CatalogErrorKind.unauthorized,
-        message: '连接已断开。请重新连接原账号；个人记录仍然保留。',
+        message: tr('连接已断开。请重新连接原账号；个人记录仍然保留。'),
       );
     }
     final existing = _sessions[connection.id];
@@ -288,9 +289,9 @@ class OnlineCatalogService {
     session.check();
     final resource = store.resourceForDocument(DocumentId(locator.value));
     if (resource == null || resource.connectionId != connection.id) {
-      throw const CatalogException(
+      throw CatalogException(
         kind: CatalogErrorKind.notFound,
-        message: '在线文件绑定不可用，原记录仍保留。',
+        message: tr('在线文件绑定不可用，原记录仍保留。'),
       );
     }
     _requireCurrentResource(resource);
@@ -306,9 +307,9 @@ class OnlineCatalogService {
       entry,
     ).where((choice) => choice.resourceKey == resource.resourceKey).firstOrNull;
     if (choice?.link == null) {
-      throw const CatalogException(
+      throw CatalogException(
         kind: CatalogErrorKind.unavailable,
-        message: '原来选定的文件入口已不可用，请刷新条目后核对。',
+        message: tr('原来选定的文件入口已不可用，请刷新条目后核对。'),
       );
     }
     return CatalogFileResource(
@@ -327,18 +328,18 @@ class OnlineCatalogService {
       if (connection.accountScope == 'anonymous') return null;
       final encoded = await readSecret(_credentialsKey(connection));
       if (encoded == null) {
-        throw const CatalogException(
+        throw CatalogException(
           kind: CatalogErrorKind.unauthorized,
-          message: '请重新输入此连接的用户名和密码。',
+          message: tr('请重新输入此连接的用户名和密码。'),
         );
       }
       late final Map json;
       try {
         json = jsonDecode(encoded) as Map;
       } catch (_) {
-        throw const CatalogException(
+        throw CatalogException(
           kind: CatalogErrorKind.unauthorized,
-          message: '保存的凭据无法读取，请重新连接。',
+          message: tr('保存的凭据无法读取，请重新连接。'),
         );
       }
       final username = json['username'];
@@ -348,15 +349,15 @@ class OnlineCatalogService {
           username.contains(':') ||
           username.contains('\r') ||
           username.contains('\n')) {
-        throw const CatalogException(
+        throw CatalogException(
           kind: CatalogErrorKind.unauthorized,
-          message: '保存的凭据无法读取，请重新连接。',
+          message: tr('保存的凭据无法读取，请重新连接。'),
         );
       }
       if (accountScope(username) != connection.accountScope) {
-        throw const CatalogException(
+        throw CatalogException(
           kind: CatalogErrorKind.unauthorized,
-          message: '保存的账号与连接不一致，请重新连接。',
+          message: tr('保存的账号与连接不一致，请重新连接。'),
         );
       }
       return 'Basic ${base64Encode(utf8.encode('$username:$password'))}';
@@ -440,16 +441,16 @@ class OnlineCatalogService {
     if (entry.id.isEmpty ||
         entry.id.length > 8192 ||
         entry.title.length > 4096) {
-      throw const CatalogException(
+      throw CatalogException(
         kind: CatalogErrorKind.invalidResponse,
-        message: '条目标识或标题超出保存限制。',
+        message: tr('条目标识或标题超出保存限制。'),
       );
     }
     final snapshot = jsonEncode(entry.toJson());
     if (utf8.encode(snapshot).length > 128 * 1024) {
-      throw const CatalogException(
+      throw CatalogException(
         kind: CatalogErrorKind.invalidResponse,
-        message: '条目资料过大，未保存不受限的来源快照。',
+        message: tr('条目资料过大，未保存不受限的来源快照。'),
       );
     }
     final key = _accessKey(connection.id, entry.id);
@@ -497,9 +498,9 @@ class OnlineCatalogService {
     cancellation?.throwIfCancelled();
     session.check();
     if (encoded == null) {
-      throw const CatalogException(
+      throw CatalogException(
         kind: CatalogErrorKind.unavailable,
-        message: '阅读入口需要重新获取。请浏览原书库并打开同一条目，已有记录会保留。',
+        message: tr('阅读入口需要重新获取。请浏览原书库并打开同一条目，已有记录会保留。'),
       );
     }
     late final CatalogEntry entry;
@@ -511,15 +512,15 @@ class OnlineCatalogService {
         Map<String, dynamic>.from(jsonDecode(encoded) as Map),
       );
     } catch (_) {
-      throw const CatalogException(
+      throw CatalogException(
         kind: CatalogErrorKind.invalidResponse,
-        message: '保存的阅读入口无法读取，请从原目录重新打开。',
+        message: tr('保存的阅读入口无法读取，请从原目录重新打开。'),
       );
     }
     if (entry.id != entryId) {
-      throw const CatalogException(
+      throw CatalogException(
         kind: CatalogErrorKind.invalidResponse,
-        message: '保存的访问入口不匹配，未打开其他漫画。',
+        message: tr('保存的访问入口不匹配，未打开其他漫画。'),
       );
     }
     _cacheAccess(connection.id, entry);
@@ -546,9 +547,9 @@ class OnlineCatalogService {
       // Cancelled requests can still be waiting on a platform read or leaving
       // a vault commit. Keep them counted even if a retry replaces the key.
       if (_runningAccessRefreshes >= 24) {
-        throw const CatalogException(
+        throw CatalogException(
           kind: CatalogErrorKind.unavailable,
-          message: '正在刷新的阅读入口过多，请稍后重试。',
+          message: tr('正在刷新的阅读入口过多，请稍后重试。'),
         );
       }
       _runningAccessRefreshes++;
@@ -618,9 +619,9 @@ class OnlineCatalogService {
         fresh = await client.details(previous, cancellation: operation.token);
       } else {
         if (!previous.identityIsStable) {
-          throw const CatalogException(
+          throw CatalogException(
             kind: CatalogErrorKind.unavailable,
-            message: '来源未提供稳定条目标识，无法自动重新定位；请从原目录重新选择。已保存记录仍保留。',
+            message: tr('来源未提供稳定条目标识，无法自动重新定位；请从原目录重新选择。已保存记录仍保留。'),
           );
         }
         final page = await client.browse(
@@ -631,9 +632,9 @@ class OnlineCatalogService {
             .where((entry) => entry.identityIsStable && entry.id == entryId)
             .firstOrNull;
         if (observed == null) {
-          throw const CatalogException(
+          throw CatalogException(
             kind: CatalogErrorKind.unavailable,
-            message: '原目录页中已找不到此条目，请重新浏览原书库；已保存记录仍保留。',
+            message: tr('原目录页中已找不到此条目，请重新浏览原书库；已保存记录仍保留。'),
           );
         }
         fresh = previous.mergeDetails(observed);
@@ -657,9 +658,9 @@ class OnlineCatalogService {
     final choices = <CatalogReadChoice>[];
     if (entry.pse != null) {
       choices.add(
-        const CatalogReadChoice(
+        CatalogReadChoice(
           resourceKey: 'pse',
-          label: '按页在线阅读',
+          label: tr('按页在线阅读'),
           format: DocumentFormat.remotePages,
         ),
       );
@@ -685,7 +686,7 @@ class OnlineCatalogService {
           CatalogReadChoice(
             resourceKey: 'file:${item.key.name}',
             label: item.key == DocumentFormat.epub
-                ? '图片 EPUB'
+                ? tr('图片 EPUB')
                 : item.key.name.toUpperCase(),
             format: item.key,
             link: link,
@@ -711,9 +712,9 @@ class OnlineCatalogService {
           candidate.link?.uri == choice.link?.uri,
     );
     if (!valid) {
-      throw const CatalogException(
+      throw CatalogException(
         kind: CatalogErrorKind.unsupported,
-        message: '当前条目没有可确认的阅读入口。',
+        message: tr('当前条目没有可确认的阅读入口。'),
       );
     }
     final key =
@@ -760,7 +761,7 @@ class OnlineCatalogService {
           if (choice.format != existing.format ||
               choice.format == DocumentFormat.remotePages &&
                   existing.pageCount != entry.pse?.count) {
-            throw const CatalogContentChangedException();
+            throw CatalogContentChangedException();
           }
           _rememberPrepared(existing, entry, generation);
           return existing;
@@ -856,7 +857,7 @@ class OnlineCatalogService {
       resource.resourceKey,
     );
     if (latest?.documentId != resource.documentId) {
-      throw const CatalogContentChangedException();
+      throw CatalogContentChangedException();
     }
   }
 
@@ -876,9 +877,9 @@ class OnlineCatalogService {
     cancellation?.throwIfCancelled();
     final resource = store.resourceForDocument(id);
     if (resource == null) {
-      throw const CatalogException(
+      throw CatalogException(
         kind: CatalogErrorKind.notFound,
-        message: '未找到在线漫画的稳定记录。',
+        message: tr('未找到在线漫画的稳定记录。'),
       );
     }
     final connection = store.connectionById(resource.connectionId);
@@ -908,9 +909,9 @@ class OnlineCatalogService {
     }
     _requireCurrentResource(resource);
     if (connection == null) {
-      throw const CatalogException(
+      throw CatalogException(
         kind: CatalogErrorKind.notFound,
-        message: '原连接不可用，已保存的记录仍保留。',
+        message: tr('原连接不可用，已保存的记录仍保留。'),
       );
     }
     final session = _activate(connection);
@@ -939,7 +940,7 @@ class OnlineCatalogService {
     }
     if (resource.format == DocumentFormat.remotePages) {
       if (entry.pse == null || entry.pse!.count != resource.pageCount) {
-        throw const CatalogContentChangedException();
+        throw CatalogContentChangedException();
       }
       final http = _client(connection);
       final remove = session.cancellation.onCancel(http.dispose);
@@ -1001,9 +1002,9 @@ class OnlineCatalogService {
 
   DownloadEnqueueResult enqueue(CatalogResource resource) {
     if (resource.format == DocumentFormat.remotePages) {
-      throw const CatalogException(
+      throw CatalogException(
         kind: CatalogErrorKind.unsupported,
-        message: '此版本只有按页流，不能下载整册；请选择独立的完整文件入口。',
+        message: tr('此版本只有按页流，不能下载整册；请选择独立的完整文件入口。'),
       );
     }
     _requireCurrentResource(resource);

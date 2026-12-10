@@ -1,6 +1,7 @@
 import 'dart:math' as math;
 
 import 'package:comicnotes_design/comicnotes_design.dart';
+import 'package:comicnotes_l10n/comicnotes_l10n.dart';
 import 'package:flutter/material.dart';
 
 /// Presentation only: LibraryScreen still owns destinations, shelf selection,
@@ -44,7 +45,7 @@ class LibraryNavigationController extends ChangeNotifier {
   }
 
   Widget sidebar(double width) =>
-      _sidebar?.call(width, false) ?? const Center(child: Text('正在准备导航…'));
+      _sidebar?.call(width, false) ?? Center(child: Text(tr('正在准备导航…')));
 
   void toggle() {
     final scaffold = scaffoldKey.currentState;
@@ -130,17 +131,17 @@ class _AdaptiveLibraryFrameState extends State<AdaptiveLibraryFrame> {
                               padding: const EdgeInsets.fromLTRB(16, 4, 8, 0),
                               child: Row(
                                 children: [
-                                  const Expanded(
+                                  Expanded(
                                     child: Text(
-                                      '漫笺',
-                                      style: TextStyle(
+                                      tr('漫笺'),
+                                      style: const TextStyle(
                                         fontSize: 20,
                                         fontWeight: FontWeight.w600,
                                       ),
                                     ),
                                   ),
                                   IconButton(
-                                    tooltip: '收起导航',
+                                    tooltip: tr('收起导航'),
                                     onPressed: _navigation.close,
                                     icon: const Icon(
                                       CupertinoIcons.xmark,

@@ -1,5 +1,6 @@
 import 'package:comicnotes_core/comicnotes_core.dart';
 import 'package:comicnotes_design/comicnotes_design.dart';
+import 'package:comicnotes_l10n/comicnotes_l10n.dart';
 import 'package:comicnotes_library/comicnotes_library.dart';
 import 'package:flutter/material.dart';
 
@@ -135,7 +136,7 @@ class SeriesEditionFilterMenu extends StatelessWidget {
       context: context,
       builder: (_) => StatefulBuilder(
         builder: (context, update) => CNDialog(
-          title: const Text('按版本标签筛选'),
+          title: Text(tr('按版本标签筛选')),
           maxWidth: 360,
           content: SizedBox(
             width: 320,
@@ -143,9 +144,9 @@ class SeriesEditionFilterMenu extends StatelessWidget {
               crossAxisAlignment: CrossAxisAlignment.stretch,
               mainAxisSize: MainAxisSize.min,
               children: [
-                const Text('多选标签时按全部标签匹配，反选会显示其余卷册。'),
+                Text(tr('多选标签时按全部标签匹配，反选会显示其余卷册。')),
                 const SizedBox(height: 8),
-                if (options.isEmpty) const Text('暂无版本标签。'),
+                if (options.isEmpty) Text(tr('暂无版本标签。')),
                 for (final option in options)
                   CheckboxListTile(
                     key: ValueKey(
@@ -160,12 +161,14 @@ class SeriesEditionFilterMenu extends StatelessWidget {
                         ? untagged
                         : tags.contains(option.label),
                     title: option.label == null
-                        ? const Text('未标注')
+                        ? Text(tr('未标注'))
                         : Align(
                             alignment: AlignmentDirectional.centerStart,
                             child: EditionTag(label: option.label!),
                           ),
-                    secondary: Text('${option.count} 个文件'),
+                    secondary: Text(
+                      trf('{count} 个文件', {'count': option.count}),
+                    ),
                     onChanged: (checked) => update(() {
                       if (option.label case final tag?) {
                         if (checked == true) {
@@ -186,7 +189,7 @@ class SeriesEditionFilterMenu extends StatelessWidget {
                   contentPadding: const EdgeInsets.symmetric(horizontal: 4),
                   dense: true,
                   controlAffinity: ListTileControlAffinity.leading,
-                  title: const Text('排除匹配的卷册'),
+                  title: Text(tr('排除匹配的卷册')),
                   value: inverted,
                   onChanged: tags.isEmpty && !untagged
                       ? null
@@ -204,11 +207,11 @@ class SeriesEditionFilterMenu extends StatelessWidget {
                       untagged = false;
                       inverted = false;
                     }),
-              child: const Text('清除筛选'),
+              child: Text(tr('清除筛选')),
             ),
             TextButton(
               onPressed: () => Navigator.pop(context),
-              child: const Text('取消'),
+              child: Text(tr('取消')),
             ),
             FilledButton(
               onPressed: () {
@@ -217,7 +220,7 @@ class SeriesEditionFilterMenu extends StatelessWidget {
                     : SeriesEditionFilter.byTags(tags);
                 Navigator.pop(context, inverted ? filter.inverted() : filter);
               },
-              child: const Text('应用'),
+              child: Text(tr('应用')),
             ),
           ],
         ),
@@ -240,7 +243,7 @@ class SeriesEditionFilterMenu extends StatelessWidget {
         value: active ? selected.label : null,
         child: IconButton(
           key: const ValueKey('series-edition-filter-menu'),
-          tooltip: '版本筛选',
+          tooltip: tr('版本筛选'),
           icon: const CNSystemSymbol(
             'tag',
             fallback: CupertinoIcons.tag,

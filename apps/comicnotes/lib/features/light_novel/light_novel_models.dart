@@ -1,4 +1,5 @@
 import 'package:comicnotes_core/comicnotes_core.dart';
+import 'package:comicnotes_l10n/comicnotes_l10n.dart';
 
 /// A bibliographic description never merges documents that share its values.
 enum LightNovelEditionKind {
@@ -31,33 +32,33 @@ class LightNovelEdition {
   final String language, translator, publisher, imprint, revision, extras;
 
   factory LightNovelEdition.fromJson(Object? value) {
-    final json = lightNovelObject(value, '版本资料');
+    final json = lightNovelObject(value, tr('版本资料'));
     final language = lightNovelText(
       json['language'] ?? '',
-      '版本语言',
+      tr('版本语言'),
       maximum: 64,
     ).trim();
     if (language.isNotEmpty &&
         !RegExp(r'^[A-Za-z]{2,8}(?:-[A-Za-z0-9]{1,8})*$').hasMatch(language)) {
-      throw const FormatException('版本语言需要语言代码，例如 ja、zh-Hans 或 en。');
+      throw FormatException(tr('版本语言需要语言代码，例如 ja、zh-Hans 或 en。'));
     }
     return LightNovelEdition(
-      seriesId: SeriesId(lightNovelIdentifier(json['seriesId'], '系列 ID')),
+      seriesId: SeriesId(lightNovelIdentifier(json['seriesId'], tr('系列 ID'))),
       publicationId: PublicationId(
-        lightNovelIdentifier(json['publicationId'], '卷册 ID'),
+        lightNovelIdentifier(json['publicationId'], tr('卷册 ID')),
       ),
       documentId: DocumentId(lightNovelIdentifier(json['documentId'], '文档 ID')),
       language: language,
       kind: lightNovelEnum(
         json['kind'] ?? LightNovelEditionKind.unspecified.name,
         LightNovelEditionKind.values,
-        '版本类型',
+        tr('版本类型'),
       ),
-      translator: _editionText(json['translator'], '译者'),
+      translator: _editionText(json['translator'], tr('译者')),
       publisher: _editionText(json['publisher'], '出版社'),
-      imprint: _editionText(json['imprint'], '文库'),
-      revision: _editionText(json['revision'], '修订版'),
-      extras: _editionText(json['extras'], '电子特典'),
+      imprint: _editionText(json['imprint'], tr('文库')),
+      revision: _editionText(json['revision'], tr('修订版')),
+      extras: _editionText(json['extras'], tr('电子特典')),
     );
   }
 
@@ -125,7 +126,7 @@ class LightNovelTextAnchor {
       documentId == document && fingerprint == contentFingerprint;
 
   factory LightNovelTextAnchor.fromJson(Object? value) {
-    final json = lightNovelObject(value, '文字位置');
+    final json = lightNovelObject(value, tr('文字位置'));
     final rawCfi = json['cfi'];
     String? cfi;
     if (rawCfi != null) {
@@ -133,33 +134,33 @@ class LightNovelTextAnchor {
       if (!cfi.startsWith('epubcfi(') ||
           !cfi.endsWith(')') ||
           cfi.length <= 9) {
-        throw const FormatException('文字位置的 EPUB CFI 无效。');
+        throw FormatException(tr('文字位置的 EPUB CFI 无效。'));
       }
     }
-    final href = lightNovelText(json['href'], '章节路径', maximum: 4096);
+    final href = lightNovelText(json['href'], tr('章节路径'), maximum: 4096);
     _validateHref(href);
     return LightNovelTextAnchor(
       documentId: DocumentId(
-        lightNovelIdentifier(json['documentId'], '文字位置的文档 ID'),
+        lightNovelIdentifier(json['documentId'], tr('文字位置的文档 ID')),
       ),
-      fingerprint: lightNovelIdentifier(json['fingerprint'], '文件指纹'),
+      fingerprint: lightNovelIdentifier(json['fingerprint'], tr('文件指纹')),
       cfi: cfi,
       href: href,
       quote: lightNovelText(
         json['quote'] ?? '',
-        '摘录',
+        tr('摘录'),
         maximum: 8192,
         multiline: true,
       ),
       prefix: lightNovelText(
         json['prefix'] ?? '',
-        '摘录前文',
+        tr('摘录前文'),
         maximum: 128,
         multiline: true,
       ),
       suffix: lightNovelText(
         json['suffix'] ?? '',
-        '摘录后文',
+        tr('摘录后文'),
         maximum: 128,
         multiline: true,
       ),
@@ -229,12 +230,12 @@ class LightNovelTextNote {
   String get fingerprint => anchor.fingerprint;
 
   factory LightNovelTextNote.fromJson(Object? value) {
-    final json = lightNovelObject(value, '文字笔记');
+    final json = lightNovelObject(value, tr('文字笔记'));
     final anchor = LightNovelTextAnchor.fromJson(json['anchor']);
     final kind = lightNovelEnum(
       json['kind'],
       LightNovelNoteKind.values,
-      '笔记类型',
+      tr('笔记类型'),
     );
     final body = lightNovelText(
       json['body'] ?? '',
@@ -243,30 +244,30 @@ class LightNovelTextNote {
       multiline: true,
     );
     if (kind == LightNovelNoteKind.excerpt && anchor.quote.trim().isEmpty) {
-      throw const FormatException('摘录需要保留所选正文。');
+      throw FormatException(tr('摘录需要保留所选正文。'));
     }
     if (body.trim().isEmpty && anchor.quote.trim().isEmpty) {
-      throw const FormatException('文字笔记需要填写正文或摘录。');
+      throw FormatException(tr('文字笔记需要填写正文或摘录。'));
     }
     final rawTags = json['tags'] ?? const <Object?>[];
     if (rawTags is! List || rawTags.length > 16) {
-      throw const FormatException('每则文字笔记最多保存 16 个标签。');
+      throw FormatException(tr('每则文字笔记最多保存 16 个标签。'));
     }
     final tags = <String>{};
     for (final item in rawTags) {
-      final tag = lightNovelText(item, '笔记标签', maximum: 64).trim();
+      final tag = lightNovelText(item, tr('笔记标签'), maximum: 64).trim();
       if (tag.isNotEmpty) tags.add(tag);
     }
-    final createdAt = _date(json['createdAt'], '创建时间');
-    final updatedAt = _date(json['updatedAt'], '修改时间');
+    final createdAt = _date(json['createdAt'], tr('创建时间'));
+    final updatedAt = _date(json['updatedAt'], tr('修改时间'));
     if (updatedAt.isBefore(createdAt)) {
-      throw const FormatException('笔记修改时间不能早于创建时间。');
+      throw FormatException(tr('笔记修改时间不能早于创建时间。'));
     }
     return LightNovelTextNote(
       id: lightNovelIdentifier(json['id'], '笔记 ID', maximum: 128),
-      seriesId: SeriesId(lightNovelIdentifier(json['seriesId'], '笔记系列 ID')),
+      seriesId: SeriesId(lightNovelIdentifier(json['seriesId'], tr('笔记系列 ID'))),
       publicationId: PublicationId(
-        lightNovelIdentifier(json['publicationId'], '笔记卷册 ID'),
+        lightNovelIdentifier(json['publicationId'], tr('笔记卷册 ID')),
       ),
       anchor: anchor,
       kind: kind,
@@ -306,13 +307,17 @@ class LightNovelTextNote {
 }
 
 Map<Object?, Object?> lightNovelObject(Object? value, String field) {
-  if (value is! Map) throw FormatException('$field 必须是 JSON 对象。');
+  if (value is! Map) {
+    throw FormatException(trf('{field} 必须是 JSON 对象。', {'field': field}));
+  }
   return value;
 }
 
 String lightNovelIdentifier(Object? value, String field, {int maximum = 512}) {
   final text = lightNovelText(value, field, maximum: maximum);
-  if (text.trim().isEmpty) throw FormatException('$field 不能为空。');
+  if (text.trim().isEmpty) {
+    throw FormatException(trf('{field} 不能为空。', {'field': field}));
+  }
   return text;
 }
 
@@ -323,13 +328,18 @@ String lightNovelText(
   bool multiline = false,
 }) {
   if (value is! String || value.length > maximum) {
-    throw FormatException('$field 需要是长度不超过 $maximum 的文字。');
+    throw FormatException(
+      trf('{field} 需要是长度不超过 {maximum} 的文字。', {
+        'field': field,
+        'maximum': maximum,
+      }),
+    );
   }
   final forbidden = multiline
       ? RegExp(r'[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]')
       : RegExp(r'[\x00-\x1f\x7f]');
   if (forbidden.hasMatch(value)) {
-    throw FormatException('$field 包含无效控制字符。');
+    throw FormatException(trf('{field} 包含无效控制字符。', {'field': field}));
   }
   return value;
 }
@@ -338,7 +348,7 @@ T lightNovelEnum<T extends Enum>(Object? value, List<T> values, String field) {
   for (final item in values) {
     if (item.name == value) return item;
   }
-  throw FormatException('$field 不受支持。');
+  throw FormatException(trf('{field} 不受支持。', {'field': field}));
 }
 
 String _editionText(Object? value, String name) =>
@@ -347,7 +357,9 @@ String _editionText(Object? value, String name) =>
 DateTime _date(Object? value, String field) {
   final text = lightNovelText(value, field, maximum: 40);
   final parsed = DateTime.tryParse(text);
-  if (parsed == null) throw FormatException('$field 无效。');
+  if (parsed == null) {
+    throw FormatException(trf('{field} 无效。', {'field': field}));
+  }
   return parsed.toUtc();
 }
 
@@ -361,7 +373,7 @@ void _validateHref(String value) {
       uri.hasAuthority ||
       uri.hasQuery ||
       uri.path.isEmpty) {
-    throw const FormatException('文字位置需要 EPUB 内部的章节路径。');
+    throw FormatException(tr('文字位置需要 EPUB 内部的章节路径。'));
   }
   // Inspect the original path before Uri can normalize encoded dot segments.
   // A literal %252e is a filename, never a second round of path decoding.
@@ -375,6 +387,6 @@ void _validateHref(String value) {
         part.contains('\\') ||
         RegExp(r'[\x00-\x1f\x7f]').hasMatch(part),
   )) {
-    throw const FormatException('文字位置的章节路径不能跳出书籍。');
+    throw FormatException(tr('文字位置的章节路径不能跳出书籍。'));
   }
 }

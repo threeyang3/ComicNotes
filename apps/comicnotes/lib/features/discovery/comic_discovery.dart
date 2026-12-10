@@ -12,10 +12,12 @@ import '../library/volume_display_name.dart';
 import '../sources/source_errors.dart';
 import 'bangumi_account.dart';
 import 'discovery_store.dart';
+import 'japanese_metadata_provider.dart';
 import 'scan_report.dart';
 import 'series_metadata.dart';
 import 'wikipedia_publication_service.dart';
 import '../sources/remote_import_titles.dart';
+import 'package:comicnotes_l10n/comicnotes_l10n.dart';
 
 typedef _ScanEdition = ({EditionIdentity identity, String? recorded});
 typedef _ScanFolder = ({String locator, String name, List<String> directories});
@@ -132,7 +134,7 @@ class ComicDiscovery extends ChangeNotifier {
   Future<void> _yield(CancellationToken token) async {
     token.throwIfCancelled();
     while (isReading?.call() == true) {
-      progress = '阅读中，扫描已暂停';
+      progress = tr('阅读中，扫描已暂停');
       changed();
       await Future<void>.delayed(const Duration(milliseconds: 250));
       token.throwIfCancelled();
@@ -145,7 +147,7 @@ class ComicDiscovery extends ChangeNotifier {
     final report = store.beginScan(root.id);
     final op = _operation = CancellationController();
     error = null;
-    store.status(root.id, '正在扫描');
+    store.status(root.id, tr('正在扫描'));
     changed();
     final seen = <String>{};
     final visited = <String>{};
@@ -163,7 +165,10 @@ class ComicDiscovery extends ChangeNotifier {
         binding.check(op.token);
         final folder = queue.removeAt(0);
         if (!visited.add(folder.locator)) continue;
-        progress = '已扫描 ${visited.length} 个目录 · 找到 ${seen.length} 个文件';
+        progress = trf('已扫描 {visitedLength} 个目录 · 找到 {seenLength} 个文件', {
+          'visitedLength': visited.length,
+          'seenLength': seen.length,
+        });
         changed();
         List<SourceEntry> files;
         try {
@@ -261,7 +266,7 @@ class ComicDiscovery extends ChangeNotifier {
                   ),
             )) {
           item.data['state'] = 'conflict';
-          item.data['message'] = '同卷号存在其他文件，请确认版本或分组。';
+          item.data['message'] = tr('同卷号存在其他文件，请确认版本或分组。');
           store.saveItem(root.id, item.data);
         }
       }
@@ -279,7 +284,7 @@ class ComicDiscovery extends ChangeNotifier {
         item.data['target'] = target;
         if (_conflict(root, item, target)) {
           item.data['state'] = 'conflict';
-          item.data['message'] = '同卷号存在其他文件，请确认版本或分组。';
+          item.data['message'] = tr('同卷号存在其他文件，请确认版本或分组。');
           store.saveItem(root.id, item.data);
           continue;
         }
@@ -301,8 +306,12 @@ class ComicDiscovery extends ChangeNotifier {
       store.status(
         root.id,
         complete
-            ? '扫描完成 · 自动加入 ${report.autoAdded.length} 个文件'
-            : '部分目录失败 · 自动加入 ${report.autoAdded.length} 个文件',
+            ? trf('扫描完成 · 自动加入 {autoAddedLength} 个文件', {
+                'autoAddedLength': report.autoAdded.length,
+              })
+            : trf('部分目录失败 · 自动加入 {autoAddedLength} 个文件', {
+                'autoAddedLength': report.autoAdded.length,
+              }),
       );
       error = complete ? null : report.issues.join('\n');
       changed();
@@ -313,7 +322,7 @@ class ComicDiscovery extends ChangeNotifier {
       for (final title in groups) {
         await _yield(op.token);
         binding.check(op.token);
-        progress = '匹配作品：$title';
+        progress = trf('匹配作品：{title}', {'title': title});
         changed();
         await lookup(root.id, title, token: op.token);
         if (matchingErrors.containsKey(groupKey(root.id, title))) {
@@ -322,7 +331,7 @@ class ComicDiscovery extends ChangeNotifier {
         }
       }
     } catch (e) {
-      error = op.token.isCancelled ? '扫描已取消，已加入的漫画仍保留。' : sourceMessage(e);
+      error = op.token.isCancelled ? tr('扫描已取消，已加入的漫画仍保留。') : sourceMessage(e);
       if (report.outcome == ScanOutcome.running) {
         report.finishedAt = DateTime.now().toUtc();
         report.outcome = op.token.isCancelled
@@ -330,11 +339,11 @@ class ComicDiscovery extends ChangeNotifier {
             : ScanOutcome.failed;
         store.status(
           root.id,
-          op.token.isCancelled ? '已取消 · 可重新扫描' : '扫描未完成 · 请重试',
+          op.token.isCancelled ? tr('已取消 · 可重新扫描') : tr('扫描未完成 · 请重试'),
         );
       } else {
         report.followUpInterrupted = true;
-        store.status(root.id, '目录扫描已结束 · 后续处理未完成');
+        store.status(root.id, tr('目录扫描已结束 · 后续处理未完成'));
       }
     } finally {
       report.followUpPending = false;
@@ -438,7 +447,7 @@ class ComicDiscovery extends ChangeNotifier {
           'newRevision': file.revision,
         },
         'changeAcknowledged': false,
-        'message': '来源元信息发生变化，请核对原文件。',
+        'message': tr('来源元信息发生变化，请核对原文件。'),
       },
     }..remove('missingAt');
     if (!modified &&
@@ -459,8 +468,8 @@ class ComicDiscovery extends ChangeNotifier {
     return (a.identity.publisher == null) != (b.identity.publisher == null) &&
         a.recorded != null &&
         b.recorded != null &&
-        !a.identity.labels.contains('民间') &&
-        !b.identity.labels.contains('民间') &&
+        !a.identity.labels.contains('民间') && // l10n-ignore
+        !b.identity.labels.contains('民间') && // l10n-ignore
         normalizeDocumentEdition(a.recorded) ==
             normalizeDocumentEdition(b.recorded);
   }
@@ -674,7 +683,7 @@ class ComicDiscovery extends ChangeNotifier {
       if (exact.length == 1) selectedMetadata[key] = exact.single;
     } catch (e) {
       token?.throwIfCancelled();
-      matchingErrors[key] = '在线匹配未完成，可直接入库或重试。';
+      matchingErrors[key] = tr('在线匹配未完成，可直接入库或重试。');
     }
     changed();
   }
@@ -758,7 +767,7 @@ class ComicDiscovery extends ChangeNotifier {
         }
       }
     } catch (e) {
-      error = op.token.isCancelled ? '已取消，已入库的结果保留。' : sourceMessage(e);
+      error = op.token.isCancelled ? tr('已取消，已入库的结果保留。') : sourceMessage(e);
     } finally {
       _operation = null;
       onRegistered?.call();
@@ -799,11 +808,11 @@ class ComicDiscovery extends ChangeNotifier {
       if (applied &&
           adoptCover == true &&
           value.data['coverLocal'] is! String) {
-        error = '已匹配资料，封面暂未下载，请稍后重试。';
+        error = tr('已匹配资料，封面暂未下载，请稍后重试。');
       }
       return applied;
     } catch (e) {
-      error = '匹配未完成，请重试。';
+      error = tr('匹配未完成，请重试。');
       return false;
     } finally {
       _operation = null;
@@ -831,7 +840,13 @@ class ComicDiscovery extends ChangeNotifier {
     changed();
     try {
       await _yield(op.token);
-      final updated = await metadata.subject('${old['id']}', refresh: true);
+      final stored = SeriesMetadata(old);
+      final subjectRef = stored.isJapaneseWikipedia
+          ? stored.url
+          : metadata is LocaleAwareMetadataProvider
+          ? stored.url
+          : '${old['id']}';
+      final updated = await metadata.subject(subjectRef, refresh: true);
       final value = await _completeMetadata(updated, op.token);
       op.token.throwIfCancelled();
       final previousCount = old['legacyVolumeCount'] ?? old['volumeCount'];
@@ -846,7 +861,7 @@ class ComicDiscovery extends ChangeNotifier {
         },
       });
     } catch (e) {
-      error = '在线资料刷新失败，请稍后重试。';
+      error = tr('在线资料刷新失败，请稍后重试。');
       return false;
     } finally {
       _operation = null;
@@ -878,6 +893,8 @@ class ComicDiscovery extends ChangeNotifier {
     bangumiAccount?.dispose();
     if (metadata is BangumiMetadataProvider) {
       (metadata as BangumiMetadataProvider).dispose();
+    } else if (metadata is LocaleAwareMetadataProvider) {
+      (metadata as LocaleAwareMetadataProvider).dispose();
     }
     super.dispose();
   }

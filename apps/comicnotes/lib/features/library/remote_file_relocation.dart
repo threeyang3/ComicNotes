@@ -7,6 +7,7 @@ import 'package:comicnotes_core/comicnotes_core.dart';
 import 'package:comicnotes_database/comicnotes_database.dart';
 import 'package:comicnotes_design/comicnotes_design.dart';
 import 'package:comicnotes_documents/comicnotes_documents.dart';
+import 'package:comicnotes_l10n/comicnotes_l10n.dart';
 import 'package:comicnotes_library/comicnotes_library.dart';
 import 'package:comicnotes_source_baidu/comicnotes_source_baidu.dart';
 import 'package:comicnotes_source_quark/comicnotes_source_quark.dart';
@@ -56,20 +57,23 @@ Future<bool> offerLocalQuarkVolumeRecovery(
   final selected = await showDialog<SourceId>(
     context: context,
     builder: (context) => CNDialog(
-      title: const Text('从夸克恢复此卷'),
+      title: Text(tr('从夸克恢复此卷')),
       content: Column(
         mainAxisSize: MainAxisSize.min,
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          const Text('请选择重新登录的来源。核对原卷册后即可从原进度继续阅读。'),
+          Text(tr('请选择重新登录的来源。核对原卷册后即可从原进度继续阅读。')),
           const SizedBox(height: 12),
           for (final (index, source) in choices.indexed)
             ListTile(
               leading: const Icon(CupertinoIcons.cloud),
               title: Text(
                 choices.length == 1
-                    ? '核对 ${source.name}'
-                    : '核对 ${source.name} · 来源 ${index + 1}',
+                    ? trf('核对 {name}', {'name': source.name})
+                    : trf('核对 {name} · 来源 {index}', {
+                        'name': source.name,
+                        'index': index + 1,
+                      }),
               ),
               onTap: () => Navigator.pop(context, source.id),
             ),
@@ -78,7 +82,7 @@ Future<bool> offerLocalQuarkVolumeRecovery(
       actions: [
         TextButton(
           onPressed: () => Navigator.pop(context),
-          child: const Text('取消'),
+          child: Text(tr('取消')),
         ),
       ],
     ),
@@ -95,8 +99,8 @@ Future<bool> offerLocalQuarkVolumeRecovery(
     barrierDismissible: false,
     builder: (dialogContext) => _IndexedRelocationDialog(
       route: ModalRoute.of(dialogContext)!,
-      title: '正在恢复夸克卷册',
-      message: '正在核对原卷册的页数和文件版本…',
+      title: tr('正在恢复夸克卷册'),
+      message: tr('正在核对原卷册的页数和文件版本…'),
       verify: (cancellation, dialogIsCurrent) async =>
           await verifyLocalQuarkVolumeRecovery(
             catalog: catalog,
@@ -117,8 +121,8 @@ Future<bool> offerLocalQuarkVolumeRecovery(
       isCurrent()) {
     cnShowNotice(
       context,
-      const CNNotice(
-        title: '未能核验到原卷册，请检查选中的夸克来源和原文件。',
+      CNNotice(
+        title: tr('未能核验到原卷册，请检查选中的夸克来源和原文件。'),
         kind: CNNoticeKind.warning,
       ),
       replaceCurrent: true,
@@ -238,7 +242,9 @@ Future<bool?> offerRemoteFileRelocation(
     sources.registry,
     sources.registry.require(previous.sourceId),
   );
-  final provider = binding.source is QuarkStorageSource ? '夸克网盘' : '百度网盘';
+  final provider = binding.source is QuarkStorageSource
+      ? tr('夸克网盘')
+      : tr('百度网盘');
   // Even a replica saved as missing may have since been restored.
   try {
     if (await _statOrMissing(binding, previous.locator) != null) return null;
@@ -251,12 +257,12 @@ Future<bool?> offerRemoteFileRelocation(
     await showDialog<void>(
       context: context,
       builder: (context) => CNDialog(
-        title: Text('找不到$provider原文件'),
-        content: const Text('这条书库记录缺少可核对的原文件版本，暂时无法恢复阅读。原有阅读记录和笔记仍保留。'),
+        title: Text(trf('找不到{provider}原文件', {'provider': provider})),
+        content: Text(tr('这条书库记录缺少可核对的原文件版本，暂时无法恢复阅读。原有阅读记录和笔记仍保留。')),
         actions: [
           TextButton(
             onPressed: () => Navigator.pop(context),
-            child: const Text('完成'),
+            child: Text(tr('完成')),
           ),
         ],
       ),
@@ -302,16 +308,16 @@ Future<bool?> offerRemoteFileRelocation(
   final choose = await showDialog<bool>(
     context: context,
     builder: (context) => CNDialog(
-      title: Text('找不到$provider原文件'),
-      content: const Text('如果漫画移到了别处，请选择它现在所在的文件夹。核对原文件后即可继续阅读。'),
+      title: Text(trf('找不到{provider}原文件', {'provider': provider})),
+      content: Text(tr('如果漫画移到了别处，请选择它现在所在的文件夹。核对原文件后即可继续阅读。')),
       actions: [
         TextButton(
           onPressed: () => Navigator.pop(context),
-          child: const Text('取消'),
+          child: Text(tr('取消')),
         ),
         FilledButton(
           onPressed: () => Navigator.pop(context, true),
-          child: const Text('选择新文件夹…'),
+          child: Text(tr('选择新文件夹…')),
         ),
       ],
     ),
@@ -366,11 +372,13 @@ Future<bool> _chooseRemoteFileRelocation(
   required SourceBinding binding,
   required bool Function() isCurrent,
 }) async {
-  final provider = binding.source is QuarkStorageSource ? '夸克网盘' : '百度网盘';
+  final provider = binding.source is QuarkStorageSource
+      ? tr('夸克网盘')
+      : tr('百度网盘');
   final folder = await chooseRemoteFolder(
     context,
     sources: sources,
-    title: '选择漫画所在文件夹',
+    title: tr('选择漫画所在文件夹'),
     provider: provider,
     accepts: (sourceId) => sourceId == previous.sourceId,
   );
@@ -378,7 +386,10 @@ Future<bool> _chooseRemoteFileRelocation(
   if (!identical(folder.binding.source, binding.source)) {
     cnShowNotice(
       context,
-      CNNotice(title: '$provider连接已更新，请重试。', kind: CNNoticeKind.warning),
+      CNNotice(
+        title: trf('{provider}连接已更新，请重试。', {'provider': provider}),
+        kind: CNNoticeKind.warning,
+      ),
       replaceCurrent: true,
     );
     return false;
@@ -753,12 +764,12 @@ class _IndexedRelocationDialog extends StatefulWidget {
   const _IndexedRelocationDialog({
     required this.route,
     required this.verify,
-    this.title = '正在查找原漫画文件',
-    this.message = '正在核对索引中的候选文件…',
+    this.title,
+    this.message,
   });
 
   final ModalRoute<_IndexedRelocationResult> route;
-  final String title, message;
+  final String? title, message;
   final Future<_IndexedRelocationResult> Function(
     CancellationToken,
     bool Function(),
@@ -810,13 +821,13 @@ class _IndexedRelocationDialogState extends State<_IndexedRelocationDialog> {
       if (didPop) _lifetime.cancel();
     },
     child: CNDialog(
-      title: Text(widget.title),
+      title: Text(widget.title ?? tr('正在查找原漫画文件')),
       content: Column(
         mainAxisSize: MainAxisSize.min,
         children: [
           const LinearProgressIndicator(),
           const SizedBox(height: 8),
-          Text(widget.message),
+          Text(widget.message ?? tr('正在核对索引中的候选文件…')),
         ],
       ),
       actions: [
@@ -825,7 +836,7 @@ class _IndexedRelocationDialogState extends State<_IndexedRelocationDialog> {
             _lifetime.cancel();
             Navigator.pop(context);
           },
-          child: const Text('取消'),
+          child: Text(tr('取消')),
         ),
       ],
     ),
@@ -903,7 +914,7 @@ class _RemoteRelocationDialogState extends State<_RemoteRelocationDialog> {
         Navigator.pop(context, true);
         return;
       }
-      setState(() => _error = '无法确认所选文件与原作一致，原来的书库记录已保留。');
+      setState(() => _error = tr('无法确认所选文件与原作一致，原来的书库记录已保留。'));
     } catch (error) {
       if (!mounted || _lifetime.token.isCancelled) return;
       setState(() => _error = sourceMessage(error));
@@ -926,7 +937,7 @@ class _RemoteRelocationDialogState extends State<_RemoteRelocationDialog> {
       if (didPop) _lifetime.cancel();
     },
     child: CNDialog(
-      title: const Text('选择原漫画文件'),
+      title: Text(tr('选择原漫画文件')),
       content: SizedBox(
         width: 440,
         child: Column(
@@ -937,11 +948,11 @@ class _RemoteRelocationDialogState extends State<_RemoteRelocationDialog> {
             const SizedBox(height: 8),
             if (_files == null || _verifying) ...[
               const LinearProgressIndicator(),
-              Text(_verifying ? '正在核对原文件…' : '正在读取文件夹…'),
+              Text(_verifying ? tr('正在核对原文件…') : tr('正在读取文件夹…')),
             ],
             if (_error case final error?) Text(error),
             if (_files?.isEmpty == true && _error == null)
-              const Text('此文件夹没有相同格式的漫画。'),
+              Text(tr('此文件夹没有相同格式的漫画。')),
             if (_files?.isNotEmpty == true)
               SizedBox(
                 height: math.min(_files!.length * 48.0, 240),
@@ -974,7 +985,7 @@ class _RemoteRelocationDialogState extends State<_RemoteRelocationDialog> {
             _lifetime.cancel();
             Navigator.pop(context);
           },
-          child: const Text('取消'),
+          child: Text(tr('取消')),
         ),
       ],
     ),

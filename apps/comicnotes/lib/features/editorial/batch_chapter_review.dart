@@ -5,6 +5,7 @@ import 'package:comicnotes_database/comicnotes_database.dart';
 import 'package:comicnotes_design/comicnotes_design.dart';
 import 'package:comicnotes_documents/comicnotes_documents.dart';
 import 'package:comicnotes_editorial_native/comicnotes_editorial_native.dart';
+import 'package:comicnotes_l10n/comicnotes_l10n.dart';
 import 'package:comicnotes_library/comicnotes_library.dart';
 import 'package:file_selector/file_selector.dart';
 import 'package:flutter/material.dart';
@@ -84,16 +85,16 @@ class _ReviewVolume {
   }
 
   String get status => output != null
-      ? '已导出'
+      ? tr('已导出')
       : saved
-      ? '已保存'
+      ? tr('已保存')
       : pending > 0
-      ? '$pending 项待核对'
+      ? trf('{count} 项待核对', {'count': pending})
       : ready
-      ? '$approved 项已核对'
+      ? trf('{count} 项已核对', {'count': approved})
       : base == null
-      ? '未扫描'
-      : '无已核对章节';
+      ? tr('未扫描')
+      : tr('无已核对章节');
 }
 
 class _BatchChapterReviewState extends State<BatchChapterReviewDialog> {
@@ -131,9 +132,11 @@ class _BatchChapterReviewState extends State<BatchChapterReviewDialog> {
         _epubCopy = caps.epubCopy;
         _languages = caps.languages;
         final edition = _volumes.firstOrNull?.entry.edition ?? '';
-        final preferred = edition.contains('日版')
+        final preferred =
+            edition.contains('日版') // l10n-ignore
             ? 'ja'
-            : edition.contains('台版') || edition.contains('港版')
+            : edition.contains('台版') || // l10n-ignore
+                  edition.contains('港版') // l10n-ignore
             ? 'zh-Hant'
             : 'zh-Hans';
         _language = _languages.contains(preferred)
@@ -143,7 +146,11 @@ class _BatchChapterReviewState extends State<BatchChapterReviewDialog> {
             : _languages.firstOrNull;
       });
     } catch (error) {
-      if (mounted) setState(() => _message = '暂时无法读取文字识别能力：$error');
+      if (mounted) {
+        setState(
+          () => _message = trf('暂时无法读取文字识别能力：{error}', {'error': error}),
+        );
+      }
     }
   }
 
@@ -152,9 +159,9 @@ class _BatchChapterReviewState extends State<BatchChapterReviewDialog> {
     Future<T> Function(EditorialSession session) operation,
   ) async {
     final entry = widget.catalog.browseDocument(volume.id);
-    if (entry == null) throw StateError('该卷已从书库移除。');
+    if (entry == null) throw StateError(tr('该卷已从书库移除。'));
     final path = await editorialLocalPath(entry);
-    if (path == null) throw StateError('请先下载这一卷到本机。');
+    if (path == null) throw StateError(tr('请先下载这一卷到本机。'));
     final document = await widget.openDocument(volume.id);
     try {
       final session = EditorialSession(
@@ -163,7 +170,7 @@ class _BatchChapterReviewState extends State<BatchChapterReviewDialog> {
         native: widget.native,
         localPath: path,
       );
-      if (!session.canAnchorPages) throw StateError('缺少可核对的实际文件页。');
+      if (!session.canAnchorPages) throw StateError(tr('缺少可核对的实际文件页。'));
       return await operation(session);
     } finally {
       await document.close();
@@ -177,7 +184,7 @@ class _BatchChapterReviewState extends State<BatchChapterReviewDialog> {
 
   void _checkBase(_ReviewVolume volume, EditorialSession session) {
     if (volume.base != _baseOf(session)) {
-      throw StateError('这一卷的文件或目录已改变，请重新扫描后核对。');
+      throw StateError(tr('这一卷的文件或目录已改变，请重新扫描后核对。'));
     }
   }
 
@@ -212,8 +219,13 @@ class _BatchChapterReviewState extends State<BatchChapterReviewDialog> {
       if (mounted) {
         setState(() {
           _operation = null;
-          _message =
-              '$label：完成 $done 卷${failed == 0 ? '' : '，失败 $failed 卷（详情见各卷）'}';
+          _message = failed == 0
+              ? trf('{label}：完成 {done} 卷', {'label': label, 'done': done})
+              : trf('{label}：完成 {done} 卷，失败 {failed} 卷（详情见各卷）', {
+                  'label': label,
+                  'done': done,
+                  'failed': failed,
+                });
         });
       }
     }
@@ -256,14 +268,14 @@ class _BatchChapterReviewState extends State<BatchChapterReviewDialog> {
       volume.output = null;
       if (volume.rows.isEmpty) {
         volume.error = toc == null
-            ? '前十页未找到可用目录。可选其他目录页，或手动添加。'
-            : '这页未识别到带印刷页码的章节。可手动添加。';
+            ? tr('前十页未找到可用目录。可选其他目录页，或手动添加。')
+            : tr('这页未识别到带印刷页码的章节。可手动添加。');
       }
     });
   }
 
   Future<void> _scanUnreviewed() => _run(
-    '识别目录',
+    tr('识别目录'),
     _volumes
         .where((v) => _canScan(v) && v.base == null && v.rows.isEmpty)
         .toList(),
@@ -278,15 +290,15 @@ class _BatchChapterReviewState extends State<BatchChapterReviewDialog> {
 
   Future<bool> _confirmRescan() => cnConfirm(
     context,
-    title: '重新识别这一卷？',
-    message: '本轮候选和页码确认会重新生成，已保存到书库或已导出的成品不会改变。',
-    confirm: '继续',
+    title: tr('重新识别这一卷？'),
+    message: tr('本轮候选和页码确认会重新生成，已保存到书库或已导出的成品不会改变。'),
+    confirm: tr('继续'),
   );
 
   Future<void> _rescan(_ReviewVolume volume) async {
     if (volume.rows.isNotEmpty && !await _confirmRescan()) return;
     if (mounted) {
-      await _run('重新识别目录', [volume], (v) => _scan(v, preferNative: false));
+      await _run(tr('重新识别目录'), [volume], (v) => _scan(v, preferNative: false));
     }
   }
 
@@ -296,7 +308,7 @@ class _BatchChapterReviewState extends State<BatchChapterReviewDialog> {
     bool toc = false,
   }) async {
     if (_busy || (toc && _language == null)) return;
-    setState(() => _operation = '打开 ${volume.label}');
+    setState(() => _operation = trf('打开 {label}', {'label': volume.label}));
     ({int index, String title})? choice;
     try {
       await _withSession(volume, (session) async {
@@ -338,7 +350,7 @@ class _BatchChapterReviewState extends State<BatchChapterReviewDialog> {
       if (mounted) setState(() => _operation = null);
     }
     if (mounted && toc && choice != null) {
-      await _run('识别所选目录页', [volume], (v) => _scan(v, toc: choice!.index));
+      await _run(tr('识别所选目录页'), [volume], (v) => _scan(v, toc: choice!.index));
     }
   }
 
@@ -359,7 +371,7 @@ class _BatchChapterReviewState extends State<BatchChapterReviewDialog> {
     if (!volume.allowsSharedStarts &&
         approved.map((row) => row.pageIndex).toSet().length !=
             approved.length) {
-      throw StateError('有多个章节指向同一文件页，请先核对起始页。');
+      throw StateError(tr('有多个章节指向同一文件页，请先核对起始页。'));
     }
     final reviewed = volume.entry.document.format == DocumentFormat.epub
         ? approved
@@ -374,7 +386,7 @@ class _BatchChapterReviewState extends State<BatchChapterReviewDialog> {
   }
 
   Future<void> _save() => _run(
-    '保存到书库',
+    tr('保存到书库'),
     _volumes.where((v) => v.ready && !v.saved).toList(),
     (v) => _withSession(v, (s) async {
       _stage(v, s);
@@ -398,21 +410,23 @@ class _BatchChapterReviewState extends State<BatchChapterReviewDialog> {
 
   String _exportFormat(Iterable<_ReviewVolume> volumes) {
     final formats = volumes.map((v) => v.entry.document.format).toSet();
-    if (formats.length != 1) return '文件';
+    if (formats.length != 1) return tr('文件');
     return formats.single.name.toUpperCase();
   }
 
   Future<void> _export() async {
     final targets = _exportable;
-    final label = '导出 ${_exportFormat(targets)} 与侧车';
-    setState(() => _operation = '选择成品文件夹');
+    final label = trf('导出 {format} 与侧车', {'format': _exportFormat(targets)});
+    setState(() => _operation = tr('选择成品文件夹'));
     String? directory;
     try {
       directory =
           await (widget.chooseExportDirectory?.call() ??
               getDirectoryPath(confirmButtonText: label));
     } catch (error) {
-      if (mounted) setState(() => _message = '无法选择文件夹：$error');
+      if (mounted) {
+        setState(() => _message = trf('无法选择文件夹：{error}', {'error': error}));
+      }
     } finally {
       if (mounted) setState(() => _operation = null);
     }
@@ -440,19 +454,19 @@ class _BatchChapterReviewState extends State<BatchChapterReviewDialog> {
     for (final volume in aligned) {
       _confirmSuggestions(volume);
     }
-    _message = '已确认 ${aligned.length} 卷的全部对齐项';
+    _message = trf('已确认 {count} 卷的全部对齐项', {'count': aligned.length});
   });
 
   @override
   Widget build(BuildContext context) {
     if (_volumes.isEmpty) {
       return CNDialog(
-        title: const Text('批量审核目录'),
-        content: const Text('所选卷册已不可用。'),
+        title: Text(tr('批量审核目录')),
+        content: Text(tr('所选卷册已不可用。')),
         actions: [
           TextButton(
             onPressed: () => Navigator.pop(context),
-            child: const Text('关闭'),
+            child: Text(tr('关闭')),
           ),
         ],
       );
@@ -464,7 +478,7 @@ class _BatchChapterReviewState extends State<BatchChapterReviewDialog> {
     return PopScope(
       canPop: !_busy,
       child: CNDialog(
-        title: const Text('批量审核目录'),
+        title: Text(tr('批量审核目录')),
         maxWidth: 780,
         scrollable: false,
         content: SizedBox(
@@ -480,7 +494,7 @@ class _BatchChapterReviewState extends State<BatchChapterReviewDialog> {
                   if (_languages.isNotEmpty)
                     CNDropdownButton<String>(
                       value: _language,
-                      hint: const Text('目录识别语言'),
+                      hint: Text(tr('目录识别语言')),
                       onChanged: _busy
                           ? null
                           : (value) => setState(() => _language = value),
@@ -489,9 +503,9 @@ class _BatchChapterReviewState extends State<BatchChapterReviewDialog> {
                           DropdownMenuItem(
                             value: lang,
                             child: Text(switch (lang) {
-                              'zh-Hant' => '繁体中文',
-                              'zh-Hans' => '简体中文',
-                              'ja' => '日语',
+                              'zh-Hant' => tr('繁体中文'),
+                              'zh-Hans' => tr('简体中文'),
+                              'ja' => tr('日语'),
                               _ => lang,
                             }),
                           ),
@@ -509,13 +523,13 @@ class _BatchChapterReviewState extends State<BatchChapterReviewDialog> {
                         ? null
                         : _scanUnreviewed,
                     icon: const Icon(CupertinoIcons.search, size: 16),
-                    label: const Text('扫描未审核卷'),
+                    label: Text(tr('扫描未审核卷')),
                   ),
                   TextButton(
                     onPressed: !_busy && _volumes.any((v) => v.canConfirmAll)
                         ? _confirmAllAligned
                         : null,
-                    child: const Text('确认全部已对齐卷'),
+                    child: Text(tr('确认全部已对齐卷')),
                   ),
                 ],
               ),
@@ -551,23 +565,26 @@ class _BatchChapterReviewState extends State<BatchChapterReviewDialog> {
                   if (volume.nativeDirectory case final label?)
                     Text(label, style: style),
                   if (volume.toc case final toc?)
-                    Text('目录：文件第 ${toc + 1} 页', style: style),
+                    Text(
+                      trf('目录：文件第 {page} 页', {'page': toc + 1}),
+                      style: style,
+                    ),
                   TextButton(
                     onPressed: _busy || _language == null
                         ? null
                         : () => _chooseToc(volume),
-                    child: const Text('选择目录页…'),
+                    child: Text(tr('选择目录页…')),
                   ),
                   if (volume.base != null || volume.error != null)
                     TextButton(
                       onPressed: _busy || _language == null
                           ? null
                           : () => _rescan(volume),
-                      child: const Text('重扫本卷'),
+                      child: Text(tr('重扫本卷')),
                     ),
                   TextButton(
                     onPressed: _busy ? null : () => _openPicker(volume),
-                    child: const Text('手动添加章节…'),
+                    child: Text(tr('手动添加章节…')),
                   ),
                   TextButton(
                     onPressed:
@@ -580,7 +597,7 @@ class _BatchChapterReviewState extends State<BatchChapterReviewDialog> {
                             )
                         ? null
                         : () => setState(() => _confirmSuggestions(volume)),
-                    child: const Text('确认本卷可对齐项'),
+                    child: Text(tr('确认本卷可对齐项')),
                   ),
                 ],
               ),
@@ -594,27 +611,30 @@ class _BatchChapterReviewState extends State<BatchChapterReviewDialog> {
               const Divider(height: 8),
               Expanded(
                 child: volume.rows.isEmpty
-                    ? const Center(child: Text('扫描目录后，在这里核对章节和实际文件页。'))
+                    ? Center(child: Text(tr('扫描目录后，在这里核对章节和实际文件页。')))
                     : ListView.builder(
                         key: ValueKey(volume.id),
                         itemCount: volume.rows.length,
                         itemBuilder: (context, index) => _row(volume, index),
                       ),
               ),
-              Text('只有该卷的所有保留章节均已确认，才能保存或导出。', style: style),
+              Text(tr('只有该卷的所有保留章节均已确认，才能保存或导出。'), style: style),
             ],
           ),
         ),
         actions: [
-          TextButton(onPressed: _busy ? null : _close, child: const Text('关闭')),
+          TextButton(onPressed: _busy ? null : _close, child: Text(tr('关闭'))),
           TextButton(
             onPressed: _busy || savable == 0 ? null : _save,
-            child: Text('保存已核对的 $savable 卷'),
+            child: Text(trf('保存已核对的 {count} 卷', {'count': savable})),
           ),
           FilledButton(
             onPressed: _busy || exportable.isEmpty ? null : _export,
             child: Text(
-              '导出 ${exportable.length} 卷 ${_exportFormat(exportable)} 与侧车',
+              trf('导出 {count} 卷 {format} 与侧车', {
+                'count': exportable.length,
+                'format': _exportFormat(exportable),
+              }),
             ),
           ),
         ],
@@ -626,9 +646,9 @@ class _BatchChapterReviewState extends State<BatchChapterReviewDialog> {
     if (_volumes.any((v) => v.approved > 0 && !v.saved && v.output == null)) {
       final confirmed = await cnConfirm(
         context,
-        title: '关闭本次审核？',
-        message: '尚未保存或导出的核对结果会丢失。',
-        confirm: '关闭审核',
+        title: tr('关闭本次审核？'),
+        message: tr('尚未保存或导出的核对结果会丢失。'),
+        confirm: tr('关闭审核'),
       );
       if (!confirmed || !mounted) return;
     }
@@ -638,15 +658,19 @@ class _BatchChapterReviewState extends State<BatchChapterReviewDialog> {
   Widget _row(_ReviewVolume volume, int index) {
     final row = volume.rows[index];
     final label = [
-      if (row.printed case final printed?) '印刷第 $printed 页',
+      if (row.printed case final printed?)
+        trf('印刷第 {page} 页', {'page': printed}),
       if (row.ignored)
-        '已排除'
+        tr('已排除')
       else if (row.approved case final page?)
-        '已确认文件第 ${page + 1} 页'
+        trf('已确认文件第 {page} 页', {'page': page + 1})
       else if (row.suggested case final page?)
-        '建议文件第 ${page + 1} 页 · ${row.evidence}'
+        trf('建议文件第 {page} 页 · {evidence}', {
+          'page': page + 1,
+          'evidence': row.evidence ?? '',
+        })
       else
-        '起始页待核对',
+        tr('起始页待核对'),
     ].join(' · ');
     return ListTile(
       key: ValueKey('chapter-review-row-$index'),
@@ -655,7 +679,7 @@ class _BatchChapterReviewState extends State<BatchChapterReviewDialog> {
       subtitle: Text(label),
       onTap: _busy || row.ignored ? null : () => _openPicker(volume, row: row),
       trailing: IconButton(
-        tooltip: row.ignored ? '恢复候选' : '排除这项候选',
+        tooltip: row.ignored ? tr('恢复候选') : tr('排除这项候选'),
         onPressed: _busy
             ? null
             : () => setState(() {
@@ -737,7 +761,7 @@ class _ChapterPagePickerState extends State<_ChapterPagePicker> {
 
   @override
   Widget build(BuildContext context) => CNDialog(
-    title: Text(widget.toc ? '选择目录所在的文件页' : '核对章节起始页'),
+    title: Text(widget.toc ? tr('选择目录所在的文件页') : tr('核对章节起始页')),
     maxWidth: 620,
     scrollable: false,
     content: SizedBox(
@@ -749,14 +773,14 @@ class _ChapterPagePickerState extends State<_ChapterPagePicker> {
               key: const ValueKey('chapter-review-title'),
               controller: _title,
               maxLength: 240,
-              decoration: const InputDecoration(
-                labelText: '章节名',
+              decoration: InputDecoration(
+                labelText: tr('章节名'),
                 counterText: '',
               ),
               onChanged: (_) => setState(() {}),
             ),
           if (widget.printed case final printed?)
-            Text('印刷第 $printed 页。请以画面中的实际话首为准。'),
+            Text(trf('印刷第 {page} 页。请以画面中的实际话首为准。', {'page': printed})),
           Expanded(
             child: FutureBuilder<Uint8List>(
               future: _image,
@@ -765,7 +789,7 @@ class _ChapterPagePickerState extends State<_ChapterPagePicker> {
                   return const Center(child: CircularProgressIndicator());
                 }
                 if (!state.hasData) {
-                  return const Center(child: Text('无法预览这一页。'));
+                  return Center(child: Text(tr('无法预览这一页。')));
                 }
                 return InteractiveViewer(
                   key: ValueKey(_index),
@@ -784,7 +808,7 @@ class _ChapterPagePickerState extends State<_ChapterPagePicker> {
             mainAxisAlignment: MainAxisAlignment.center,
             children: [
               IconButton(
-                tooltip: '上一文件页',
+                tooltip: tr('上一文件页'),
                 onPressed: _index == 0 ? null : () => _view(_index - 1),
                 icon: const Icon(CupertinoIcons.chevron_left),
               ),
@@ -794,7 +818,7 @@ class _ChapterPagePickerState extends State<_ChapterPagePicker> {
                   key: const ValueKey('chapter-review-page'),
                   controller: _page,
                   keyboardType: TextInputType.number,
-                  decoration: const InputDecoration(labelText: '文件页'),
+                  decoration: InputDecoration(labelText: tr('文件页')),
                   onChanged: (_) => setState(() {}),
                   onSubmitted: (_) {
                     if (_typedIndex case final index?) _view(index);
@@ -802,7 +826,7 @@ class _ChapterPagePickerState extends State<_ChapterPagePicker> {
                 ),
               ),
               IconButton(
-                tooltip: '下一文件页',
+                tooltip: tr('下一文件页'),
                 onPressed: _index + 1 >= widget.document.pageCount
                     ? null
                     : () => _view(_index + 1),
@@ -812,7 +836,7 @@ class _ChapterPagePickerState extends State<_ChapterPagePicker> {
                 onPressed: _typedIndex == null || _typedIndex == _index
                     ? null
                     : () => _view(_typedIndex!),
-                child: const Text('预览'),
+                child: Text(tr('预览')),
               ),
             ],
           ),
@@ -822,7 +846,7 @@ class _ChapterPagePickerState extends State<_ChapterPagePicker> {
     actions: [
       TextButton(
         onPressed: () => Navigator.pop(context),
-        child: const Text('取消'),
+        child: Text(tr('取消')),
       ),
       FilledButton(
         onPressed:
@@ -834,7 +858,7 @@ class _ChapterPagePickerState extends State<_ChapterPagePicker> {
                 index: _index,
                 title: _title.text.trim(),
               )),
-        child: Text(widget.toc ? '识别这一页' : '确认起始页'),
+        child: Text(widget.toc ? tr('识别这一页') : tr('确认起始页')),
       ),
     ],
   );

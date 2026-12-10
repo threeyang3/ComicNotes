@@ -340,7 +340,10 @@ _Proposal _propose(
   // ambiguous. The directory alone cannot decide how to reinterpret them.
   if (publisher?.trim().isNotEmpty == true &&
       sourceEdition == null &&
+      // l10n-ignore
       splitEditionValue(previous).contains('民间')) {
+    // l10n-ignore
+    // l10n-ignore
     return _conflict;
   }
 

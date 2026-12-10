@@ -5,6 +5,7 @@ import 'dart:typed_data';
 import 'package:comicnotes_application/comicnotes_application.dart';
 import 'package:comicnotes_core/comicnotes_core.dart';
 import 'package:comicnotes_documents/comicnotes_documents.dart';
+import 'package:comicnotes_l10n/comicnotes_l10n.dart';
 import 'package:comicnotes_reader/comicnotes_reader.dart';
 import 'package:flutter/painting.dart';
 
@@ -112,7 +113,7 @@ Future<MapEntry<int, Uint8List>> _preparePage(
   } on ComicDocumentFingerprintMismatch {
     rethrow;
   } catch (_) {
-    throw const ComicDocumentException('页面读取或显示失败，文件可能已损坏。请重试或选择其他文件。');
+    throw ComicDocumentException(tr('页面读取或显示失败，文件可能已损坏。请重试或选择其他文件。'));
   }
   cancellation.throwIfCancelled();
   final provider = readerViewportImageProvider(data, target);
@@ -127,7 +128,7 @@ Future<MapEntry<int, Uint8List>> _preparePage(
     onError: (_, _) {
       if (!decoded.isCompleted) {
         decoded.completeError(
-          const ComicDocumentException('页面读取或显示失败，文件可能已损坏。请重试或选择其他文件。'),
+          ComicDocumentException(tr('页面读取或显示失败，文件可能已损坏。请重试或选择其他文件。')),
         );
       }
     },

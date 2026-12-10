@@ -8,6 +8,7 @@ import 'package:flutter/services.dart';
 import 'kindle_epub.dart';
 import 'kindle_mail.dart';
 import 'kindle_options.dart';
+import 'package:comicnotes_l10n/comicnotes_l10n.dart';
 
 Future<void> showKindleSettings(
   KindleMail mail, {
@@ -21,8 +22,8 @@ Future<void> showKindleSettings(
     throw PlatformException(
       code: 'kindle_keychain',
       message: Platform.isWindows
-          ? '无法读取 Windows 本机凭据中的 Kindle 发件设置。'
-          : '无法读取本机钥匙串中的 Kindle 发件设置。',
+          ? tr('无法读取 Windows 本机凭据中的 Kindle 发件设置。')
+          : tr('无法读取本机钥匙串中的 Kindle 发件设置。'),
     );
   }
   if (Platform.isWindows) {
@@ -68,44 +69,45 @@ Future<void> showKindleSettings(
 
     return [
       {
-        'label':
-            '在 QQ 邮箱网页版的设置中开启 IMAP/SMTP 服务并生成授权码。请同时在 Amazon 的个人文档设置中认可此发件地址。',
+        'label': tr(
+          '在 QQ 邮箱网页版的设置中开启 IMAP/SMTP 服务并生成授权码。请同时在 Amazon 的个人文档设置中认可此发件地址。',
+        ),
       },
-      button('qq', '打开 QQ 邮箱网页版'),
+      button('qq', tr('打开 QQ 邮箱网页版')),
       field(
         'sender',
-        'QQ 发件邮箱',
+        tr('QQ 发件邮箱'),
         saved?.sender ?? '',
         placeholder: 'example@qq.com',
       ),
       field(
         'recipient',
-        'Kindle 收件邮箱',
+        tr('Kindle 收件邮箱'),
         saved?.recipient ?? '',
         placeholder: 'example@kindle.com',
       ),
       field(
         'authorizationCode',
-        'QQ 邮箱 SMTP 授权码',
+        tr('QQ 邮箱 SMTP 授权码'),
         '',
         secret: true,
-        placeholder: saved == null ? '粘贴 QQ 邮箱生成的授权码' : '已保存在钥匙串，留空沿用',
+        placeholder: saved == null ? tr('粘贴 QQ 邮箱生成的授权码') : tr('已保存在钥匙串，留空沿用'),
       ),
       field(
         'messageLimitMb',
-        '邮件大小上限（MB，含附件编码）',
+        tr('邮件大小上限（MB，含附件编码）'),
         (saved?.messageLimitMb ?? 25).toString(),
       ),
-      {'type': 'heading', 'label': '转换与发送'},
+      {'type': 'heading', 'label': tr('转换与发送')},
       for (final (id, label, choices) in [
         (
           'size',
-          '页面尺寸',
+          tr('页面尺寸'),
           {for (final size in KindleSize.values) size.name: size.display},
         ),
         (
           'spread',
-          '横向双页',
+          tr('横向双页'),
           {for (final spread in KindleSpread.values) spread.name: spread.label},
         ),
         (
@@ -113,7 +115,11 @@ Future<void> showKindleSettings(
           '封面',
           {for (final cover in KindleCover.values) cover.name: cover.label},
         ),
-        ('delivery', '发送方式', {'dialog': '发送前确认', 'background': '后台静默发送'}),
+        (
+          'delivery',
+          tr('发送方式'),
+          {'dialog': tr('发送前确认'), 'background': tr('后台静默发送')},
+        ),
       ])
         {
           'type': 'choice',
@@ -129,9 +135,9 @@ Future<void> showKindleSettings(
       {
         'type': 'buttonRow',
         'buttons': [
-          button('save', '保存设置', submits: true),
-          button('check', '测试并保存', submits: true),
-          if (saved != null) button('remove', '清除发件设置'),
+          button('save', tr('保存设置'), submits: true),
+          button('check', tr('测试并保存'), submits: true),
+          if (saved != null) button('remove', tr('清除发件设置')),
         ],
       },
       if (feedback.isNotEmpty) {'label': feedback, 'busy': busy},
@@ -139,7 +145,7 @@ Future<void> showKindleSettings(
   }
 
   panel = CNNativePanel(
-    title: '发送到 Kindle',
+    title: tr('发送到 Kindle'),
     parentSettings: parentSettings,
     items: fields(),
     onAction: (id, value) async {
@@ -153,7 +159,7 @@ Future<void> showKindleSettings(
           'comicnotes/platform',
         ).invokeMethod<bool>('openQQMail');
         if (opened == true) return;
-        feedback = '请在浏览器打开 https://mail.qq.com/';
+        feedback = tr('请在浏览器打开 https://mail.qq.com/');
         await panel.update(fields());
         return;
       }
@@ -173,25 +179,25 @@ Future<void> showKindleSettings(
           await mail.remove();
           saved = null;
           options = const KindleOptions();
-          feedback = '已清除本机发件设置。';
+          feedback = tr('已清除本机发件设置。');
         } else if (id == 'save' || id == 'check') {
           final draft = KindleMailSettings.fromFields({
             ...values,
             ...options.toFields(),
           }, saved: saved);
           if (id == 'check') {
-            feedback = '正在连接 QQ 邮箱…';
+            feedback = tr('正在连接 QQ 邮箱…');
             await panel.update(form());
             await mail.check(draft);
           }
           await mail.save(draft);
           saved = draft;
-          feedback = id == 'check' ? 'QQ 邮箱授权成功，已保存。' : '已保存到本机钥匙串。';
+          feedback = id == 'check' ? tr('QQ 邮箱授权成功，已保存。') : tr('已保存到本机钥匙串。');
         }
       } on KindleMailException catch (error) {
         feedback = error.message;
       } catch (_) {
-        feedback = '操作未完成，请检查本机钥匙串权限后重试。';
+        feedback = tr('操作未完成，请检查本机钥匙串权限后重试。');
       } finally {
         busy = false;
         await panel.update(form());
@@ -237,7 +243,7 @@ class _WindowsKindleSettingsState extends State<_WindowsKindleSettings> {
     }
     if (mounted) {
       setState(() {
-        _feedback = '请在浏览器打开 https://mail.qq.com/';
+        _feedback = tr('请在浏览器打开 https://mail.qq.com/');
         _error = false;
       });
     }
@@ -248,7 +254,7 @@ class _WindowsKindleSettingsState extends State<_WindowsKindleSettings> {
     setState(() {
       _busy = true;
       _error = false;
-      _feedback = action == _KindleSettingsAction.test ? '正在连接 QQ 邮箱…' : '';
+      _feedback = action == _KindleSettingsAction.test ? tr('正在连接 QQ 邮箱…') : '';
     });
     try {
       if (action == _KindleSettingsAction.remove) {
@@ -261,7 +267,7 @@ class _WindowsKindleSettingsState extends State<_WindowsKindleSettings> {
         setState(() {
           _saved = null;
           _options = const KindleOptions();
-          _feedback = '已清除本机发件设置。';
+          _feedback = tr('已清除本机发件设置。');
         });
         return;
       }
@@ -281,13 +287,13 @@ class _WindowsKindleSettingsState extends State<_WindowsKindleSettings> {
       setState(() {
         _saved = draft;
         _feedback = action == _KindleSettingsAction.test
-            ? 'QQ 邮箱授权成功，已保存。'
-            : '已加密保存到本机。';
+            ? tr('QQ 邮箱授权成功，已保存。')
+            : tr('已加密保存到本机。');
       });
     } on KindleMailException catch (failure) {
       _showError(failure.message);
     } catch (_) {
-      _showError('操作未完成，请检查 Windows 用户凭据后重试。');
+      _showError(tr('操作未完成，请检查 Windows 用户凭据后重试。'));
     } finally {
       if (mounted) setState(() => _busy = false);
     }
@@ -314,7 +320,7 @@ class _WindowsKindleSettingsState extends State<_WindowsKindleSettings> {
   Widget build(BuildContext context) => PopScope(
     canPop: !_busy,
     child: CNDialog(
-      title: const Text('发送到 Kindle'),
+      title: Text(tr('发送到 Kindle')),
       content: SizedBox(
         width: 500,
         child: Column(
@@ -322,9 +328,11 @@ class _WindowsKindleSettingsState extends State<_WindowsKindleSettings> {
           crossAxisAlignment: CrossAxisAlignment.stretch,
           spacing: 12,
           children: [
-            const Text(
-              '在 QQ 邮箱网页版开启 IMAP/SMTP 服务并生成授权码。'
-              '在 Amazon 的个人文档设置中认可此发件地址。',
+            Text(
+              tr(
+                '在 QQ 邮箱网页版开启 IMAP/SMTP 服务并生成授权码。'
+                '在 Amazon 的个人文档设置中认可此发件地址。',
+              ),
             ),
             Align(
               alignment: Alignment.centerLeft,
@@ -335,20 +343,20 @@ class _WindowsKindleSettingsState extends State<_WindowsKindleSettings> {
                   fallback: CupertinoIcons.arrow_up_right_square,
                   size: 16,
                 ),
-                label: const Text('打开 QQ 邮箱网页版'),
+                label: Text(tr('打开 QQ 邮箱网页版')),
               ),
             ),
-            _field(_sender, 'QQ 发件邮箱', hint: 'example@qq.com'),
-            _field(_recipient, 'Kindle 收件邮箱', hint: 'example@kindle.com'),
+            _field(_sender, tr('QQ 发件邮箱'), hint: 'example@qq.com'),
+            _field(_recipient, tr('Kindle 收件邮箱'), hint: 'example@kindle.com'),
             _field(
               _authorizationCode,
-              'QQ 邮箱 SMTP 授权码',
-              hint: _saved == null ? '粘贴 QQ 邮箱生成的授权码' : '留空沿用已保存的授权码',
+              tr('QQ 邮箱 SMTP 授权码'),
+              hint: _saved == null ? tr('粘贴 QQ 邮箱生成的授权码') : tr('留空沿用已保存的授权码'),
               secret: true,
             ),
-            _field(_limit, '邮件大小上限（MB，含附件编码）', numeric: true),
+            _field(_limit, tr('邮件大小上限（MB，含附件编码）'), numeric: true),
             _choice(
-              '页面尺寸',
+              tr('页面尺寸'),
               'size',
               _options.size,
               KindleSize.values,
@@ -356,7 +364,7 @@ class _WindowsKindleSettingsState extends State<_WindowsKindleSettings> {
               (size) => size.name,
             ),
             _choice(
-              '横向双页',
+              tr('横向双页'),
               'spread',
               _options.spread,
               KindleSpread.values,
@@ -372,11 +380,11 @@ class _WindowsKindleSettingsState extends State<_WindowsKindleSettings> {
               (cover) => cover.name,
             ),
             _choice(
-              '发送方式',
+              tr('发送方式'),
               'delivery',
               _options.background,
               const [false, true],
-              (background) => background ? '后台静默发送' : '发送前确认',
+              (background) => background ? tr('后台静默发送') : tr('发送前确认'),
               (background) => background ? 'background' : 'dialog',
             ),
             if (_busy) const LinearProgressIndicator(),
@@ -398,19 +406,19 @@ class _WindowsKindleSettingsState extends State<_WindowsKindleSettings> {
             onPressed: _busy
                 ? null
                 : () => _submit(_KindleSettingsAction.remove),
-            child: const Text('清除发件设置'),
+            child: Text(tr('清除发件设置')),
           ),
         TextButton(
           onPressed: _busy ? null : () => Navigator.pop(context),
-          child: const Text('关闭'),
+          child: Text(tr('关闭')),
         ),
         OutlinedButton(
           onPressed: _busy ? null : () => _submit(_KindleSettingsAction.test),
-          child: const Text('测试并保存'),
+          child: Text(tr('测试并保存')),
         ),
         FilledButton(
           onPressed: _busy ? null : () => _submit(_KindleSettingsAction.save),
-          child: const Text('保存设置'),
+          child: Text(tr('保存设置')),
         ),
       ],
     ),
@@ -535,7 +543,10 @@ class KindleSendJob extends ChangeNotifier {
           .join()
           .trim();
       final epub = File(
-        '${workspace.path}/${fileName.isEmpty ? '漫画' : fileName}.epub',
+        trf('{path}/{fileName}.epub', {
+          'path': workspace.path,
+          'fileName': fileName.isEmpty ? '漫画' : fileName,
+        }),
       );
       cancellation.token.throwIfCancelled();
       final document = await openDocument(cancellation.token);
@@ -580,7 +591,9 @@ class KindleSendJob extends ChangeNotifier {
           KindleEpubException(:final message) => message,
           KindleMailException(:final message) => message,
           _ =>
-            wasSending ? '发送未能确认，请先检查 QQ 邮箱发件箱。' : '无法读取或转换这本漫画，请检查文件来源与可用空间。',
+            wasSending
+                ? tr('发送未能确认，请先检查 QQ 邮箱发件箱。')
+                : tr('无法读取或转换这本漫画，请检查文件来源与可用空间。'),
         };
       }
     } finally {
@@ -602,18 +615,18 @@ class KindleSendJob extends ChangeNotifier {
   }
 
   String get status => switch (stage) {
-    KindleSendStage.ready => '准备发送',
-    KindleSendStage.opening => canCancel ? '正在打开漫画' : '正在取消',
+    KindleSendStage.ready => tr('准备发送'),
+    KindleSendStage.opening => canCancel ? tr('正在打开漫画') : tr('正在取消'),
     KindleSendStage.converting =>
       !canCancel
-          ? '正在取消'
+          ? tr('正在取消')
           : _optimizing
-          ? '正在压缩以适配附件上限 $page / $total'
-          : '正在转换 $page / $total',
-    KindleSendStage.sending => '正在通过 QQ 邮箱发送',
-    KindleSendStage.sent => 'QQ 邮箱已接受邮件',
-    KindleSendStage.failed => '发送失败',
-    KindleSendStage.cancelled => '已取消转换',
+          ? trf('正在压缩以适配附件上限 {page} / {total}', {'page': page, 'total': total})
+          : trf('正在转换 {page} / {total}', {'page': page, 'total': total}),
+    KindleSendStage.sending => tr('正在通过 QQ 邮箱发送'),
+    KindleSendStage.sent => tr('QQ 邮箱已接受邮件'),
+    KindleSendStage.failed => tr('发送失败'),
+    KindleSendStage.cancelled => tr('已取消转换'),
   };
 }
 
@@ -657,7 +670,7 @@ class _KindleSendDialogState extends State<_KindleSendDialog> {
       final palette = CNPalette.of(context);
       final ready = job.stage == KindleSendStage.ready;
       return CNDialog(
-        title: const Text('发送到 Kindle'),
+        title: Text(tr('发送到 Kindle')),
         content: SizedBox(
           width: 420,
           child: Column(
@@ -702,14 +715,14 @@ class _KindleSendDialogState extends State<_KindleSendDialog> {
               ),
               if (ready) ...[
                 _choice(
-                  '页面尺寸',
+                  tr('页面尺寸'),
                   job.options.size,
                   KindleSize.values,
                   (v) => v.display,
                   (v) => _select(size: v),
                 ),
                 _choice(
-                  '横向双页',
+                  tr('横向双页'),
                   job.options.spread,
                   KindleSpread.values,
                   (v) => v.label,
@@ -717,7 +730,7 @@ class _KindleSendDialogState extends State<_KindleSendDialog> {
                 ),
                 if (job.options.spread == KindleSpread.both)
                   Text(
-                    '识别到画面跨过中缝时，会在拆页后附上完整图。',
+                    tr('识别到画面跨过中缝时，会在拆页后附上完整图。'),
                     style: TextStyle(color: palette.textSecondary),
                   ),
                 _choice(
@@ -728,7 +741,10 @@ class _KindleSendDialogState extends State<_KindleSendDialog> {
                   (v) => _select(cover: v),
                 ),
                 Text(
-                  'EPUB 上限 ${(job.settings.attachmentBudget / 1000000).toStringAsFixed(1)} MB',
+                  trf('EPUB 上限 {toStringAsFixed} MB', {
+                    'toStringAsFixed': (job.settings.attachmentBudget / 1000000)
+                        .toStringAsFixed(1),
+                  }),
                   style: TextStyle(color: palette.textSecondary),
                 ),
               ] else ...[
@@ -742,8 +758,15 @@ class _KindleSendDialogState extends State<_KindleSendDialog> {
                   ),
                 if (job.stage == KindleSendStage.sent)
                   Text(
-                    '${(job.bytes / 1000000).toStringAsFixed(1)} MB EPUB  ·  '
-                    '转换 ${job.conversionTime.inSeconds} 秒  ·  发送 ${job.sendTime.inSeconds} 秒',
+                    trf(
+                      '{toStringAsFixed} MB EPUB  ·  转换 {inSeconds} 秒  ·  发送 {inSeconds2} 秒',
+                      {
+                        'toStringAsFixed': (job.bytes / 1000000)
+                            .toStringAsFixed(1),
+                        'inSeconds': job.conversionTime.inSeconds,
+                        'inSeconds2': job.sendTime.inSeconds,
+                      },
+                    ),
                     style: TextStyle(color: palette.textSecondary),
                   ),
                 if (job.error case final error?)
@@ -762,16 +785,16 @@ class _KindleSendDialogState extends State<_KindleSendDialog> {
             onPressed: () => Navigator.pop(context),
             child: Text(
               job.running
-                  ? '在后台继续'
+                  ? tr('在后台继续')
                   : ready
                   ? '取消'
                   : '关闭',
             ),
           ),
           if (job.canCancel)
-            TextButton(onPressed: job.cancel, child: const Text('取消转换')),
+            TextButton(onPressed: job.cancel, child: Text(tr('取消转换'))),
           if (ready)
-            FilledButton(onPressed: widget.onSend, child: const Text('转换并发送')),
+            FilledButton(onPressed: widget.onSend, child: Text(tr('转换并发送'))),
         ],
       );
     },

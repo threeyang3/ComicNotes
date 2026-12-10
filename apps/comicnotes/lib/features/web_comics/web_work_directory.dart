@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 
 import '../library/library_macos_chrome.dart' show mediaLibraryContentInset;
 import 'web_cover_image.dart';
+import 'package:comicnotes_l10n/comicnotes_l10n.dart';
 
 /// Presents either kind of web source without changing its chapter sequence.
 class WebWorkDirectory<T extends Object> extends StatefulWidget {
@@ -79,13 +80,16 @@ class _WebWorkDirectoryState<T extends Object>
   Widget _toolbar(int count, bool narrow) {
     final chapters = widget.chapters;
     final countText = _query.isEmpty
-        ? '$count 章'
-        : '$count / ${chapters.length} 章';
+        ? trf('{count} 章', {'count': count})
+        : trf('{count} / {chaptersLength} 章', {
+            'count': count,
+            'chaptersLength': chapters.length,
+          });
     final heading = Wrap(
       spacing: CNSpace.xs,
       crossAxisAlignment: WrapCrossAlignment.center,
       children: [
-        Text('章节目录', style: Theme.of(context).textTheme.titleLarge),
+        Text(tr('章节目录'), style: Theme.of(context).textTheme.titleLarge),
         Text(countText, style: Theme.of(context).textTheme.labelMedium),
       ],
     );
@@ -99,7 +103,7 @@ class _WebWorkDirectoryState<T extends Object>
               _reversed ? CupertinoIcons.arrow_up : CupertinoIcons.arrow_down,
               size: 15,
             ),
-            label: Text(_reversed ? '倒序' : '正序'),
+            label: Text(_reversed ? tr('倒序') : tr('正序')),
           )
         : null;
     final search = chapters.length < 16
@@ -109,12 +113,12 @@ class _WebWorkDirectoryState<T extends Object>
             onChanged: _filterChanged,
             decoration: InputDecoration(
               isDense: true,
-              hintText: '查找章节',
+              hintText: tr('查找章节'),
               prefixIcon: const Icon(CupertinoIcons.search, size: 16),
               suffixIcon: _query.isEmpty
                   ? null
                   : IconButton(
-                      tooltip: '清除筛选',
+                      tooltip: tr('清除筛选'),
                       icon: const Icon(CupertinoIcons.clear_circled, size: 16),
                       onPressed: () {
                         _filter.clear();
@@ -167,7 +171,7 @@ class _WebWorkDirectoryState<T extends Object>
       builder: (context, bounds) {
         final inset = mediaLibraryContentInset(bounds.maxWidth);
         final width = bounds.maxWidth - 2 * inset;
-        const gap = CNSpace.xs;
+        final gap = CNSpace.xs;
         final columns = ((width + gap) / (225 + gap)).floor().clamp(1, 6);
         final cellWidth = (width - (columns - 1) * gap) / columns;
         return Padding(
@@ -200,13 +204,13 @@ class _WebWorkDirectoryState<T extends Object>
               SliverToBoxAdapter(child: SizedBox.shrink(key: _directoryStart)),
               PinnedHeaderSliver(child: _toolbar(matches.length, width < 500)),
               if (matches.isEmpty)
-                const SliverToBoxAdapter(child: CNEmptyState(title: '没有匹配的章节')),
+                SliverToBoxAdapter(child: CNEmptyState(title: tr('没有匹配的章节'))),
               SliverPadding(
                 padding: const EdgeInsets.only(bottom: CNSpace.lg),
                 sliver: SliverList.builder(
                   itemCount: (matches.length + columns - 1) ~/ columns,
                   itemBuilder: (context, row) => Padding(
-                    padding: const EdgeInsets.only(bottom: gap),
+                    padding: EdgeInsets.only(bottom: gap),
                     child: Row(
                       spacing: gap,
                       crossAxisAlignment: CrossAxisAlignment.start,

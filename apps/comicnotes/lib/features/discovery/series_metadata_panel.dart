@@ -10,6 +10,7 @@ import 'bangumi_match_dialog.dart';
 import 'comic_discovery.dart';
 import 'discovery_store.dart';
 import 'series_metadata.dart';
+import 'package:comicnotes_l10n/comicnotes_l10n.dart';
 
 Future<bool> openSeriesMetadataLink(Uri link) async {
   if (defaultTargetPlatform == TargetPlatform.iOS) {
@@ -131,7 +132,10 @@ class _SeriesCredit extends StatelessWidget {
           Flexible(
             child: Text(
               value,
-              semanticsLabel: '$_label，$value',
+              semanticsLabel: trf('{_label}，{value}', {
+                '_label': _label,
+                'value': value,
+              }),
               style: CNTypography.bodySecondary.copyWith(
                 height: 1.25,
                 color: _emphasized
@@ -154,9 +158,10 @@ enum SeriesMetadataAction {
   restoreDescription('使用 Bangumi 简介'),
   unlink('解除关联…');
 
-  const SeriesMetadataAction(this.label);
+  const SeriesMetadataAction(this._label);
 
-  final String label;
+  final String _label;
+  String get label => tr(_label);
 
   static List<SeriesMetadataAction> available(
     ComicDiscovery model,
@@ -219,9 +224,9 @@ enum SeriesMetadataAction {
           _showResult(
             context,
             applied: applied,
-            title: '已匹配 Bangumi 资料',
+            title: tr('已匹配 Bangumi 资料'),
             detail: model.error ?? selected.metadata.title,
-            error: model.error ?? '匹配未完成，请重试。',
+            error: model.error ?? tr('匹配未完成，请重试。'),
           );
         }
       case refresh:
@@ -230,17 +235,17 @@ enum SeriesMetadataAction {
         _showResult(
           context,
           applied: applied,
-          title: '在线资料已刷新',
+          title: tr('在线资料已刷新'),
           detail: title,
-          error: model.error ?? '在线资料刷新失败，请稍后重试。',
+          error: model.error ?? tr('在线资料刷新失败，请稍后重试。'),
         );
       case restoreDescription:
         model.restoreOnlineDescription(seriesId);
       case unlink:
         final confirmed = await cnConfirm(
           context,
-          title: '解除 Bangumi 关联？',
-          message: '已采纳的在线资料和题材会移除，作品资料及人工编辑会保留。',
+          title: tr('解除 Bangumi 关联？'),
+          message: tr('已采纳的在线资料和题材会移除，作品资料及人工编辑会保留。'),
           confirm: '解除关联',
         );
         if (confirmed && context.mounted) model.removeMetadata(seriesId);
@@ -285,7 +290,7 @@ class BangumiSubjectLink extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) => IconButton(
-    tooltip: '打开 Bangumi 条目',
+    tooltip: tr('打开 Bangumi 条目'),
     onPressed: () => openBangumiSubject(id),
     style: IconButton.styleFrom(
       minimumSize: const Size.square(30),
@@ -370,8 +375,11 @@ class SeriesMetadataPanel extends StatelessWidget {
                 Text(
                   ratingValue,
                   semanticsLabel: summaryOnly
-                      ? '评分 $ratingValue'
-                      : '${usePersonal ? '我的评分' : '社区评分'} $ratingValue',
+                      ? trf('评分 {ratingValue}', {'ratingValue': ratingValue})
+                      : trf('{usePersonal} {ratingValue}', {
+                          'usePersonal': usePersonal ? '我的评分' : '社区评分',
+                          'ratingValue': ratingValue,
+                        }),
                   style: CNTypography.bodySecondary.copyWith(
                     height: 1.25,
                     fontWeight: FontWeight.w600,
@@ -430,17 +438,17 @@ class SeriesMetadataPanel extends StatelessWidget {
               else ...[
                 if (canChoose)
                   CNPopupMenuButton<SeriesRatingSource>(
-                    tooltip: '选择评分来源',
+                    tooltip: tr('选择评分来源'),
                     itemBuilder: (_) => [
                       CheckedPopupMenuItem(
                         checked: !usePersonal,
                         value: SeriesRatingSource.community,
-                        child: const Text('社区评分'),
+                        child: Text(tr('社区评分')),
                       ),
                       CheckedPopupMenuItem(
                         checked: usePersonal,
                         value: SeriesRatingSource.personal,
-                        child: const Text('我的评分'),
+                        child: Text(tr('我的评分')),
                       ),
                     ],
                     onSelected: appPreferences!.setSeriesRatingSource,
@@ -515,8 +523,11 @@ class SeriesPublicationStatus extends StatelessWidget {
           tapTargetSize: MaterialTapTargetSize.shrinkWrap,
         ),
         child: count == null
-            ? const Text('出版参考')
-            : Text('$count 卷', semanticsLabel: '查看出版参考，$count 卷'),
+            ? Text(tr('出版参考'))
+            : Text(
+                trf('{count} 卷', {'count': count}),
+                semanticsLabel: trf('查看出版参考，{count} 卷', {'count': count}),
+              ),
       );
     },
   );
@@ -543,17 +554,17 @@ class SeriesPublicationReferenceDetails extends StatelessWidget {
       final palette = CNPalette.of(context);
       final fields = <(String, String)>[
         if (data['volumeCount'] case final int count when count > 0)
-          ('条目卷数记录', '$count'),
+          (tr('条目卷数记录'), '$count'),
         if (data['legacyVolumeCount'] case final int legacy
             when legacy > 0 && legacy != data['volumeCount'])
-          ('历史卷数记录', '$legacy'),
+          (tr('历史卷数记录'), '$legacy'),
         if (data['latestVerifiedVolume'] case final int latest when latest > 0)
-          ('条目最高卷号', '$latest'),
+          (tr('条目最高卷号'), '$latest'),
         if (data['releaseDate'] case final String date when date.isNotEmpty)
-          ('条目日期', date),
+          (tr('条目日期'), date),
         if (time != null)
           (
-            '记录时间',
+            tr('记录时间'),
             time.toIso8601String().substring(0, 16).replaceFirst('T', ' '),
           ),
       ];
@@ -566,12 +577,14 @@ class SeriesPublicationReferenceDetails extends StatelessWidget {
         expandedCrossAxisAlignment: CrossAxisAlignment.stretch,
         shape: const Border(),
         collapsedShape: const Border(),
-        title: const Text(
-          'Bangumi · 已保存资料',
+        title: Text(
+          trf('{provider} · 已保存资料', {
+            'provider': SeriesMetadata(data).providerLabel,
+          }),
           style: TextStyle(fontSize: 13, fontWeight: FontWeight.w600),
         ),
         subtitle: Text(
-          '日版普通单行本口径未核实。',
+          tr('日版普通单行本口径未核实。'),
           style: TextStyle(fontSize: 12, color: palette.textSecondary),
         ),
         children: [
@@ -606,7 +619,7 @@ class SeriesPublicationReferenceDetails extends StatelessWidget {
               alignment: Alignment.centerLeft,
               child: TextButton.icon(
                 onPressed: () async {
-                  final link = Uri.https('bgm.tv', '/subject/$id');
+                  final link = Uri.parse(SeriesMetadata(data).url);
                   try {
                     if (await openSeriesMetadataLink(link)) return;
                   } on MissingPluginException {
@@ -617,7 +630,11 @@ class SeriesPublicationReferenceDetails extends StatelessWidget {
                   await Clipboard.setData(ClipboardData(text: link.toString()));
                 },
                 icon: const Icon(CupertinoIcons.arrow_up_right, size: 14),
-                label: const Text('查看 Bangumi 原文'),
+                label: Text(
+                  trf('查看 {provider} 原文', {
+                    'provider': SeriesMetadata(data).providerLabel,
+                  }),
+                ),
               ),
             ),
         ],

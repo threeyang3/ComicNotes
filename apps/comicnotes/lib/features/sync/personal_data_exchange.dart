@@ -4,14 +4,16 @@ import 'package:comicnotes_database/comicnotes_database.dart';
 import 'package:comicnotes_sources/comicnotes_sources.dart';
 
 import 'personal_data_sync_data.dart';
+import 'package:comicnotes_l10n/comicnotes_l10n.dart';
 
 enum PersonalDataExchangeIssue {
   incomplete('部分个人资料未能同步，本机改动和原远端文件已保留。可稍后重试。'),
   invalid('部分个人资料同步文件无法识别或校验失败。请保留原文件，并核对来源设备后重试。'),
   capacity('个人资料超过同步容量，本机资料和删除记录已保留。请在同步设置检查冲突，释放容量后重试。');
 
-  const PersonalDataExchangeIssue(this.message);
-  final String message;
+  const PersonalDataExchangeIssue(this._message);
+  final String _message;
+  String get message => tr(_message);
 }
 
 /// Exchanges independently verified personal sidecars under one sync target.

@@ -1,5 +1,6 @@
 import 'dart:async';
 
+import 'package:comicnotes_l10n/comicnotes_l10n.dart';
 import 'package:flutter/services.dart';
 
 /// A single unpacked EPUB member. The application retains archive ownership.
@@ -39,11 +40,11 @@ class EpubResourceLoader {
   bool _closed = false;
 
   Future<NativeEpubResource> readUrl(String value) async {
-    if (_closed) throw StateError('EPUB 阅读已关闭。');
+    if (_closed) throw StateError(tr('EPUB 阅读已关闭。'));
     final segments = resourceSegments(value, session);
     if (_occupied >= maximumActiveReads) {
       if (_waiting.length >= maximumWaitingReads) {
-        throw const FormatException('EPUB 同时请求的资源过多。');
+        throw FormatException(tr('EPUB 同时请求的资源过多。'));
       }
       final waiter = Completer<void>();
       _waiting.add(waiter);
@@ -51,14 +52,14 @@ class EpubResourceLoader {
     } else {
       _occupied++;
     }
-    if (_closed) throw StateError('EPUB 阅读已关闭。');
+    if (_closed) throw StateError(tr('EPUB 阅读已关闭。'));
     final done = Completer<void>();
     _active.add(done.future);
     try {
       final NativeEpubResource resource;
       if (segments.first == 'reader') {
         if (segments.length != 2 || !_assetsByPath.containsKey(segments.last)) {
-          throw const FormatException('未知的 EPUB 阅读器资源。');
+          throw FormatException(tr('未知的 EPUB 阅读器资源。'));
         }
         final data = await _assets.load('$_assetRoot${segments.last}');
         resource = NativeEpubResource(
@@ -71,12 +72,12 @@ class EpubResourceLoader {
       } else {
         resource = await readResource(segments.skip(1).join('/'));
       }
-      if (_closed) throw StateError('EPUB 阅读已关闭。');
+      if (_closed) throw StateError(tr('EPUB 阅读已关闭。'));
       if (resource.bytes.length > maximumResourceBytes ||
           resource.mimeType.isEmpty ||
           resource.mimeType.length > 128 ||
           resource.mimeType.contains(RegExp(r'[\r\n\x00]'))) {
-        throw const FormatException('EPUB 资源过大或类型无效。');
+        throw FormatException(tr('EPUB 资源过大或类型无效。'));
       }
       return resource;
     } finally {
@@ -95,7 +96,7 @@ class EpubResourceLoader {
   /// URI.pathSegments decodes once. A decoded separator or dot component is
   /// rejected before the archive sees it; a literal '%' is never decoded again.
   static List<String> resourceSegments(String value, String session) {
-    if (value.length > 16384) throw const FormatException('EPUB 资源路径过长。');
+    if (value.length > 16384) throw FormatException(tr('EPUB 资源路径过长。'));
     final uri = Uri.parse(value);
     if (uri.scheme != 'manjian-epub' ||
         uri.host != session ||
@@ -104,7 +105,7 @@ class EpubResourceLoader {
         uri.hasQuery ||
         uri.hasFragment ||
         !uri.path.startsWith('/')) {
-      throw const FormatException('EPUB 资源不属于当前书籍。');
+      throw FormatException(tr('EPUB 资源不属于当前书籍。'));
     }
     final segments = uri.pathSegments;
     if (segments.length < 2 ||
@@ -118,7 +119,7 @@ class EpubResourceLoader {
               part.contains('\\') ||
               part.contains(RegExp(r'[\x00-\x1f\x7f]')),
         )) {
-      throw const FormatException('EPUB 资源路径无效。');
+      throw FormatException(tr('EPUB 资源路径无效。'));
     }
     return segments;
   }
@@ -128,7 +129,7 @@ class EpubResourceLoader {
   Future<void> close() async {
     _closed = true;
     for (final waiter in _waiting) {
-      waiter.completeError(StateError('EPUB 阅读已关闭。'));
+      waiter.completeError(StateError(tr('EPUB 阅读已关闭。')));
     }
     _waiting.clear();
     await Future.wait(_active.toList());

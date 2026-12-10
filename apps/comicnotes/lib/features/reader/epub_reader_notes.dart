@@ -42,7 +42,7 @@ extension _EpubReaderNotes on _EpubReaderScreenState {
       final chapter = _publication.spine.indexWhere(
         (item) => item.path == chapterPath,
       );
-      if (chapter < 0) throw const FormatException('章节不存在');
+      if (chapter < 0) throw FormatException(tr('章节不存在'));
       final anchor = LightNovelTextAnchor.fromJson({
         'documentId': _documentId,
         'fingerprint': _fingerprint,
@@ -57,7 +57,7 @@ extension _EpubReaderNotes on _EpubReaderScreenState {
         ),
       });
       if (anchor.cfi == null || anchor.quote.trim().isEmpty) {
-        throw const FormatException('未选择正文');
+        throw FormatException(tr('未选择正文'));
       }
       _selection = anchor;
       _refresh();
@@ -85,7 +85,7 @@ extension _EpubReaderNotes on _EpubReaderScreenState {
     final store = widget.lightNovels;
     if (!_notesEnabled || store == null || anchor == null || _busy) return;
     void save(LightNovelNoteDraft draft) {
-      if (!_notesEnabled || _busy) throw StateError('文字笔记模块暂不可用');
+      if (!_notesEnabled || _busy) throw StateError(tr('文字笔记模块暂不可用'));
       store.addNote(
         seriesId: widget.seriesId!,
         publicationId: widget.publicationId!,
@@ -115,7 +115,7 @@ extension _EpubReaderNotes on _EpubReaderScreenState {
       if (mounted && !_closing) {
         cnShowNotice(
           context,
-          const CNNotice(title: '已保存到文字笔记', kind: CNNoticeKind.success),
+          CNNotice(title: tr('已保存到文字笔记'), kind: CNNoticeKind.success),
           replaceCurrent: true,
         );
       }
@@ -123,10 +123,7 @@ extension _EpubReaderNotes on _EpubReaderScreenState {
       if (mounted && !_closing) {
         cnShowNotice(
           context,
-          const CNNotice(
-            title: '文字笔记未能保存，请检查本机存储权限。',
-            kind: CNNoticeKind.error,
-          ),
+          CNNotice(title: tr('文字笔记未能保存，请检查本机存储权限。'), kind: CNNoticeKind.error),
           replaceCurrent: true,
         );
       }
@@ -206,14 +203,14 @@ extension _EpubReaderNotes on _EpubReaderScreenState {
                   onPressed: _busy || _studyUiOpen
                       ? null
                       : () => _studySelection(),
-                  child: const Text('翻译 / 查词'),
+                  child: Text(tr('翻译 / 查词')),
                 ),
                 TextButton(
                   key: const ValueKey('epub-study-add-vocabulary'),
                   onPressed: _busy || _studyUiOpen
                       ? null
                       : () => _studySelection(addOnly: true),
-                  child: const Text('加入生词本'),
+                  child: Text(tr('加入生词本')),
                 ),
               ],
               if (_notesEnabled) ...[
@@ -221,17 +218,17 @@ extension _EpubReaderNotes on _EpubReaderScreenState {
                   onPressed: _busy || _studyUiOpen
                       ? null
                       : () => _saveSelection(withNote: false),
-                  child: const Text('保存摘录'),
+                  child: Text(tr('保存摘录')),
                 ),
                 TextButton(
                   onPressed: _busy || _studyUiOpen
                       ? null
                       : () => _saveSelection(withNote: true),
-                  child: const Text('写笔记'),
+                  child: Text(tr('写笔记')),
                 ),
               ],
               IconButton(
-                tooltip: '取消选中',
+                tooltip: tr('取消选中'),
                 onPressed: _studyUiOpen ? null : _clearTextSelection,
                 icon: const CNSystemSymbol(
                   'xmark',
@@ -263,16 +260,16 @@ extension _EpubReaderNotes on _EpubReaderScreenState {
   Widget _textNotes() {
     final store = widget.lightNovels;
     if (store == null || !_notesEnabled) {
-      return const Center(child: Text('启用轻小说模块后可保存文字笔记。'));
+      return Center(child: Text(tr('启用轻小说模块后可保存文字笔记。')));
     }
     final notes = _currentNotes;
     return Column(
       children: [
         if (notes.where((note) => note.anchor.cfi != null).length >
             NativeEpubController.maximumHighlights)
-          const Padding(
-            padding: EdgeInsets.all(12),
-            child: Text('正文显示最近 2,000 条笔记的高亮，全部笔记仍可浏览和回跳。'),
+          Padding(
+            padding: const EdgeInsets.all(12),
+            child: Text(tr('正文显示最近 2,000 条笔记的高亮，全部笔记仍可浏览和回跳。')),
           ),
         Expanded(
           child: LightNovelNotesList(

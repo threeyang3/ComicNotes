@@ -6,13 +6,14 @@ import 'package:flutter/cupertino.dart' show CupertinoActivityIndicator;
 import 'package:flutter/material.dart';
 
 import 'series_metadata.dart';
+import 'package:comicnotes_l10n/comicnotes_l10n.dart';
 
 Future<SeriesMetadata?> showBangumiMatchDialog(
   BuildContext context, {
   required String title,
   required Future<List<SeriesMetadata>> Function(String) search,
   List<SeriesMetadata>? initialResults,
-  String confirmLabel = '匹配此作品',
+  String? confirmLabel,
 }) async => (await showBangumiMatchSelection(
   context,
   title: title,
@@ -28,14 +29,14 @@ Future<BangumiMatchSelection?> showBangumiMatchSelection(
   required String title,
   required Future<List<SeriesMetadata>> Function(String) search,
   List<SeriesMetadata>? initialResults,
-  String confirmLabel = '匹配此作品',
+  String? confirmLabel,
   bool? adoptCoverByDefault,
 }) => showDialog<BangumiMatchSelection>(
   context: context,
   builder: (_) => _BangumiMatchDialog(
     title: title,
     search: search,
-    confirmLabel: confirmLabel,
+    confirmLabel: confirmLabel ?? tr('匹配此作品'),
     initialResults: initialResults,
     adoptCoverByDefault: adoptCoverByDefault,
   ),
@@ -125,7 +126,9 @@ class _BangumiMatchDialogState extends State<_BangumiMatchDialog> {
         _error = switch (error) {
           FormatException(:final message) => message,
           HttpException(:final message) => message,
-          _ => '暂时无法搜索 Bangumi，请重试。',
+          _ => trf('暂时无法搜索 {source}，请重试。', {
+            'source': AppLocale.isJapanese ? tr('日文维基百科') : 'Bangumi',
+          }),
         };
         _loading = false;
       });
@@ -152,9 +155,9 @@ class _BangumiMatchDialogState extends State<_BangumiMatchDialog> {
     return CNDialog(
       maxWidth: 660,
       title: mac
-          ? const Text('匹配 Bangumi 漫画')
+          ? Text(AppLocale.isJapanese ? tr('匹配在线漫画资料') : tr('匹配 Bangumi 漫画'))
           : Text(
-              '匹配 Bangumi 漫画',
+              AppLocale.isJapanese ? tr('匹配在线漫画资料') : tr('匹配 Bangumi 漫画'),
               style: CNTypography.title.copyWith(color: palette.textPrimary),
             ),
       content: SizedBox(
@@ -174,12 +177,12 @@ class _BangumiMatchDialogState extends State<_BangumiMatchDialog> {
                     textInputAction: TextInputAction.search,
                     onSubmitted: (_) => _search(),
                     decoration: InputDecoration(
-                      hintText: '作品名、条目链接或 ID',
+                      hintText: tr('作品名、条目链接或 ID'),
                       prefixIcon: const Icon(CupertinoIcons.search, size: 17),
                       suffixIcon: _field.text.isEmpty
                           ? null
                           : IconButton(
-                              tooltip: '清除搜索',
+                              tooltip: tr('清除搜索'),
                               onPressed: () {
                                 _field.clear();
                                 _focus.requestFocus();
@@ -195,7 +198,7 @@ class _BangumiMatchDialogState extends State<_BangumiMatchDialog> {
                 const SizedBox(width: CNSpace.xs),
                 OutlinedButton(
                   onPressed: _query.isEmpty || _loading ? null : _search,
-                  child: const Text('搜索'),
+                  child: Text(tr('搜索')),
                 ),
               ],
             ),
@@ -236,7 +239,7 @@ class _BangumiMatchDialogState extends State<_BangumiMatchDialog> {
                 contentPadding: EdgeInsets.zero,
                 dense: true,
                 controlAffinity: ListTileControlAffinity.leading,
-                title: const Text('同时采用此作品封面'),
+                title: Text(tr('同时采用此作品封面')),
                 value: canAdoptCover && _adoptCover,
                 onChanged: canAdoptCover
                     ? (value) => setState(() => _adoptCover = value ?? false)
@@ -247,7 +250,9 @@ class _BangumiMatchDialogState extends State<_BangumiMatchDialog> {
               Padding(
                 padding: const EdgeInsets.only(top: CNSpace.xs),
                 child: Text(
-                  '${results.length} 个候选作品',
+                  trf('{resultsLength} 个候选作品', {
+                    'resultsLength': results.length,
+                  }),
                   style: CNTypography.caption.copyWith(
                     color: palette.textSecondary,
                   ),
@@ -259,7 +264,7 @@ class _BangumiMatchDialogState extends State<_BangumiMatchDialog> {
       actions: [
         TextButton(
           onPressed: () => Navigator.pop(context),
-          child: const Text('取消'),
+          child: Text(tr('取消')),
         ),
         FilledButton(
           onPressed: selected == null
@@ -279,13 +284,25 @@ class _BangumiMatchDialogState extends State<_BangumiMatchDialog> {
     final mac = CNTheme.usesDesktopControls(context);
     final error = _error;
     final (title, detail) = switch ((_loading, error, _results)) {
-      (true, _, _) => ('正在搜索 Bangumi', null),
-      (_, final String error, _) => ('搜索未完成', error),
-      (_, _, final List<SeriesMetadata> _) => (
-        '未找到漫画条目',
-        '支持系列、单行本和短篇。试试原名、其他译名，或粘贴 Bangumi 条目链接 / ID。',
+      (true, _, _) => (
+        trf('正在搜索 {source}', {
+          'source': AppLocale.isJapanese ? tr('日文维基百科') : 'Bangumi',
+        }),
+        null,
       ),
-      _ => ('查找漫画条目', '输入作品名、Bangumi 条目链接或 ID。'),
+      (_, final String error, _) => (tr('搜索未完成'), error),
+      (_, _, final List<SeriesMetadata> _) => (
+        tr('未找到漫画条目'),
+        AppLocale.isJapanese
+            ? tr('支持系列、单行本和短篇。试试原名、其他译名，或粘贴维基百科 / Bangumi 条目链接。')
+            : tr('支持系列、单行本和短篇。试试原名、其他译名，或粘贴 Bangumi 条目链接 / ID。'),
+      ),
+      _ => (
+        tr('查找漫画条目'),
+        AppLocale.isJapanese
+            ? tr('输入作品名，或粘贴维基百科 / Bangumi 条目链接。')
+            : tr('输入作品名、Bangumi 条目链接或 ID。'),
+      ),
     };
     if (mac && !_loading) {
       return Center(
@@ -429,7 +446,7 @@ class BangumiCandidateRow extends StatelessWidget {
                         children: [
                           Text(candidate.category, style: secondary),
                           Text(
-                            candidate.publisher ?? '出版社未收录',
+                            candidate.publisher ?? tr('出版社未收录'),
                             maxLines: 1,
                             overflow: TextOverflow.ellipsis,
                             style: secondary,

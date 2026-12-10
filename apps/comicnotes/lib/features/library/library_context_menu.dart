@@ -1,4 +1,5 @@
 import 'package:comicnotes_design/comicnotes_design.dart';
+import 'package:comicnotes_l10n/comicnotes_l10n.dart';
 import 'package:flutter/material.dart';
 
 PopupMenuItem<T> libraryContextMenuItem<T>({
@@ -102,7 +103,7 @@ Future<void> showLibraryActionPanel(
       actions: [
         TextButton(
           onPressed: () => Navigator.pop(dialogContext),
-          child: const Text('取消'),
+          child: Text(tr('取消')),
         ),
       ],
     ),

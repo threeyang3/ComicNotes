@@ -1,4 +1,5 @@
 import 'package:comicnotes_annotations/comicnotes_annotations.dart';
+import 'package:comicnotes_l10n/comicnotes_l10n.dart';
 
 enum NoteTagOperation { add, remove, replace }
 
@@ -31,7 +32,7 @@ class NoteService {
     AnnotationReviewStatus? reviewStatus,
   }) {
     final current = _reload([note]);
-    if (current.isEmpty) throw StateError('笔记已删除或不存在');
+    if (current.isEmpty) throw StateError(tr('笔记已删除或不存在'));
     final edited = Annotation.fromJson({
       ...current.single.toJson(),
       'body': body.trim(),
@@ -50,7 +51,7 @@ class NoteService {
     final name = title.trim();
     if (name.isEmpty) throw ArgumentError.value(title, 'title');
     final current = _reload([note]);
-    if (current.isEmpty) throw StateError('笔记已删除或不存在');
+    if (current.isEmpty) throw StateError(tr('笔记已删除或不存在'));
     if (current.single.title == name) return current.single;
     final renamed = Annotation.fromJson({
       ...current.single.toJson(),
@@ -137,7 +138,7 @@ class NoteService {
   void _checkNotDeleted(Annotation note) {
     if (note.deletedAt == null &&
         _reload([note], deletion: AnnotationDeletion.deleted).isNotEmpty) {
-      throw StateError('笔记已移入回收站，请先恢复');
+      throw StateError(tr('笔记已移入回收站，请先恢复'));
     }
   }
 
@@ -233,7 +234,7 @@ class NoteService {
         .toSet();
     final to = target.trim();
     if (to.isEmpty || to.runes.length > 64) {
-      throw ArgumentError.value(target, 'target', '标签须为 1 至 64 字');
+      throw ArgumentError.value(target, 'target', tr('标签须为 1 至 64 字'));
     }
     if (from.isEmpty) return const [];
     final query = AnnotationQuery(

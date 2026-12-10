@@ -1,6 +1,7 @@
 import 'remote_file_relocation.dart' show RemoteFileRelocationAction;
 import 'package:comicnotes_documents/comicnotes_documents.dart';
 import 'package:comicnotes_design/comicnotes_design.dart';
+import 'package:comicnotes_l10n/comicnotes_l10n.dart';
 import 'package:comicnotes_library/comicnotes_library.dart';
 import 'package:comicnotes_core/comicnotes_core.dart';
 import 'package:flutter/material.dart';
@@ -124,7 +125,7 @@ class SingleBookView extends StatelessWidget {
   Future<void> _editMetadata(BuildContext context, LibraryEntry entry) =>
       showLibraryActionPanel(
         context,
-        title: '编辑元数据',
+        title: tr('编辑元数据'),
         commands: [
           if (onRenameVolume case final edit?)
             LibraryMenuCommand(
@@ -134,63 +135,65 @@ class SingleBookView extends StatelessWidget {
             ),
           if (onEditEdition case final edit?)
             LibraryMenuCommand(
-              '设置文件版本…',
+              tr('设置文件版本…'),
               LibraryBookAction.edition.icon,
               () => edit(entry),
             ),
           if (onEditFileMetadata case final edit?)
             LibraryMenuCommand(
-              '编辑文件元数据…',
+              tr('编辑文件元数据…'),
               CupertinoIcons.doc_text,
               () => edit(entry),
             ),
           if (onEditSeries case final edit?)
             LibraryMenuCommand(
-              '编辑系列资料…',
+              tr('编辑系列资料…'),
               CupertinoIcons.square_stack_3d_up,
               () => edit(entry),
             ),
         ],
       );
 
-  String _progress(LibraryEntry entry) =>
-      entry.progress != null && entry.document.pageCount > 0
-      ? '${entry.document.isReflowableEpub && !entry.isRead ? '约 ' : ''}${(entry.progressFraction * 100).round()}%'
-      : entry.isRead
-      ? '已读完'
-      : '未读';
+  String _progress(LibraryEntry entry) {
+    if (entry.progress != null && entry.document.pageCount > 0) {
+      final percent = (entry.progressFraction * 100).round();
+      return entry.document.isReflowableEpub && !entry.isRead
+          ? trf('约 {percent}%', {'percent': percent})
+          : '$percent%';
+    }
+    return entry.isRead ? tr('已读完') : tr('未读');
+  }
 
   String _format(LibraryEntry entry) => switch (entry.document.format) {
-    DocumentFormat.folder => '文件夹',
-    DocumentFormat.imageSequence => '图像序列',
-    DocumentFormat.remotePages => '在线页面',
+    DocumentFormat.folder => tr('文件夹'),
+    DocumentFormat.imageSequence => tr('图像序列'),
+    DocumentFormat.remotePages => tr('在线页面'),
     final format => format.name.toUpperCase(),
   };
 
   String _location(LibraryEntry entry) => _unavailable(entry)
-      ? '暂不可读'
+      ? tr('暂不可读')
       : downloaded.contains(entry.document.id)
-      ? '已下载'
+      ? tr('已下载')
       : imported.contains(entry.document.id)
-      ? '本地导入'
+      ? tr('本地导入')
       : switch (entry.replica?.kind) {
-          DocumentReplicaKind.remote => '网盘',
-          DocumentReplicaKind.local || DocumentReplicaKind.managedLocal => '本机',
+          DocumentReplicaKind.remote => tr('网盘'),
+          DocumentReplicaKind.local ||
+          DocumentReplicaKind.managedLocal => tr('本机'),
           null => '—',
         };
 
   (String, String) _contentCount(LibraryEntry entry) {
     final text = entry.document.isReflowableEpub;
-    return (
-      text ? '内容节数' : '页数',
-      '${entry.document.pageCount} ${text ? '节' : '页'}',
-    );
+    final unit = text ? tr('节') : tr('页');
+    return (text ? tr('内容节数') : tr('页数'), '${entry.document.pageCount} $unit');
   }
 
   LibraryTablePreviewData _preview(BuildContext context, LibraryEntry entry) =>
       LibraryTablePreviewData(
         cover: Tooltip(
-          message: '查看所属系列',
+          message: tr('查看所属系列'),
           child: InkWell(
             onTap: () => onDetails(entry),
             child: ComicCover(
@@ -214,22 +217,22 @@ class SingleBookView extends StatelessWidget {
         relatedLinks: buildRelatedLinks?.call(entry.series.id),
         facts: [
           if (entry.series.author case final author? when author.isNotEmpty)
-            ('作者', author),
+            (tr('作者'), author),
           if (editionLabelsForEntry(entry) case final tags when tags.isNotEmpty)
-            ('版本', tags.join(' · ')),
+            (tr('版本'), tags.join(' · ')),
           if (entry.document.pageCount > 0) _contentCount(entry),
-          ('进度', _progress(entry)),
+          (tr('进度'), _progress(entry)),
           if (entry.hasPublicationStatus)
-            ('连载状态', entry.series.publicationStatus.label),
+            (tr('连载状态'), entry.series.publicationStatus.label),
           if (_location(entry) case final location when location != '—')
-            ('文件', location),
+            (tr('文件'), location),
           if (_unavailable(entry) && entry.originLocations.isNotEmpty)
-            ('原始位置', entry.originLocations.first),
+            (tr('原始位置'), entry.originLocations.first),
         ],
         actions: [
           FilledButton(
             onPressed: () => onRead(entry),
-            child: Text(_unavailable(entry) ? '查看文件状态' : '打开阅读'),
+            child: Text(_unavailable(entry) ? tr('查看文件状态') : tr('打开阅读')),
           ),
           if (openMetadataDocument != null && canShowBookMetadata(entry))
             TextButton(
@@ -246,11 +249,11 @@ class SingleBookView extends StatelessWidget {
                     : () => loadFilePaths!(entry),
                 covers: covers,
               ),
-              child: const Text('文件详情'),
+              child: Text(tr('文件详情')),
             ),
           TextButton(
             onPressed: () => onDetails(entry),
-            child: const Text('查看所属系列'),
+            child: Text(tr('查看所属系列')),
           ),
         ],
       );
@@ -322,7 +325,7 @@ class SingleBookView extends StatelessWidget {
                 ? 1.0
                 : 0.0,
             fields: (entry) => {
-              '百分比': '${(entry.progressFraction * 100).round()}',
+              '百分比': '${(entry.progressFraction * 100).round()}', // l10n-ignore
             },
           ),
           LibraryTableColumn(
@@ -348,9 +351,9 @@ class SingleBookView extends StatelessWidget {
       final selected = batchSelection?.contains(entry.document.id);
       final subtitle = [
         _progress(entry),
-        if (downloaded.contains(entry.document.id)) '已下载',
-        if (imported.contains(entry.document.id)) '本地导入',
-        if (_unavailable(entry)) '暂不可读',
+        if (downloaded.contains(entry.document.id)) tr('已下载'),
+        if (imported.contains(entry.document.id)) tr('本地导入'),
+        if (_unavailable(entry)) tr('暂不可读'),
       ].join(' · ');
       return GestureDetector(
         key: ValueKey(entry.document.id),
@@ -416,7 +419,7 @@ class SingleBookView extends StatelessWidget {
   Widget _menu(BuildContext context, LibraryEntry entry) => CNGlass(
     background: false,
     child: CNPopupMenuButton<LibraryMenuCommand>(
-      tooltip: '单本操作',
+      tooltip: tr('单本操作'),
       padding: EdgeInsets.zero,
       icon: const Icon(CupertinoIcons.ellipsis, size: 16),
       itemBuilder: (_) => _menuItems(context, entry),
@@ -503,9 +506,9 @@ class SingleBookView extends StatelessWidget {
           LibraryBookAction.delete: () => action(entry),
       },
       labels: {
-        if (entry.isRead) LibraryBookAction.toggleRead: '标为未读',
+        if (entry.isRead) LibraryBookAction.toggleRead: tr('标为未读'),
         if (wantToRead.contains(entry.series.id))
-          LibraryBookAction.want: '移出欲读清单',
+          LibraryBookAction.want: tr('移出欲读清单'),
         if (relocation != null) LibraryBookAction.relocate: relocation.label,
       },
     );
@@ -529,10 +532,10 @@ Future<void> editBookShelves(
           !catalog.excludedFromShelf(shelf.id).contains(entry.document.id))
         shelf.id,
   };
-  const message = '仅收藏当前文件。整系列收录的书架会包含所有卷册，请在作品详情中调整整系列归属。';
+  final message = tr('仅收藏当前文件。整系列收录的书架会包含所有卷册，请在作品详情中调整整系列归属。');
   if (CNNativeForms.available) {
     final result = await CNNativeForms.show(
-      title: '单本加入书架',
+      title: tr('单本加入书架'),
       message: message,
       fields: [
         for (final shelf in shelves)
@@ -546,11 +549,11 @@ Future<void> editBookShelves(
                 : 'no',
             'options': inherited.contains(shelf.id)
                 ? [
-                    {'value': 'series', 'label': '已由整系列收录'},
+                    {'value': 'series', 'label': tr('已由整系列收录')},
                   ]
                 : [
-                    {'value': 'no', 'label': '不收录'},
-                    {'value': 'yes', 'label': '收录此本'},
+                    {'value': 'no', 'label': tr('不收录')},
+                    {'value': 'yes', 'label': tr('收录此本')},
                   ],
           },
       ],
@@ -567,19 +570,19 @@ Future<void> editBookShelves(
       context: context,
       builder: (context) => StatefulBuilder(
         builder: (context, refresh) => CNDialog(
-          title: const Text('单本加入书架'),
+          title: Text(tr('单本加入书架')),
           content: SizedBox(
             width: 420,
             child: SingleChildScrollView(
               child: Column(
                 mainAxisSize: MainAxisSize.min,
                 children: [
-                  const Text(message),
+                  Text(message),
                   for (final shelf in shelves)
                     CNCheckboxListTile(
                       title: Text(shelf.title),
                       subtitle: inherited.contains(shelf.id)
-                          ? const Text('已由整系列收录')
+                          ? Text(tr('已由整系列收录'))
                           : null,
                       value:
                           inherited.contains(shelf.id) ||
@@ -601,11 +604,11 @@ Future<void> editBookShelves(
           actions: [
             TextButton(
               onPressed: () => Navigator.pop(context, false),
-              child: const Text('取消'),
+              child: Text(tr('取消')),
             ),
             FilledButton(
               onPressed: () => Navigator.pop(context, true),
-              child: const Text('保存'),
+              child: Text(tr('保存')),
             ),
           ],
         ),
@@ -618,7 +621,7 @@ Future<void> editBookShelves(
   } catch (_) {
     cnShowNotice(
       context,
-      const CNNotice(title: '书架操作失败，请重试。', kind: CNNoticeKind.error),
+      CNNotice(title: tr('书架操作失败，请重试。'), kind: CNNoticeKind.error),
       replaceCurrent: true,
     );
   }

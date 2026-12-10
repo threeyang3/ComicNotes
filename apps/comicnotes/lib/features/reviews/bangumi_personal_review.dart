@@ -1,5 +1,6 @@
 import 'dart:convert';
 
+import 'package:comicnotes_l10n/comicnotes_l10n.dart';
 import 'package:crypto/crypto.dart';
 
 import '../discovery/bangumi_account.dart';
@@ -14,9 +15,9 @@ Future<ReviewSourceSnapshot?> loadBangumiPersonalReview({
 }) async {
   final profile = account.profile;
   if (profile == null) {
-    throw const FormatException('请先在设置中连接你的 Bangumi 账号。');
+    throw FormatException(tr('请先在设置中连接你的 Bangumi 账号。'));
   }
-  if (subjectId <= 0) throw const FormatException('请先关联正确的 Bangumi 条目。');
+  if (subjectId <= 0) throw FormatException(tr('请先关联正确的 Bangumi 条目。'));
   BangumiCollection? collection;
   try {
     collection = await account.collection(subjectId, refresh: true);
@@ -24,7 +25,7 @@ Future<ReviewSourceSnapshot?> loadBangumiPersonalReview({
     throw FormatException(error.message);
   }
   if (!identical(account.profile, profile) || !isCurrent()) {
-    throw const FormatException('账号或作品关联已变化，请重新读取评价。');
+    throw FormatException(tr('账号或作品关联已变化，请重新读取评价。'));
   }
   if (collection == null) return null;
   final fields = {

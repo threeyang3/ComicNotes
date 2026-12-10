@@ -12,6 +12,7 @@ import 'package:image/image.dart' show WebPDecoder;
 import 'shared_web_read.dart';
 import 'venera_session.dart';
 import 'web_comic_http.dart';
+import 'package:comicnotes_l10n/comicnotes_l10n.dart';
 
 typedef WebPageOrigin = ({
   String? episode,
@@ -123,10 +124,10 @@ class WebComicDocument extends ComicDocument
       final groups = <({List<String> images, WebPageOrigin origin})>[];
       while (link != null) {
         token.throwIfCancelled();
-        if (!seen.add(link)) throw const FormatException('网站章节分页链接重复。');
+        if (!seen.add(link)) throw FormatException(tr('网站章节分页链接重复。'));
         final other = await load(link, token);
         try {
-          if (other.comic != comic) throw const FormatException('网站返回了其他作品。');
+          if (other.comic != comic) throw FormatException(tr('网站返回了其他作品。'));
           groups.add((images: other.images, origin: other.pageOrigins.single));
           link = backwards
               ? other.pagination?.previous
@@ -229,7 +230,7 @@ class WebComicDocument extends ComicDocument
 
   Future<Uint8List> _read(int index, CancellationToken? token) async {
     token?.throwIfCancelled();
-    if (_closed) throw StateError('阅读已结束。');
+    if (_closed) throw StateError(tr('阅读已结束。'));
     RangeError.checkValueInInterval(index, 0, pageCount - 1, 'index');
     final cached = _recentPages[index]?.target;
     if (cached != null) return cached;
@@ -240,7 +241,7 @@ class WebComicDocument extends ComicDocument
     try {
       return await read.join(token);
     } catch (_) {
-      if (_closed) throw StateError('阅读已结束。');
+      if (_closed) throw StateError(tr('阅读已结束。'));
       rethrow;
     } finally {
       if (read.abandoned && identical(_pending[index], read)) {
@@ -253,7 +254,7 @@ class WebComicDocument extends ComicDocument
     var url = index < images.length
         ? images[index]
         : await token.wait(_resolve!(index, token));
-    if (_closed) throw StateError('阅读已结束。');
+    if (_closed) throw StateError(tr('阅读已结束。'));
     token.throwIfCancelled();
     Map headers = const {};
     if (session case final source?) {
@@ -261,7 +262,7 @@ class WebComicDocument extends ComicDocument
           await token.wait(source.call('image', [url, comic, episode])) as Map;
       url = config['url'] as String;
       headers = config['headers'] as Map;
-      if (_closed) throw StateError('阅读已结束。');
+      if (_closed) throw StateError(tr('阅读已结束。'));
       token.throwIfCancelled();
     }
     // Keep image variants separate even if their filenames (used for reading
@@ -303,14 +304,16 @@ class WebComicDocument extends ComicDocument
         cancellation: token,
       );
     } on TimeoutException {
-      throw const ComicPageUnavailable('网站图片加载超时，请重试。');
+      throw ComicPageUnavailable(tr('网站图片加载超时，请重试。'));
     } on IOException {
-      throw const ComicPageUnavailable('未能连接图片服务器，请检查网络后重试。');
+      throw ComicPageUnavailable(tr('未能连接图片服务器，请检查网络后重试。'));
     } on FormatException {
-      throw const ComicPageUnavailable('网站图片地址或响应超出阅读器支持的范围。');
+      throw ComicPageUnavailable(tr('网站图片地址或响应超出阅读器支持的范围。'));
     }
     if (result.status != 200) {
-      throw ComicPageUnavailable('网站未返回本页图片（HTTP ${result.status}）。');
+      throw ComicPageUnavailable(
+        trf('网站未返回本页图片（HTTP {status}）。', {'status': result.status}),
+      );
     }
     token.throwIfCancelled();
     final bytes = result.bytes;
@@ -323,13 +326,13 @@ class WebComicDocument extends ComicDocument
           header.width < 1 ||
           header.height < 1 ||
           header.width * header.height > 40000000) {
-        throw const ComicPageUnavailable('网站 WebP 图片无效或超出阅读上限。');
+        throw ComicPageUnavailable(tr('网站 WebP 图片无效或超出阅读上限。'));
       }
     } else {
       try {
         inspectCatalogImage(bytes);
       } on CatalogException {
-        throw const ComicPageUnavailable('网站返回的内容无法作为漫画图片显示。');
+        throw ComicPageUnavailable(tr('网站返回的内容无法作为漫画图片显示。'));
       }
     }
     return bytes;

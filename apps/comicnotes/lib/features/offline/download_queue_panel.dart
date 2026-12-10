@@ -9,6 +9,7 @@ import '../library/volume_display_name.dart';
 import '../privacy/privacy_space_controller.dart';
 import 'download_queue.dart';
 import 'download_queue_ui.dart';
+import 'package:comicnotes_l10n/comicnotes_l10n.dart';
 
 /// Download controls and queue entries shared by the desktop and iPad.
 class DownloadQueuePanel extends StatelessWidget {
@@ -62,46 +63,46 @@ class DownloadQueuePanel extends StatelessWidget {
       waiting.isNotEmpty,
       complete && queue.blockedByReading,
     )) {
-      (false, true, _, _) => '当前任务完成后停止',
-      (false, false, _, _) => '队列已停止',
-      (true, false, true, true) => '阅读优先，退出阅读后继续队列',
+      (false, true, _, _) => tr('当前任务完成后停止'),
+      (false, false, _, _) => tr('队列已停止'),
+      (true, false, true, true) => tr('阅读优先，退出阅读后继续队列'),
       (true, true, _, _) => activeDownloadLabel(
         activeDownloadStatus(queue, active!),
       ),
-      (true, false, true, _) when complete && queue.blockedByAccounts =>
+      (true, false, true, _) when complete && queue.blockedByAccounts => tr(
         '等待来源账号恢复',
-      _ => '无活动下载',
+      ),
+      _ => tr('无活动下载'),
     };
     final actions = Wrap(
       spacing: 8,
       runSpacing: 4,
       children: [
         if (complete && queue.running)
-          OutlinedButton(onPressed: queue.stop, child: const Text('停止后续任务'))
+          OutlinedButton(onPressed: queue.stop, child: Text(tr('停止后续任务')))
         else if (complete)
           FilledButton(
             onPressed: waiting.isEmpty && queue.problem != 'queueStorage'
                 ? null
                 : queue.start,
-            child: const Text('继续队列'),
+            child: Text(tr('继续队列')),
           ),
         if (active != null)
-          TextButton(
-            onPressed: queue.cancelCurrent,
-            child: const Text('取消当前下载'),
-          ),
+          TextButton(onPressed: queue.cancelCurrent, child: Text(tr('取消当前下载'))),
         if (recoverable > 0)
           TextButton(
             key: const ValueKey('download-retry-network'),
             onPressed: () {
               if (queue.retryRecoverable() > 0) queue.start();
             },
-            child: Text('重试网络任务（$recoverable）'),
+            child: Text(
+              trf('重试网络任务（{recoverable}）', {'recoverable': recoverable}),
+            ),
           ),
         if (canClear)
           TextButton(
             onPressed: queue.clearFinished,
-            child: const Text('清除已结束记录'),
+            child: Text(tr('清除已结束记录')),
           ),
       ],
     );
@@ -117,7 +118,12 @@ class DownloadQueuePanel extends StatelessWidget {
                 Text('下载队列', style: Theme.of(context).textTheme.titleLarge),
                 const SizedBox(height: 4),
               ],
-              Text('$stateText · ${waiting.length} 个文件等待'),
+              Text(
+                trf('{stateText} · {waitingLength} 个文件等待', {
+                  'stateText': stateText,
+                  'waitingLength': waiting.length,
+                }),
+              ),
               if ((complete ? queue.problem : null) case final reason?)
                 Text(
                   downloadQueueReason(reason),
@@ -137,7 +143,7 @@ class DownloadQueuePanel extends StatelessWidget {
         const Divider(height: 1),
         Expanded(
           child: items.isEmpty
-              ? const Center(child: Text('队列为空。可以从作品详情选择文件加入队列。'))
+              ? Center(child: Text(tr('队列为空。可以从作品详情选择文件加入队列。')))
               : ListView.separated(
                   padding: const EdgeInsets.symmetric(horizontal: 24),
                   itemCount: items.length,
@@ -210,14 +216,15 @@ class _DownloadQueueRow extends StatelessWidget {
         : queue.offline.retainedBytes(itemId);
     final label = switch (item.state) {
       DownloadQueueState.waiting =>
-        item.reason == null ? '等待下载' : downloadQueueReason(item.reason),
+        item.reason == null ? tr('等待下载') : downloadQueueReason(item.reason),
       DownloadQueueState.active => activeDownloadLabel(status),
-      DownloadQueueState.needsAttention =>
-        '待处理 · ${downloadQueueReason(item.reason)}',
+      DownloadQueueState.needsAttention => trf('待处理 · {reason}', {
+        'reason': downloadQueueReason(item.reason),
+      }),
       DownloadQueueState.completed =>
         item.reason == 'alreadyLocal'
             ? downloadQueueReason(item.reason)
-            : '下载完成',
+            : tr('下载完成'),
       DownloadQueueState.cancelled => '已取消',
     };
     final removing = queue.isRemoving(itemId);
@@ -230,7 +237,7 @@ class _DownloadQueueRow extends StatelessWidget {
         children: [
           Text(
             book == null
-                ? '书库文件不可用'
+                ? tr('书库文件不可用')
                 : volumeDisplayName(book, includeSeries: true),
             style: Theme.of(context).textTheme.titleSmall,
           ),
@@ -241,7 +248,7 @@ class _DownloadQueueRow extends StatelessWidget {
             ),
           Text(
             [
-              if (book != null && editions.isEmpty) '未指定版本',
+              if (book != null && editions.isEmpty) tr('未指定版本'),
               if (sourceId != null) downloadSourceLabel(queue, sourceId),
               label,
               if (speed != null) downloadSpeedLabel(speed),
@@ -254,7 +261,7 @@ class _DownloadQueueRow extends StatelessWidget {
               padding: const EdgeInsets.only(top: 6),
               child: LinearProgressIndicator(value: downloadFraction(status)),
             ),
-          if (removing) const Text('正在移出队列…'),
+          if (removing) Text(tr('正在移出队列…')),
           if (removable || retryable)
             Wrap(
               spacing: 4,
@@ -263,13 +270,13 @@ class _DownloadQueueRow extends StatelessWidget {
                 if (item.state == DownloadQueueState.waiting) ...[
                   IconButton(
                     key: ValueKey('download-up-${itemId.value}'),
-                    tooltip: '上移',
+                    tooltip: tr('上移'),
                     onPressed: canMoveUp ? () => queue.move(itemId, -1) : null,
                     icon: const Icon(CupertinoIcons.arrow_up, size: 16),
                   ),
                   IconButton(
                     key: ValueKey('download-down-${itemId.value}'),
-                    tooltip: '下移',
+                    tooltip: tr('下移'),
                     onPressed: canMoveDown ? () => queue.move(itemId, 1) : null,
                     icon: const Icon(CupertinoIcons.arrow_down, size: 16),
                   ),
@@ -278,13 +285,13 @@ class _DownloadQueueRow extends StatelessWidget {
                   TextButton(
                     onPressed: () => _retry(context),
                     child: Text(
-                      item.reason == 'chooseSource' ? '选择下载来源' : '重试',
+                      item.reason == 'chooseSource' ? tr('选择下载来源') : '重试',
                     ),
                   ),
                 if (removable)
                   TextButton(
                     onPressed: () => queue.remove(itemId),
-                    child: const Text('移出队列'),
+                    child: Text(tr('移出队列')),
                   ),
               ],
             ),

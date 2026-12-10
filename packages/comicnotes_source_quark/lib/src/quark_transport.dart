@@ -164,14 +164,14 @@ final class HttpQuarkTransport implements QuarkTransport {
 
 SourceException _networkError(Object error) => switch (error) {
   SourceException() => error,
-  TimeoutException() => const SourceException(
+  TimeoutException() => SourceException(
     kind: SourceErrorKind.timeout,
-    message: '夸克网盘响应超时，请重试。',
+    message: tr('夸克网盘响应超时，请重试。'),
     retryable: true,
   ),
-  SocketException() => const SourceException(
+  SocketException() => SourceException(
     kind: SourceErrorKind.offline,
-    message: '无法连接夸克网盘，请检查网络。',
+    message: tr('无法连接夸克网盘，请检查网络。'),
     retryable: true,
   ),
   _ => _badResponse,

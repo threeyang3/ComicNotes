@@ -1,5 +1,6 @@
 import 'package:comicnotes_design/comicnotes_design.dart';
 import 'package:comicnotes_ipad/comicnotes_ipad.dart';
+import 'package:comicnotes_l10n/comicnotes_l10n.dart';
 import 'package:flutter/material.dart';
 
 import '../../platform/mobile_file_transfer.dart';
@@ -30,7 +31,7 @@ class _IPadBackupSheetState extends State<IPadBackupSheet> {
   Future<void> _run(Future<void> Function() operation) async {
     if (_busy) return;
     if (widget.isDownloading()) {
-      setState(() => _status = '请先完成或取消下载，再操作完整备份。');
+      setState(() => _status = tr('请先完成或取消下载，再操作完整备份。'));
       return;
     }
     setState(() {
@@ -41,7 +42,7 @@ class _IPadBackupSheetState extends State<IPadBackupSheet> {
       await operation();
     } catch (_) {
       if (mounted) {
-        setState(() => _status = '操作未完成。请检查文件权限、存储空间及备份完整性；现有资料未被覆盖。');
+        setState(() => _status = tr('操作未完成。请检查文件权限、存储空间及备份完整性；现有资料未被覆盖。'));
       }
     } finally {
       if (mounted) setState(() => _busy = false);
@@ -57,8 +58,8 @@ class _IPadBackupSheetState extends State<IPadBackupSheet> {
       if (mounted) {
         setState(
           () => _status = exported
-              ? '完整备份已导出到你选择的位置。登录凭据与外部漫画原件不在其中。'
-              : '已取消导出。没有把临时备份当作已保存的备份。',
+              ? tr('完整备份已导出到你选择的位置。登录凭据与外部漫画原件不在其中。')
+              : tr('已取消导出。没有把临时备份当作已保存的备份。'),
         );
       }
     } finally {
@@ -74,21 +75,24 @@ class _IPadBackupSheetState extends State<IPadBackupSheet> {
       if (!mounted) return;
       final confirmed = await cnConfirm(
         context,
-        title: '准备恢复这份备份？',
-        message:
-            '备份时间：${info['createdAt']}\n'
-            '仅支持当前这次安装的资料目录生成的完整备份。'
-            '下次启动前保留现有资料副本，登录凭据不从备份复制。',
-        confirm: '准备恢复',
+        title: tr('准备恢复这份备份？'),
+        message: trf(
+          '备份时间：{createdAt}\n'
+          '仅支持当前这次安装的资料目录生成的完整备份。'
+          '下次启动前保留现有资料副本，登录凭据不从备份复制。',
+          {'createdAt': info['createdAt']},
+        ),
+        confirm: tr('准备恢复'),
       );
       if (!confirmed || !mounted) return;
       await widget.backup.prepareRestore(imported.path);
       if (mounted) {
         setState(() {
           _pending = true;
-          _status =
-              '恢复已准备好。请完全退出漫笺后重新打开。'
-              '不要卸载应用；当前资料会保留为恢复前副本。';
+          _status = tr(
+            '恢复已准备好。请完全退出漫笺后重新打开。'
+            '不要卸载应用；当前资料会保留为恢复前副本。',
+          );
         });
       }
     } finally {
@@ -100,7 +104,7 @@ class _IPadBackupSheetState extends State<IPadBackupSheet> {
   Widget build(BuildContext context) => PopScope(
     canPop: !_busy,
     child: CNDialog(
-      title: const Text('备份与恢复'),
+      title: Text(tr('备份与恢复')),
       content: SizedBox(
         width: 520,
         child: SingleChildScrollView(
@@ -108,12 +112,14 @@ class _IPadBackupSheetState extends State<IPadBackupSheet> {
             mainAxisSize: MainAxisSize.min,
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
-              const Text(
-                '完整备份包含书库、笔记图片、阅读进度、设置及托管漫画。'
-                '先生成并校验副本，再通过系统文件选择器选择保存位置。',
+              Text(
+                tr(
+                  '完整备份包含书库、笔记图片、阅读进度、设置及托管漫画。'
+                  '先生成并校验副本，再通过系统文件选择器选择保存位置。',
+                ),
               ),
               const SizedBox(height: 8),
-              const Text('完整备份用于恢复当前安装的资料库。跨设备接续请使用书库同步。'),
+              Text(tr('完整备份用于恢复当前安装的资料库。跨设备接续请使用书库同步。')),
               const SizedBox(height: 16),
               Wrap(
                 spacing: 12,
@@ -122,7 +128,7 @@ class _IPadBackupSheetState extends State<IPadBackupSheet> {
                   FilledButton.icon(
                     onPressed: _busy || _pending ? null : _export,
                     icon: const Icon(CupertinoIcons.share, size: 18),
-                    label: const Text('导出完整备份…'),
+                    label: Text(tr('导出完整备份…')),
                   ),
                   OutlinedButton.icon(
                     onPressed: _busy || _pending ? null : _restore,
@@ -130,7 +136,7 @@ class _IPadBackupSheetState extends State<IPadBackupSheet> {
                       CupertinoIcons.arrow_counterclockwise,
                       size: 18,
                     ),
-                    label: const Text('选择备份恢复…'),
+                    label: Text(tr('选择备份恢复…')),
                   ),
                 ],
               ),
@@ -153,11 +159,11 @@ class _IPadBackupSheetState extends State<IPadBackupSheet> {
                           if (mounted) {
                             setState(() {
                               _pending = false;
-                              _status = '已取消待恢复任务。';
+                              _status = tr('已取消待恢复任务。');
                             });
                           }
                         }),
-                  child: const Text('取消待恢复任务'),
+                  child: Text(tr('取消待恢复任务')),
                 ),
             ],
           ),
@@ -166,7 +172,7 @@ class _IPadBackupSheetState extends State<IPadBackupSheet> {
       actions: [
         TextButton(
           onPressed: _busy ? null : () => Navigator.pop(context),
-          child: const Text('关闭'),
+          child: Text(tr('关闭')),
         ),
       ],
     ),

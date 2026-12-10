@@ -6,6 +6,7 @@ import 'package:flutter/cupertino.dart'
         NoDefaultCupertinoThemeData;
 import 'package:flutter/foundation.dart' show defaultTargetPlatform, kIsWeb;
 import 'package:flutter/material.dart';
+import 'package:comicnotes_l10n/comicnotes_l10n.dart';
 
 abstract final class CNColors {
   static const canvas = Color(0xFF1E1E1E);
@@ -543,15 +544,24 @@ abstract final class CNTheme {
     (_, true) => 'sans-serif',
     _ => '.AppleSystemUIFont',
   };
-  static List<String> get _fontFallback => switch ((_windows, _android)) {
-    (true, _) => const [
-      'Microsoft YaHei UI',
-      'Microsoft YaHei',
-      'Yu Gothic UI',
-    ],
-    (_, true) => const [],
-    _ => const ['PingFang SC'],
-  };
+  // Han characters share code points across Chinese and Japanese; the first
+  // CJK face decides glyph shapes, so Japanese puts a Japanese face first.
+  static List<String> get _fontFallback =>
+      switch ((_windows, _android, AppLocale.isJapanese)) {
+        (true, _, false) => const [
+          'Microsoft YaHei UI',
+          'Microsoft YaHei',
+          'Yu Gothic UI',
+        ],
+        (true, _, true) => const [
+          'Yu Gothic UI',
+          'Meiryo UI',
+          'Microsoft YaHei UI',
+        ],
+        (_, true, _) => const [],
+        (_, _, false) => const ['PingFang SC'],
+        (_, _, true) => const ['Hiragino Sans', 'PingFang SC'],
+      };
 
   /// Use the workspace font when a control replaces the inherited style.
   static TextStyle withSystemFont(TextStyle style) => style.copyWith(
@@ -560,16 +570,25 @@ abstract final class CNTheme {
   );
 
   /// Use the Windows UI face for Chinese labels in the desktop workspace.
-  static TextStyle withWindowsWorkspaceFont(TextStyle style) => _windows
+  static TextStyle withWindowsWorkspaceFont(TextStyle style) => !_windows
+      ? style
+      : AppLocale.isJapanese
       ? style.copyWith(
+          fontFamily: 'Yu Gothic UI',
+          fontFamilyFallback: const [
+            'Meiryo UI',
+            'Segoe UI',
+            'Microsoft YaHei UI',
+          ],
+        )
+      : style.copyWith(
           fontFamily: 'Microsoft YaHei UI',
           fontFamilyFallback: const [
             'Microsoft YaHei',
             'Segoe UI',
             'Yu Gothic UI',
           ],
-        )
-      : style;
+        );
 
   /// Shared desktop controls, independent of AppKit or Liquid Glass.
   static bool usesDesktopControls(BuildContext context) =>

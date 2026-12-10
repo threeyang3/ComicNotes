@@ -1,5 +1,6 @@
 import 'package:comicnotes_core/comicnotes_core.dart';
 import 'package:comicnotes_design/comicnotes_design.dart';
+import 'package:comicnotes_l10n/comicnotes_l10n.dart';
 import 'package:comicnotes_library/comicnotes_library.dart';
 import 'package:flutter/material.dart';
 
@@ -55,10 +56,10 @@ Future<LibraryFileLocationAction?> showLibraryFileLocations(
     final replica = entry.replica;
     final reference = replica != null && isReferencedLocalReplica(replica);
     final device = switch (Theme.of(context).platform) {
-      TargetPlatform.iOS => '这台 iPad',
-      TargetPlatform.android when CNTheme.usesTouchLayout(context) => '此设备',
-      TargetPlatform.macOS => '此 Mac',
-      _ => '此设备',
+      TargetPlatform.iOS => tr('这台 iPad'),
+      TargetPlatform.android when CNTheme.usesTouchLayout(context) => tr('此设备'),
+      TargetPlatform.macOS => tr('此 Mac'),
+      _ => tr('此设备'),
     };
     return CNDialog(
       title: Text(volumeDisplayName(entry, includeSeries: true)),
@@ -71,21 +72,27 @@ Future<LibraryFileLocationAction?> showLibraryFileLocations(
             Text(
               reference
                   ? Theme.of(context).platform == TargetPlatform.iOS
-                        ? '暂时无法读取原文件。请在「文件」中确认原件可用，或重新选择同一版本的文件。书库记录、笔记和阅读进度仍保留。'
-                        : '暂时无法读取原文件。请检查文件位置和访问权限，或重新选择同一版本的文件。书库记录、笔记和阅读进度仍保留。'
+                        ? tr(
+                            '暂时无法读取原文件。请在「文件」中确认原件可用，或重新选择同一版本的文件。书库记录、笔记和阅读进度仍保留。',
+                          )
+                        : tr(
+                            '暂时无法读取原文件。请检查文件位置和访问权限，或重新选择同一版本的文件。书库记录、笔记和阅读进度仍保留。',
+                          )
                   : availability == LibraryFileAvailability.disconnected
-                  ? '来源账号未连接，$device 暂无可读文件。'
+                  ? trf('来源账号未连接，{device} 暂无可读文件。', {'device': device})
                   : entry.isSyncedOnly
-                  ? '书库记录已同步，$device 暂无可读文件。'
-                  : '$device 暂无可读文件。',
+                  ? trf('书库记录已同步，{device} 暂无可读文件。', {'device': device})
+                  : trf('{device} 暂无可读文件。', {'device': device}),
             ),
             if (reconnectAccount != null) ...[
               const SizedBox(height: 8),
-              Text('更新「$reconnectAccount」的授权后可继续阅读。'),
+              Text(
+                trf('更新「{account}」的授权后可继续阅读。', {'account': reconnectAccount}),
+              ),
             ],
             if (origins.isNotEmpty) ...[
               const SizedBox(height: 16),
-              Text('原始位置', style: Theme.of(context).textTheme.titleSmall),
+              Text(tr('原始位置'), style: Theme.of(context).textTheme.titleSmall),
               for (final location in origins)
                 Padding(
                   padding: const EdgeInsets.only(top: 6),
@@ -100,19 +107,19 @@ Future<LibraryFileLocationAction?> showLibraryFileLocations(
       actions: [
         TextButton(
           onPressed: () => Navigator.pop(context),
-          child: const Text('完成'),
+          child: Text(tr('完成')),
         ),
         if (canSelectFile)
           FilledButton(
             onPressed: () =>
                 Navigator.pop(context, LibraryFileLocationAction.selectLocal),
-            child: const Text('选择原文件…'),
+            child: Text(tr('选择原文件…')),
           ),
         if (canRecoverQuark)
           TextButton(
             onPressed: () =>
                 Navigator.pop(context, LibraryFileLocationAction.recoverQuark),
-            child: const Text('从夸克恢复此卷…'),
+            child: Text(tr('从夸克恢复此卷…')),
           ),
         if (reconnectAccount != null)
           FilledButton(
@@ -120,7 +127,7 @@ Future<LibraryFileLocationAction?> showLibraryFileLocations(
               context,
               LibraryFileLocationAction.renewAuthorization,
             ),
-            child: const Text('更新授权…'),
+            child: Text(tr('更新授权…')),
           ),
       ],
     );

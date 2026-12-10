@@ -1,4 +1,6 @@
+// l10n-ignore-file
 import 'package:comicnotes_core/comicnotes_core.dart';
+import 'package:comicnotes_l10n/comicnotes_l10n.dart';
 import 'package:html/dom.dart';
 
 /// Work-level evidence from an article's manga information box. Release rows,
@@ -11,9 +13,9 @@ class SerializationEvidence {
   final String value;
 
   String get label => switch (status) {
-    PublicationStatus.ongoing => '连载中',
-    PublicationStatus.completed => '已完结',
-    PublicationStatus.unknown => '未知',
+    PublicationStatus.ongoing => tr('连载中'),
+    PublicationStatus.completed => tr('已完结'),
+    PublicationStatus.unknown => tr('未知'),
   };
 
   Map<String, dynamic> toJson() => {
@@ -112,7 +114,7 @@ List<(String, Element)>? wikiMangaInfoboxFields(
 }
 
 final _otherMedium = RegExp(
-  r'^(?:電視|电视|电影|電影|[劇剧][場场]版|真人|动画|動畫|小说|小說|輕小說|轻小说|遊戲|游戏|OVA|OAD)',
+  r'^(?:電視|电视|电影|電影|[劇剧][場场]版|真人|実写|动画|動畫|テレビアニメ|アニメ|映画|小说|小說|輕小說|轻小说|遊戲|游戏|ゲーム|OVA|OAD)',
 );
 final _secondaryWork = RegExp(r'外[傳传]|前[傳传]|番外|[續续]作|衍生|改[編编]');
 
@@ -137,8 +139,10 @@ SerializationEvidence? _fromFields(Map<String, String> fields, DateTime today) {
     '連載期間',
     '发表期间',
     '發表期間',
+    '発表期間',
     if (fields.keys.any(
-      (key) => const {'连载网站', '連載網站', '连载杂志', '連載雜誌'}.contains(key),
+      (key) =>
+          const {'连载网站', '連載網站', '连载杂志', '連載雜誌', '掲載誌', '掲載サイト'}.contains(key),
     )) ...[
       '出版期间',
       '出版期間',

@@ -4,6 +4,7 @@ import 'package:comicnotes_sources/comicnotes_sources.dart';
 import 'baidu_error_mapper.dart';
 import 'baidu_http_transport.dart';
 import 'baidu_request_policy.dart';
+import 'package:comicnotes_l10n/comicnotes_l10n.dart';
 
 typedef AuthClock = DateTime Function();
 typedef AuthDelay = Future<void> Function(Duration, CancellationToken);
@@ -275,7 +276,7 @@ Future<ProviderIdentity> queryBaiduIdentity(
         : null;
     return ProviderIdentity(
       id,
-      names.isEmpty ? '百度账号 $id' : names.first,
+      names.isEmpty ? trf('百度账号 {id}', {'id': id}) : names.first,
       avatarUrl:
           avatar?.scheme == 'https' &&
               avatar!.host.isNotEmpty &&

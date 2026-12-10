@@ -1,6 +1,7 @@
 import 'dart:typed_data';
 
 import 'comic_document.dart';
+import 'package:comicnotes_l10n/comicnotes_l10n.dart';
 
 /// Immutable EPUB structure. Spine indices are OPF indices, not displayed pages.
 /// Non-linear items retain their indices so EPUB CFI locations remain stable.
@@ -76,7 +77,7 @@ extension EpubPublicationAccess on ComicDocument {
   Future<EpubResource> readEpubResource(String path) {
     final document = this;
     if (document is! EpubResourceDocument || document.epubPublication == null) {
-      throw const ComicDocumentException('此文档不提供 EPUB 文字资源。');
+      throw ComicDocumentException(tr('此文档不提供 EPUB 文字资源。'));
     }
     return (document as EpubResourceDocument).readEpubResource(path);
   }

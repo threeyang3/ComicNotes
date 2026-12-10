@@ -22,6 +22,7 @@ import 'web_favorites.dart';
 import 'web_reading_history.dart';
 import 'web_source_catalog.dart';
 import 'web_work_directory.dart';
+import 'package:comicnotes_l10n/comicnotes_l10n.dart';
 
 part 'web_source_chapters.dart';
 part 'web_source_results.dart';
@@ -100,14 +101,14 @@ class _WebSourceEntryState extends State<WebSourceEntry> {
         body: _error == null
             ? const Center(child: CircularProgressIndicator())
             : CNEmptyState(
-                title: '无法打开书源',
+                title: tr('无法打开书源'),
                 description: _error,
                 primaryAction: TextButton(
                   onPressed: () {
                     setState(() => _error = null);
                     _start();
                   },
-                  child: const Text('重试'),
+                  child: Text(tr('重试')),
                 ),
               ),
       );
@@ -171,7 +172,10 @@ class _SourceBook {
   factory _SourceBook.fromHistory(Map row) => _SourceBook(
     row['comic'],
     row['title'],
-    '${row['chapter']} · 第 ${row['page'] + 1} 页',
+    trf('{chapter} · 第 {page} 页', {
+      'chapter': row['chapter'],
+      'page': row['page'] + 1,
+    }),
     resume: _SourceChapter(
       row['episode'] == '' ? null : row['episode'],
       row['chapter'],
@@ -228,7 +232,7 @@ class _WebSourceBrowserState extends State<WebSourceBrowser> {
     final saved = await showDialog<bool>(
       context: context,
       builder: (context) => CNDialog(
-        title: const Text('书源设置'),
+        title: Text(tr('书源设置')),
         content: SizedBox(
           width: 380,
           child: SingleChildScrollView(
@@ -271,11 +275,11 @@ class _WebSourceBrowserState extends State<WebSourceBrowser> {
         actions: [
           TextButton(
             onPressed: () => Navigator.pop(context, false),
-            child: const Text('取消'),
+            child: Text(tr('取消')),
           ),
           FilledButton(
             onPressed: () => Navigator.pop(context, true),
-            child: const Text('保存'),
+            child: Text(tr('保存')),
           ),
         ],
       ),
@@ -363,13 +367,13 @@ class _WebSourceBrowserState extends State<WebSourceBrowser> {
     final heading = !_searched && books.isNotEmpty
         ? '最近阅读'
         : _query.isNotEmpty || !widget.browseCatalog
-        ? '搜索结果'
-        : '作品目录';
+        ? tr('搜索结果')
+        : tr('作品目录');
     return Scaffold(
       backgroundColor: CNPalette.of(context).canvas,
       appBar: webComicBar(context, widget.session.metadata['name'], [
         IconButton(
-          tooltip: '阅读历史',
+          tooltip: tr('阅读历史'),
           icon: const Icon(CupertinoIcons.clock),
           onPressed: () async {
             await showWebReadingHistory(
@@ -393,7 +397,7 @@ class _WebSourceBrowserState extends State<WebSourceBrowser> {
         if ((widget.session.metadata['settings'] as List).isNotEmpty)
           IconButton(
             onPressed: _busy ? null : _settings,
-            tooltip: '书源设置',
+            tooltip: tr('书源设置'),
             icon: const Icon(CupertinoIcons.slider_horizontal_3),
           ),
       ]),
@@ -415,9 +419,9 @@ class _WebSourceBrowserState extends State<WebSourceBrowser> {
                     : null,
               ),
               if (_busy)
-                const LinearProgressIndicator(
+                LinearProgressIndicator(
                   minHeight: 2,
-                  semanticsLabel: '正在加载',
+                  semanticsLabel: tr('正在加载'),
                 ),
               if (_error != null)
                 Padding(
@@ -438,7 +442,7 @@ class _WebSourceBrowserState extends State<WebSourceBrowser> {
                         ),
                       ),
                     ),
-                    child: const Text('打开网站目录'),
+                    child: Text(tr('打开网站目录')),
                   ),
               if (widget.browseCatalog && (!_searched || _query.isNotEmpty))
                 Align(
@@ -451,18 +455,18 @@ class _WebSourceBrowserState extends State<WebSourceBrowser> {
                             _find();
                           },
                     icon: const Icon(CupertinoIcons.book, size: 16),
-                    label: const Text('浏览作品'),
+                    label: Text(tr('浏览作品')),
                   ),
                 ),
               Expanded(
                 child: !_searched && books.isEmpty
                     ? (widget.browseCatalog
                           ? const SizedBox.shrink()
-                          : const CNEmptyState(title: '输入作品名称搜索此网站'))
+                          : CNEmptyState(title: tr('输入作品名称搜索此网站')))
                     : _searched && _results.isEmpty && !_more
-                    ? const CNEmptyState(
-                        title: '没有找到作品',
-                        description: '可以换用原名或其他译名再试。',
+                    ? CNEmptyState(
+                        title: tr('没有找到作品'),
+                        description: tr('可以换用原名或其他译名再试。'),
                       )
                     : _CatalogResults(
                         key: ValueKey((_query, _searched)),

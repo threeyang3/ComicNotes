@@ -5,6 +5,7 @@ import 'dart:typed_data';
 
 import 'package:comicnotes_sources/comicnotes_sources.dart'
     show CancellationController, CancellationToken;
+import 'package:comicnotes_l10n/comicnotes_l10n.dart';
 
 /// Each source session owns its sockets. No browser cookies or app credentials.
 class WebComicHttp {
@@ -25,9 +26,9 @@ class WebComicHttp {
     Object? data,
     CancellationToken? cancellation,
   }) async {
-    if (_closed || _active >= 6) throw StateError('书源请求已结束或过于频繁。');
+    if (_closed || _active >= 6) throw StateError(tr('书源请求已结束或过于频繁。'));
     if (!const {'GET', 'POST'}.contains(method)) {
-      throw FormatException('不支持此请求方式。');
+      throw FormatException(tr('不支持此请求方式。'));
     }
     var uri = Uri.parse(address);
     HttpClientRequest? request;
@@ -38,13 +39,13 @@ class WebComicHttp {
       final stream = bodyStream;
       if (stream != null) unawaited(stream.cancel());
       if (!stopped.isCompleted) {
-        stopped.completeError(cause ?? StateError('请求已取消。'));
+        stopped.completeError(cause ?? StateError(tr('请求已取消。')));
       }
     }
 
     final timer = Timer(
       const Duration(seconds: 22),
-      () => stop(TimeoutException('网站响应超时。')),
+      () => stop(TimeoutException(tr('网站响应超时。'))),
     );
     final unsubscribe = cancellation?.onCancel(stop);
     final release = _lifetime.token.onCancel(stop);
@@ -55,12 +56,12 @@ class WebComicHttp {
             uri.host.isEmpty ||
             uri.userInfo.isNotEmpty ||
             uri.toString().length > 8192) {
-          throw const FormatException('仅支持 HTTPS 书源地址。');
+          throw FormatException(tr('仅支持 HTTPS 书源地址。'));
         }
         final req = request = await _client.openUrl(method, uri);
         if (_closed || stopped.isCompleted) {
           req.abort();
-          throw StateError('请求已取消。');
+          throw StateError(tr('请求已取消。'));
         }
         req.followRedirects = false;
         for (final entry in headers.entries) {
@@ -86,7 +87,7 @@ class WebComicHttp {
         final response = await req.close();
         if (stopped.isCompleted) {
           await response.listen(null).cancel();
-          throw StateError('请求已取消。');
+          throw StateError(tr('请求已取消。'));
         }
         final location = response.headers.value('location');
         if (response.isRedirect && location != null) {
@@ -98,19 +99,19 @@ class WebComicHttp {
             method = 'GET';
             data = null;
           }
-          if (method != 'GET') throw const FormatException('不支持重定向此请求。');
+          if (method != 'GET') throw FormatException(tr('不支持重定向此请求。'));
           continue;
         }
         final bytes = BytesBuilder(copy: false);
         if (response.contentLength > limit) {
           await response.listen(null).cancel();
-          throw const FormatException('网站响应超过大小限制。');
+          throw FormatException(tr('网站响应超过大小限制。'));
         }
         final stream = bodyStream = StreamIterator<List<int>>(response);
         while (await stream.moveNext()) {
           final part = stream.current;
           if (part.length > limit - bytes.length) {
-            throw const FormatException('网站响应超过大小限制。');
+            throw FormatException(tr('网站响应超过大小限制。'));
           }
           bytes.add(part);
         }
@@ -124,7 +125,7 @@ class WebComicHttp {
           headers: fields,
         );
       }
-      throw const FormatException('网站重定向次数过多。');
+      throw FormatException(tr('网站重定向次数过多。'));
     }
 
     _active++;

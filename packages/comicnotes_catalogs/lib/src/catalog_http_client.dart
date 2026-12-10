@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:io';
 import 'dart:typed_data';
 
+import 'package:comicnotes_l10n/comicnotes_l10n.dart';
 import 'package:comicnotes_sources/comicnotes_sources.dart';
 
 import 'catalog_exception.dart';
@@ -75,24 +76,24 @@ final class CatalogHttpClient {
               segment.contains('\\') ||
               segment.contains('\u0000'),
         )) {
-      throw const CatalogException(
+      throw CatalogException(
         kind: CatalogErrorKind.unsafeUrl,
-        message: '在线书库地址不受支持',
+        message: tr('在线书库地址不受支持'),
       );
     }
     if (uri.scheme == 'http' && !connection.allowInsecureHttp) {
-      throw const CatalogException(
+      throw CatalogException(
         kind: CatalogErrorKind.unsafeUrl,
-        message: '此连接尚未允许明文 HTTP',
+        message: tr('此连接尚未允许明文 HTTP'),
       );
     }
     final configured = connection.uri;
     if (uri.scheme != configured.scheme ||
         uri.host != configured.host ||
         uri.port != configured.port) {
-      throw const CatalogException(
+      throw CatalogException(
         kind: CatalogErrorKind.unsafeUrl,
-        message: '在线书库资源跳转到了另一来源，已停止请求',
+        message: tr('在线书库资源跳转到了另一来源，已停止请求'),
       );
     }
   }
@@ -150,13 +151,15 @@ final class CatalogHttpClient {
       _requireStatus(response, expectedStatus);
       validateHeaders?.call(responseHeaders);
       if (method != 'HEAD' && response.contentLength > maxBytes) {
-        throw _invalid('响应超过大小限制');
+        throw _invalid(tr('响应超过大小限制'));
       }
       final bytes = BytesBuilder(copy: false);
       final iterator = operation.iterator = StreamIterator<List<int>>(response);
       while (await operation.wait(iterator.moveNext(), timeout)) {
         final chunk = iterator.current;
-        if (chunk.length > maxBytes - bytes.length) throw _invalid('响应超过大小限制');
+        if (chunk.length > maxBytes - bytes.length) {
+          throw _invalid(tr('响应超过大小限制'));
+        }
         bytes.add(chunk);
       }
       operation.check();
@@ -206,31 +209,31 @@ final class CatalogHttpClient {
       _requireStatus(response, HttpStatus.ok);
       final responseHeaders = _headers(response);
       if (responseHeaders.containsKey('content-range'))
-        throw _invalid('完整下载返回了分段响应');
+        throw _invalid(tr('完整下载返回了分段响应'));
       final encoding = responseHeaders['content-encoding'];
       if (encoding != null && encoding.toLowerCase() != 'identity') {
-        throw _invalid('完整下载使用了不支持的传输编码');
+        throw _invalid(tr('完整下载使用了不支持的传输编码'));
       }
       validateHeaders?.call(responseHeaders);
       if (response.contentLength > maxBytes ||
           expectedLength != null &&
               response.contentLength >= 0 &&
               response.contentLength != expectedLength) {
-        throw _invalid('完整下载大小与预期不符');
+        throw _invalid(tr('完整下载大小与预期不符'));
       }
       var count = 0;
       final iterator = operation.iterator = StreamIterator<List<int>>(response);
       while (await operation.wait(iterator.moveNext(), timeout)) {
         final chunk = iterator.current;
-        if (chunk.length > maxBytes - count) throw _invalid('完整下载超过大小限制');
+        if (chunk.length > maxBytes - count) throw _invalid(tr('完整下载超过大小限制'));
         count += chunk.length;
         if (expectedLength != null && count > expectedLength)
-          throw _invalid('完整下载大小与预期不符');
+          throw _invalid(tr('完整下载大小与预期不符'));
         yield chunk;
         operation.check();
       }
       if (expectedLength != null && count != expectedLength)
-        throw _invalid('完整下载未完成');
+        throw _invalid(tr('完整下载未完成'));
       completed = true;
     } catch (error) {
       throw _mapError(error);
@@ -277,9 +280,9 @@ final class CatalogHttpClient {
           'host',
           'proxy-authorization',
         }.contains(name)) {
-          throw const CatalogException(
+          throw CatalogException(
             kind: CatalogErrorKind.unsafeUrl,
-            message: '请求包含不允许的认证或主机覆盖',
+            message: tr('请求包含不允许的认证或主机覆盖'),
           );
         }
         request.headers.set(header.key, header.value);
@@ -303,11 +306,11 @@ final class CatalogHttpClient {
       request.abort();
       operation.request = null;
       if (location == null || redirects >= maxRedirects)
-        throw _invalid('重定向无效或次数过多');
+        throw _invalid(tr('重定向无效或次数过多'));
       try {
         current = current.resolve(location);
       } on FormatException {
-        throw _invalid('重定向地址无效');
+        throw _invalid(tr('重定向地址无效'));
       }
     }
   }
@@ -319,15 +322,15 @@ final class CatalogHttpClient {
     if (remaining != null && remaining > Duration.zero) {
       throw CatalogException(
         kind: CatalogErrorKind.rateLimited,
-        message: '服务器要求暂缓请求，请稍后重试',
+        message: tr('服务器要求暂缓请求，请稍后重试'),
         statusCode: 429,
         retryAfter: remaining,
       );
     }
     if (_active.length >= 32) {
-      throw const CatalogException(
+      throw CatalogException(
         kind: CatalogErrorKind.unavailable,
-        message: '当前在线请求过多，请稍后重试',
+        message: tr('当前在线请求过多，请稍后重试'),
       );
     }
     final operation = _CatalogOperation();
@@ -346,14 +349,14 @@ final class CatalogHttpClient {
       _ => CatalogErrorKind.invalidResponse,
     };
     final message = switch (kind) {
-      CatalogErrorKind.unauthorized => '在线书库需要重新登录',
-      CatalogErrorKind.forbidden => '当前账号没有此资源的访问权限',
-      CatalogErrorKind.notFound => '来源中的资源已不可用，已保存记录仍会保留',
-      CatalogErrorKind.rateLimited => '服务器暂时限制请求，请稍后重试',
+      CatalogErrorKind.unauthorized => tr('在线书库需要重新登录'),
+      CatalogErrorKind.forbidden => tr('当前账号没有此资源的访问权限'),
+      CatalogErrorKind.notFound => tr('来源中的资源已不可用，已保存记录仍会保留'),
+      CatalogErrorKind.rateLimited => tr('服务器暂时限制请求，请稍后重试'),
       _ =>
         expected == HttpStatus.partialContent && status == HttpStatus.ok
-            ? '服务器不支持分段读取，需要明确准备完整文件'
-            : '服务器返回了不支持的响应',
+            ? tr('服务器不支持分段读取，需要明确准备完整文件')
+            : tr('服务器返回了不支持的响应'),
     };
     Duration? retryAfter;
     final value = response.headers.value(HttpHeaders.retryAfterHeader);
@@ -396,12 +399,12 @@ final class CatalogHttpClient {
     if (error is CatalogException || error is SourceException) return error;
     if (error is TimeoutException) return _timedOut;
     if (error is SocketException || error is HandshakeException) {
-      return const CatalogException(
+      return CatalogException(
         kind: CatalogErrorKind.offline,
-        message: '无法连接在线书库，请检查网络或证书',
+        message: tr('无法连接在线书库，请检查网络或证书'),
       );
     }
-    return _invalid('在线书库响应无法读取');
+    return _invalid(tr('在线书库响应无法读取'));
   }
 
   void dispose() {
@@ -414,14 +417,10 @@ final class CatalogHttpClient {
   }
 }
 
-const _cancelled = CatalogException(
-  kind: CatalogErrorKind.cancelled,
-  message: '在线请求已取消',
-);
-const _timedOut = CatalogException(
-  kind: CatalogErrorKind.timeout,
-  message: '在线请求超时',
-);
+CatalogException get _cancelled =>
+    CatalogException(kind: CatalogErrorKind.cancelled, message: tr('在线请求已取消'));
+CatalogException get _timedOut =>
+    CatalogException(kind: CatalogErrorKind.timeout, message: tr('在线请求超时'));
 CatalogException _invalid(String message) =>
     CatalogException(kind: CatalogErrorKind.invalidResponse, message: message);
 

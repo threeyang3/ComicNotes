@@ -4,6 +4,7 @@ import 'dart:math' as math;
 import 'package:comicnotes_application/comicnotes_application.dart';
 import 'package:comicnotes_core/comicnotes_core.dart';
 import 'package:comicnotes_design/comicnotes_design.dart';
+import 'package:comicnotes_l10n/comicnotes_l10n.dart';
 import 'package:comicnotes_source_baidu/comicnotes_source_baidu.dart';
 import 'package:comicnotes_sources/comicnotes_sources.dart';
 import 'package:flutter/material.dart';
@@ -103,7 +104,7 @@ class _CompanionCloudPickerState extends State<CompanionCloudPicker> {
         )
         .toList();
     return CNDialog(
-      title: const Text('选择同一漫画的百度网盘文件'),
+      title: Text(tr('选择同一漫画的百度网盘文件')),
       maxWidth: 720,
       content: SizedBox(
         width: 620,
@@ -111,7 +112,7 @@ class _CompanionCloudPickerState extends State<CompanionCloudPicker> {
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
-            if (sources.isEmpty) const Text('请先连接百度网盘账号。只读账号也可以关联和阅读。'),
+            if (sources.isEmpty) Text(tr('请先连接百度网盘账号。只读账号也可以关联和阅读。')),
             Wrap(
               spacing: 8,
               children: [
@@ -129,7 +130,7 @@ class _CompanionCloudPickerState extends State<CompanionCloudPicker> {
             Row(
               children: [
                 IconButton(
-                  tooltip: '上一级',
+                  tooltip: tr('上一级'),
                   icon: const Icon(CupertinoIcons.chevron_left, size: 18),
                   onPressed: _stack.isEmpty || _request != null
                       ? null
@@ -148,7 +149,7 @@ class _CompanionCloudPickerState extends State<CompanionCloudPicker> {
             if (_message != null) Text(_message!),
             Expanded(
               child: _files.isEmpty && _request == null
-                  ? const Center(child: Text('此目录没有匹配格式的漫画'))
+                  ? Center(child: Text(tr('此目录没有匹配格式的漫画')))
                   : ListView.builder(
                       itemCount: _files.length,
                       itemBuilder: (context, index) {
@@ -174,7 +175,9 @@ class _CompanionCloudPickerState extends State<CompanionCloudPicker> {
                                   if (folder) {
                                     final path = file.path;
                                     if (path == null) {
-                                      setState(() => _message = '来源没有返回目录路径。');
+                                      setState(
+                                        () => _message = tr('来源没有返回目录路径。'),
+                                      );
                                       return;
                                     }
                                     _stack.add(_directory);
@@ -200,7 +203,7 @@ class _CompanionCloudPickerState extends State<CompanionCloudPicker> {
       actions: [
         TextButton(
           onPressed: () => Navigator.pop(context),
-          child: const Text('取消'),
+          child: Text(tr('取消')),
         ),
       ],
     );

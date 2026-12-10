@@ -1,4 +1,5 @@
 import 'package:comicnotes_design/comicnotes_design.dart' show CupertinoIcons;
+import 'package:comicnotes_l10n/comicnotes_l10n.dart';
 import 'package:comicnotes_library/comicnotes_library.dart';
 import 'package:flutter/material.dart';
 
@@ -32,8 +33,9 @@ enum LibraryBookAction {
   removeLocal('删除本地文件…', CupertinoIcons.folder_badge_minus),
   delete('永久删除书库记录…', CupertinoIcons.trash);
 
-  const LibraryBookAction(this.label, this.icon);
-  final String label;
+  const LibraryBookAction(this._label, this.icon);
+  final String _label;
+  String get label => tr(_label);
   final IconData icon;
 }
 
@@ -100,19 +102,22 @@ List<PopupMenuEntry<LibraryMenuCommand>> libraryBookMenuItems(
     const PopupMenuDivider(),
     if (organize.isNotEmpty)
       LibraryMenuCommand(
-        '整理卷册…',
+        tr('整理卷册…'),
         CupertinoIcons.pencil,
-        () =>
-            showLibraryActionPanel(context, title: '整理卷册', commands: organize),
+        () => showLibraryActionPanel(
+          context,
+          title: tr('整理卷册'),
+          commands: organize,
+        ),
       ).item(context),
     LibraryMenuCommand(
-      '复制链接…',
+      tr('复制链接…'),
       CupertinoIcons.link,
       () => showLibraryActionPanel(
         context,
-        title: '复制链接',
+        title: tr('复制链接'),
         commands: resourceLinkCommands(
-          uriLabel: '复制单本首页链接',
+          uriLabel: tr('复制单本首页链接'),
           copy: (markdown) =>
               copyDocumentResourceLink(context, entry, markdown: markdown),
         ),
@@ -120,9 +125,13 @@ List<PopupMenuEntry<LibraryMenuCommand>> libraryBookMenuItems(
     ).item(context),
     if (copies.isNotEmpty)
       LibraryMenuCommand(
-        '管理副本…',
+        tr('管理副本…'),
         CupertinoIcons.folder,
-        () => showLibraryActionPanel(context, title: '管理副本', commands: copies),
+        () => showLibraryActionPanel(
+          context,
+          title: tr('管理副本'),
+          commands: copies,
+        ),
       ).item(context),
     if (delete != null) ...[const PopupMenuDivider(), delete.item(context)],
   ];

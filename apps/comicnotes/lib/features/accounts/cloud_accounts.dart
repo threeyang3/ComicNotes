@@ -15,6 +15,7 @@ import '../../platform/keychain_credential_store.dart';
 import '../../platform/openlist_web_authorization.dart';
 import 'quark_pin_verifier.dart';
 import 'quark_web_authorization.dart';
+import 'package:comicnotes_l10n/comicnotes_l10n.dart';
 
 const quarkExperimentEnabled =
     kDebugMode && bool.fromEnvironment('MANJIAN_QUARK_EXPERIMENT');
@@ -94,45 +95,48 @@ class CloudAccounts extends ChangeNotifier {
     if (isLocalQuarkSource(row) &&
         row.quarkPinVerifier == quarkLegacyPinVerifier &&
         row.quarkLoginKey == null) {
-      return '等待原设备更新连接密码并同步';
+      return tr('等待原设备更新连接密码并同步');
     }
     if (isLocalQuarkSource(row) &&
         (row.lifecycle == SourceLifecycle.repairRequired ||
             problem == AccountProblem.missing ||
             problem == AccountProblem.corrupt ||
             problem == AccountProblem.needsReauth)) {
-      return '登录已失效，请更新会话';
+      return tr('登录已失效，请更新会话');
     }
     if (problem != null) return _accountMessage(problem);
     return switch (row.lifecycle) {
       SourceLifecycle.configured => '已连接',
-      SourceLifecycle.pending => '连接待完成',
+      SourceLifecycle.pending => tr('连接待完成'),
       SourceLifecycle.disconnecting => '已禁用，凭据清理待完成',
       SourceLifecycle.disconnected =>
-        row.provider == CloudSourceKind.quark.id ? '未授权此设备' : '已断开',
+        row.provider == CloudSourceKind.quark.id ? tr('未授权此设备') : '已断开',
       SourceLifecycle.repairRequired
           when row.provider == CloudSourceKind.pan115.id &&
               accounts.registry.contains(row.id) =>
         '已连接',
       SourceLifecycle.repairRequired =>
-        row.provider == CloudSourceKind.quark.id ? '登录已失效，请重新连接' : '需要重新连接',
+        row.provider == CloudSourceKind.quark.id
+            ? tr('登录已失效，请重新连接')
+            : tr('需要重新连接'),
     };
   }
 
   static String _accountMessage(AccountProblem problem) => switch (problem) {
-    AccountProblem.configurationRequired => '请填写有效的应用 Client ID。',
-    AccountProblem.needsReauth => '授权已失效，请重新连接。',
-    AccountProblem.missing => '本机凭据不存在，请重新连接。',
-    AccountProblem.locked || AccountProblem.denied => '访问被拒绝。请检查网盘权限或本机钥匙串授权。',
-    AccountProblem.writeFailed => '无法保存登录信息，请检查本机钥匙串权限。',
-    AccountProblem.deleteFailed => '连接已停用。清除凭据失败，请重试断开。',
-    AccountProblem.corrupt => '本机凭据损坏，请重新连接。',
-    AccountProblem.offline => '无法连接网盘，请检查网络。',
-    AccountProblem.timeout => '连接超时，请重试。',
-    AccountProblem.accountMismatch => '账号或目录与原连接不一致。若要切换，请添加新来源。',
-    AccountProblem.cancelled => '已取消。',
-    AccountProblem.repairRequired => '登录信息需要更新，请重新连接。',
-    _ => '连接未完成，请检查网盘和应用配置后重试。',
+    AccountProblem.configurationRequired => tr('请填写有效的应用 Client ID。'),
+    AccountProblem.needsReauth => tr('授权已失效，请重新连接。'),
+    AccountProblem.missing => tr('本机凭据不存在，请重新连接。'),
+    AccountProblem.locked ||
+    AccountProblem.denied => tr('访问被拒绝。请检查网盘权限或本机钥匙串授权。'),
+    AccountProblem.writeFailed => tr('无法保存登录信息，请检查本机钥匙串权限。'),
+    AccountProblem.deleteFailed => tr('连接已停用。清除凭据失败，请重试断开。'),
+    AccountProblem.corrupt => tr('本机凭据损坏，请重新连接。'),
+    AccountProblem.offline => tr('无法连接网盘，请检查网络。'),
+    AccountProblem.timeout => tr('连接超时，请重试。'),
+    AccountProblem.accountMismatch => tr('账号或目录与原连接不一致。若要切换，请添加新来源。'),
+    AccountProblem.cancelled => tr('已取消。'),
+    AccountProblem.repairRequired => tr('登录信息需要更新，请重新连接。'),
+    _ => tr('连接未完成，请检查网盘和应用配置后重试。'),
   };
 
   void clearStatus() {
@@ -155,22 +159,24 @@ class CloudAccounts extends ChangeNotifier {
     final operation = _operation = CancellationController();
     var connected = false;
     status = switch (kind) {
-      CloudSourceKind.oneDrive => '正在请求 Microsoft 授权…',
-      CloudSourceKind.pan115 => '正在等待115网盘授权…',
-      CloudSourceKind.quark => '正在连接夸克网盘…',
-      _ => '正在验证网盘目录…',
+      CloudSourceKind.oneDrive => tr('正在请求 Microsoft 授权…'),
+      CloudSourceKind.pan115 => tr('正在等待115网盘授权…'),
+      CloudSourceKind.quark => tr('正在连接夸克网盘…'),
+      _ => tr('正在验证网盘目录…'),
     };
     _notify();
     try {
       await action(operation.token);
       connected = true;
-      status = '已连接，可以浏览网盘目录。';
+      status = tr('已连接，可以浏览网盘目录。');
     } on OpenListAuthorizationException catch (error) {
       status = switch (error.stage) {
-        OpenListAuthorizationStage.start => '无法启动 115 授权，请稍后再试。',
-        OpenListAuthorizationStage.login => '115 官方登录页加载失败，请检查网络。',
-        OpenListAuthorizationStage.callback => '未能接收有效的 115 授权结果。',
-        OpenListAuthorizationStage.exchange => 'OpenList 未能交换 115 登录凭据，请稍后再试。',
+        OpenListAuthorizationStage.start => tr('无法启动 115 授权，请稍后再试。'),
+        OpenListAuthorizationStage.login => tr('115 官方登录页加载失败，请检查网络。'),
+        OpenListAuthorizationStage.callback => tr('未能接收有效的 115 授权结果。'),
+        OpenListAuthorizationStage.exchange => tr(
+          'OpenList 未能交换 115 登录凭据，请稍后再试。',
+        ),
       };
     } on AccountException catch (error) {
       if (error case Pan115VerificationException(
@@ -179,22 +185,28 @@ class CloudAccounts extends ChangeNotifier {
         :final detail,
       )) {
         final subject = switch (step) {
-          Pan115VerificationStep.identity => '账号信息',
-          Pan115VerificationStep.rootDirectory => '根目录',
+          Pan115VerificationStep.identity => tr('账号信息'),
+          Pan115VerificationStep.rootDirectory => tr('根目录'),
         };
-        status =
-            '已收到 115 授权，$subject验证失败（${detail ?? '返回结构不符合预期'}）。'
-            '${_pending115 == null ? '' : '可重试验证，无需重新登录。'}';
+        status = trf('已收到 115 授权，{subject}验证失败（{detail}）。{null}', {
+          'subject': subject,
+          'detail': detail ?? '返回结构不符合预期',
+          'null': _pending115 == null ? '' : '可重试验证，无需重新登录。',
+        });
       } else {
         status = switch (error.problem) {
-          _ when kind == CloudSourceKind.pan115 && _pending115 != null =>
+          _ when kind == CloudSourceKind.pan115 && _pending115 != null => tr(
             '115 网盘暂时无法验证。可重试验证，无需重新登录。',
-          AccountProblem.protocol when kind == CloudSourceKind.pan115 =>
+          ),
+          AccountProblem.protocol when kind == CloudSourceKind.pan115 => tr(
             '已收到 115 授权，但网盘账号或根目录验证失败。',
-          AccountProblem.unavailable when kind == CloudSourceKind.pan115 =>
+          ),
+          AccountProblem.unavailable when kind == CloudSourceKind.pan115 => tr(
             '已收到 115 授权，网盘验证暂时不可用，请稍后再试。',
-          AccountProblem.denied when kind == CloudSourceKind.pan115 =>
+          ),
+          AccountProblem.denied when kind == CloudSourceKind.pan115 => tr(
             '访问被拒绝，请检查 115 网盘权限或本机钥匙串授权。',
+          ),
           _ => _accountMessage(error.problem),
         };
       }
@@ -204,40 +216,40 @@ class CloudAccounts extends ChangeNotifier {
         _ when diagnostic != null => diagnostic,
         SourceErrorKind.unauthorized =>
           kind == CloudSourceKind.nutstore
-              ? '验证失败，请检查坚果云邮箱和应用密码。'
+              ? tr('验证失败，请检查坚果云邮箱和应用密码。')
               : kind == CloudSourceKind.quark
-              ? '夸克网盘登录未生效或已失效，请重新连接。'
-              : '验证失败，请检查登录信息。',
-        SourceErrorKind.forbidden => '没有访问此目录的权限。',
+              ? tr('夸克网盘登录未生效或已失效，请重新连接。')
+              : tr('验证失败，请检查登录信息。'),
+        SourceErrorKind.forbidden => tr('没有访问此目录的权限。'),
         SourceErrorKind.notFound => switch (kind) {
-          CloudSourceKind.pan115 => '115网盘未返回可用的目录。',
-          CloudSourceKind.quark => '夸克网盘未返回可用的目录。',
-          _ => '找不到 WebDAV 目录，请检查服务器地址。',
+          CloudSourceKind.pan115 => tr('115网盘未返回可用的目录。'),
+          CloudSourceKind.quark => tr('夸克网盘未返回可用的目录。'),
+          _ => tr('找不到 WebDAV 目录，请检查服务器地址。'),
         },
-        SourceErrorKind.offline => '无法连接网盘，请检查网络和服务器地址。',
-        SourceErrorKind.timeout => '连接超时，请重试。',
-        SourceErrorKind.cancelled => '已取消。',
-        _ => '网盘未返回有效的目录，请检查服务器地址或稍后重试。',
+        SourceErrorKind.offline => tr('无法连接网盘，请检查网络和服务器地址。'),
+        SourceErrorKind.timeout => tr('连接超时，请重试。'),
+        SourceErrorKind.cancelled => tr('已取消。'),
+        _ => tr('网盘未返回有效的目录，请检查服务器地址或稍后重试。'),
       };
     } on _QuarkLocalLoginInput catch (error) {
       status = error.message;
     } on _IncompleteWebDavCredentials {
       status = kind == CloudSourceKind.nutstore
-          ? '请填写坚果云邮箱和应用密码。'
-          : '请填写用户名和密码。';
+          ? tr('请填写坚果云邮箱和应用密码。')
+          : tr('请填写用户名和密码。');
     } on FormatException {
       status = kind == CloudSourceKind.quark
-          ? '无法使用此登录会话，请重试网页登录或检查输入。'
-          : '请输入完整的 HTTPS WebDAV 目录地址。';
+          ? tr('无法使用此登录会话，请重试网页登录或检查输入。')
+          : tr('请输入完整的 HTTPS WebDAV 目录地址。');
     } catch (_) {
       status = kind == CloudSourceKind.pan115
-          ? '115授权未完成，请稍后重试。'
-          : '连接未完成，请检查填写的信息后重试。';
+          ? tr('115授权未完成，请稍后重试。')
+          : tr('连接未完成，请检查填写的信息后重试。');
     } finally {
       final hadChallenge = challenge != null;
       challenge = null;
       if (hadChallenge) await _closeBrowser();
-      if (operation.token.isCancelled) status = '已取消。';
+      if (operation.token.isCancelled) status = tr('已取消。');
       _operation = null;
       _notify();
     }
@@ -262,7 +274,7 @@ class CloudAccounts extends ChangeNotifier {
         () {
           _discard115Verification();
           if (!busy) {
-            status = '这次 115 授权的验证已超时。';
+            status = tr('这次 115 授权的验证已超时。');
             _notify();
           }
         },
@@ -280,7 +292,7 @@ class CloudAccounts extends ChangeNotifier {
     if (busy || _disposed) return false;
     final pending = _pending115;
     if (pending == null || pending.reconnect != reconnect) {
-      status = '这次 115 授权的验证已超时。';
+      status = tr('这次 115 授权的验证已超时。');
       _notify();
       return false;
     }
@@ -295,7 +307,7 @@ class CloudAccounts extends ChangeNotifier {
     SourceId? reconnect,
     CancellationToken token,
   ) async {
-    status = '已收到 115 授权，正在验证网盘账号和根目录…';
+    status = tr('已收到 115 授权，正在验证网盘账号和根目录…');
     _notify();
     final api = Pan115Api();
     var canRetry = false;
@@ -413,7 +425,7 @@ class CloudAccounts extends ChangeNotifier {
     final auth = OneDriveAuth(clientId: id);
     try {
       challenge = await auth.begin(cancellation: token);
-      status = '请在 Microsoft 页面输入授权码。';
+      status = tr('请在 Microsoft 页面输入授权码。');
       _notify();
       final bundle = await auth.complete(challenge!, cancellation: token);
       await accounts.connect(
@@ -448,17 +460,17 @@ class CloudAccounts extends ChangeNotifier {
       if (localReconnect &&
           existing.quarkPinVerifier == quarkLegacyPinVerifier &&
           existing.quarkLoginKey == null) {
-        throw const _QuarkLocalLoginInput('请先在原设备设置连接密码，或用原密码更新会话，再同步到此设备。');
+        throw _QuarkLocalLoginInput(tr('请先在原设备设置连接密码，或用原密码更新会话，再同步到此设备。'));
       }
       final enteredPin = pin?.trim() ?? '';
       final usesLocalLogin =
           (localReconnect || existing == null) &&
           (localReconnect || enteredPin.isNotEmpty);
       if (usesLocalLogin && !RegExp(r'^[0-9]{6}$').hasMatch(enteredPin)) {
-        throw const _QuarkLocalLoginInput('请输入 6 位数字连接密码。');
+        throw _QuarkLocalLoginInput(tr('请输入 6 位数字连接密码。'));
       }
       if (usesLocalLogin && !confirmLocalAccount) {
-        throw const _QuarkLocalLoginInput('请确认所登录的夸克账号。');
+        throw _QuarkLocalLoginInput(tr('请确认所登录的夸克账号。'));
       }
       Future<void> connect(
         QuarkSession session,
@@ -663,7 +675,7 @@ class CloudAccounts extends ChangeNotifier {
       // The URL stays visible so the user can open it themselves.
     }
     if (identical(current, challenge)) {
-      status = '登录窗口未能打开，请复制下方地址。';
+      status = tr('登录窗口未能打开，请复制下方地址。');
       _notify();
     }
   }
@@ -687,7 +699,7 @@ class CloudAccounts extends ChangeNotifier {
     if (busy || _disposed || !needsKeychainAccess(row)) return;
     final promptOnMac = defaultTargetPlatform == TargetPlatform.macOS;
     _disconnecting = true;
-    status = promptOnMac ? '请在 macOS 提示中允许漫笺读取登录信息。' : '正在重新读取本机登录信息。';
+    status = promptOnMac ? tr('请在 macOS 提示中允许漫笺读取登录信息。') : tr('正在重新读取本机登录信息。');
     _notify();
     try {
       if (promptOnMac) {
@@ -697,10 +709,12 @@ class CloudAccounts extends ChangeNotifier {
       }
       await accounts.restore(sourceId: row.id);
       status = accounts.registry.contains(row.id)
-          ? '登录信息已恢复，可以浏览网盘目录。'
-          : '连接尚未恢复，请查看状态或重新连接。';
+          ? tr('登录信息已恢复，可以浏览网盘目录。')
+          : tr('连接尚未恢复，请查看状态或重新连接。');
     } catch (_) {
-      status = promptOnMac ? '钥匙串访问未获允许，请解锁钥匙串后重试。' : '无法读取加密登录信息，请重新连接。';
+      status = promptOnMac
+          ? tr('钥匙串访问未获允许，请解锁钥匙串后重试。')
+          : tr('无法读取加密登录信息，请重新连接。');
     } finally {
       _disconnecting = false;
       _notify();
@@ -713,11 +727,11 @@ class CloudAccounts extends ChangeNotifier {
     _notify();
     try {
       await accounts.disconnect(id);
-      status = '已断开。已登记的漫画、进度和本地副本仍保留。';
+      status = tr('已断开。已登记的漫画、进度和本地副本仍保留。');
     } on AccountException catch (error) {
       status = _accountMessage(error.problem);
     } catch (_) {
-      status = '断开尚未完成，请重试。';
+      status = tr('断开尚未完成，请重试。');
     } finally {
       _disconnecting = false;
       _notify();

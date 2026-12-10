@@ -10,6 +10,7 @@ import 'package:crypto/crypto.dart';
 import '../notes/note_attachments.dart';
 import '../notes/note_export_service.dart';
 import 'sync_timestamp.dart';
+import 'package:comicnotes_l10n/comicnotes_l10n.dart';
 
 class NotesSyncManifest {
   NotesSyncManifest._(
@@ -440,11 +441,11 @@ class NotesSyncData {
     required Future<Uint8List?> Function(String sha256) fetchAsset,
   }) async {
     final previousConflict = store.conflictForSync(id);
-    if (previousConflict == null) throw StateError('冲突已处理，请重新查看');
+    if (previousConflict == null) throw StateError(tr('冲突已处理，请重新查看'));
     final current = store.readForSync(id);
     final fork = _NoteFork(_variants(_readVariants(previousConflict), current));
-    if (!fork.conflicts) throw StateError('冲突已处理，请重新查看');
-    if (fork.anchorConflict) throw StateError('笔记出处不一致，无法直接替换');
+    if (!fork.conflicts) throw StateError(tr('冲突已处理，请重新查看'));
+    if (fork.anchorConflict) throw StateError(tr('笔记出处不一致，无法直接替换'));
     final chosenContent = _choose(
       fork.content,
       contentSelection,
@@ -465,9 +466,9 @@ class NotesSyncData {
       notify: true,
     );
     if (result.pendingAttachment && !result.changed) {
-      throw StateError('图片暂不可用，请同步后重试');
+      throw StateError(tr('图片暂不可用，请同步后重试'));
     }
-    if (result.conflict) throw StateError('本机笔记或图片已变更，请重新查看');
+    if (result.conflict) throw StateError(tr('本机笔记或图片已变更，请重新查看'));
   }
 
   static NotesSyncRecord? _choose(
@@ -479,7 +480,7 @@ class NotesSyncData {
     final version = versions
         .where((version) => version.key == selection)
         .firstOrNull;
-    if (version == null) throw StateError('笔记版本已变更，请重新查看');
+    if (version == null) throw StateError(tr('笔记版本已变更，请重新查看'));
     return version;
   }
 

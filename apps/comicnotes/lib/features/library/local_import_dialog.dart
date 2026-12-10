@@ -3,6 +3,7 @@ import 'dart:io';
 import 'package:comicnotes_core/comicnotes_core.dart';
 import 'package:comicnotes_design/comicnotes_design.dart';
 import 'package:comicnotes_documents/comicnotes_documents.dart';
+import 'package:comicnotes_l10n/comicnotes_l10n.dart';
 import 'package:flutter/cupertino.dart'
     show
         CupertinoActivityIndicator,
@@ -29,7 +30,7 @@ Future<LocalOpenMode?> chooseLocalOpenMode(
   context: context,
   builder: (context) => CNDialog(
     key: const ValueKey('local-open-mode'),
-    title: const Text('打开本地漫画'),
+    title: Text(tr('打开本地漫画')),
     maxWidth: 460,
     content: Column(
       mainAxisSize: MainAxisSize.min,
@@ -38,7 +39,7 @@ Future<LocalOpenMode?> chooseLocalOpenMode(
         Text(p.basename(path), maxLines: 2, overflow: TextOverflow.ellipsis),
         const SizedBox(height: 10),
         Text(
-          '仅打开阅读会开启临时会话，不加入书库或记录阅读历史。加入书库后可保留进度和笔记。',
+          tr('仅打开阅读会开启临时会话，不加入书库或记录阅读历史。加入书库后可保留进度和笔记。'),
           style: Theme.of(context).textTheme.bodySmall,
         ),
       ],
@@ -46,15 +47,15 @@ Future<LocalOpenMode?> chooseLocalOpenMode(
     actions: [
       TextButton(
         onPressed: () => Navigator.pop(context),
-        child: const Text('取消'),
+        child: Text(tr('取消')),
       ),
       TextButton(
         onPressed: () => Navigator.pop(context, LocalOpenMode.readOnly),
-        child: const Text('仅打开阅读'),
+        child: Text(tr('仅打开阅读')),
       ),
       FilledButton(
         onPressed: () => Navigator.pop(context, LocalOpenMode.importAndRead),
-        child: const Text('加入书库并阅读'),
+        child: Text(tr('加入书库并阅读')),
       ),
     ],
   ),
@@ -83,7 +84,7 @@ Future<LocalDuplicateDecision?> reviewLocalDuplicate(
             selected.kind != LocalDuplicateKind.identical ||
             !selected.canOpenExisting;
         return CNDialog(
-          title: Text(exact.isEmpty ? '可能重复或属于已有系列' : '书库中已有相同文件'),
+          title: Text(exact.isEmpty ? tr('可能重复或属于已有系列') : tr('书库中已有相同文件')),
           maxWidth: 600,
           content: Column(
             mainAxisSize: MainAxisSize.min,
@@ -96,7 +97,13 @@ Future<LocalDuplicateDecision?> reviewLocalDuplicate(
               ),
               const SizedBox(height: 6),
               Text(
-                '识别为 ${ImportTitle.displayName(review.title.series, review.title.publication, review.title.number)}',
+                trf('识别为 {name}', {
+                  'name': ImportTitle.displayName(
+                    review.title.series,
+                    review.title.publication,
+                    review.title.number,
+                  ),
+                }),
                 style: Theme.of(context).textTheme.bodySmall,
               ),
               const SizedBox(height: 12),
@@ -130,7 +137,7 @@ Future<LocalDuplicateDecision?> reviewLocalDuplicate(
           actions: [
             TextButton(
               onPressed: () => Navigator.pop(context),
-              child: const Text('取消'),
+              child: Text(tr('取消')),
             ),
             if (exact.isEmpty)
               TextButton(
@@ -138,7 +145,7 @@ Future<LocalDuplicateDecision?> reviewLocalDuplicate(
                   context,
                   const LocalDuplicateDecision.importAsNew(),
                 ),
-                child: const Text('按识别结果导入'),
+                child: Text(tr('按识别结果导入')),
               ),
             if (reuse)
               (importInto ? TextButton.new : FilledButton.new)(
@@ -146,7 +153,7 @@ Future<LocalDuplicateDecision?> reviewLocalDuplicate(
                   context,
                   LocalDuplicateDecision.openExisting(entry.document.id),
                 ),
-                child: Text(readAfterImport ? '阅读书库文件' : '使用书库文件'),
+                child: Text(readAfterImport ? tr('阅读书库文件') : tr('使用书库文件')),
               ),
             if (importInto)
               FilledButton(
@@ -154,7 +161,7 @@ Future<LocalDuplicateDecision?> reviewLocalDuplicate(
                   context,
                   LocalDuplicateDecision.importInto(entry.series.id),
                 ),
-                child: const Text('加入此系列'),
+                child: Text(tr('加入此系列')),
               ),
           ],
         );
@@ -164,12 +171,12 @@ Future<LocalDuplicateDecision?> reviewLocalDuplicate(
 }
 
 String _duplicateReason(LocalDuplicateKind kind) => switch (kind) {
-  LocalDuplicateKind.identical => '文件相同',
-  LocalDuplicateKind.samePages => '页面内容相同',
-  LocalDuplicateKind.sameVolume => '同系列、同卷号',
-  LocalDuplicateKind.samePublication => '同一册，可加入另一格式或版别',
-  LocalDuplicateKind.sameFilename => '文件名相同',
-  LocalDuplicateKind.sameSeries => '系列名称匹配',
+  LocalDuplicateKind.identical => tr('文件相同'),
+  LocalDuplicateKind.samePages => tr('页面内容相同'),
+  LocalDuplicateKind.sameVolume => tr('同系列、同卷号'),
+  LocalDuplicateKind.samePublication => tr('同一册，可加入另一格式或版别'),
+  LocalDuplicateKind.sameFilename => tr('文件名相同'),
+  LocalDuplicateKind.sameSeries => tr('系列名称匹配'),
 };
 
 Future<LocalImportMode?> chooseLocalImportMode(
@@ -182,7 +189,7 @@ Future<LocalImportMode?> chooseLocalImportMode(
     context: context,
     builder: (_) => StatefulBuilder(
       builder: (context, update) => CNDialog(
-        title: const Text('导入方式'),
+        title: Text(tr('导入方式')),
         content: SizedBox(
           width: 380,
           child: Column(
@@ -201,11 +208,11 @@ Future<LocalImportMode?> chooseLocalImportMode(
         actions: [
           TextButton(
             onPressed: () => Navigator.pop(context),
-            child: const Text('取消'),
+            child: Text(tr('取消')),
           ),
           FilledButton(
             onPressed: () => Navigator.pop(context, mode),
-            child: const Text('导入'),
+            child: Text(tr('导入')),
           ),
         ],
       ),
@@ -224,11 +231,11 @@ class _ImportModePicker extends StatelessWidget {
     crossAxisAlignment: CrossAxisAlignment.stretch,
     children: [
       CNSegmentedButton<LocalImportMode>(
-        segments: const [
-          ButtonSegment(value: LocalImportMode.copy, label: Text('复制到漫笺')),
+        segments: [
+          ButtonSegment(value: LocalImportMode.copy, label: Text(tr('复制到漫笺'))),
           ButtonSegment(
             value: LocalImportMode.reference,
-            label: Text('直接读取原文件'),
+            label: Text(tr('直接读取原文件')),
           ),
         ],
         selected: {mode},
@@ -239,10 +246,10 @@ class _ImportModePicker extends StatelessWidget {
       const SizedBox(height: 6),
       Text(
         mode == LocalImportMode.copy
-            ? '保存一份本机副本，可离线阅读。'
+            ? tr('保存一份本机副本，可离线阅读。')
             : Theme.of(context).platform == TargetPlatform.iOS
-            ? '使用原位置。离线阅读取决于原文件是否已下载。'
-            : '引用原文件，无需复制。若移动、改名或失去访问权限，可重新关联同一版本。',
+            ? tr('使用原位置。离线阅读取决于原文件是否已下载。')
+            : tr('引用原文件，无需复制。若移动、改名或失去访问权限，可重新关联同一版本。'),
         style: Theme.of(context).textTheme.bodySmall,
       ),
     ],
@@ -384,7 +391,7 @@ class _LocalImportDialogState extends State<_LocalImportDialog> {
         });
       }
     } catch (_) {
-      if (mounted) setState(() => _status = '无法检查导入方式，请重试。');
+      if (mounted) setState(() => _status = tr('无法检查导入方式，请重试。'));
     } finally {
       if (mounted) setState(() => _scan = null);
     }
@@ -413,7 +420,7 @@ class _LocalImportDialogState extends State<_LocalImportDialog> {
       if (mounted) {
         setState(() {
           _items = items;
-          _status = '部分文件未能检查，请确认访问权限后重新选择。';
+          _status = tr('部分文件未能检查，请确认访问权限后重新选择。');
         });
       }
     } finally {
@@ -431,7 +438,7 @@ class _LocalImportDialogState extends State<_LocalImportDialog> {
   Future<void> _scanFolder() async {
     final scan = _scan = CancellationController();
     setState(() {
-      _status = '正在扫描目录…';
+      _status = tr('正在扫描目录…');
       _items = [];
       _issues = [];
     });
@@ -448,8 +455,10 @@ class _LocalImportDialogState extends State<_LocalImportDialog> {
         onProgress: (value) {
           if (mounted) {
             setState(
-              () => _status =
-                  '已扫描 ${value.directories} 个目录 · 找到 ${value.files.length} 本漫画',
+              () => _status = trf('已扫描 {dirs} 个目录 · 找到 {files} 本漫画', {
+                'dirs': value.directories,
+                'files': value.files.length,
+              }),
             );
           }
         },
@@ -463,11 +472,13 @@ class _LocalImportDialogState extends State<_LocalImportDialog> {
         }
         _items = result.files;
         _issues = result.issues;
-        _status =
-            '${result.cancelled ? '扫描已停止' : '扫描完成'} · ${_items.length} 本漫画';
+        _status = trf('{state} · {count} 本漫画', {
+          'state': result.cancelled ? tr('扫描已停止') : tr('扫描完成'),
+          'count': _items.length,
+        });
       });
     } catch (_) {
-      if (mounted) setState(() => _status = '扫描未完成，请检查文件夹权限后重试。');
+      if (mounted) setState(() => _status = tr('扫描未完成，请检查文件夹权限后重试。'));
     } finally {
       if (mounted) setState(() => _scan = null);
     }
@@ -490,7 +501,7 @@ class _LocalImportDialogState extends State<_LocalImportDialog> {
     });
     for (final item in selected) {
       if (_stop || !mounted) break;
-      setState(() => _status = '正在导入 ${item.name}');
+      setState(() => _status = trf('正在导入 {name}', {'name': item.name}));
       try {
         final result = await widget.importer.importFile(
           item.path,
@@ -510,7 +521,7 @@ class _LocalImportDialogState extends State<_LocalImportDialog> {
             widget.onFolderImported?.call(_mode, _recursive);
           }
         }
-        _results[item.path] = result.existing ? '已在书库中' : '已导入';
+        _results[item.path] = result.existing ? tr('已在书库中') : tr('已导入');
         widget.onImported?.call(result);
         widget.onChanged?.call();
       } catch (error) {
@@ -519,10 +530,11 @@ class _LocalImportDialogState extends State<_LocalImportDialog> {
           ComicDocumentException() => error.message,
           SourceException() when _mode == LocalImportMode.reference =>
             sourceMessage(error),
-          FileSystemException() when _mode == LocalImportMode.reference =>
+          FileSystemException() when _mode == LocalImportMode.reference => tr(
             '无法读取原文件，请检查文件位置和访问权限',
-          FileSystemException() => '无法读取或复制文件，请检查权限和剩余空间',
-          _ => '导入失败，可重试此文件',
+          ),
+          FileSystemException() => tr('无法读取或复制文件，请检查权限和剩余空间'),
+          _ => tr('导入失败，可重试此文件'),
         };
       }
       if (mounted) setState(() {});
@@ -531,8 +543,11 @@ class _LocalImportDialogState extends State<_LocalImportDialog> {
     if (mounted) {
       setState(() {
         _running = false;
-        _status =
-            '${_stop ? '已停止' : '本轮完成'} · 已导入 $_imported 本 · 失败 $_failed 次';
+        _status = trf('{state} · 已导入 {imported} 本 · 失败 {failed} 次', {
+          'state': _stop ? tr('已停止') : tr('本轮完成'),
+          'imported': _imported,
+          'failed': _failed,
+        });
       });
     }
   }
@@ -541,23 +556,23 @@ class _LocalImportDialogState extends State<_LocalImportDialog> {
     final values = !CNNativeForms.available
         ? null
         : await CNNativeForms.show(
-            title: '调整导入名称',
+            title: tr('调整导入名称'),
             fields: [
               {
                 'id': 'series',
-                'label': '系列名称',
+                'label': tr('系列名称'),
                 'value': item.title.series,
                 'required': true,
               },
               {
                 'id': 'title',
-                'label': '卷册名称',
+                'label': tr('卷册名称'),
                 'value': item.title.publication,
                 'required': true,
               },
               {
                 'id': 'number',
-                'label': '卷号（可留空）',
+                'label': tr('卷号（可留空）'),
                 'value': item.title.number?.toString() ?? '',
               },
             ],
@@ -567,7 +582,7 @@ class _LocalImportDialogState extends State<_LocalImportDialog> {
       final raw = (values['number'] as String? ?? '').trim();
       final number = int.tryParse(raw);
       if (raw.isNotEmpty && (number == null || number < 0)) {
-        setState(() => _status = '卷号应为非负整数，也可以留空');
+        setState(() => _status = tr('卷号应为非负整数，也可以留空'));
         return;
       }
       setState(() {
@@ -621,10 +636,10 @@ class _LocalImportDialogState extends State<_LocalImportDialog> {
       child: CNDialog(
         title: Text(
           widget.rescan
-              ? '重新扫描导入文件夹'
+              ? tr('重新扫描导入文件夹')
               : widget.folder == null
-              ? '导入本地漫画'
-              : '导入本地文件夹',
+              ? tr('导入本地漫画')
+              : tr('导入本地文件夹'),
         ),
         maxWidth: 760,
         scrollable: false,
@@ -652,14 +667,14 @@ class _LocalImportDialogState extends State<_LocalImportDialog> {
                             },
                     ),
                     const SizedBox(width: 8),
-                    const Text('包含子文件夹'),
+                    Text(tr('包含子文件夹')),
                     const Spacer(),
                     if (widget.onFolderSettings != null)
                       TextButton(
                         onPressed: busy
                             ? null
                             : () => widget.onFolderSettings!(widget.folder!),
-                        child: const Text('文件夹设置…'),
+                        child: Text(tr('文件夹设置…')),
                       ),
                   ],
                 ),
@@ -670,12 +685,14 @@ class _LocalImportDialogState extends State<_LocalImportDialog> {
                   onChanged: busy || _completed.isNotEmpty ? null : _selectMode,
                 )
               else
-                const Text(
-                  '根据文件名、父目录和内嵌资料识别卷册；导入时读取 ComicInfo／MangaTag 资料，并为新系列匹配在线资料。',
+                Text(
+                  tr(
+                    '根据文件名、父目录和内嵌资料识别卷册；导入时读取 ComicInfo／MangaTag 资料，并为新系列匹配在线资料。',
+                  ),
                 ),
               const SizedBox(height: 8),
               CupertinoSearchTextField(
-                placeholder: '筛选文件、系列或卷名',
+                placeholder: tr('筛选文件、系列或卷名'),
                 onChanged: (value) => setState(() => _query = value),
               ),
               const SizedBox(height: 8),
@@ -687,7 +704,9 @@ class _LocalImportDialogState extends State<_LocalImportDialog> {
                   ],
                   Expanded(
                     child: Text(
-                      _status.isEmpty ? '找到 ${_items.length} 本漫画' : _status,
+                      _status.isEmpty
+                          ? trf('找到 {count} 本漫画', {'count': _items.length})
+                          : _status,
                       maxLines: 2,
                       overflow: TextOverflow.ellipsis,
                     ),
@@ -706,19 +725,24 @@ class _LocalImportDialogState extends State<_LocalImportDialog> {
                           }
                         }
                       }),
-                      child: const Text('全选／取消'),
+                      child: Text(tr('全选／取消')),
                     ),
                 ],
               ),
               if (existing + _skipped > 0)
                 Text(
                   widget.includeExisting
-                      ? '$existing 本已在书库中，可复用现有文件'
-                      : '${existing + _skipped} 本已在书库中，将自动跳过',
+                      ? trf('{count} 本已在书库中，可复用现有文件', {'count': existing})
+                      : trf('{count} 本已在书库中，将自动跳过', {
+                          'count': existing + _skipped,
+                        }),
                 ),
               if (_issues.isNotEmpty)
                 Text(
-                  '${_issues.length} 个目录无法读取：${_issues.first}',
+                  trf('{count} 个目录无法读取：{first}', {
+                    'count': _issues.length,
+                    'first': _issues.first,
+                  }),
                   maxLines: 2,
                   overflow: TextOverflow.ellipsis,
                 ),
@@ -731,6 +755,13 @@ class _LocalImportDialogState extends State<_LocalImportDialog> {
                     final done =
                         _completed.contains(item.path) ||
                         (item.existing != null && !widget.includeExisting);
+                    final detail =
+                        _results[item.path] ??
+                        (item.existing != null
+                            ? tr('已在书库中')
+                            : LocalFileAccess.displayLocation(
+                                p.dirname(item.path),
+                              ));
                     return ListTile(
                       dense: true,
                       leading: CupertinoCheckbox(
@@ -747,7 +778,7 @@ class _LocalImportDialogState extends State<_LocalImportDialog> {
                         overflow: TextOverflow.ellipsis,
                       ),
                       subtitle: Text(
-                        '${item.name}\n${_results[item.path] ?? (item.existing != null ? '已在书库中' : LocalFileAccess.displayLocation(p.dirname(item.path)))}',
+                        '${item.name}\n$detail',
                         maxLines: 3,
                         overflow: TextOverflow.ellipsis,
                       ),
@@ -756,14 +787,14 @@ class _LocalImportDialogState extends State<_LocalImportDialog> {
                         children: [
                           if (item.existing == null && !done)
                             CNPopupMenuButton<String>(
-                              tooltip: '内容类型',
+                              tooltip: tr('内容类型'),
                               enabled: !busy,
                               initialValue:
                                   item.publicationType?.name ?? 'auto',
                               itemBuilder: (_) => [
-                                const PopupMenuItem(
+                                PopupMenuItem(
                                   value: 'auto',
-                                  child: Text('自动识别'),
+                                  child: Text(tr('自动识别')),
                                 ),
                                 for (final section in PublicationSection.values)
                                   PopupMenuItem(
@@ -793,7 +824,7 @@ class _LocalImportDialogState extends State<_LocalImportDialog> {
                               ),
                             ),
                           IconButton(
-                            tooltip: '调整导入名称',
+                            tooltip: tr('调整导入名称'),
                             icon: const Icon(CupertinoIcons.pencil),
                             onPressed: busy || done || item.existing != null
                                 ? null
@@ -816,18 +847,18 @@ class _LocalImportDialogState extends State<_LocalImportDialog> {
                   : () => setState(() {
                       _stop = true;
                       _scan?.cancel();
-                      _status = _running ? '完成当前文件后停止…' : '正在停止扫描…';
+                      _status = _running ? tr('完成当前文件后停止…') : tr('正在停止扫描…');
                     }),
-              child: const Text('停止'),
+              child: Text(tr('停止')),
             )
           else ...[
             TextButton(
               onPressed: () => Navigator.pop(context),
-              child: const Text('完成'),
+              child: Text(tr('完成')),
             ),
             FilledButton(
               onPressed: _pending.isEmpty ? null : _run,
-              child: Text('导入所选 ${_pending.length} 本'),
+              child: Text(trf('导入所选 {count} 本', {'count': _pending.length})),
             ),
           ],
         ],
@@ -849,7 +880,7 @@ class _ImportTitleDialogState extends State<_ImportTitleDialog> {
   late String _number = widget.value.number?.toString() ?? '';
   @override
   Widget build(BuildContext context) => CNDialog(
-    title: const Text('调整导入名称'),
+    title: Text(tr('调整导入名称')),
     content: Form(
       key: _form,
       child: Column(
@@ -857,26 +888,26 @@ class _ImportTitleDialogState extends State<_ImportTitleDialog> {
         children: [
           TextFormField(
             initialValue: _series,
-            decoration: const InputDecoration(labelText: '系列名称'),
+            decoration: InputDecoration(labelText: tr('系列名称')),
             validator: (value) =>
-                value?.trim().isEmpty != false ? '请输入系列名称' : null,
+                value?.trim().isEmpty != false ? tr('请输入系列名称') : null,
             onChanged: (value) => _series = value.trim(),
           ),
           TextFormField(
             initialValue: _title,
-            decoration: const InputDecoration(labelText: '卷册名称'),
+            decoration: InputDecoration(labelText: tr('卷册名称')),
             validator: (value) =>
-                value?.trim().isEmpty != false ? '请输入卷册名称' : null,
+                value?.trim().isEmpty != false ? tr('请输入卷册名称') : null,
             onChanged: (value) => _title = value.trim(),
           ),
           TextFormField(
             initialValue: _number,
-            decoration: const InputDecoration(labelText: '卷号（可留空）'),
+            decoration: InputDecoration(labelText: tr('卷号（可留空）')),
             keyboardType: TextInputType.number,
             validator: (value) =>
                 value?.trim().isNotEmpty == true &&
                     (int.tryParse(value!) ?? -1) < 0
-                ? '请输入非负整数'
+                ? tr('请输入非负整数')
                 : null,
             onChanged: (value) => _number = value.trim(),
           ),
@@ -886,7 +917,7 @@ class _ImportTitleDialogState extends State<_ImportTitleDialog> {
     actions: [
       TextButton(
         onPressed: () => Navigator.pop(context),
-        child: const Text('取消'),
+        child: Text(tr('取消')),
       ),
       FilledButton(
         onPressed: () {
@@ -902,7 +933,7 @@ class _ImportTitleDialogState extends State<_ImportTitleDialog> {
             );
           }
         },
-        child: const Text('确定'),
+        child: Text(tr('确定')),
       ),
     ],
   );

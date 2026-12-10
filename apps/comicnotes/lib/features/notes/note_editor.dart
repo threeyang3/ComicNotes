@@ -1,4 +1,5 @@
 import 'package:comicnotes_design/comicnotes_design.dart';
+import 'package:comicnotes_l10n/comicnotes_l10n.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:comicnotes_annotations/comicnotes_annotations.dart';
@@ -8,19 +9,19 @@ import 'note_sources.dart';
 String noteTitle(Annotation note) {
   if (note.title.trim().isNotEmpty) return note.title;
   if (note.body.trim().isNotEmpty) return note.body;
-  if (note.point != null) return '点批注';
+  if (note.point != null) return tr('点批注');
   if (note.spread != null) {
-    return note.kind == AnnotationKind.region ? '跨页截图' : '双页笔记';
+    return note.kind == AnnotationKind.region ? tr('跨页截图') : tr('双页笔记');
   }
   return switch (note.kind) {
-    AnnotationKind.region => '画面收藏',
-    AnnotationKind.pageNote => '整页笔记',
-    AnnotationKind.bookmark => '页面书签',
+    AnnotationKind.region => tr('画面收藏'),
+    AnnotationKind.pageNote => tr('整页笔记'),
+    AnnotationKind.bookmark => tr('页面书签'),
   };
 }
 
 List<String> parseNoteTags(String value) => value
-    .split(RegExp('[,，]'))
+    .split(RegExp('[,，]')) // l10n-ignore
     .map((tag) => tag.trim())
     .where((tag) => tag.isNotEmpty)
     .toSet()
@@ -94,9 +95,9 @@ class NoteComposerState extends State<NoteComposer> {
     if (!isDirty) return true;
     return cnConfirm(
       context,
-      title: '放弃未保存的修改？',
-      message: '标题、感想、标签或整理状态尚未保存。',
-      confirm: '放弃修改',
+      title: tr('放弃未保存的修改？'),
+      message: tr('标题、感想、标签或整理状态尚未保存。'),
+      confirm: tr('放弃修改'),
       destructive: true,
     );
   }
@@ -133,8 +134,8 @@ class NoteComposerState extends State<NoteComposer> {
       if (mounted) {
         setState(
           () => _error = error is ArgumentError
-              ? '最多添加 32 个标签，每个标签最多 64 字。请调整后重试。'
-              : '未能保存。输入和出处已保留，请检查存储后重试。',
+              ? tr('最多添加 32 个标签，每个标签最多 64 字。请调整后重试。')
+              : tr('未能保存。输入和出处已保留，请检查存储后重试。'),
         );
       }
       return false;
@@ -195,7 +196,7 @@ class NoteComposerState extends State<NoteComposer> {
                   style: const TextStyle(fontSize: 13, height: 1.6),
                   decoration: noteFieldDecoration(
                     context,
-                    hintText: '写下想法或留白稍后整理…',
+                    hintText: tr('写下想法或留白稍后整理…'),
                   ),
                 ),
                 const SizedBox(height: 12),
@@ -258,12 +259,12 @@ class NoteComposerState extends State<NoteComposer> {
                                 widget.onCancel();
                               }
                             },
-                      child: const Text('取消'),
+                      child: Text(tr('取消')),
                     ),
                     FilledButton(
                       style: notePrimaryButtonStyle(),
                       onPressed: _saving ? null : save,
-                      child: Text(_saving ? '正在保存…' : '保存'),
+                      child: Text(_saving ? tr('正在保存…') : tr('保存')),
                     ),
                   ],
                 ),
@@ -294,7 +295,7 @@ class _NoteTitleField extends StatelessWidget {
         color: palette.textPrimary,
       ),
       decoration: InputDecoration(
-        hintText: '添加标题…',
+        hintText: tr('添加标题…'),
         hintStyle: TextStyle(
           fontSize: 16,
           fontWeight: FontWeight.w500,
@@ -330,11 +331,11 @@ class NoteReviewStatusField extends StatelessWidget {
     return Align(
       alignment: AlignmentDirectional.centerStart,
       child: Tooltip(
-        message: organized ? '已整理（点击切回待整理）' : '待整理（点击标为已整理）',
+        message: organized ? tr('已整理（点击切回待整理）') : tr('待整理（点击标为已整理）'),
         child: Semantics(
           button: true,
           toggled: organized,
-          label: organized ? '已整理' : '待整理',
+          label: organized ? tr('已整理') : tr('待整理'),
           child: InkWell(
             onTap: () => onChanged(
               organized
@@ -370,7 +371,7 @@ class NoteReviewStatusField extends StatelessWidget {
                     color: activeColor,
                   ),
                   Text(
-                    organized ? '已整理' : '待整理',
+                    organized ? tr('已整理') : tr('待整理'),
                     style: TextStyle(
                       fontSize: 12,
                       fontWeight: FontWeight.w500,
@@ -406,7 +407,7 @@ class NoteTagField extends StatelessWidget {
     builder: (context, value, _) {
       final selected = parseNoteTags(value.text);
       final lastTag = value.text
-          .split(RegExp('[,，]'))
+          .split(RegExp('[,，]')) // l10n-ignore
           .last
           .trim()
           .toLowerCase();
@@ -431,7 +432,7 @@ class NoteTagField extends StatelessWidget {
             style: const TextStyle(fontSize: 13),
             decoration: noteFieldDecoration(
               context,
-              hintText: '标签，逗号分隔…',
+              hintText: tr('标签，逗号分隔…'),
               prefixIcon: Icon(
                 CupertinoIcons.number,
                 size: 14,
@@ -455,7 +456,7 @@ class NoteTagField extends StatelessWidget {
                       vertical: 0,
                     ),
                     deleteIcon: const Icon(CupertinoIcons.xmark, size: 11),
-                    deleteButtonTooltipMessage: '移除标签 $tag',
+                    deleteButtonTooltipMessage: trf('移除标签 {tag}', {'tag': tag}),
                     onDeleted: !enabled
                         ? null
                         : () {
@@ -558,7 +559,7 @@ class _NoteEditorState extends State<NoteEditor> {
 
   @override
   Widget build(BuildContext context) => NoteSheet(
-    title: '编辑笔记',
+    title: tr('编辑笔记'),
     content: SingleChildScrollView(
       padding: const EdgeInsets.all(24),
       child: Column(
@@ -568,7 +569,7 @@ class _NoteEditorState extends State<NoteEditor> {
           _NoteTitleField(controller: _title),
           const SizedBox(height: 16),
           Text(
-            '感想',
+            tr('感想'),
             style: TextStyle(
               fontSize: 12,
               color: CNPalette.of(context).textSecondary,
@@ -581,7 +582,7 @@ class _NoteEditorState extends State<NoteEditor> {
             minLines: 5,
             maxLines: 12,
             style: const TextStyle(fontSize: 13, height: 1.6),
-            decoration: noteFieldDecoration(context, hintText: '记录对画面的想法'),
+            decoration: noteFieldDecoration(context, hintText: tr('记录对画面的想法')),
           ),
           const SizedBox(height: 16),
           NoteTagField(controller: _tags),
@@ -596,7 +597,7 @@ class _NoteEditorState extends State<NoteEditor> {
     actions: [
       TextButton(
         onPressed: () => Navigator.pop(context),
-        child: const Text('取消'),
+        child: Text(tr('取消')),
       ),
       FilledButton(
         onPressed: () => Navigator.pop(
@@ -607,7 +608,7 @@ class _NoteEditorState extends State<NoteEditor> {
             'reviewStatus': _reviewStatus.name,
             'body': _body.text.trim(),
             'tags': _tags.text
-                .split(RegExp('[,，]'))
+                .split(RegExp('[,，]')) // l10n-ignore
                 .map((s) => s.trim())
                 .where((s) => s.isNotEmpty)
                 .toSet()
@@ -615,7 +616,7 @@ class _NoteEditorState extends State<NoteEditor> {
             'updatedAt': DateTime.now().toUtc().toIso8601String(),
           }),
         ),
-        child: const Text('保存'),
+        child: Text(tr('保存')),
       ),
     ],
   );
@@ -629,25 +630,30 @@ Future<Annotation?> editNote(BuildContext context, Annotation note) async {
     );
   }
   final values = await CNNativeForms.show(
-    title: '编辑笔记',
+    title: tr('编辑笔记'),
     message: notePageLabel(note) ?? '',
     fields: [
-      {'id': 'title', 'label': '标题（可选）', 'value': note.title},
-      {'id': 'body', 'label': '笔记正文', 'value': note.body, 'multiline': true},
+      {'id': 'title', 'label': tr('标题（可选）'), 'value': note.title},
+      {
+        'id': 'body',
+        'label': tr('笔记正文'),
+        'value': note.body,
+        'multiline': true,
+      },
       {
         'id': 'tags',
         'type': 'tags',
-        'label': '标签',
+        'label': tr('标签'),
         'value': note.tags.join(', '),
         'suggestions': note.tags,
       },
       {
         'id': 'reviewStatus',
-        'label': '整理状态',
+        'label': tr('整理状态'),
         'value': note.reviewStatus.name,
         'options': [
-          {'value': 'inbox', 'label': '待整理'},
-          {'value': 'organized', 'label': '已整理'},
+          {'value': 'inbox', 'label': tr('待整理')},
+          {'value': 'organized', 'label': tr('已整理')},
         ],
       },
     ],
@@ -659,7 +665,7 @@ Future<Annotation?> editNote(BuildContext context, Annotation note) async {
     'reviewStatus': values['reviewStatus'] ?? note.reviewStatus.name,
     'body': values['body'],
     'tags': (values['tags'] as String)
-        .split(RegExp('[,，]'))
+        .split(RegExp('[,，]')) // l10n-ignore
         .map((s) => s.trim())
         .where((s) => s.isNotEmpty)
         .toSet()

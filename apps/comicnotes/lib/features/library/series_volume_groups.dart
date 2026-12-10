@@ -1,6 +1,7 @@
 import 'dart:math' as math;
 
 import 'package:comicnotes_core/comicnotes_core.dart';
+import 'package:comicnotes_l10n/comicnotes_l10n.dart';
 import 'package:comicnotes_library/comicnotes_library.dart';
 
 import 'publication_section.dart';
@@ -71,7 +72,7 @@ List<SeriesVolumeGroup> groupSeriesVolumes(
 typedef _NumberSpan = ({bool chapter, int first, int last});
 
 final _chapterTitle = RegExp(
-  r'^第\s*([0-9０-９]+)(?:\s*[-–—－～~至]\s*([0-9０-９]+))?\s*[话話章回]$',
+  r'^第\s*([0-9０-９]+)(?:\s*[-–—－～~至]\s*([0-9０-９]+))?\s*[话話章回]$', // l10n-ignore
 );
 
 _NumberSpan? _chapterSpan(String title) {
@@ -102,7 +103,9 @@ _NumberSpan? _numberSpan(LibraryEntry entry) {
 }
 
 String _groupLabel(List<_NumberSpan?>? spans, int start, int end) {
-  final indexLabel = end == start + 1 ? '第 $end 项' : '第 ${start + 1}–$end 项';
+  final indexLabel = end == start + 1
+      ? trf('第 {end} 项', {'end': end})
+      : trf('第 {start}–{end} 项', {'start': start + 1, 'end': end});
   final first = spans?[start];
   if (first == null) return indexLabel;
   final chapter = first.chapter;
@@ -117,5 +120,7 @@ String _groupLabel(List<_NumberSpan?>? spans, int start, int end) {
   String display(int number) =>
       chapter ? number.toString().padLeft(3, '0') : number.toString();
   final range = low == high ? display(low) : '${display(low)}–${display(high)}';
-  return chapter ? '第$range话' : '第 $range 卷';
+  return chapter
+      ? trf('第{range}话', {'range': range})
+      : trf('第 {range} 卷', {'range': range});
 }

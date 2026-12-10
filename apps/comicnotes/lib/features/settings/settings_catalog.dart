@@ -4,6 +4,7 @@ import 'package:comicnotes_reader/comicnotes_reader.dart';
 import 'package:comicnotes_design/comicnotes_design.dart'
     show CNNativeGlass, CNPalette, CNSkin;
 import 'package:flutter/material.dart';
+import 'package:comicnotes_l10n/comicnotes_l10n.dart';
 
 import '../../app/app_version.dart';
 import '../reader/reader_preferences_store.dart';
@@ -33,10 +34,12 @@ class SettingsItem {
     this.control, {
     this.options = const {},
     this.detail = '',
-    this.button = '管理…',
+    String? button,
     this.opensLibraryDialog = false,
-  });
-  final String id, title, symbol, detail, button;
+  }) : _button = button;
+  final String id, title, symbol, detail;
+  final String? _button;
+  String get button => _button ?? tr('管理…');
   final SettingsControl control;
   final bool opensLibraryDialog;
   final Map<String, String> options;
@@ -108,357 +111,405 @@ class SettingsSection {
   };
 }
 
-final settingsSections = <SettingsSection>[
+Map<String, String> get _languageOptions => {
+  AppLanguagePreference.system.name: tr('跟随系统'),
+  for (final language in AppLanguage.values) language.name: language.nativeName,
+};
+
+/// Built on each read so titles follow the current interface language.
+List<SettingsSection> get settingsSections => <SettingsSection>[
   SettingsSection(
     'librarySections',
     SettingsCategory.general,
-    '书库分区显示',
+    tr('书库分区显示'),
     [
       SettingsItem(
         'showArtbookSection',
-        '显示画集分区',
+        tr('显示画集分区'),
         'photo.on.rectangle',
         SettingsControl.toggle,
       ),
       SettingsItem(
         'showLightNovelSection',
-        '显示轻小说分区',
+        tr('显示轻小说分区'),
         'text.book.closed',
         SettingsControl.toggle,
       ),
     ],
-    description: '关闭后会隐藏侧栏分区入口，以及主页、媒体库和欲读清单中的同类作品。书籍、笔记和进度会保留，可随时在这里重新显示。',
+    description: tr('关闭后会隐藏侧栏分区入口，以及主页、媒体库和欲读清单中的同类作品。书籍、笔记和进度会保留，可随时在这里重新显示。'),
   ),
   SettingsSection(
     'optionalModules',
     SettingsCategory.general,
-    '可选模块',
+    tr('可选模块'),
     [
       SettingsItem(
         'lightNovelModule',
-        '轻小说模块',
+        tr('轻小说模块'),
         'text.book.closed',
         SettingsControl.action,
-        detail: '配置轻小说的卷册管理、译本信息、文字摘录和段落笔记。',
-        button: '管理模块…',
+        detail: tr('配置轻小说的卷册管理、译本信息、文字摘录和段落笔记。'),
+        button: tr('管理模块…'),
       ),
     ],
-    description: '按需要启用内置模块，停用后保留阅读资料。',
+    description: tr('按需要启用内置模块，停用后保留阅读资料。'),
   ),
   SettingsSection(
     'appearance',
     SettingsCategory.general,
-    '外观与启动',
+    tr('外观与启动'),
     [
       SettingsItem(
+        'language',
+        tr('界面语言'),
+        'globe',
+        SettingsControl.choice,
+        options: _languageOptions,
+        detail: tr('切换后立即生效。跟随系统时，系统首选语言为日语则显示日语，否则显示简体中文。'),
+      ),
+      SettingsItem(
         'appearance',
-        '外观',
+        tr('外观'),
         'circle.lefthalf.filled',
         SettingsControl.choice,
-        options: {'system': '跟随系统', 'light': '浅色', 'dark': '深色'},
+        options: {'system': tr('跟随系统'), 'light': tr('浅色'), 'dark': tr('深色')},
       ),
       SettingsItem(
         'skin',
-        '界面配色',
+        tr('界面配色'),
         'paintpalette',
         SettingsControl.choice,
         options: {
-          'classic': '经典',
-          'paper': '暖纸',
-          'fjord': '雾海',
-          'moss': '苔绿',
-          'lavender': '藤紫',
-          'rose': '晚霞',
-          'graphite': '石墨',
-          'lagoon': '青瓷',
-          'persimmon': '柿红',
-          'indigo': '群青',
-          'matcha': '抹茶',
-          'amber': '琥珀',
-          'sakura': '樱雪',
-          'ocean': '星海',
+          'classic': tr('经典'),
+          'paper': tr('暖纸'),
+          'fjord': tr('雾海'),
+          'moss': tr('苔绿'),
+          'lavender': tr('藤紫'),
+          'rose': tr('晚霞'),
+          'graphite': tr('石墨'),
+          'lagoon': tr('青瓷'),
+          'persimmon': tr('柿红'),
+          'indigo': tr('群青'),
+          'matcha': tr('抹茶'),
+          'amber': tr('琥珀'),
+          'sakura': tr('樱雪'),
+          'ocean': tr('星海'),
         },
       ),
       SettingsItem(
         'liquidGlass',
-        '液态玻璃',
+        tr('液态玻璃'),
         'rectangle.on.rectangle',
         SettingsControl.toggle,
-        detail: '在支持的系统上，为漫画阅读留白和界面控件使用液态玻璃。',
+        detail: tr('在支持的系统上，为漫画阅读留白和界面控件使用液态玻璃。'),
       ),
       SettingsItem(
         'liquidGlassBackground',
-        '液态玻璃背景',
+        tr('液态玻璃背景'),
         'macwindow',
         SettingsControl.toggle,
-        detail: '为漫笺窗口背景使用系统液态玻璃材质。',
+        detail: tr('为漫笺窗口背景使用系统液态玻璃材质。'),
       ),
       SettingsItem(
         'startupPage',
-        '启动页面',
+        tr('启动页面'),
         'house',
         SettingsControl.choice,
         options: {
-          'home': '主页',
-          'library': '全部漫画',
-          'lastRead': '上次阅读',
-          'search': '搜索',
-          'notes': '笔记',
+          'home': tr('主页'),
+          'library': tr('全部漫画'),
+          'lastRead': tr('上次阅读'),
+          'search': tr('搜索'),
+          'notes': tr('笔记'),
         },
       ),
     ],
-    description: '外观立即作用于漫笺及应用窗口。启动页面下次启动生效。',
+    description: tr('外观立即作用于漫笺及应用窗口。启动页面下次启动生效。'),
   ),
   SettingsSection(
     'system',
     SettingsCategory.general,
-    '系统协调',
+    tr('系统协调'),
     [
       SettingsItem(
         'fileAssociations',
-        '漫画文件的默认打开方式',
+        tr('漫画文件的默认打开方式'),
         'doc',
         SettingsControl.action,
-        detail: '由系统管理，确认后可更改文件关联。',
-        button: '设置…',
+        detail: tr('由系统管理，确认后可更改文件关联。'),
+        button: tr('设置…'),
       ),
     ],
-    description: '跟随系统时自动响应深浅色变化。减少动态效果与高对比度由系统控制，漫笺不反向改写系统设置。',
+    description: tr('跟随系统时自动响应深浅色变化。减少动态效果与高对比度由系统控制，漫笺不反向改写系统设置。'),
   ),
-  SettingsSection('library', SettingsCategory.general, '书库与作品', [
-    SettingsItem(
-      'libraryCoverWidth',
-      '书库封面尺寸',
-      'rectangle.portrait',
-      SettingsControl.choice,
-      options: {'128': '小', '160': '中', '200': '大', '240': '特大'},
-    ),
-    SettingsItem(
-      'sidebarIconsOnly',
-      '侧栏只显示图标',
-      'sidebar.left',
-      SettingsControl.toggle,
-    ),
-    SettingsItem(
-      'homeLayout',
-      '主页布局',
-      'house',
-      SettingsControl.choice,
-      options: {
-        for (final layout in HomeLayout.values) layout.name: layout.label,
-      },
-    ),
-    SettingsItem(
-      'homeCoverWidth',
-      '主页封面尺寸',
-      'rectangle.portrait',
-      SettingsControl.choice,
-      options: {'128': '小', '160': '中', '200': '大', '240': '特大'},
-      detail: '适用于主页的封面书架区域。',
-    ),
-    SettingsItem(
-      'showHomeComicTitles',
-      '主页显示漫画名称',
-      'textformat',
-      SettingsControl.toggle,
-      detail: '控制其他封面布局的作品名。桌面封面书架和紧凑列表始终显示作品名。',
-    ),
-    SettingsItem(
-      'homeProgressStyle',
-      '主页阅读进度',
-      'chart.bar',
-      SettingsControl.choice,
-      options: {'bar': '进度条与页码', 'percentage': '百分比'},
-      detail: '桌面封面书架始终显示细进度条。选「进度条与页码」可悬停续读卡查看页码。',
-    ),
-    SettingsItem(
-      'showPublicationStatusOnCovers',
-      '封面连载状态',
-      'tag',
-      SettingsControl.toggle,
-    ),
-    SettingsItem(
-      'seriesReadingStatusSource',
-      '作品阅读状况',
-      'book.closed',
-      SettingsControl.choice,
-      options: {'local': '漫笺阅读记录', 'bangumi': 'Bangumi 收藏'},
-    ),
-    SettingsItem(
-      'seriesVolumeCountMode',
-      '库内卷数统计',
-      'number',
-      SettingsControl.choice,
-      options: {'allEditions': '累计所有版本', 'largestEdition': '取卷数最多的版本'},
-    ),
-    SettingsItem(
-      'communityTagVisibility',
-      '社区标签',
-      'tag',
-      SettingsControl.choice,
-      options: {
-        'automatic': '自动（有个人标签时隐藏）',
-        'alwaysShow': '始终显示',
-        'alwaysHide': '始终隐藏',
-      },
-    ),
-    SettingsItem(
-      'communityTagLimit',
-      'Bangumi 社区标签数量',
-      'tag',
-      SettingsControl.choice,
-      options: {
-        'five': '5 个',
-        'eight': '8 个',
-        'ten': '10 个',
-        'fifteen': '15 个',
-        'twenty': '20 个',
-        'all': '全部',
-      },
-      detail: '限制作品详情中显示的 Bangumi 社区标签数量。',
-    ),
-  ], description: '主页和书库的封面尺寸分别设置。'),
+  SettingsSection(
+    'library',
+    SettingsCategory.general,
+    tr('书库与作品'),
+    [
+      SettingsItem(
+        'libraryCoverWidth',
+        tr('书库封面尺寸'),
+        'rectangle.portrait',
+        SettingsControl.choice,
+        options: {
+          '128': tr('小'),
+          '160': tr('中'),
+          '200': tr('大'),
+          '240': tr('特大'),
+        },
+      ),
+      SettingsItem(
+        'sidebarIconsOnly',
+        tr('侧栏只显示图标'),
+        'sidebar.left',
+        SettingsControl.toggle,
+      ),
+      SettingsItem(
+        'homeLayout',
+        tr('主页布局'),
+        'house',
+        SettingsControl.choice,
+        options: {
+          for (final layout in HomeLayout.values) layout.name: layout.label,
+        },
+      ),
+      SettingsItem(
+        'homeCoverWidth',
+        tr('主页封面尺寸'),
+        'rectangle.portrait',
+        SettingsControl.choice,
+        options: {
+          '128': tr('小'),
+          '160': tr('中'),
+          '200': tr('大'),
+          '240': tr('特大'),
+        },
+        detail: tr('适用于主页的封面书架区域。'),
+      ),
+      SettingsItem(
+        'showHomeComicTitles',
+        tr('主页显示漫画名称'),
+        'textformat',
+        SettingsControl.toggle,
+        detail: tr('控制其他封面布局的作品名。桌面封面书架和紧凑列表始终显示作品名。'),
+      ),
+      SettingsItem(
+        'homeProgressStyle',
+        tr('主页阅读进度'),
+        'chart.bar',
+        SettingsControl.choice,
+        options: {'bar': tr('进度条与页码'), 'percentage': tr('百分比')},
+        detail: tr('桌面封面书架始终显示细进度条。选「进度条与页码」可悬停续读卡查看页码。'),
+      ),
+      SettingsItem(
+        'showPublicationStatusOnCovers',
+        tr('封面连载状态'),
+        'tag',
+        SettingsControl.toggle,
+      ),
+      SettingsItem(
+        'seriesReadingStatusSource',
+        tr('作品阅读状况'),
+        'book.closed',
+        SettingsControl.choice,
+        options: {'local': tr('漫笺阅读记录'), 'bangumi': tr('Bangumi 收藏')},
+      ),
+      SettingsItem(
+        'seriesVolumeCountMode',
+        tr('库内卷数统计'),
+        'number',
+        SettingsControl.choice,
+        options: {
+          'allEditions': tr('累计所有版本'),
+          'largestEdition': tr('取卷数最多的版本'),
+        },
+      ),
+      SettingsItem(
+        'communityTagVisibility',
+        tr('社区标签'),
+        'tag',
+        SettingsControl.choice,
+        options: {
+          'automatic': tr('自动（有个人标签时隐藏）'),
+          'alwaysShow': tr('始终显示'),
+          'alwaysHide': tr('始终隐藏'),
+        },
+      ),
+      SettingsItem(
+        'communityTagLimit',
+        tr('Bangumi 社区标签数量'),
+        'tag',
+        SettingsControl.choice,
+        options: {
+          'five': tr('5 个'),
+          'eight': tr('8 个'),
+          'ten': tr('10 个'),
+          'fifteen': tr('15 个'),
+          'twenty': tr('20 个'),
+          'all': tr('全部'),
+        },
+        detail: tr('限制作品详情中显示的 Bangumi 社区标签数量。'),
+      ),
+    ],
+    description: tr('主页和书库的封面尺寸分别设置。'),
+  ),
   SettingsSection(
     'series',
     SettingsCategory.general,
-    '系列详情',
+    tr('系列详情'),
     [
       SettingsItem(
         'seriesDetailStyle',
-        '详情样式',
+        tr('详情样式'),
         'rectangle.on.rectangle',
         SettingsControl.choice,
         options: {
           for (final style in SeriesDetailStyle.values) style.name: style.label,
         },
-        detail: '经典详情保留资料栏；沉浸详情按阅读、资源、资料和笔记分为四页。',
+        detail: tr('经典详情保留资料栏；沉浸详情按阅读、资源、资料和笔记分为四页。'),
       ),
       SettingsItem(
         'seriesVolumesPerPage',
-        '每页卷册数',
+        tr('每页卷册数'),
         'number',
         SettingsControl.choice,
-        options: {'10': '10 卷', '20': '20 卷', '50': '50 卷', '100': '100 卷'},
+        options: {
+          '10': tr('10 卷'),
+          '20': tr('20 卷'),
+          '50': tr('50 卷'),
+          '100': tr('100 卷'),
+        },
       ),
       SettingsItem(
         'seriesVolumeLayout',
-        '卷册布局',
+        tr('卷册布局'),
         'rectangle.grid.1x2',
         SettingsControl.choice,
         options: {
           for (final layout in SeriesVolumeLayout.values)
             layout.name: layout.label,
         },
-        detail: '用于经典详情及「卷册与资源」；阅读首页的卷册封面尺寸单独保存。',
+        detail: tr('用于经典详情及「卷册与资源」；阅读首页的卷册封面尺寸单独保存。'),
       ),
       SettingsItem(
         'volumeReadingStyle',
-        '卷册阅读状态',
+        tr('卷册阅读状态'),
         'circlebadge',
         SettingsControl.choice,
-        options: {'buttons': '状态按钮', 'tinted': '背景色与文字'},
+        options: {'buttons': tr('状态按钮'), 'tinted': tr('背景色与文字')},
       ),
       SettingsItem(
         'seriesDescriptionPosition',
-        '作品简介',
+        tr('作品简介'),
         'text.alignleft',
         SettingsControl.choice,
         options: {
-          'aboveVolumes': '卷册列表上方',
-          'belowVolumes': '卷册列表下方',
-          'hidden': '隐藏',
+          'aboveVolumes': tr('卷册列表上方'),
+          'belowVolumes': tr('卷册列表下方'),
+          'hidden': tr('隐藏'),
         },
-        detail: '位置用于经典详情；阅读首页显示简短简介，也遵循「隐藏」设置。',
+        detail: tr('位置用于经典详情；阅读首页显示简短简介，也遵循「隐藏」设置。'),
       ),
       SettingsItem(
         'seriesResourceOverviewPosition',
-        '资源概览',
+        tr('资源概览'),
         'square.stack',
         SettingsControl.choice,
         options: {
-          'aboveVolumes': '卷册列表上方',
-          'belowVolumes': '卷册列表下方',
-          'hidden': '隐藏',
+          'aboveVolumes': tr('卷册列表上方'),
+          'belowVolumes': tr('卷册列表下方'),
+          'hidden': tr('隐藏'),
         },
-        detail: '位置用于经典详情；沉浸详情的资源概览集中在「卷册与资源」。',
+        detail: tr('位置用于经典详情；沉浸详情的资源概览集中在「卷册与资源」。'),
       ),
     ],
-    description: '「卷册与资源」的自适应卡片随可用宽度显示一至四列。按卷号排序时，同卷的相邻版本尽量放在同一页。',
+    description: tr('「卷册与资源」的自适应卡片随可用宽度显示一至四列。按卷号排序时，同卷的相邻版本尽量放在同一页。'),
   ),
-  SettingsSection('about', SettingsCategory.general, '关于', [
+  SettingsSection('about', SettingsCategory.general, tr('关于'), [
     SettingsItem(
       'appVersion',
-      '当前版本',
+      tr('当前版本'),
       'info.circle',
       SettingsControl.action,
-      detail: '漫笺 $manjianVersionDisplay',
-      button: '复制信息',
+      detail: trf('漫笺 {version}', {'version': manjianVersionDisplay}),
+      button: tr('复制信息'),
     ),
     SettingsItem(
       'thirdPartyLicenses',
-      '第三方许可',
+      tr('第三方许可'),
       'doc.text',
       SettingsControl.action,
-      detail: '查看依赖组件的许可与资源出处。',
-      button: '查看…',
+      detail: tr('查看依赖组件的许可与资源出处。'),
+      button: tr('查看…'),
       opensLibraryDialog: true,
     ),
   ]),
   SettingsSection(
     'reading',
     SettingsCategory.reading,
-    '默认阅读方式',
+    tr('默认阅读方式'),
     [
       SettingsItem(
         'reader.fit',
-        '页面适应',
+        tr('页面适应'),
         'arrow.up.left.and.arrow.down.right',
         SettingsControl.choice,
-        options: {'page': '整页', 'height': '适合高度', 'width': '适合宽度'},
+        options: {'page': tr('整页'), 'height': tr('适合高度'), 'width': tr('适合宽度')},
       ),
       SettingsItem(
         'reader.layout',
-        '翻页方式',
+        tr('翻页方式'),
         'doc.on.doc',
         SettingsControl.choice,
         options: {
-          'horizontal': '横向翻页',
-          'vertical': '纵向翻页',
-          'continuous': '连续滚动',
+          'horizontal': tr('横向翻页'),
+          'vertical': tr('纵向翻页'),
+          'continuous': tr('连续滚动'),
         },
       ),
       SettingsItem(
         'reader.turnEffect',
-        '翻页特效',
+        tr('翻页特效'),
         'book.pages',
         SettingsControl.choice,
-        options: {'slide': '滑动', 'curl': '仿真翻页', 'fade': '淡入淡出', 'none': '无特效'},
+        options: {
+          'slide': tr('滑动'),
+          'curl': tr('仿真翻页'),
+          'fade': tr('淡入淡出'),
+          'none': tr('无特效'),
+        },
       ),
       SettingsItem(
         'reader.direction',
-        '阅读方向',
+        tr('阅读方向'),
         'arrow.left.and.right',
         SettingsControl.choice,
         options: {
-          'document': '跟随原作',
-          'rightToLeft': '从右往左',
-          'leftToRight': '从左往右',
+          'document': tr('跟随原作'),
+          'rightToLeft': tr('从右往左'),
+          'leftToRight': tr('从左往右'),
         },
       ),
     ],
-    description: '默认值只用于未单独设置偏好的作品；系列与文件夹的专属设置继续优先。',
+    description: tr('默认值只用于未单独设置偏好的作品；系列与文件夹的专属设置继续优先。'),
   ),
-  SettingsSection('readerControls', SettingsCategory.reading, '阅读工具栏', [
+  SettingsSection('readerControls', SettingsCategory.reading, tr('阅读工具栏'), [
     SettingsItem(
       'readerControlsAutoHideSeconds',
-      '工具栏自动隐藏',
+      tr('工具栏自动隐藏'),
       'timer',
       SettingsControl.choice,
-      options: {'2': '2 秒', '3': '3 秒', '5': '5 秒', '10': '10 秒'},
-      detail: '在 Mac 上打开阅读器时，或点击画面中央显示工具栏后，经过这段空闲时间自动隐藏。',
+      options: {
+        '2': tr('2 秒'),
+        '3': tr('3 秒'),
+        '5': tr('5 秒'),
+        '10': tr('10 秒'),
+      },
+      detail: tr('在 Mac 上打开阅读器时，或点击画面中央显示工具栏后，经过这段空闲时间自动隐藏。'),
     ),
   ]),
-  SettingsSection('readingContinuation', SettingsCategory.reading, '跨卷阅读', [
+  SettingsSection('readingContinuation', SettingsCategory.reading, tr('跨卷阅读'), [
     SettingsItem(
       'continueOnLocalVolumeEndTurn',
       continueOnLocalVolumeEndTurnLabel,
@@ -469,204 +520,213 @@ final settingsSections = <SettingsSection>[
   SettingsSection(
     'pages',
     SettingsCategory.reading,
-    '页面显示',
+    tr('页面显示'),
     [
-      SettingsItem('reader.doublePage', '双页显示', 'book', SettingsControl.toggle),
+      SettingsItem(
+        'reader.doublePage',
+        tr('双页显示'),
+        'book',
+        SettingsControl.toggle,
+      ),
       SettingsItem(
         'reader.coverAlone',
-        '封面独立显示',
+        tr('封面独立显示'),
         'book.closed',
         SettingsControl.toggle,
       ),
       SettingsItem(
         'reader.splitWide',
-        '宽页分半',
+        tr('宽页分半'),
         'rectangle.split.2x1',
         SettingsControl.toggle,
       ),
       SettingsItem(
         'reader.swapSplitHalves',
-        '交换分半顺序',
+        tr('交换分半顺序'),
         'arrow.left.arrow.right',
         SettingsControl.toggle,
       ),
       SettingsItem(
         'reader.tone',
-        '页面色调',
+        tr('页面色调'),
         'paintpalette',
         SettingsControl.choice,
-        options: {'original': '原色', 'paper': '暖纸', 'kindle': '仿 Kindle'},
+        options: {
+          'original': tr('原色'),
+          'paper': tr('暖纸'),
+          'kindle': tr('仿 Kindle'),
+        },
       ),
       SettingsItem(
         'reader.brightness',
-        '画面亮度',
+        tr('画面亮度'),
         'sun.max',
         SettingsControl.slider,
       ),
       SettingsItem(
         'reader.annotationDisplay',
-        '笔记标注显示',
+        tr('笔记标注显示'),
         'rectangle.dashed',
         SettingsControl.choice,
         options: {
           for (final mode in ReaderAnnotationDisplay.values)
             mode.name: mode.label,
         },
-        detail: '默认应用于未单独设置标注显示的作品。',
+        detail: tr('默认应用于未单独设置标注显示的作品。'),
       ),
     ],
-    description: '画面亮度仅调整漫笺阅读画面，不改变 Mac 屏幕亮度或系统自动亮度。',
+    description: tr('画面亮度仅调整漫笺阅读画面，不改变 Mac 屏幕亮度或系统自动亮度。'),
   ),
-  SettingsSection('translation', SettingsCategory.reading, '翻译与日文阅读辅助', [
+  SettingsSection('translation', SettingsCategory.reading, tr('翻译与日文阅读辅助'), [
     SettingsItem(
       'deeplSettings',
-      'DeepL 翻译',
+      tr('DeepL 翻译'),
       'character.bubble',
       SettingsControl.action,
-      detail: '选择 DeepL API Free 或 Pro，管理 API 密钥。',
-      button: '配置 DeepL…',
+      detail: tr('选择 DeepL API Free 或 Pro，管理 API 密钥。'),
+      button: tr('配置 DeepL…'),
       opensLibraryDialog: true,
     ),
     SettingsItem(
       'aiTranslationSettings',
-      'AI 翻译与讲解',
+      tr('AI 翻译与讲解'),
       'sparkles',
       SettingsControl.action,
-      detail: '配置 DeepSeek 或兼容服务的 API 地址、模型、密钥和提示词。',
-      button: '配置 AI 服务…',
+      detail: tr('配置 DeepSeek 或兼容服务的 API 地址、模型、密钥和提示词。'),
+      button: tr('配置 AI 服务…'),
       opensLibraryDialog: true,
     ),
   ]),
-  SettingsSection('accounts', SettingsCategory.accounts, '连接服务', [
+  SettingsSection('accounts', SettingsCategory.accounts, tr('连接服务'), [
     SettingsItem(
       'accounts',
-      '网盘账号',
+      tr('网盘账号'),
       'cloud',
       SettingsControl.action,
-      detail: '连接网盘，在「网盘来源」浏览漫画。',
-      button: '管理网盘账号',
+      detail: tr('连接网盘，在「网盘来源」浏览漫画。'),
+      button: tr('管理网盘账号'),
     ),
     SettingsItem(
       'opdsConnections',
-      'OPDS 在线书库',
+      tr('OPDS 在线书库'),
       'globe',
       SettingsControl.action,
-      detail: '添加连接、修改名称、更新登录凭据或断开连接。',
-      button: '管理连接…',
+      detail: tr('添加连接、修改名称、更新登录凭据或断开连接。'),
+      button: tr('管理连接…'),
       opensLibraryDialog: true,
     ),
     SettingsItem(
       'bangumi',
-      'Bangumi 账号',
+      tr('Bangumi 账号'),
       'star',
       SettingsControl.action,
-      detail: '查看收藏、个人标签和追读进度。',
-      button: '管理 Bangumi',
+      detail: tr('查看收藏、个人标签和追读进度。'),
+      button: tr('管理 Bangumi'),
     ),
     SettingsItem(
       'kindle',
-      '发送到 Kindle',
+      tr('发送到 Kindle'),
       'paperplane',
       SettingsControl.action,
-      detail: '使用 QQ 邮箱授权码发送漫画 EPUB。',
-      button: '配置发件',
+      detail: tr('使用 QQ 邮箱授权码发送漫画 EPUB。'),
+      button: tr('配置发件'),
     ),
   ]),
-  SettingsSection('sync', SettingsCategory.data, '同步与迁移', [
+  SettingsSection('sync', SettingsCategory.data, tr('同步与迁移'), [
     SettingsItem(
       'icloudDriveSync',
-      'iCloud Drive 同步',
+      tr('iCloud Drive 同步'),
       'icloud',
       SettingsControl.action,
-      detail: '同步 Mac 和 iPad 的书库、阅读进度、图文笔记。',
-      button: '管理 iCloud Drive 同步…',
+      detail: tr('同步 Mac 和 iPad 的书库、阅读进度、图文笔记。'),
+      button: tr('管理 iCloud Drive 同步…'),
     ),
     SettingsItem(
       'nutstoreSync',
-      '坚果云同步',
+      tr('坚果云同步'),
       'arrow.triangle.2.circlepath',
       SettingsControl.action,
-      detail: '同步书库、进度、笔记和来源配置。',
-      button: '管理坚果云同步…',
+      detail: tr('同步书库、进度、笔记和来源配置。'),
+      button: tr('管理坚果云同步…'),
     ),
     SettingsItem(
       'nutstoreSyncNow',
-      '立刻同步',
+      tr('立刻同步'),
       'arrow.clockwise',
       SettingsControl.action,
-      detail: '立即合并本机与远端的书库、进度、笔记和来源配置。',
-      button: '同步',
+      detail: tr('立即合并本机与远端的书库、进度、笔记和来源配置。'),
+      button: tr('同步'),
     ),
   ]),
   SettingsSection(
     'files',
     SettingsCategory.data,
-    '文件与存储',
+    tr('文件与存储'),
     [
       SettingsItem(
         'baiduUpload',
-        '百度网盘上传',
+        tr('百度网盘上传'),
         'icloud.and.arrow.up',
         SettingsControl.action,
-        detail: '设置上传目录，查看任务。',
-        button: '管理上传…',
+        detail: tr('设置上传目录，查看任务。'),
+        button: tr('管理上传…'),
       ),
       SettingsItem(
         'libraryFolders',
-        '资料文件夹',
+        tr('资料文件夹'),
         'folder',
         SettingsControl.action,
-        detail: '分别选择漫画下载位置和可直接打开的 Markdown 笔记目录。',
-        button: '管理资料文件夹…',
+        detail: tr('分别选择漫画下载位置和可直接打开的 Markdown 笔记目录。'),
+        button: tr('管理资料文件夹…'),
       ),
       SettingsItem(
         'localStorage',
-        '空间占用与缓存',
+        tr('空间占用与缓存'),
         'externaldrive',
         SettingsControl.action,
-        detail: '查看存储占用、设置自动缓存上限或手动清理缓存。',
-        button: '管理存储…',
+        detail: tr('查看存储占用、设置自动缓存上限或手动清理缓存。'),
+        button: tr('管理存储…'),
       ),
       SettingsItem(
         'privacySpace',
-        '隐藏的作品',
+        tr('隐藏的作品'),
         'lock',
         SettingsControl.action,
-        detail: '输入 PIN 后查看隐藏的作品。',
-        button: '打开…',
+        detail: tr('输入 PIN 后查看隐藏的作品。'),
+        button: tr('打开…'),
       ),
     ],
-    description: '外挂资料在单本「整理章节与资料」中管理。远端核验只做有界抽样，不能开启整本校验。',
+    description: tr('外挂资料在单本「整理章节与资料」中管理。远端核验只做有界抽样，不能开启整本校验。'),
   ),
-  SettingsSection('backup', SettingsCategory.data, '备份与恢复', [
+  SettingsSection('backup', SettingsCategory.data, tr('备份与恢复'), [
     SettingsItem(
       'backup',
-      '完整资料库',
+      tr('完整资料库'),
       'archivebox',
       SettingsControl.action,
-      detail: '备份书库、进度、笔记和设置。',
-      button: '备份与恢复…',
+      detail: tr('备份书库、进度、笔记和设置。'),
+      button: tr('备份与恢复…'),
     ),
     SettingsItem(
       'notes',
-      '笔记独立备份',
+      tr('笔记独立备份'),
       'doc.text',
       SettingsControl.action,
-      detail: '备份笔记及其附件。',
-      button: '前往笔记…',
+      detail: tr('备份笔记及其附件。'),
+      button: tr('前往笔记…'),
     ),
   ]),
-  SettingsSection('automation', SettingsCategory.data, '自动化', [
+  SettingsSection('automation', SettingsCategory.data, tr('自动化'), [
     SettingsItem(
       'agentSettings',
-      'Agent 接入',
+      tr('Agent 接入'),
       'command',
       SettingsControl.action,
-      detail: '仅向已授权的本机客户端开放书库操作。',
-      button: '管理 Agent 接入…',
+      detail: tr('仅向已授权的本机客户端开放书库操作。'),
+      button: tr('管理 Agent 接入…'),
     ),
   ]),
-  SettingsSection('appShortcuts', SettingsCategory.shortcuts, '应用快捷键', [
+  SettingsSection('appShortcuts', SettingsCategory.shortcuts, tr('应用快捷键'), [
     for (final action in AppShortcut.values)
       if (action.reader == null)
         SettingsItem(
@@ -679,7 +739,7 @@ final settingsSections = <SettingsSection>[
   SettingsSection(
     'readerShortcuts',
     SettingsCategory.shortcuts,
-    '阅读快捷键',
+    tr('阅读快捷键'),
     [
       for (final action in AppShortcut.values)
         if (action.reader != null)
@@ -690,25 +750,25 @@ final settingsSections = <SettingsSection>[
             SettingsControl.shortcut,
           ),
     ],
-    description: '默认翻页方向随漫画的阅读方向切换。每项可单独更改、停用或恢复默认。',
+    description: tr('默认翻页方向随漫画的阅读方向切换。每项可单独更改、停用或恢复默认。'),
   ),
-  SettingsSection('help', SettingsCategory.help, '帮助与指南', [
+  SettingsSection('help', SettingsCategory.help, tr('帮助与指南'), [
     SettingsItem(
       'userGuide',
-      '应用内使用说明',
+      tr('应用内使用说明'),
       'book',
       SettingsControl.action,
-      detail: '离线查阅导入、阅读、整理、笔记、同步与备份等操作。',
-      button: '查看指南…',
+      detail: tr('离线查阅导入、阅读、整理、笔记、同步与备份等操作。'),
+      button: tr('查看指南…'),
       opensLibraryDialog: true,
     ),
     SettingsItem(
       'guideWebsite',
-      '说明网站',
+      tr('说明网站'),
       'arrow.up.right.square',
       SettingsControl.action,
-      detail: '在浏览器查看图文指南。私密站点需有访问权限的 ChatGPT 账号。',
-      button: '打开网站',
+      detail: tr('在浏览器查看图文指南。私密站点需有访问权限的 ChatGPT 账号。'),
+      button: tr('打开网站'),
     ),
   ]),
 ];
@@ -719,12 +779,12 @@ SettingsItem? settingFor(String id) => settingsSections
     .firstOrNull;
 
 String settingsCategoryLabel(SettingsCategory category) => switch (category) {
-  SettingsCategory.general => '通用',
-  SettingsCategory.reading => '阅读',
-  SettingsCategory.accounts => '账号',
-  SettingsCategory.data => '数据',
-  SettingsCategory.shortcuts => '快捷键',
-  SettingsCategory.help => '帮助',
+  SettingsCategory.general => tr('通用'),
+  SettingsCategory.reading => tr('阅读'),
+  SettingsCategory.accounts => tr('账号'),
+  SettingsCategory.data => tr('数据'),
+  SettingsCategory.shortcuts => tr('快捷键'),
+  SettingsCategory.help => tr('帮助'),
 };
 
 /// One validated write path for either presenter. The stores persist before
@@ -776,6 +836,7 @@ class SettingsMutations {
       return action.display(preferences.shortcuts);
     }
     return switch (id) {
+      'language' => preferences.language.name,
       'appearance' => preferences.theme.name,
       'skin' => preferences.skin.name,
       'liquidGlass' => preferences.liquidGlass,
@@ -815,7 +876,7 @@ class SettingsMutations {
     if (spec == null ||
         !spec.available ||
         spec.control == SettingsControl.action) {
-      throw const FormatException('无法识别的设置');
+      throw FormatException(tr('无法识别的设置'));
     }
     Object? normalized = value;
     switch (spec.control) {
@@ -824,24 +885,24 @@ class SettingsMutations {
           'libraryCoverWidth' || 'homeCoverWidth' when value is num =>
             value.isFinite && value == value.toInt()
                 ? value.toInt().toString()
-                : throw const FormatException('设置值无效'),
+                : throw FormatException(tr('设置值无效')),
           'seriesVolumesPerPage' when value is int => value.toString(),
           _ => value,
         };
         if (normalized is! String || !spec.options.containsKey(normalized)) {
-          throw const FormatException('设置值无效');
+          throw FormatException(tr('设置值无效'));
         }
       case SettingsControl.toggle:
-        if (value is! bool) throw const FormatException('设置值无效');
+        if (value is! bool) throw FormatException(tr('设置值无效'));
       case SettingsControl.slider:
         if (value is! num || !value.isFinite || value < .2 || value > 1) {
-          throw const FormatException('亮度值无效');
+          throw FormatException(tr('亮度值无效'));
         }
       case SettingsControl.shortcut:
         app.setShortcut(AppShortcut.forSetting(id)!, value);
         return null;
       case SettingsControl.action:
-        throw const FormatException('此项目不是可写设置');
+        throw FormatException(tr('此项目不是可写设置'));
     }
     if (id.startsWith('reader.')) {
       final key = id.substring(7);
@@ -865,6 +926,8 @@ class SettingsMutations {
       );
     }
     switch (id) {
+      case 'language':
+        app.setLanguage(AppLanguagePreference.parse(normalized));
       case 'appearance':
         app.setTheme(ThemeMode.values.byName(normalized as String));
       case 'skin':
@@ -938,7 +1001,7 @@ class SettingsMutations {
       case 'showPublicationStatusOnCovers':
         app.setShowPublicationStatusOnCovers(normalized as bool);
       default:
-        throw const FormatException('无法识别的设置');
+        throw FormatException(tr('无法识别的设置'));
     }
     return null;
   }

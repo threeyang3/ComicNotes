@@ -1,6 +1,7 @@
 import 'dart:typed_data';
 
 import 'package:comicnotes_documents/comicnotes_documents.dart';
+import 'package:comicnotes_l10n/comicnotes_l10n.dart';
 import 'package:crypto/crypto.dart';
 
 import 'content_search_store.dart';
@@ -8,6 +9,9 @@ import 'content_search_store.dart';
 final class ContentSearchTargetUnavailable extends ComicDocumentException {
   const ContentSearchTargetUnavailable()
     : super('这条正文结果的原文件或页面已变化，请重新打开原文收录后再搜索。');
+
+  @override
+  String get message => tr(super.message);
 }
 
 /// Verify only the explicitly selected result. OCR reads its one original page
@@ -24,26 +28,26 @@ Future<Uint8List?> verifyContentSearchTarget(
       document.fingerprint != target.fingerprint ||
       target.pageIndex < 0 ||
       target.pageIndex >= document.pageCount) {
-    throw const ContentSearchTargetUnavailable();
+    throw ContentSearchTargetUnavailable();
   }
   if (target.kind == ContentSearchKind.epub) {
     final publication = document.epubPublication;
     if (publication == null ||
         target.pageIndex >= publication.spine.length ||
         publication.spine[target.pageIndex].path != target.unitKey) {
-      throw const ContentSearchTargetUnavailable();
+      throw ContentSearchTargetUnavailable();
     }
     return null;
   }
   if (target.pageId == null ||
       document.pageAt(target.pageIndex).id.value != target.pageId ||
       target.unitKey != target.pageId) {
-    throw const ContentSearchTargetUnavailable();
+    throw ContentSearchTargetUnavailable();
   }
   final bytes = await document.readPage(target.pageIndex);
   checkActive();
   if (sha256.convert(bytes).toString() != target.contentDigest) {
-    throw const ContentSearchTargetUnavailable();
+    throw ContentSearchTargetUnavailable();
   }
   return bytes;
 }

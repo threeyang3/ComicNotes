@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:comicnotes_annotations/comicnotes_annotations.dart';
 import 'package:comicnotes_core/comicnotes_core.dart';
 import 'package:comicnotes_design/comicnotes_design.dart';
+import 'package:comicnotes_l10n/comicnotes_l10n.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 
@@ -195,7 +196,7 @@ class _SeriesWorkspaceNotesState extends State<SeriesWorkspaceNotes> {
           children: [
             Expanded(
               child: Text(
-                widget.compact ? '最近的笔记' : '笔记与书签',
+                widget.compact ? tr('最近的笔记') : tr('笔记与书签'),
                 style: CNTypography.headline.copyWith(
                   color: palette.textPrimary,
                 ),
@@ -204,7 +205,7 @@ class _SeriesWorkspaceNotesState extends State<SeriesWorkspaceNotes> {
             if (widget.compact && widget.onShowAll != null)
               IconButton(
                 key: const ValueKey('series-notes-show-all'),
-                tooltip: '查看全部',
+                tooltip: tr('查看全部'),
                 style: iconStyle,
                 onPressed: widget.onShowAll,
                 icon: const CNSystemSymbol(
@@ -215,7 +216,7 @@ class _SeriesWorkspaceNotesState extends State<SeriesWorkspaceNotes> {
               ),
             IconButton(
               key: const ValueKey('series-notes-refresh'),
-              tooltip: '刷新笔记',
+              tooltip: tr('刷新笔记'),
               style: iconStyle,
               onPressed: _refresh,
               icon: const Icon(CupertinoIcons.arrow_clockwise, size: 16),
@@ -243,8 +244,8 @@ class _SeriesWorkspaceNotesState extends State<SeriesWorkspaceNotes> {
                       key: const ValueKey('series-notes-kind'),
                       segments: [
                         for (final (value, label) in [
-                          (false, '笔记'),
-                          (true, '书签'),
+                          (false, tr('笔记')),
+                          (true, tr('书签')),
                         ])
                           ButtonSegment(
                             value: value,
@@ -282,7 +283,7 @@ class _SeriesWorkspaceNotesState extends State<SeriesWorkspaceNotes> {
                         maxLength: 256,
                         decoration: cnSearchDecoration(
                           context,
-                          hint: '搜索这部作品的笔记或标签',
+                          hint: tr('搜索这部作品的笔记或标签'),
                           onClear: value.text.isEmpty
                               ? null
                               : () {
@@ -303,7 +304,7 @@ class _SeriesWorkspaceNotesState extends State<SeriesWorkspaceNotes> {
           Padding(
             padding: const EdgeInsets.symmetric(vertical: 16),
             child: Text(
-              '暂时无法读取笔记，请刷新重试。',
+              tr('暂时无法读取笔记，请刷新重试。'),
               style: CNTypography.bodySecondary.copyWith(
                 color: palette.textSecondary,
               ),
@@ -314,10 +315,10 @@ class _SeriesWorkspaceNotesState extends State<SeriesWorkspaceNotes> {
             padding: const EdgeInsets.symmetric(vertical: 16),
             child: Text(
               _query.isNotEmpty
-                  ? '没有找到符合条件的记录。'
+                  ? tr('没有找到符合条件的记录。')
                   : _bookmarks
-                  ? '这部作品还没有书签。'
-                  : '阅读时记下的想法，会出现在这里。',
+                  ? tr('这部作品还没有书签。')
+                  : tr('阅读时记下的想法，会出现在这里。'),
               style: CNTypography.bodySecondary.copyWith(
                 color: palette.textSecondary,
               ),
@@ -362,7 +363,7 @@ class _SeriesWorkspaceNotesState extends State<SeriesWorkspaceNotes> {
             children: [
               IconButton(
                 key: const ValueKey('series-notes-previous'),
-                tooltip: '上一页笔记',
+                tooltip: tr('上一页笔记'),
                 style: iconStyle,
                 onPressed: _page == 0
                     ? null
@@ -373,14 +374,14 @@ class _SeriesWorkspaceNotesState extends State<SeriesWorkspaceNotes> {
                 icon: const Icon(CupertinoIcons.chevron_left, size: 16),
               ),
               Text(
-                '第 ${_page + 1} 页',
+                trf('第 {page} 页', {'page': _page + 1}),
                 style: CNTypography.bodySecondary.copyWith(
                   color: palette.textSecondary,
                 ),
               ),
               IconButton(
                 key: const ValueKey('series-notes-next'),
-                tooltip: '下一页笔记',
+                tooltip: tr('下一页笔记'),
                 style: iconStyle,
                 onPressed: !_hasMore
                     ? null
@@ -419,7 +420,7 @@ class _NoteRow extends StatelessWidget {
     final body = note.body.trim();
     final publication = note.source?.publicationTitle.trim() ?? '';
     final position = note.pageIndex == null
-        ? '原阅读页'
+        ? tr('原阅读页')
         : 'P.${note.pageIndex! + 1}';
     return InkWell(
       onTap: onPressed,
@@ -456,8 +457,8 @@ class _NoteRow extends StatelessWidget {
                           : body.isNotEmpty
                           ? body
                           : note.kind == AnnotationKind.bookmark
-                          ? '书签'
-                          : '图片摘录',
+                          ? tr('书签')
+                          : tr('图片摘录'),
                       maxLines: compact ? 2 : 3,
                       overflow: TextOverflow.ellipsis,
                       style: CNTypography.body.copyWith(

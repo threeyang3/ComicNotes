@@ -15,6 +15,7 @@ import 'web_favorites.dart';
 import 'web_offline_library.dart';
 import 'web_reading_history.dart';
 import 'web_source_catalog.dart';
+import 'package:comicnotes_l10n/comicnotes_l10n.dart';
 
 export 'official_comic_reader.dart'
     show OfficialComicReader, OfficialWebViewPolicy;
@@ -56,11 +57,11 @@ class _WebComicScreenState extends State<WebComicScreen> {
       context: context,
       builder: (context) => StatefulBuilder(
         builder: (context, update) => CNDialog(
-          title: const Text('打开作品链接'),
+          title: Text(tr('打开作品链接')),
           content: TextField(
             autofocus: true,
             keyboardType: TextInputType.url,
-            decoration: const InputDecoration(labelText: '拷贝漫画或包子漫画的网址'),
+            decoration: InputDecoration(labelText: tr('拷贝漫画或包子漫画的网址')),
             onChanged: (value) => update(() {
               final uri = Uri.tryParse(value.trim());
               address =
@@ -75,13 +76,13 @@ class _WebComicScreenState extends State<WebComicScreen> {
           actions: [
             TextButton(
               onPressed: () => Navigator.pop(context),
-              child: const Text('取消'),
+              child: Text(tr('取消')),
             ),
             FilledButton(
               onPressed: address == null
                   ? null
                   : () => Navigator.pop(context, address),
-              child: const Text('打开'),
+              child: Text(tr('打开')),
             ),
           ],
         ),
@@ -131,8 +132,8 @@ class _WebComicScreenState extends State<WebComicScreen> {
       if (choice == 'file') {
         final file = await openFile(
           acceptedTypeGroups: [
-            const XTypeGroup(
-              label: 'Venera 书源',
+            XTypeGroup(
+              label: tr('Venera 书源'),
               extensions: ['js'],
               uniformTypeIdentifiers: [
                 'com.netscape.javascript-source',
@@ -144,7 +145,7 @@ class _WebComicScreenState extends State<WebComicScreen> {
         );
         if (file == null) return;
         if (await file.length() > maxSourceScriptBytes) {
-          throw const FormatException('书源脚本超过 1 MiB。');
+          throw FormatException(tr('书源脚本超过 1 MiB。'));
         }
         script = await file.readAsString();
       } else {
@@ -157,9 +158,11 @@ class _WebComicScreenState extends State<WebComicScreen> {
       if (widget.store.sources.any((r) => r['id'] == meta['key'])) {
         final replace = await cnConfirm(
           context,
-          title: '更新同名书源？',
-          message: '将替换「${meta['name']}」的脚本并保留阅读记录。',
-          confirm: '替换',
+          title: tr('更新同名书源？'),
+          message: trf('将替换「{metaName}」的脚本并保留阅读记录。', {
+            'metaName': meta['name'],
+          }),
+          confirm: tr('替换'),
         );
         if (!mounted || !replace) return;
       }
@@ -243,7 +246,7 @@ class _WebComicScreenState extends State<WebComicScreen> {
         .firstOrNull;
     final preset = BuiltInWebSource.forId(source);
     if (installed == null && preset == null) {
-      cnShowNotice(from, const CNNotice(title: '该漫画源已被移除，请重新导入后再打开。'));
+      cnShowNotice(from, CNNotice(title: tr('该漫画源已被移除，请重新导入后再打开。')));
       return Future.value();
     }
     return _open(
@@ -280,8 +283,10 @@ class _WebComicScreenState extends State<WebComicScreen> {
   Future<void> _remove(String id, String title, {required bool builtIn}) async {
     final confirmed = await cnConfirm(
       context,
-      title: builtIn ? '移除本地脚本？' : '移除书源？',
-      message: builtIn ? '下次打开将使用漫笺提供的书源，阅读进度会保留在本机。' : '「$title」的阅读进度会保留在本机。',
+      title: builtIn ? tr('移除本地脚本？') : tr('移除书源？'),
+      message: builtIn
+          ? tr('下次打开将使用漫笺提供的书源，阅读进度会保留在本机。')
+          : trf('「{title}」的阅读进度会保留在本机。', {'title': title}),
       confirm: '移除',
       destructive: true,
     );
@@ -322,12 +327,12 @@ class _WebComicScreenState extends State<WebComicScreen> {
       backgroundColor: CNPalette.of(context).canvas,
       appBar: webComicBar(context, '在线漫画', [
         IconButton(
-          tooltip: '阅读历史',
+          tooltip: tr('阅读历史'),
           onPressed: _busy ? null : _history,
           icon: const Icon(CupertinoIcons.clock),
         ),
         IconButton(
-          tooltip: '打开作品链接',
+          tooltip: tr('打开作品链接'),
           onPressed: _busy ? null : _openLink,
           icon: const Icon(CupertinoIcons.link),
         ),
@@ -342,7 +347,7 @@ class _WebComicScreenState extends State<WebComicScreen> {
                 )
               : null,
           icon: Icon(CupertinoIcons.plus, size: compact ? 14 : 18),
-          label: const Text('导入书源'),
+          label: Text(tr('导入书源')),
         ),
       ]),
       body: SafeArea(
@@ -350,9 +355,9 @@ class _WebComicScreenState extends State<WebComicScreen> {
         child: Column(
           children: [
             if (_busy)
-              const LinearProgressIndicator(
+              LinearProgressIndicator(
                 minHeight: 2,
-                semanticsLabel: '正在加载书源',
+                semanticsLabel: tr('正在加载书源'),
               ),
             if (_error != null)
               Padding(padding: const EdgeInsets.all(16), child: Text(_error!)),
@@ -367,7 +372,7 @@ class _WebComicScreenState extends State<WebComicScreen> {
                         width: 52,
                         child: Icon(CupertinoIcons.star),
                       ),
-                      title: const Text('在线收藏'),
+                      title: Text(tr('在线收藏')),
                       trailing: const Icon(
                         CupertinoIcons.chevron_right,
                         size: 15,
@@ -390,13 +395,17 @@ class _WebComicScreenState extends State<WebComicScreen> {
                     return _sourceTile(
                       title: site.title,
                       subtitle: last == null
-                          ? '选章后在漫笺阅读'
-                          : '${last['title']} · ${last['chapter']} · 第 ${last['page'] + 1} 页',
+                          ? tr('选章后在漫笺阅读')
+                          : trf('{title} · {chapter} · 第 {page} 页', {
+                              'title': last['title'],
+                              'chapter': last['chapter'],
+                              'page': last['page'] + 1,
+                            }),
                       open: () => _openSite(site, start: site.home),
                       action: last == null
                           ? null
                           : IconButton(
-                              tooltip: '继续阅读',
+                              tooltip: tr('继续阅读'),
                               icon: const Icon(CupertinoIcons.book, size: 18),
                               onPressed: _busy ? null : () => _openSite(site),
                             ),
@@ -408,13 +417,15 @@ class _WebComicScreenState extends State<WebComicScreen> {
                   final title = source?['name'] as String? ?? preset!.title;
                   return _sourceTile(
                     title: title,
-                    subtitle: preset?.description ?? '版本 ${source!['version']}',
+                    subtitle:
+                        preset?.description ??
+                        trf('版本 {version}', {'version': source!['version']}),
                     open: () =>
                         _open(id, title: title, installed: source != null),
                     action: source == null
                         ? null
                         : IconButton(
-                            tooltip: preset == null ? '移除书源' : '移除本地脚本',
+                            tooltip: preset == null ? tr('移除书源') : tr('移除本地脚本'),
                             icon: const Icon(
                               CupertinoIcons.minus_circle,
                               size: 18,
@@ -454,7 +465,7 @@ class _SourceImportDialogState extends State<_SourceImportDialog> {
 
   @override
   Widget build(BuildContext context) => CNDialog(
-    title: const Text('导入 Venera 书源'),
+    title: Text(tr('导入 Venera 书源')),
     content: SizedBox(
       width: 420,
       child: SingleChildScrollView(
@@ -462,16 +473,16 @@ class _SourceImportDialogState extends State<_SourceImportDialog> {
           mainAxisSize: MainAxisSize.min,
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            const Text('书源脚本会在本机运行并访问网站。请选择信任的 .js 文件或填写 HTTPS 脚本地址。'),
+            Text(tr('书源脚本会在本机运行并访问网站。请选择信任的 .js 文件或填写 HTTPS 脚本地址。')),
             const SizedBox(height: 12),
             TextField(
               controller: _url,
               onChanged: (_) => setState(() {}),
-              decoration: const InputDecoration(labelText: '脚本地址'),
+              decoration: InputDecoration(labelText: tr('脚本地址')),
             ),
             TextButton(
               onPressed: () => Navigator.pop(context, 'file'),
-              child: const Text('选择本地文件…'),
+              child: Text(tr('选择本地文件…')),
             ),
           ],
         ),
@@ -480,13 +491,13 @@ class _SourceImportDialogState extends State<_SourceImportDialog> {
     actions: [
       TextButton(
         onPressed: () => Navigator.pop(context),
-        child: const Text('取消'),
+        child: Text(tr('取消')),
       ),
       FilledButton(
         onPressed: Uri.tryParse(_url.text.trim())?.scheme == 'https'
             ? () => Navigator.pop(context, _url.text.trim())
             : null,
-        child: const Text('导入'),
+        child: Text(tr('导入')),
       ),
     ],
   );

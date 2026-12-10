@@ -3,6 +3,8 @@ import 'dart:convert';
 import 'dart:io';
 import 'dart:typed_data';
 
+import 'package:comicnotes_l10n/comicnotes_l10n.dart';
+
 import 'series_artwork_title_variants.dart';
 
 enum SeriesArtworkProvider {
@@ -217,9 +219,9 @@ final class SeriesArtworkCatalog {
 
   static void _validateQuery(String title) {
     if (!_validQuery(title)) {
-      throw const SeriesArtworkException(
+      throw SeriesArtworkException(
         kind: SeriesArtworkErrorKind.invalidQuery,
-        message: '请输入不超过 200 个字符的作品名称',
+        message: tr('请输入不超过 200 个字符的作品名称'),
       );
     }
   }
@@ -306,7 +308,9 @@ final class SeriesArtworkCatalog {
         foundManga: items.any((item) => item is Map<String, dynamic>),
       );
     } on FormatException {
-      throw _invalid('${provider.label} 返回的作品资料无法读取');
+      throw _invalid(
+        trf('{provider} 返回的作品资料无法读取', {'provider': provider.label}),
+      );
     }
   }
 
@@ -374,15 +378,15 @@ final class SeriesArtworkCatalog {
     if (remaining != null && remaining > Duration.zero) {
       throw SeriesArtworkException(
         kind: SeriesArtworkErrorKind.rateLimited,
-        message: '${provider.label} 暂时限制请求，请稍后重试',
+        message: trf('{provider} 暂时限制请求，请稍后重试', {'provider': provider.label}),
         statusCode: 429,
         retryAfter: remaining,
       );
     }
     if (_active.length >= _maxConcurrentRequests) {
-      throw const SeriesArtworkException(
+      throw SeriesArtworkException(
         kind: SeriesArtworkErrorKind.unavailable,
-        message: '正在读取背景图片，请稍后重试',
+        message: tr('正在读取背景图片，请稍后重试'),
       );
     }
     final operation = _ArtworkOperation();
@@ -413,7 +417,7 @@ final class SeriesArtworkCatalog {
           operation.request = null;
           if (postBody != null) throw _unsafeUrl;
           if (location == null || redirects >= _maxRedirects) {
-            throw _invalid('背景来源的跳转无效或次数过多');
+            throw _invalid(tr('背景来源的跳转无效或次数过多'));
           }
           try {
             current = current.resolve(location);
@@ -435,7 +439,9 @@ final class SeriesArtworkCatalog {
             : const {'application/json', 'application/graphql-response+json'};
         if (!accepted.contains(type)) {
           throw _invalid(
-            isImage ? '来源返回的不是受支持的图片' : '${provider.label} 返回的不是作品资料',
+            isImage
+                ? tr('来源返回的不是受支持的图片')
+                : trf('{provider} 返回的不是作品资料', {'provider': provider.label}),
           );
         }
         if (response.contentLength > maxBytes) throw _tooLarge;
@@ -447,7 +453,7 @@ final class SeriesArtworkCatalog {
           bytes.add(chunk);
         }
         operation.check();
-        if (bytes.isEmpty) throw _invalid('背景来源返回了空内容');
+        if (bytes.isEmpty) throw _invalid(tr('背景来源返回了空内容'));
         return bytes.takeBytes();
       }
     } catch (error) {
@@ -476,7 +482,7 @@ final class SeriesArtworkCatalog {
       _notBefore[host] = now.add(delay);
       throw SeriesArtworkException(
         kind: SeriesArtworkErrorKind.rateLimited,
-        message: '${provider.label} 暂时限制请求，请稍后重试',
+        message: trf('{provider} 暂时限制请求，请稍后重试', {'provider': provider.label}),
         statusCode: status,
         retryAfter: delay,
       );
@@ -484,8 +490,8 @@ final class SeriesArtworkCatalog {
     throw SeriesArtworkException(
       kind: SeriesArtworkErrorKind.unavailable,
       message: status == 404 || status == 410
-          ? '来源中的背景图片已不可用，请重新搜索'
-          : '${provider.label} 暂时无法提供背景，请稍后重试',
+          ? tr('来源中的背景图片已不可用，请重新搜索')
+          : trf('{provider} 暂时无法提供背景，请稍后重试', {'provider': provider.label}),
       statusCode: status,
     );
   }
@@ -708,27 +714,27 @@ Object _mapError(Object error, SeriesArtworkProvider provider) {
   if (error is SocketException || error is HandshakeException) {
     return SeriesArtworkException(
       kind: SeriesArtworkErrorKind.offline,
-      message: '无法连接 ${provider.label}，请检查网络后重试',
+      message: trf('无法连接 {provider}，请检查网络后重试', {'provider': provider.label}),
     );
   }
-  return _invalid('背景来源的响应无法读取');
+  return _invalid(tr('背景来源的响应无法读取'));
 }
 
-const _cancelled = SeriesArtworkException(
+SeriesArtworkException get _cancelled => SeriesArtworkException(
   kind: SeriesArtworkErrorKind.cancelled,
-  message: '背景请求已取消',
+  message: tr('背景请求已取消'),
 );
-const _timedOut = SeriesArtworkException(
+SeriesArtworkException get _timedOut => SeriesArtworkException(
   kind: SeriesArtworkErrorKind.timeout,
-  message: '背景请求超时，请稍后重试',
+  message: tr('背景请求超时，请稍后重试'),
 );
-const _unsafeUrl = SeriesArtworkException(
+SeriesArtworkException get _unsafeUrl => SeriesArtworkException(
   kind: SeriesArtworkErrorKind.unsafeUrl,
-  message: '背景来源地址或跳转不受支持',
+  message: tr('背景来源地址或跳转不受支持'),
 );
-const _tooLarge = SeriesArtworkException(
+SeriesArtworkException get _tooLarge => SeriesArtworkException(
   kind: SeriesArtworkErrorKind.tooLarge,
-  message: '来源返回的内容过大，请选择其他背景',
+  message: tr('来源返回的内容过大，请选择其他背景'),
 );
 SeriesArtworkException _invalid(String message) => SeriesArtworkException(
   kind: SeriesArtworkErrorKind.invalidResponse,

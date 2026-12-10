@@ -36,7 +36,7 @@ class ReaderPreferencesPersistence {
     try {
       await flush();
     } on FileSystemException catch (error) {
-      debugPrint('阅读偏好暂未写入 · ${error.message}');
+      debugPrint('阅读偏好暂未写入 · ${error.message}'); // l10n-ignore
     }
   }
 

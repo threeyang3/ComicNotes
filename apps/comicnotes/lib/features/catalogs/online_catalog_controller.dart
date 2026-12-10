@@ -8,6 +8,7 @@ import 'package:flutter/foundation.dart';
 
 import '../sources/source_errors.dart';
 import 'online_catalog_service.dart';
+import 'package:comicnotes_l10n/comicnotes_l10n.dart';
 
 enum OnlineCatalogView { browse, favorites, recent }
 
@@ -244,9 +245,9 @@ class OnlineCatalogController extends ChangeNotifier {
       cancellation: cancellation ?? _request?.token,
     );
     if (!_current(epoch)) {
-      throw const CatalogException(
+      throw CatalogException(
         kind: CatalogErrorKind.cancelled,
-        message: '已离开原目录。',
+        message: tr('已离开原目录。'),
       );
     }
     return result;

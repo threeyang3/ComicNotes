@@ -5,7 +5,7 @@ import 'package:comicnotes_core/comicnotes_core.dart';
 import 'package:crypto/crypto.dart';
 import 'package:path/path.dart' as p;
 
-const portableNotesFolderName = '漫笺笔记';
+const portableNotesFolderName = '漫笺笔记'; // l10n-ignore
 
 String portableNoteKey(AnnotationId id) =>
     sha256.convert(utf8.encode(id.value)).toString();

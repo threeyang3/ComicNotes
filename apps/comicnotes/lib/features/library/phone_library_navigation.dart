@@ -1,5 +1,6 @@
 import 'package:comicnotes_core/comicnotes_core.dart';
 import 'package:comicnotes_design/comicnotes_design.dart';
+import 'package:comicnotes_l10n/comicnotes_l10n.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
@@ -19,9 +20,9 @@ class PhoneLibraryNavigation extends StatelessWidget {
   final bool showSources;
 
   static String rootSection(String section) => switch (section) {
-    '阅读统计' => '主页',
-    '主页' || '网盘来源' || '笔记' || '设置' => section,
-    _ => '媒体库',
+    '阅读统计' => '主页', // l10n-ignore
+    '主页' || '网盘来源' || '笔记' || '设置' => section, // l10n-ignore
+    _ => '媒体库', // l10n-ignore
   };
 
   @override
@@ -29,37 +30,37 @@ class PhoneLibraryNavigation extends StatelessWidget {
     final palette = CNPalette.of(context);
     final destinations = [
       (
-        section: '主页',
-        label: '在读',
+        section: '主页', // l10n-ignore
+        label: tr('在读'),
         symbol: 'book',
         activeSymbol: 'book.fill',
         fallback: CupertinoIcons.book,
       ),
       (
-        section: '媒体库',
-        label: '书库',
+        section: '媒体库', // l10n-ignore
+        label: tr('书库'),
         symbol: 'books.vertical',
         activeSymbol: 'books.vertical.fill',
         fallback: CupertinoIcons.square_grid_2x2,
       ),
       if (showSources)
         (
-          section: '网盘来源',
-          label: '网盘',
+          section: '网盘来源', // l10n-ignore
+          label: tr('网盘'),
           symbol: 'icloud',
           activeSymbol: 'icloud.fill',
           fallback: CupertinoIcons.cloud,
         ),
       (
-        section: '笔记',
-        label: '笔记',
+        section: '笔记', // l10n-ignore
+        label: tr('笔记'),
         symbol: 'note.text',
         activeSymbol: 'note.text',
         fallback: CupertinoIcons.doc_text,
       ),
       (
-        section: '设置',
-        label: '设置',
+        section: '设置', // l10n-ignore
+        label: tr('设置'),
         symbol: 'gearshape',
         activeSymbol: 'gearshape.fill',
         fallback: CupertinoIcons.gear,
@@ -212,16 +213,58 @@ Future<String?> showPhoneLibraryShelves(
   builder: (context) {
     final palette = CNPalette.of(context);
     final sections = [
-      ('媒体库', '所有作品', CupertinoIcons.square_grid_2x2),
-      ('全部', '漫画', CupertinoIcons.book),
-      ('在线漫画', '在线漫画', CupertinoIcons.globe),
-      ('在线收藏', '在线收藏', CupertinoIcons.star),
-      if (showArtbooks) ('画集', '画集', CupertinoIcons.photo_on_rectangle),
-      if (showLightNovels) ('轻小说', '轻小说', CupertinoIcons.book),
-      ('欲读清单', '欲读清单', CupertinoIcons.bookmark),
-      ('题材标签', '题材标签', CupertinoIcons.tag),
-      ('已下载', '已下载', CupertinoIcons.arrow_down_circle),
-      ('本地导入', '本地导入', CupertinoIcons.folder),
+      (
+        '媒体库', // l10n-ignore
+        tr('所有作品'),
+        CupertinoIcons.square_grid_2x2,
+      ),
+      (
+        '全部', // l10n-ignore
+        tr('漫画'),
+        CupertinoIcons.book,
+      ),
+      (
+        '在线漫画', // l10n-ignore
+        tr('在线漫画'),
+        CupertinoIcons.globe,
+      ),
+      (
+        '在线收藏', // l10n-ignore
+        tr('在线收藏'),
+        CupertinoIcons.star,
+      ),
+      if (showArtbooks)
+        (
+          '画集', // l10n-ignore
+          tr('画集'),
+          CupertinoIcons.photo_on_rectangle,
+        ),
+      if (showLightNovels)
+        (
+          '轻小说', // l10n-ignore
+          tr('轻小说'),
+          CupertinoIcons.book,
+        ),
+      (
+        '欲读清单', // l10n-ignore
+        tr('欲读清单'),
+        CupertinoIcons.bookmark,
+      ),
+      (
+        '题材标签', // l10n-ignore
+        tr('题材标签'),
+        CupertinoIcons.tag,
+      ),
+      (
+        '已下载', // l10n-ignore
+        tr('已下载'),
+        CupertinoIcons.arrow_down_circle,
+      ),
+      (
+        '本地导入', // l10n-ignore
+        tr('本地导入'),
+        CupertinoIcons.folder,
+      ),
     ];
     Widget destination(String id, String title, IconData icon, {Widget? menu}) {
       final check = selected == id
@@ -230,7 +273,9 @@ Future<String?> showPhoneLibraryShelves(
       return ListTile(
         contentPadding: EdgeInsets.zero,
         minTileHeight: 48,
-        leading: id == '轻小说'
+        leading:
+            id ==
+                '轻小说' // l10n-ignore
             ? CNSystemSymbol(
                 'text.book.closed',
                 fallback: icon,
@@ -255,7 +300,7 @@ Future<String?> showPhoneLibraryShelves(
           Padding(
             padding: const EdgeInsets.only(bottom: 12),
             child: Text(
-              '书库分类',
+              tr('书库分类'),
               style: CNTypography.headline.copyWith(color: palette.textPrimary),
             ),
           ),
@@ -269,7 +314,7 @@ Future<String?> showPhoneLibraryShelves(
               menu: onShelfAction == null
                   ? null
                   : CNPopupMenuButton<LibraryShelfAction>(
-                      tooltip: '管理书架 ${shelf.title}',
+                      tooltip: trf('管理书架 {title}', {'title': shelf.title}),
                       icon: const Icon(CupertinoIcons.ellipsis),
                       itemBuilder: (context) =>
                           libraryShelfActionItems(context, shelves, shelf),
@@ -284,7 +329,7 @@ Future<String?> showPhoneLibraryShelves(
               contentPadding: EdgeInsets.zero,
               minTileHeight: 48,
               leading: Icon(CupertinoIcons.plus, color: palette.accent),
-              title: const Text('新建书架'),
+              title: Text(tr('新建书架')),
               onTap: () {
                 Navigator.pop(context);
                 onCreateShelf();

@@ -7,6 +7,7 @@ import 'web_comic_store.dart';
 import 'web_comic_ui.dart';
 import 'web_cover_image.dart';
 import 'web_offline_library.dart';
+import 'package:comicnotes_l10n/comicnotes_l10n.dart';
 
 part 'web_offline_choices.dart';
 
@@ -38,7 +39,7 @@ class _WebFavoriteButtonState extends State<WebFavoriteButton> {
       _saved ? CupertinoIcons.star_fill : CupertinoIcons.star,
       size: 16,
     ),
-    label: Text(_saved ? '已收藏' : '收藏'),
+    label: Text(_saved ? tr('已收藏') : tr('收藏')),
     onPressed: () {
       if (_saved) {
         widget.store.remove(widget.work);
@@ -114,8 +115,8 @@ class _WebFavoritesScreenState extends State<WebFavoritesScreen> {
         cnShowNotice(
           context,
           CNNotice(
-            title: '无法打开本地章节',
-            detail: e is FormatException ? e.message : '请在书库中检查文件，或重新下载。',
+            title: tr('无法打开本地章节'),
+            detail: e is FormatException ? e.message : tr('请在书库中检查文件，或重新下载。'),
           ),
         );
       }
@@ -180,9 +181,9 @@ class _WebFavoritesScreenState extends State<WebFavoritesScreen> {
     backgroundColor: CNPalette.of(context).canvas,
     appBar: webComicBar(context, '在线收藏'),
     body: _rows.isEmpty
-        ? const CNEmptyState(
-            title: '还没有在线收藏',
-            description: '在作品目录点「收藏」，就能在这里找到它。',
+        ? CNEmptyState(
+            title: tr('还没有在线收藏'),
+            description: tr('在作品目录点「收藏」，就能在这里找到它。'),
           )
         : SafeArea(
             child: FutureBuilder<Map<WebWorkKey, List<WebOfflineVolume>>>(
@@ -201,7 +202,7 @@ class _WebFavoritesScreenState extends State<WebFavoritesScreen> {
                         _limit += _batch;
                         _refresh();
                       },
-                      child: const Text('更多收藏'),
+                      child: Text(tr('更多收藏')),
                     );
                   }
                   final entry = _rows[index],
@@ -224,9 +225,9 @@ class _WebFavoritesScreenState extends State<WebFavoritesScreen> {
                           name ?? work.sourceName,
                           if (progress != null) ...[
                             if (progress.chapter.isNotEmpty) progress.chapter,
-                            '第 ${progress.page + 1} 页',
+                            trf('第 {page} 页', {'page': progress.page + 1}),
                           ],
-                          if (name == null) '需重新导入书源',
+                          if (name == null) tr('需重新导入书源'),
                         ].join(' · '),
                         onTap: name == null
                             ? null
@@ -238,7 +239,7 @@ class _WebFavoritesScreenState extends State<WebFavoritesScreen> {
                                 name != null &&
                                 volumes.isEmpty)
                               IconButton(
-                                tooltip: '在线续读',
+                                tooltip: tr('在线续读'),
                                 icon: const Icon(
                                   CupertinoIcons.play_fill,
                                   size: 17,
@@ -250,7 +251,7 @@ class _WebFavoritesScreenState extends State<WebFavoritesScreen> {
                                     : null,
                               ),
                             IconButton(
-                              tooltip: '取消收藏',
+                              tooltip: tr('取消收藏'),
                               icon: const Icon(
                                 CupertinoIcons.star_fill,
                                 size: 17,
@@ -298,7 +299,7 @@ class _WebFavoritesScreenState extends State<WebFavoritesScreen> {
                                     CupertinoIcons.play_fill,
                                     size: 15,
                                   ),
-                                  label: const Text('在线续读'),
+                                  label: Text(tr('在线续读')),
                                 ),
                             ],
                           ),
@@ -306,7 +307,7 @@ class _WebFavoritesScreenState extends State<WebFavoritesScreen> {
                       if (index == 0 && snapshot.hasError)
                         TextButton(
                           onPressed: _refresh,
-                          child: const Text('重试读取本地下载'),
+                          child: Text(tr('重试读取本地下载')),
                         ),
                     ],
                   );

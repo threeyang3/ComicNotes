@@ -7,12 +7,20 @@ import 'package:comicnotes_sources/comicnotes_sources.dart';
 import 'package:html/parser.dart' as html;
 
 import 'publication_search_candidate.dart';
+import 'package:comicnotes_l10n/comicnotes_l10n.dart';
 
 export 'publication_search_candidate.dart' show PublicationSource;
 
-const _wikiHost = 'zh.wikipedia.org';
-const _linkError = WikipediaPublicationException('请输入中文维基百科的条目链接。');
-const _responseError = WikipediaPublicationException('维基百科返回的条目资料无法识别。');
+const _zhWikiHost = 'zh.wikipedia.org';
+const _jaWikiHost = 'ja.wikipedia.org';
+WikipediaPublicationException _linkErrorFor(PublicationSource source) =>
+    WikipediaPublicationException(
+      source == PublicationSource.japaneseWikipedia
+          ? tr('请输入日文维基百科的条目链接。')
+          : tr('请输入中文维基百科的条目链接。'),
+    );
+WikipediaPublicationException _responseError() =>
+    WikipediaPublicationException(tr('维基百科返回的条目资料无法识别。'));
 
 class WikipediaPublicationException implements Exception {
   const WikipediaPublicationException(this.message);
@@ -36,7 +44,7 @@ class WikipediaPageIdentity {
   final PublicationSource source;
   final Uri? _uri;
 
-  Uri get uri => _uri ?? _articleUri(title);
+  Uri get uri => _uri ?? _articleUri(title, source: source);
 
   bool sameArticle(WikipediaPageIdentity other) =>
       source == other.source && pageId == other.pageId;
@@ -56,11 +64,18 @@ class WikipediaPage {
 
 class WikipediaPublicationClient {
   WikipediaPublicationClient({
+    PublicationSource source = PublicationSource.wikipedia,
     HttpClient Function()? createHttpClient,
     DateTime Function()? now,
-  }) : _createHttpClient = createHttpClient ?? HttpClient.new,
+  }) : assert(
+         source == PublicationSource.wikipedia ||
+             source == PublicationSource.japaneseWikipedia,
+       ),
+       _source = source,
+       _createHttpClient = createHttpClient ?? HttpClient.new,
        _now = now ?? DateTime.now;
 
+  final PublicationSource _source;
   final HttpClient Function() _createHttpClient;
   final DateTime Function() _now;
   final _pending = <(Uri, CancellationToken?), Future<WikipediaPage>>{};
@@ -70,8 +85,27 @@ class WikipediaPublicationClient {
   DateTime? _retryAfter;
   static const _searchLimit = 8;
 
+  String get _host => _wikiHostFor(_source);
+
+  /// Detects whether [link] points to Chinese or Japanese Wikipedia.
+  static PublicationSource? sourceForLink(String link) {
+    final uri = Uri.tryParse(link.trim());
+    if (uri == null || (uri.scheme != 'https' && uri.scheme != 'http')) {
+      return null;
+    }
+    return switch (uri.host) {
+      _jaWikiHost ||
+      'ja.m.wikipedia.org' => PublicationSource.japaneseWikipedia,
+      _zhWikiHost || 'zh.m.wikipedia.org' => PublicationSource.wikipedia,
+      _ => null,
+    };
+  }
+
   /// Converts a pasted article link into an HTTPS original, without a request.
-  static Uri articleUri(String link) => _articleUri(_articleTitle(link));
+  static Uri articleUri(
+    String link, {
+    PublicationSource source = PublicationSource.wikipedia,
+  }) => _articleUri(_articleTitle(link, source: source), source: source);
 
   Future<WikipediaPage> fetch({
     String? link,
@@ -81,11 +115,14 @@ class WikipediaPublicationClient {
     if ((link == null) == (pageId == null)) {
       throw ArgumentError('Provide either a Wikipedia link or a page ID.');
     }
-    if (pageId != null && pageId <= 0) throw _linkError;
+    if (pageId != null && pageId <= 0) throw _linkErrorFor(_source);
     cancellation?.throwIfCancelled();
-    final uri = Uri.https(_wikiHost, '/w/api.php', {
+    final uri = Uri.https(_host, '/w/api.php', {
       'action': 'parse',
-      if (link != null) 'page': _articleTitle(link) else 'pageid': '$pageId',
+      if (link != null)
+        'page': _articleTitle(link, source: _source)
+      else
+        'pageid': '$pageId',
       'redirects': '1',
       'prop': 'text|revid',
       'format': 'json',
@@ -101,7 +138,7 @@ class WikipediaPublicationClient {
     cancellation?.throwIfCancelled();
     final title = query.trim();
     if (title.isEmpty) return const [];
-    final uri = Uri.https(_wikiHost, '/w/api.php', {
+    final uri = Uri.https(_host, '/w/api.php', {
       'action': 'query',
       'list': 'search',
       'srsearch': title,
@@ -141,7 +178,7 @@ class WikipediaPublicationClient {
   ) async {
     cancellation?.throwIfCancelled();
     if (_retryAfter case final retryAfter? when _now().isBefore(retryAfter)) {
-      throw const WikipediaPublicationException('维基百科请求受限，请稍后重试。');
+      throw WikipediaPublicationException(tr('维基百科请求受限，请稍后重试。'));
     }
     final client = _createHttpClient()
       ..connectionTimeout = const Duration(seconds: 15);
@@ -152,13 +189,13 @@ class WikipediaPublicationClient {
           : cancellation.wait(request));
       return decode(decoded);
     } on TimeoutException {
-      throw const WikipediaPublicationException('维基百科请求超时，请检查网络后重试。');
+      throw WikipediaPublicationException(tr('维基百科请求超时，请检查网络后重试。'));
     } on SocketException {
-      throw const WikipediaPublicationException('无法连接维基百科，请检查网络后重试。');
+      throw WikipediaPublicationException(tr('无法连接维基百科，请检查网络后重试。'));
     } on HandshakeException {
-      throw const WikipediaPublicationException('无法建立到维基百科的安全连接。');
+      throw WikipediaPublicationException(tr('无法建立到维基百科的安全连接。'));
     } on HttpException {
-      throw const WikipediaPublicationException('维基百科网络请求失败，请稍后重试。');
+      throw WikipediaPublicationException(tr('维基百科网络请求失败，请稍后重试。'));
     } finally {
       client.close(force: true);
     }
@@ -183,12 +220,14 @@ class WikipediaPublicationClient {
         break;
       default:
         throw WikipediaPublicationException(
-          '维基百科暂不可用（HTTP ${response.statusCode}）。',
+          trf('维基百科暂不可用（HTTP {statusCode}）。', {
+            'statusCode': response.statusCode,
+          }),
         );
     }
 
     const maxBytes = 2 * 1024 * 1024;
-    const tooLarge = WikipediaPublicationException('维基百科资料超过大小限制。');
+    final tooLarge = WikipediaPublicationException(tr('维基百科资料超过大小限制。'));
     if (response.contentLength > maxBytes) throw tooLarge;
     final bytes = BytesBuilder(copy: false);
     await for (final chunk in response) {
@@ -199,19 +238,19 @@ class WikipediaPublicationClient {
     try {
       decoded = jsonDecode(utf8.decode(bytes.takeBytes()));
     } on FormatException {
-      throw _responseError;
+      throw _responseError();
     }
     if (decoded case {'error': {'code': 'ratelimited' || 'maxlag'}}) {
       _limit(retryAfter);
     }
     if (decoded case {'error': {'code': 'missingtitle' || 'nosuchpageid'}}) {
-      throw const WikipediaPublicationException('维基百科找不到这个条目，请核对链接。');
+      throw WikipediaPublicationException(tr('维基百科找不到这个条目，请核对链接。'));
     }
-    if (decoded is Map && decoded.containsKey('error')) throw _responseError;
+    if (decoded is Map && decoded.containsKey('error')) throw _responseError();
     return decoded;
   }
 
-  static WikipediaPage _parsePage(Object? decoded) {
+  WikipediaPage _parsePage(Object? decoded) {
     if (decoded
         case {
           'parse': {
@@ -226,15 +265,19 @@ class WikipediaPublicationClient {
             revision > 0 &&
             html.isNotEmpty) {
       return WikipediaPage(
-        identity: WikipediaPageIdentity(pageId: pageId, title: title),
+        identity: WikipediaPageIdentity(
+          pageId: pageId,
+          title: title,
+          source: _source,
+        ),
         revision: revision,
         html: html,
       );
     }
-    throw _responseError;
+    throw _responseError();
   }
 
-  static List<PublicationSearchCandidate> _parseSearch(Object? decoded) {
+  List<PublicationSearchCandidate> _parseSearch(Object? decoded) {
     if (decoded case {'query': {'search': final List<Object?> matches}}) {
       final candidates = <PublicationSearchCandidate>[];
       final seen = <int>{};
@@ -251,9 +294,9 @@ class WikipediaPublicationClient {
           };
           candidates.add(
             PublicationSearchCandidate(
-              source: PublicationSource.wikipedia,
+              source: _source,
               title: title,
-              uri: _articleUri(title),
+              uri: _articleUri(title, source: _source),
               description: description,
             ),
           );
@@ -261,7 +304,7 @@ class WikipediaPublicationClient {
       }
       return List.unmodifiable(candidates);
     }
-    throw _responseError;
+    throw _responseError();
   }
 
   Never _limit(String? value) {
@@ -278,7 +321,7 @@ class WikipediaPublicationClient {
       }
     }
     _retryAfter = retryAfter;
-    throw const WikipediaPublicationException('维基百科请求受限，请稍后重试。');
+    throw WikipediaPublicationException(tr('维基百科请求受限，请稍后重试。'));
   }
 }
 
@@ -304,46 +347,62 @@ const _articlePaths = {
   'zh-tw',
 };
 
-String _articleTitle(String link) {
+String _wikiHostFor(PublicationSource source) =>
+    source == PublicationSource.japaneseWikipedia ? _jaWikiHost : _zhWikiHost;
+
+String _articleTitle(
+  String link, {
+  PublicationSource source = PublicationSource.wikipedia,
+}) {
+  final linkError = _linkErrorFor(source);
+  final host = _wikiHostFor(source);
+  final mobileHost = source == PublicationSource.japaneseWikipedia
+      ? 'ja.m.wikipedia.org'
+      : 'zh.m.wikipedia.org';
+  final allowedPaths = source == PublicationSource.japaneseWikipedia
+      ? const {'wiki'}
+      : _articlePaths;
   try {
     final uri = Uri.parse(link.trim());
     if ((uri.scheme != 'https' && uri.scheme != 'http') ||
-        (uri.host != _wikiHost && uri.host != 'zh.m.wikipedia.org') ||
+        (uri.host != host && uri.host != mobileHost) ||
         uri.authority.contains('@') ||
         uri.hasPort) {
-      throw _linkError;
+      throw linkError;
     }
     final query = uri.queryParametersAll;
     if (const {'oldid', 'diff', 'curid'}.any(query.containsKey) ||
         (query['action'] != null &&
             (query['action']!.length != 1 ||
                 query['action']!.single != 'view'))) {
-      throw _linkError;
+      throw linkError;
     }
     final segments = uri.pathSegments;
     final String? title;
     if (uri.path == '/w/index.php') {
       title = query['title']?.singleOrNull;
     } else if (segments.length >= 2 &&
-        _articlePaths.contains(segments.first) &&
+        allowedPaths.contains(segments.first) &&
         !query.containsKey('title')) {
       title = segments.skip(1).join('/');
     } else {
-      throw _linkError;
+      throw linkError;
     }
     if (title != null && _validTitle(title)) return title;
   } on FormatException {
     // Invalid percent encoding or URI syntax.
   }
-  throw _linkError;
+  throw linkError;
 }
 
-Uri _articleUri(String title) =>
-    Uri.https(_wikiHost, '/wiki/${title.replaceAll(' ', '_')}');
+Uri _articleUri(
+  String title, {
+  PublicationSource source = PublicationSource.wikipedia,
+}) => Uri.https(_wikiHostFor(source), '/wiki/${title.replaceAll(' ', '_')}');
 
 final _invalidTitle = RegExp(r'[\x00-\x1f\x7f#<>\[\]{}|\\]');
 final _specialTitle = RegExp(
-  r'^(?:special|特殊|特別|特别)\s*:',
+  r'^(?:special|特殊|特別|特别)\s*:', // l10n-ignore
   caseSensitive: false,
 );
 

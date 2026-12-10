@@ -7,14 +7,16 @@ import 'package:flutter/rendering.dart';
 
 import 'reader_line_enhancement.dart';
 import 'reader_page_rotation.dart';
+import 'package:comicnotes_l10n/comicnotes_l10n.dart';
 
 enum ReaderGutterMode {
   off('关闭'),
   automatic('自动识别'),
   manual('手动标注');
 
-  const ReaderGutterMode(this.label);
-  final String label;
+  const ReaderGutterMode(this._label);
+  final String _label;
+  String get label => tr(_label);
 }
 
 /// The last retained position on the left and the first on the right, each

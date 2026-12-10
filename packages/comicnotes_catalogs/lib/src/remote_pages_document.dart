@@ -5,6 +5,7 @@ import 'dart:typed_data';
 
 import 'package:comicnotes_core/comicnotes_core.dart';
 import 'package:comicnotes_documents/comicnotes_documents.dart';
+import 'package:comicnotes_l10n/comicnotes_l10n.dart';
 import 'package:crypto/crypto.dart';
 
 import 'catalog_exception.dart';
@@ -16,6 +17,9 @@ import 'catalog_models.dart';
 final class CatalogContentChangedException extends ComicDocumentException {
   const CatalogContentChangedException()
     : super('在线漫画的页面版本已变化，请核对后重新建立阅读版本。原进度和笔记已保留。');
+
+  @override
+  String get message => tr(super.message);
 }
 
 /// Header-only image inspection. No pixel buffer is allocated here.
@@ -85,21 +89,21 @@ final class RemotePagesDocument extends ComicDocument {
         throw ArgumentError('Invalid online page identity or resource budget');
       }
       if (stream.count < 1 || stream.count > 20000) {
-        throw const CatalogException(
+        throw CatalogException(
           kind: CatalogErrorKind.unsupported,
-          message: '按页漫画的页面数量超出本机阅读上限。',
+          message: tr('按页漫画的页面数量超出本机阅读上限。'),
         );
       }
       final mime = stream.mediaType.split(';').first.trim().toLowerCase();
       if (!const {'image/jpeg', 'image/png', 'image/gif'}.contains(mime)) {
-        throw const CatalogException(
+        throw CatalogException(
           kind: CatalogErrorKind.unsupported,
-          message: '当前按页图片格式不受支持。',
+          message: tr('当前按页图片格式不受支持。'),
         );
       }
       if ((expectedPageCount != null && expectedPageCount != stream.count) ||
           (pageMap.isNotEmpty && pageMap.length != stream.count)) {
-        throw const CatalogContentChangedException();
+        throw CatalogContentChangedException();
       }
       final savedIds = <PageId>{};
       for (var i = 0; i < pageMap.length; i++) {
@@ -111,7 +115,7 @@ final class RemotePagesDocument extends ComicDocument {
             locator.remoteResourceId != resourceId ||
             locator.remoteContentVersion != contentVersion ||
             locator.remotePageIndex != i) {
-          throw const CatalogContentChangedException();
+          throw CatalogContentChangedException();
         }
       }
     } catch (_) {
@@ -221,9 +225,9 @@ final class RemotePagesDocument extends ComicDocument {
     var pending = _pending[index];
     if (pending == null) {
       if (_pending.length >= 8) {
-        throw const SourceException(
+        throw SourceException(
           kind: SourceErrorKind.unavailable,
-          message: '在线页面请求较多，请稍后重试。',
+          message: tr('在线页面请求较多，请稍后重试。'),
           retryable: true,
         );
       }
@@ -261,9 +265,9 @@ final class RemotePagesDocument extends ComicDocument {
         validateHeaders: (headers) {
           final mime = _mime(headers['content-type']);
           if (!const {'image/jpeg', 'image/png', 'image/gif'}.contains(mime)) {
-            throw const CatalogException(
+            throw CatalogException(
               kind: CatalogErrorKind.invalidResponse,
-              message: '服务器未返回受支持的漫画图片。',
+              message: tr('服务器未返回受支持的漫画图片。'),
             );
           }
         },
@@ -345,9 +349,9 @@ CatalogImageInfo inspectCatalogImage(
   int? requestedMaxWidth,
   int maxPixels = 40000000,
 }) {
-  Never invalid() => throw const CatalogException(
+  Never invalid() => throw CatalogException(
     kind: CatalogErrorKind.invalidResponse,
-    message: '页面图片无效、为动态图，或超过四千万像素的安全上限。',
+    message: tr('页面图片无效、为动态图，或超过四千万像素的安全上限。'),
   );
   if (bytes.length < 10 || bytes.length > 32 * 1024 * 1024) invalid();
   var width = 0, height = 0;

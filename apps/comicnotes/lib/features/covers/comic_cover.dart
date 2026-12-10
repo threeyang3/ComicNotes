@@ -1,6 +1,7 @@
 import 'dart:io';
 import 'package:comicnotes_core/comicnotes_core.dart';
 import 'package:comicnotes_design/comicnotes_design.dart';
+import 'package:comicnotes_l10n/comicnotes_l10n.dart';
 import 'package:flutter/material.dart';
 import 'cover_cache.dart';
 import 'cover_image.dart';
@@ -266,8 +267,8 @@ class _ComicCoverState extends State<ComicCover> {
                     color: Colors.black.withValues(alpha: .55),
                     child: Text(
                       widget.document.preparationError == null
-                          ? '正在准备'
-                          : '解析失败 · 点击重试',
+                          ? tr('正在准备')
+                          : tr('解析失败 · 点击重试'),
                       textAlign: TextAlign.center,
                       style: const TextStyle(color: Colors.white, fontSize: 11),
                     ),
@@ -290,7 +291,7 @@ class _ComicCoverState extends State<ComicCover> {
           alignment:
               widget.alignment ??
               (artwork.preferred ? Alignment.center : Alignment.bottomCenter),
-          semanticLabel: '${widget.title}封面',
+          semanticLabel: trf('{title}封面', {'title': widget.title}),
           preferred: artwork.preferred,
         );
       },

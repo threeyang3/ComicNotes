@@ -4,6 +4,7 @@ import 'dart:ui' as ui;
 
 import 'package:comicnotes_core/comicnotes_core.dart';
 import 'package:comicnotes_design/comicnotes_design.dart';
+import 'package:comicnotes_l10n/comicnotes_l10n.dart';
 import 'package:file_selector/file_selector.dart';
 import 'package:flutter/material.dart';
 
@@ -75,7 +76,7 @@ Future<SeriesBackgroundChoice?> chooseSeriesBackground(
   ),
 );
 
-Future<XFile?> _pickImage() => pickArtworkFile('预览背景');
+Future<XFile?> _pickImage() => pickArtworkFile(tr('预览背景'));
 
 class _SeriesBackgroundDialog extends StatefulWidget {
   const _SeriesBackgroundDialog({
@@ -134,7 +135,7 @@ class _SeriesBackgroundDialogState extends State<_SeriesBackgroundDialog> {
       final file = await widget.pickImage();
       if (file == null || !mounted) return;
       if (await file.length() > SeriesBackgroundStore.maxInputBytes) {
-        throw const FormatException('请选取不超过 40 MB 的背景图片');
+        throw FormatException(tr('请选取不超过 40 MB 的背景图片'));
       }
       await _preview(await file.readAsBytes());
     } catch (error) {
@@ -305,8 +306,8 @@ class _SeriesBackgroundDialogState extends State<_SeriesBackgroundDialog> {
     setState(
       () => _error = switch (error) {
         FormatException() => error.message.toString(),
-        FileSystemException() => '无法读写背景图片，请确认文件可访问且有可用空间。',
-        _ => '无法读取这张图片，请选取有效的 PNG、JPEG 或 WebP 图片。',
+        FileSystemException() => tr('无法读写背景图片，请确认文件可访问且有可用空间。'),
+        _ => tr('无法读取这张图片，请选取有效的 PNG、JPEG 或 WebP 图片。'),
       },
     );
   }
@@ -326,7 +327,9 @@ class _SeriesBackgroundDialogState extends State<_SeriesBackgroundDialog> {
 
   Future<void> _openSource(Uri uri) async {
     final opened = await openSeriesWebLink(uri.toString());
-    if (!opened && mounted) setState(() => _error = '无法打开来源页面：$uri');
+    if (!opened && mounted) {
+      setState(() => _error = trf('无法打开来源页面：{uri}', {'uri': uri}));
+    }
   }
 
   @override
@@ -336,7 +339,10 @@ class _SeriesBackgroundDialogState extends State<_SeriesBackgroundDialog> {
       canPop: !_busy,
       child: CNDialog(
         maxWidth: 1050,
-        title: Text('作品背景 · ${widget.title}', maxLines: 2),
+        title: Text(
+          trf('作品背景 · {title}', {'title': widget.title}),
+          maxLines: 2,
+        ),
         content: SizedBox(
           width: 1010,
           child: LayoutBuilder(
@@ -399,15 +405,15 @@ class _SeriesBackgroundDialogState extends State<_SeriesBackgroundDialog> {
               onPressed: _busy
                   ? null
                   : () => _mode(SeriesBackgroundMode.automatic),
-              child: const Text('恢复自动'),
+              child: Text(tr('恢复自动')),
             ),
           TextButton(
             onPressed: _busy ? null : () => Navigator.of(context).pop(),
-            child: const Text('关闭'),
+            child: Text(tr('关闭')),
           ),
           FilledButton(
             onPressed: _canApply ? _apply : null,
-            child: const Text('应用背景'),
+            child: Text(tr('应用背景')),
           ),
         ],
       ),
@@ -428,22 +434,22 @@ class _SeriesBackgroundDialogState extends State<_SeriesBackgroundDialog> {
       mainAxisSize: MainAxisSize.min,
       children: [
         CNSegmentedButton<SeriesBackgroundMode>(
-          segments: const [
+          segments: [
             ButtonSegment(
               value: SeriesBackgroundMode.automatic,
-              label: Text('自动封面'),
+              label: Text(tr('自动封面')),
             ),
             ButtonSegment(
               value: SeriesBackgroundMode.image,
-              label: Text('自选图片'),
+              label: Text(tr('自选图片')),
             ),
             ButtonSegment(
               value: SeriesBackgroundMode.blurredCover,
-              label: Text('模糊底图'),
+              label: Text(tr('模糊底图')),
             ),
             ButtonSegment(
               value: SeriesBackgroundMode.gradient,
-              label: Text('柔和渐变'),
+              label: Text(tr('柔和渐变')),
             ),
           ],
           selected: {_draft.mode},
@@ -452,10 +458,10 @@ class _SeriesBackgroundDialogState extends State<_SeriesBackgroundDialog> {
         ),
         const SizedBox(height: CNSpace.xs),
         Text(switch (_draft.mode) {
-          SeriesBackgroundMode.automatic => '使用作品封面作为阅读首页背景。',
-          SeriesBackgroundMode.image => '选取图片或搜索漫画横图。',
-          SeriesBackgroundMode.blurredCover => '用现有封面的色彩铺满阅读首页。',
-          SeriesBackgroundMode.gradient => '背景随应用主题显示柔和渐变。',
+          SeriesBackgroundMode.automatic => tr('使用作品封面作为阅读首页背景。'),
+          SeriesBackgroundMode.image => tr('选取图片或搜索漫画横图。'),
+          SeriesBackgroundMode.blurredCover => tr('用现有封面的色彩铺满阅读首页。'),
+          SeriesBackgroundMode.gradient => tr('背景随应用主题显示柔和渐变。'),
         }, style: hint),
         if (image && _hasImage) ...[
           const SizedBox(height: CNSpace.md),
@@ -466,14 +472,14 @@ class _SeriesBackgroundDialogState extends State<_SeriesBackgroundDialog> {
               crossAxisAlignment: WrapCrossAlignment.center,
               children: [
                 CNSegmentedButton<SeriesBackgroundFit>(
-                  segments: const [
+                  segments: [
                     ButtonSegment(
                       value: SeriesBackgroundFit.cover,
-                      label: Text('铺满裁切'),
+                      label: Text(tr('铺满裁切')),
                     ),
                     ButtonSegment(
                       value: SeriesBackgroundFit.contain,
-                      label: Text('完整横幅'),
+                      label: Text(tr('完整横幅')),
                     ),
                   ],
                   selected: {_draft.settings.fit},
@@ -490,8 +496,8 @@ class _SeriesBackgroundDialogState extends State<_SeriesBackgroundDialog> {
             const SizedBox(height: CNSpace.xxs),
             Text(
               _draft.settings.fit == SeriesBackgroundFit.contain
-                  ? '100% 显示整张图片，用渐变衔接边缘。放大后可调整构图。'
-                  : '填满阅读首页。可调整位置，让主体留在画面中。',
+                  ? tr('100% 显示整张图片，用渐变衔接边缘。放大后可调整构图。')
+                  : tr('填满阅读首页。可调整位置，让主体留在画面中。'),
               style: hint,
             ),
             _zoomSlider(),
@@ -499,29 +505,29 @@ class _SeriesBackgroundDialogState extends State<_SeriesBackgroundDialog> {
               key: const ValueKey('background-position-controls'),
               tilePadding: EdgeInsets.zero,
               childrenPadding: EdgeInsets.zero,
-              title: const Text('调整画面位置'),
+              title: Text(tr('调整画面位置')),
               children: [
                 _positionSlider(
-                  '水平位置',
+                  tr('水平位置'),
                   _draft.settings.focalX,
                   (value) => _settings(_draft.settings.copyWith(focalX: value)),
                 ),
                 _positionSlider(
-                  '垂直位置',
+                  tr('垂直位置'),
                   _draft.settings.focalY,
                   (value) => _settings(_draft.settings.copyWith(focalY: value)),
                 ),
               ],
             ),
           ] else
-            Text('使用框选区域填满阅读首页。', style: hint),
+            Text(tr('使用框选区域填满阅读首页。'), style: hint),
           Wrap(
             spacing: CNSpace.xs,
             children: [
               TextButton.icon(
                 onPressed: _busy ? null : _cropBackground,
                 icon: const Icon(CupertinoIcons.crop, size: 17),
-                label: Text(crop == null ? '框选背景…' : '重新框选…'),
+                label: Text(crop == null ? tr('框选背景…') : tr('重新框选…')),
               ),
               if (crop != null)
                 TextButton(
@@ -530,7 +536,7 @@ class _SeriesBackgroundDialogState extends State<_SeriesBackgroundDialog> {
                       : () => _settings(
                           _draft.settings.copyWith(clearCrop: true),
                         ),
-                  child: const Text('清除选框'),
+                  child: Text(tr('清除选框')),
                 ),
             ],
           ),
@@ -555,13 +561,13 @@ class _SeriesBackgroundDialogState extends State<_SeriesBackgroundDialog> {
             OutlinedButton.icon(
               onPressed: _busy ? null : _choose,
               icon: const Icon(CupertinoIcons.photo_on_rectangle, size: 17),
-              label: const Text('选取图片…'),
+              label: Text(tr('选取图片…')),
             ),
             if (widget.loadCover != null)
               TextButton.icon(
                 onPressed: _busy ? null : _cropCover,
                 icon: const Icon(CupertinoIcons.crop, size: 17),
-                label: const Text('裁剪封面…'),
+                label: Text(tr('裁剪封面…')),
               ),
             TextButton.icon(
               onPressed: _busy
@@ -571,23 +577,23 @@ class _SeriesBackgroundDialogState extends State<_SeriesBackgroundDialog> {
                 _search ? CupertinoIcons.chevron_up : CupertinoIcons.search,
                 size: 17,
               ),
-              label: Text(_search ? '收起在线检索' : '查找漫画横图'),
+              label: Text(_search ? tr('收起在线检索') : tr('查找漫画横图')),
             ),
           ],
         ),
         const SizedBox(height: CNSpace.xs),
-        Text('支持 PNG、JPEG、WebP，最大 40 MB。', style: hint),
+        Text(tr('支持 PNG、JPEG、WebP，最大 40 MB。'), style: hint),
         if (_busy && ModalRoute.isCurrentOf(context) == true) ...[
           const SizedBox(height: CNSpace.sm),
-          const Row(
+          Row(
             children: [
-              SizedBox(
+              const SizedBox(
                 width: 14,
                 height: 14,
                 child: CircularProgressIndicator(strokeWidth: 2),
               ),
-              SizedBox(width: CNSpace.xs),
-              Flexible(child: Text('正在处理背景…')),
+              const SizedBox(width: CNSpace.xs),
+              Flexible(child: Text(tr('正在处理背景…'))),
             ],
           ),
         ],
@@ -613,7 +619,7 @@ class _SeriesBackgroundDialogState extends State<_SeriesBackgroundDialog> {
     const max = SeriesBackgroundSettings.maxZoomPercent;
     return Row(
       children: [
-        const Text('背景缩放'),
+        Text(tr('背景缩放')),
         Expanded(
           child: Slider(
             key: const ValueKey('series-background-zoom'),
@@ -627,7 +633,8 @@ class _SeriesBackgroundDialogState extends State<_SeriesBackgroundDialog> {
                 : (value) => _settings(
                     _draft.settings.copyWith(zoomPercent: value.round()),
                   ),
-            semanticFormatterCallback: (value) => '背景缩放 ${value.round()}%',
+            semanticFormatterCallback: (value) =>
+                trf('背景缩放 {percent}%', {'percent': value.round()}),
           ),
         ),
         Text('$zoom%'),
@@ -689,7 +696,7 @@ class _SeriesBackgroundDialogState extends State<_SeriesBackgroundDialog> {
           ),
           const SizedBox(height: CNSpace.xs),
           Text(
-            '阅读首页效果预览 · 按比例缩小',
+            tr('阅读首页效果预览 · 按比例缩小'),
             style: TextStyle(color: palette.textSecondary, fontSize: 12),
           ),
         ],
@@ -733,10 +740,10 @@ class _SeriesBackgroundDialogState extends State<_SeriesBackgroundDialog> {
                     const SizedBox(height: 6),
                     Text(
                       image && !_hasImage
-                          ? '选取一张图片，预览详情页效果'
+                          ? tr('选取一张图片，预览详情页效果')
                           : _draft.mode == SeriesBackgroundMode.automatic
-                          ? '自动使用作品封面作为背景'
-                          : '详情页背景预览',
+                          ? tr('自动使用作品封面作为背景')
+                          : tr('详情页背景预览'),
                       maxLines: 2,
                       overflow: TextOverflow.ellipsis,
                       style: TextStyle(
@@ -757,7 +764,7 @@ class _SeriesBackgroundDialogState extends State<_SeriesBackgroundDialog> {
 
 Future<({int width, int height})> _imageDimensions(Uint8List bytes) async {
   if (bytes.isEmpty || bytes.length > SeriesBackgroundStore.maxInputBytes) {
-    throw const FormatException('请选取不超过 40 MB 的背景图片');
+    throw FormatException(tr('请选取不超过 40 MB 的背景图片'));
   }
   final buffer = await ui.ImmutableBuffer.fromUint8List(bytes);
   ui.ImageDescriptor? descriptor;
@@ -769,7 +776,7 @@ Future<({int width, int height})> _imageDimensions(Uint8List bytes) async {
         width > SeriesBackgroundStore.maxSourceEdge ||
         height > SeriesBackgroundStore.maxSourceEdge ||
         width * height > SeriesBackgroundStore.maxSourcePixels) {
-      throw const FormatException('图片尺寸过大，请选择较小的横图');
+      throw FormatException(tr('图片尺寸过大，请选择较小的横图'));
     }
     return (width: width, height: height);
   } finally {

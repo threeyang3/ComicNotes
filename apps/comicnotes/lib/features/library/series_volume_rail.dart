@@ -1,6 +1,7 @@
 import 'dart:math' as math;
 
 import 'package:comicnotes_design/comicnotes_design.dart';
+import 'package:comicnotes_l10n/comicnotes_l10n.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart' show ScrollCacheExtent;
 
@@ -192,7 +193,7 @@ class _SeriesVolumeRailState extends State<SeriesVolumeRail> {
                   children: [
                     IconButton(
                       key: const ValueKey('series-volume-rail-back'),
-                      tooltip: '向左浏览卷册',
+                      tooltip: tr('向左浏览卷册'),
                       style: style,
                       onPressed: leftAvailable
                           ? () => _move(rtl ? 1 : -1)
@@ -206,7 +207,7 @@ class _SeriesVolumeRailState extends State<SeriesVolumeRail> {
                     ),
                     IconButton(
                       key: const ValueKey('series-volume-rail-forward'),
-                      tooltip: '向右浏览卷册',
+                      tooltip: tr('向右浏览卷册'),
                       style: style,
                       onPressed: rightAvailable
                           ? () => _move(rtl ? -1 : 1)

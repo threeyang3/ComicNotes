@@ -1,6 +1,7 @@
 import 'dart:io';
 
 import 'package:comicnotes_design/comicnotes_design.dart';
+import 'package:comicnotes_l10n/comicnotes_l10n.dart';
 import 'package:flutter/foundation.dart' show LicenseEntry, LicenseRegistry;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -9,31 +10,34 @@ import '../features/settings/settings_reference_page.dart';
 
 /// Canonical files are also used by the renderer or native resource bundle.
 /// Reading them here neither grants a project license nor fetches online terms.
-const bundledThirdPartyNotices = <({String title, String asset})>[
+List<({String title, String asset})> get bundledThirdPartyNotices => [
   (
     title: 'EPUB.js 0.3.93',
     asset:
         'packages/comicnotes_editorial_native/assets/epub/EPUBJS-LICENSE.txt',
   ),
   (
-    title: 'EPUB.js 内含组件',
+    title: tr('EPUB.js 内含组件'),
     asset:
         'packages/comicnotes_editorial_native/assets/epub/THIRD-PARTY-NOTICES.txt',
   ),
   (
-    title: 'MangaTag 参考与署名',
+    title: tr('MangaTag 参考与署名'),
     asset:
         'packages/comicnotes_editorial_native/darwin/Resources/MangaTag-NOTICE.txt',
   ),
   (
-    title: 'MangaTag 参考项目许可',
+    title: tr('MangaTag 参考项目许可'),
     asset:
         'packages/comicnotes_editorial_native/darwin/Resources/MangaTag-LICENSE.txt',
   ),
-  (title: '网盘服务图标出处', asset: 'assets/cloud_providers/README.md'),
-  (title: '资料站点图标出处', asset: 'assets/series_links/README.md'),
-  (title: 'OpenCC 与 Unihan 汉字资料', asset: 'assets/series_artwork/NOTICE.txt'),
-  (title: 'Waifu2x 2× 模型', asset: 'assets/reader/WAIFU2X-NOTICE.txt'),
+  (title: tr('网盘服务图标出处'), asset: 'assets/cloud_providers/README.md'),
+  (title: tr('资料站点图标出处'), asset: 'assets/series_links/README.md'),
+  (
+    title: tr('OpenCC 与 Unihan 汉字资料'),
+    asset: 'assets/series_artwork/NOTICE.txt',
+  ),
+  (title: tr('Waifu2x 2× 模型'), asset: 'assets/reader/WAIFU2X-NOTICE.txt'),
 ];
 
 class ThirdPartyNotice {
@@ -79,11 +83,13 @@ Future<List<ThirdPartyNotice>> loadThirdPartyNotices({
   }
   if (Platform.isAndroid) {
     notices.add(
-      const ThirdPartyNotice.text(
+      ThirdPartyNotice.text(
         'Google ML Kit',
-        'Android 版可显示由 Google 提供的本机译文。Google 对译文不提供任何明示或默示保证，'
-            '包括准确性、可靠性、适销性、特定用途适用性及不侵权的保证。\n\n'
-            'https://developers.google.com/ml-kit/language/translation/translation-terms',
+        tr(
+          'Android 版可显示由 Google 提供的本机译文。Google 对译文不提供任何明示或默示保证，'
+          '包括准确性、可靠性、适销性、特定用途适用性及不侵权的保证。\n\n'
+          'https://developers.google.com/ml-kit/language/translation/translation-terms',
+        ),
       ),
     );
   }
@@ -121,12 +127,12 @@ class _ThirdPartyLicensesPageState extends State<ThirdPartyLicensesPage> {
 
   @override
   Widget build(BuildContext context) => SettingsReferencePage(
-    title: '第三方许可',
+    title: tr('第三方许可'),
     search: SettingsSearchField(
       fieldKey: const ValueKey('third-party-license-search'),
       controller: _search,
-      hint: '搜索组件或来源',
-      clearLabel: '清除许可搜索',
+      hint: tr('搜索组件或来源'),
+      clearLabel: tr('清除许可搜索'),
       onChanged: (_) => setState(() {}),
     ),
     body: FutureBuilder<List<ThirdPartyNotice>>(
@@ -138,7 +144,7 @@ class _ThirdPartyLicensesPageState extends State<ThirdPartyLicensesPage> {
               mainAxisSize: MainAxisSize.min,
               spacing: CNSpace.xs,
               children: [
-                const Text('暂时无法读取许可文本。'),
+                Text(tr('暂时无法读取许可文本。')),
                 TextButton(
                   onPressed: () {
                     final notices = _load();
@@ -146,7 +152,7 @@ class _ThirdPartyLicensesPageState extends State<ThirdPartyLicensesPage> {
                       _notices = notices;
                     });
                   },
-                  child: const Text('重试'),
+                  child: Text(tr('重试')),
                 ),
               ],
             ),
@@ -161,7 +167,7 @@ class _ThirdPartyLicensesPageState extends State<ThirdPartyLicensesPage> {
             .toList();
         return SettingsReferenceList(
           itemCount: notices.length,
-          emptyMessage: '没有匹配的组件或来源。',
+          emptyMessage: tr('没有匹配的组件或来源。'),
           itemBuilder: (context, index) {
             final notice = notices[index];
             return SettingsReferenceRow(

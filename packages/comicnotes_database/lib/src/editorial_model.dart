@@ -3,13 +3,14 @@ import 'dart:convert';
 import 'package:comicnotes_core/comicnotes_core.dart'
     show generateUuidV4, normalizeDocumentEdition;
 import 'package:crypto/crypto.dart';
+import 'package:comicnotes_l10n/comicnotes_l10n.dart';
 
 /// User-authored information is an overlay on the existing document identity.
 /// It never contains account credentials, local paths or a new book identity.
 const editorialVersion = 1;
 const maximumEditorialChapters = 4096;
 const maximumEditorialHeads = 64;
-const maximumEditorialActors = 256;
+final maximumEditorialActors = 256;
 
 enum EditorialField {
   seriesTitle('中文／书库系列名'),
@@ -34,8 +35,9 @@ enum EditorialField {
   readingDirection('阅读方向'),
   sourceLinks('相关来源链接（每行一个）');
 
-  const EditorialField(this.label);
-  final String label;
+  const EditorialField(this._label);
+  final String _label;
+  String get label => tr(_label);
 
   /// These fields already have product tables and keep using their writers.
   bool get hasLibraryField => const {
@@ -53,7 +55,7 @@ String? normalizeEditorialValue(EditorialField field, String? value) {
   final text = value?.trim();
   if (text == null || text.isEmpty) return null;
   if (text.contains('\u0000') || text.length > 16384) {
-    throw const FormatException('资料包含无效字符或过长内容。');
+    throw FormatException(tr('资料包含无效字符或过长内容。'));
   }
   switch (field) {
     case EditorialField.edition:
@@ -61,38 +63,38 @@ String? normalizeEditorialValue(EditorialField field, String? value) {
     case EditorialField.number:
       final number = int.tryParse(text);
       if (number == null || number < 0 || number > 1000000) {
-        throw const FormatException('卷号应为非负整数。');
+        throw FormatException(tr('卷号应为非负整数。'));
       }
       return '$number';
     case EditorialField.releaseDate:
     case EditorialField.japaneseReleaseDate:
     case EditorialField.japaneseEbookReleaseDate:
       if (!RegExp(r'^\d{4}-\d{2}-\d{2}$').hasMatch(text)) {
-        throw const FormatException('发行日期请使用 YYYY-MM-DD，不要填入连载开始日期。');
+        throw FormatException(tr('发行日期请使用 YYYY-MM-DD，不要填入连载开始日期。'));
       }
       final date = DateTime.tryParse('${text}T00:00:00Z');
       if (date == null ||
           date.toIso8601String().substring(0, 10) != text ||
           date.year < 1) {
-        throw const FormatException('发行日期不是有效的日历日期。');
+        throw FormatException(tr('发行日期不是有效的日历日期。'));
       }
       return text;
     case EditorialField.isbn:
     case EditorialField.japaneseIsbn:
       final isbn = text.replaceAll(RegExp(r'[\s-]'), '').toUpperCase();
       if (!validEditorialIsbn(isbn)) {
-        throw const FormatException('ISBN-10／ISBN-13 校验失败，请核对当前出版版本。');
+        throw FormatException(tr('ISBN-10／ISBN-13 校验失败，请核对当前出版版本。'));
       }
       return isbn;
     case EditorialField.language:
     case EditorialField.originalLanguage:
       if (!RegExp(r'^[A-Za-z]{2,3}(?:-[A-Za-z0-9]{2,8})*$').hasMatch(text)) {
-        throw const FormatException('语言请使用 ja、zh-Hans、zh-Hant 或 en 等代码。');
+        throw FormatException(tr('语言请使用 ja、zh-Hans、zh-Hant 或 en 等代码。'));
       }
       return text;
     case EditorialField.readingDirection:
       if (text != 'rightToLeft' && text != 'leftToRight') {
-        throw const FormatException('阅读方向应为 rightToLeft 或 leftToRight。');
+        throw FormatException(tr('阅读方向应为 rightToLeft 或 leftToRight。'));
       }
       return text;
     case EditorialField.sourceLinks:
@@ -108,10 +110,10 @@ String? normalizeEditorialValue(EditorialField field, String? value) {
             !{'http', 'https'}.contains(uri.scheme) ||
             uri.host.isEmpty ||
             uri.userInfo.isNotEmpty) {
-          throw const FormatException('来源链接仅接受不含凭据的 HTTP／HTTPS 网址。');
+          throw FormatException(tr('来源链接仅接受不含凭据的 HTTP／HTTPS 网址。'));
         }
       }
-      if (links.length > 32) throw const FormatException('来源链接过多。');
+      if (links.length > 32) throw FormatException(tr('来源链接过多。'));
       return links.join('\n');
     case EditorialField.aliases:
       final aliases = text
@@ -120,7 +122,7 @@ String? normalizeEditorialValue(EditorialField field, String? value) {
           .where((s) => s.isNotEmpty)
           .toSet()
           .toList();
-      if (aliases.length > 64) throw const FormatException('别名过多。');
+      if (aliases.length > 64) throw FormatException(tr('别名过多。'));
       return aliases.join('\n');
     default:
       return text;
@@ -177,7 +179,7 @@ final class EditorialChapter {
         }.contains(source) ||
         (evidence != null &&
             (evidence!.length > 4096 || evidence!.contains('\u0000')))) {
-      throw const FormatException('章节身份、标题或起始位置无效。');
+      throw FormatException(tr('章节身份、标题或起始位置无效。'));
     }
   }
 
@@ -241,7 +243,7 @@ final class EditorialChapter {
         raw['id'] is! String ||
         raw['title'] is! String ||
         raw['page'] is! int) {
-      throw const FormatException('无效章节记录。');
+      throw FormatException(tr('无效章节记录。'));
     }
     return EditorialChapter(
       id: raw['id'] as String,
@@ -274,11 +276,11 @@ final class EditorialContent {
     if (provenance.values.any(
       (value) => value.length > 4096 || value.contains('\u0000'),
     )) {
-      throw const FormatException('资料来源说明无效。');
+      throw FormatException(tr('资料来源说明无效。'));
     }
     if (this.chapters.length > maximumEditorialChapters ||
         this.chapters.map((c) => c.id).toSet().length != this.chapters.length) {
-      throw const FormatException('章节过多或章节身份重复。');
+      throw FormatException(tr('章节过多或章节身份重复。'));
     }
     final byId = {for (final c in this.chapters) c.id: c};
     for (final chapter in this.chapters) {
@@ -286,7 +288,7 @@ final class EditorialContent {
       var parent = chapter.parentId;
       while (parent != null) {
         if (!seen.add(parent) || !byId.containsKey(parent)) {
-          throw const FormatException('章节层级存在循环或缺失父章节。');
+          throw FormatException(tr('章节层级存在循环或缺失父章节。'));
         }
         parent = byId[parent]!.parentId;
       }
@@ -328,7 +330,7 @@ final class EditorialContent {
         raw['overridesChapters'] is! bool ||
         raw['chapters'] is! List<Object?> ||
         raw['metadata'] is! Map<String, Object?>) {
-      throw const FormatException('无效资料修订。');
+      throw FormatException(tr('无效资料修订。'));
     }
     final values = raw['metadata'] as Map<String, Object?>;
     final metadata = <EditorialField, String?>{};
@@ -337,20 +339,19 @@ final class EditorialContent {
           .where((f) => f.name == item.key)
           .firstOrNull;
       if (field == null || (item.value != null && item.value is! String)) {
-        throw const FormatException('资料包含当前版本不能理解的字段。');
+        throw FormatException(tr('资料包含当前版本不能理解的字段。'));
       }
       metadata[field] = item.value as String?;
     }
     final sources = raw['provenance'] ?? const <String, Object?>{};
-    if (sources is! Map<String, Object?>)
-      throw const FormatException('资料来源无效。');
+    if (sources is! Map<String, Object?>) throw FormatException(tr('资料来源无效。'));
     final provenance = <EditorialField, String>{};
     for (final item in sources.entries) {
       final field = EditorialField.values
           .where((f) => f.name == item.key)
           .firstOrNull;
       if (field == null || item.value is! String)
-        throw const FormatException('未知资料来源字段。');
+        throw FormatException(tr('未知资料来源字段。'));
       provenance[field] = item.value as String;
     }
     return EditorialContent(
@@ -381,7 +382,7 @@ final class EditorialRevision {
               !_identifier(e.key) || e.value < 1 || e.value > 9007199254740991,
         ) ||
         !updatedAt.isUtc) {
-      throw const FormatException('无效资料修订时钟。');
+      throw FormatException(tr('无效资料修订时钟。'));
     }
   }
   final String id;
@@ -404,15 +405,15 @@ final class EditorialRevision {
         raw['id'] is! String ||
         raw['clock'] is! Map<String, Object?> ||
         raw['updated'] is! String) {
-      throw const FormatException('无效资料修订记录。');
+      throw FormatException(tr('无效资料修订记录。'));
     }
     final clock = <String, int>{};
     for (final item in (raw['clock'] as Map<String, Object?>).entries) {
-      if (item.value is! int) throw const FormatException('无效修订时钟。');
+      if (item.value is! int) throw FormatException(tr('无效修订时钟。'));
       clock[item.key] = item.value as int;
     }
     final date = DateTime.tryParse(raw['updated'] as String);
-    if (date == null || !date.isUtc) throw const FormatException('无效修订时间。');
+    if (date == null || !date.isUtc) throw FormatException(tr('无效修订时间。'));
     return EditorialRevision(
       id: raw['id'] as String,
       clock: clock,
@@ -437,7 +438,7 @@ final class EditorialState {
         this.heads.any(
           (h) => h.content.chapters.any((c) => c.pageIndex >= pageCount),
         )) {
-      throw const FormatException('资料修订与文档内容身份不一致。');
+      throw FormatException(tr('资料修订与文档内容身份不一致。'));
     }
   }
   final String fingerprint;
@@ -453,7 +454,7 @@ final class EditorialState {
 
   EditorialState merge(EditorialState other) {
     if (fingerprint != other.fingerprint || pageCount != other.pageCount) {
-      throw const FormatException('不能合并不同文件版本的目录或资料。');
+      throw FormatException(tr('不能合并不同文件版本的目录或资料。'));
     }
     return EditorialState(
       fingerprint: fingerprint,
@@ -470,12 +471,12 @@ final class EditorialState {
     DateTime? now,
   }) {
     if (revision != expectedRevision) {
-      throw StateError('目录或资料已在其他位置更新。草稿已保留，请重新载入并比较。');
+      throw StateError(tr('目录或资料已在其他位置更新。草稿已保留，请重新载入并比较。'));
     }
     if (hasConflicts && !resolveConflicts) {
-      throw StateError('目录或资料有并发修订，请先明确选择并确认要保留的版本。');
+      throw StateError(tr('目录或资料有并发修订，请先明确选择并确认要保留的版本。'));
     }
-    if (!_identifier(actor)) throw const FormatException('缺少有效的本机编辑身份。');
+    if (!_identifier(actor)) throw FormatException(tr('缺少有效的本机编辑身份。'));
     final clock = <String, int>{};
     for (final head in heads) {
       for (final item in head.clock.entries) {
@@ -510,7 +511,7 @@ final class EditorialState {
         raw['pageCount'] is! int ||
         raw['heads'] is! List<Object?> ||
         (raw['heads'] as List).length > maximumEditorialHeads) {
-      throw const FormatException('不支持的资料修订版本。');
+      throw FormatException(tr('不支持的资料修订版本。'));
     }
     return EditorialState(
       fingerprint: raw['fingerprint'] as String,
@@ -525,11 +526,11 @@ final class EditorialState {
       final prior = unique[head.id];
       if (prior != null &&
           jsonEncode(prior.toJson()) != jsonEncode(head.toJson())) {
-        throw const FormatException('同一修订身份对应不同内容，未应用。');
+        throw FormatException(tr('同一修订身份对应不同内容，未应用。'));
       }
       unique[head.id] = head;
       if (unique.length > maximumEditorialHeads * 2) {
-        throw const FormatException('并发修订过多，请先处理冲突。');
+        throw FormatException(tr('并发修订过多，请先处理冲突。'));
       }
     }
     final values = unique.values.toList();
@@ -573,6 +574,6 @@ bool _identifier(String text) =>
     text.isNotEmpty && text.length <= 512 && !text.contains('\u0000');
 String? _optionalString(Map<String, Object?> raw, String key) {
   final value = raw[key];
-  if (value != null && value is! String) throw const FormatException('无效文字字段。');
+  if (value != null && value is! String) throw FormatException(tr('无效文字字段。'));
   return value as String?;
 }

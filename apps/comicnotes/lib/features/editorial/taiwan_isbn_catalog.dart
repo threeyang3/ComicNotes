@@ -1,3 +1,4 @@
+import 'package:comicnotes_l10n/comicnotes_l10n.dart';
 import 'package:html/parser.dart' as html;
 
 import 'online_metadata_match.dart';
@@ -33,18 +34,18 @@ Future<List<OnlineMetadataCandidate>> searchTaiwanIsbn(
       .querySelector('form#F1 input[name="csrftoken"]')
       ?.attributes['value'];
   if (token == null || token.isEmpty) {
-    throw const FormatException('台湾 ISBN 站暂未提供书目查询表单。');
+    throw FormatException(tr('台湾 ISBN 站暂未提供书目查询表单。'));
   }
   final isbn = normalizeOnlineIsbn(query);
   final fields = {
     'FO_SearchField0': isbn == null ? 'Title' : 'ISBN',
     'FO_SearchValue0': isbn ?? query,
-    'FB_clicked': 'FB_開始查詢',
+    'FB_clicked': 'FB_開始查詢', // l10n-ignore
     'FB_pageSID': 'Simple',
     'FO_Match': '2',
-    'FO_每頁筆數': '10',
-    'FO_目前頁數': '1',
-    'FO_資料排序': 'PubMonth_Pre DESC',
+    'FO_每頁筆數': '10', // l10n-ignore
+    'FO_目前頁數': '1', // l10n-ignore
+    'FO_資料排序': 'PubMonth_Pre DESC', // l10n-ignore
     'FB_ListOri': '',
     'csrftoken': token,
   };
@@ -114,8 +115,8 @@ Future<List<OnlineMetadataCandidate>> searchTaiwanIsbn(
     );
     final oldest = await findRows(results, {
       ...fields,
-      'FB_clicked': 'FB_資料排序',
-      'FO_資料排序': 'PubMonth_Pre ASC',
+      'FB_clicked': 'FB_資料排序', // l10n-ignore
+      'FO_資料排序': 'PubMonth_Pre ASC', // l10n-ignore
     });
     // Detail links are relative to the current result set.
     await readDetails(oldest, limit: 10);
@@ -143,17 +144,17 @@ List<({Uri uri, String title})> _resultRows(String content) {
   final page = html.parse(content);
   final result = page.querySelector('#ResultBox');
   if (result == null) {
-    final noResults = RegExp(r'找到\s*0\s*筆');
+    final noResults = RegExp(r'找到\s*0\s*筆'); // l10n-ignore
     if (page
         .querySelectorAll('.text-right-ISBN')
         .any((summary) => noResults.hasMatch(summary.text))) {
       return [];
     }
-    throw const FormatException('台湾 ISBN 站暂未返回书目结果。');
+    throw FormatException(tr('台湾 ISBN 站暂未返回书目结果。'));
   }
   final rows = <Uri, String>{};
   for (final link in result.querySelectorAll(
-    'table.table-searchbooks td[data-th="書名"] a[href]',
+    'table.table-searchbooks td[data-th="書名"] a[href]', // l10n-ignore
   )) {
     final uri = taiwanIsbnHome.resolve(link.attributes['href']!);
     if (isTaiwanIsbnSearchUri(uri) &&
@@ -166,7 +167,7 @@ List<({Uri uri, String title})> _resultRows(String content) {
   return [for (final row in rows.entries) (uri: row.key, title: row.value)];
 }
 
-final _markedVolume = RegExp(r'第\s*([0-9０-９]+)\s*[冊册卷巻]');
+final _markedVolume = RegExp(r'第\s*([0-9０-９]+)\s*[冊册卷巻]'); // l10n-ignore
 final _titleVolume = RegExp(r'(?:[.．]\s*|\s+)([0-9０-９]+)$');
 
 String _asciiDigits(String text) => String.fromCharCodes(
@@ -189,14 +190,14 @@ List<OnlineMetadataCandidate> parseTaiwanIsbnRecord(String content) {
           ?.text
           .trim() ??
       '';
-  final title = info('書名');
-  final publisher = info('出版機構');
+  final title = info('書名'); // l10n-ignore
+  final publisher = info('出版機構'); // l10n-ignore
   if (title.isEmpty || publisher.isEmpty) return const [];
   final result = <OnlineMetadataCandidate>[];
   for (final row in document.querySelectorAll('.table-bookinfo tr')) {
     String value(String label) =>
         row.querySelector('td[data-th="$label"]')?.text.trim() ?? '';
-    final binding = value('ISBN(裝訂方式)');
+    final binding = value('ISBN(裝訂方式)'); // l10n-ignore
     final rawIsbn = RegExp(
       r'^[\dXx-]{10,17}(?=\s|[（(]|$)',
     ).stringMatch(binding);
@@ -212,13 +213,13 @@ List<OnlineMetadataCandidate> parseTaiwanIsbnRecord(String content) {
         title: title,
         // The numbered detail URLs are only valid within the search session.
         url: taiwanIsbnHome.toString(),
-        author: info('作者'),
+        author: info('作者'), // l10n-ignore
         volume: volume == null ? '' : _asciiDigits(volume),
         isbn: isbn,
         publisher: publisher,
-        publicationDate: _publicationDate(value('出版年月')),
+        publicationDate: _publicationDate(value('出版年月')), // l10n-ignore
         catalogEdition: [
-          info('出版版次'),
+          info('出版版次'), // l10n-ignore
           if (RegExp(r'[（(]([^()（）]+)[）)]').firstMatch(binding)
               case final match?)
             match[1]!,

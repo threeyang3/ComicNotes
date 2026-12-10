@@ -14,6 +14,7 @@ import 'glass.dart' show CNCheckedMenuItem, CNLiquidGlass, CNLiquidGlassScope;
 import 'modal_activity.dart';
 import 'native_glass.dart';
 import 'tokens.dart';
+import 'package:comicnotes_l10n/comicnotes_l10n.dart';
 
 final _menuOwners = Expando<Object>('comicnotes-menu-owner');
 
@@ -256,7 +257,7 @@ Future<T?> cnShowMenu<T>({
             ),
             cancelButton: CupertinoActionSheetAction(
               onPressed: () => Navigator.pop(sheetContext),
-              child: const Text('取消'),
+              child: Text(tr('取消')),
             ),
           ),
         );

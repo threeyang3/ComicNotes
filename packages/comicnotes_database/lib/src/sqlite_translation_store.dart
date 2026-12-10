@@ -5,6 +5,7 @@ import 'package:sqlite3/sqlite3.dart';
 
 import 'database_schema.dart';
 import 'personal_data_store.dart';
+import 'package:comicnotes_l10n/comicnotes_l10n.dart';
 
 part 'translation_correction_sync.dart';
 
@@ -239,7 +240,7 @@ final class SqliteTranslationStore {
     _correctionTransaction(() {
       if (expectedToken != null &&
           correctionToken(key, blockId) != expectedToken) {
-        throw const PersonalDataConflictException();
+        throw PersonalDataConflictException();
       }
       database.execute(
         '''UPDATE translation_regions SET
@@ -270,7 +271,7 @@ final class SqliteTranslationStore {
     _correctionTransaction(() {
       if (expectedToken != null &&
           correctionToken(key, blockId) != expectedToken) {
-        throw const PersonalDataConflictException();
+        throw PersonalDataConflictException();
       }
       database.execute(
         '''UPDATE translation_regions SET
@@ -500,7 +501,7 @@ final class SqliteTranslationStore {
       );
     } on Object {
       // A JSON parser error can otherwise include private source text.
-      throw const FormatException('保存的翻译区域数据无效，未采用。');
+      throw FormatException(tr('保存的翻译区域数据无效，未采用。'));
     }
   }
 
@@ -511,7 +512,7 @@ final class SqliteTranslationStore {
           TranslationBlock.fromJson(Map<String, Object?>.from(block as Map)),
       ];
     } on Object {
-      throw const FormatException('保存的 OCR 缓存数据无效，未采用。');
+      throw FormatException(tr('保存的 OCR 缓存数据无效，未采用。'));
     }
   }
 }

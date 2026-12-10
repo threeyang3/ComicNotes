@@ -2,6 +2,7 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:comicnotes_editorial_native/comicnotes_editorial_native.dart';
+import 'package:comicnotes_l10n/comicnotes_l10n.dart';
 import 'package:comicnotes_translation/comicnotes_translation.dart';
 import 'package:flutter/foundation.dart'
     show TargetPlatform, defaultTargetPlatform;
@@ -13,7 +14,7 @@ bool get hasNativeReadingTranslation =>
     defaultTargetPlatform != TargetPlatform.windows;
 
 String get localTranslationName =>
-    Platform.isAndroid ? 'Google 本机翻译' : 'Apple 系统翻译（本机）';
+    Platform.isAndroid ? tr('Google 本机翻译') : tr('Apple 系统翻译（本机）');
 
 /// Small local preferences only. API keys belong to the existing Keychain.
 final class TranslationSettings {
@@ -58,7 +59,7 @@ final class TranslationSettings {
     try {
       uri = Uri.parse(endpoint);
     } on FormatException {
-      throw const TranslationFailure('configuration', 'DeepL 服务地址无效。');
+      throw TranslationFailure('configuration', tr('DeepL 服务地址无效。'));
     }
     DeepLTranslationProvider.validateEndpoint(uri);
     return uri.host == 'api-free.deepl.com'
@@ -185,7 +186,7 @@ final class TranslationSettingsStore {
       );
       loadWarning = null;
     } on Object {
-      loadWarning = '翻译设置未能读取，请重新配置。已保存的识别结果和人工修订仍保留。';
+      loadWarning = tr('翻译设置未能读取，请重新配置。已保存的识别结果和人工修订仍保留。');
     }
   }
 
@@ -206,7 +207,7 @@ final class TranslationSettingsStore {
       );
     }
     if (value.model.length > 256) {
-      throw const TranslationFailure('configuration', '模型名称过长，请检查后重试。');
+      throw TranslationFailure('configuration', tr('模型名称过长，请检查后重试。'));
     }
     TranslationPrompts.validate(value.translationPrompt);
     TranslationPrompts.validate(value.explanationPrompt);

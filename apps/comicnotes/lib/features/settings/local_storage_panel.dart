@@ -1,13 +1,14 @@
 import 'dart:async';
 
 import 'package:comicnotes_design/comicnotes_design.dart';
+import 'package:comicnotes_l10n/comicnotes_l10n.dart';
 import 'package:flutter/material.dart';
 
 import 'local_storage_service.dart';
 
-const _title = '本机存储';
+String get _title => tr('本机存储');
 const _limitPresetsMiB = [0, 256, 512, 1024, 2048, 5120, 10240, 20480, 51200];
-const _limitHelp = '接近上限时优先清理最久未用的缓存。已导入和手动下载的漫画会保留。';
+String get _limitHelp => tr('接近上限时优先清理最久未用的缓存。已导入和手动下载的漫画会保留。');
 
 Future<void> showLocalStoragePanel(
   BuildContext context,
@@ -25,11 +26,11 @@ Future<void> showLocalStoragePanel(
 }
 
 List<(String, int)> _storageRows(LocalStorageUsage usage) => [
-  if (usage.installationBytes case final bytes?) ('应用程序', bytes),
-  ('资料库与设置', usage.libraryBytes),
-  ('导入的漫画', usage.importedBytes),
-  ('应用目录内的漫画下载', usage.offlineBytes),
-  ('笔记附件', usage.notesBytes),
+  if (usage.installationBytes case final bytes?) (tr('应用程序'), bytes),
+  (tr('资料库与设置'), usage.libraryBytes),
+  (tr('导入的漫画'), usage.importedBytes),
+  (tr('应用目录内的漫画下载'), usage.offlineBytes),
+  (tr('笔记附件'), usage.notesBytes),
 ];
 
 List<int> _limits(int current) =>
@@ -41,9 +42,9 @@ Future<bool> _confirmStorageClear(
   bool parentSettings = false,
 }) => cnConfirm(
   context,
-  title: '清理${_cacheLabel(kind)}？',
-  message: '需要时会重新生成缓存。已导入或下载的漫画、笔记和阅读记录会保留。',
-  confirm: '清理缓存',
+  title: trf('清理{cache}？', {'cache': _cacheLabel(kind)}),
+  message: tr('需要时会重新生成缓存。已导入或下载的漫画、笔记和阅读记录会保留。'),
+  confirm: tr('清理缓存'),
   destructive: true,
   parentSettings: parentSettings,
 );
@@ -58,24 +59,26 @@ Future<({LocalStorageUsage? usage, String? message})> _refreshStorage(
     try {
       await storage.setAutomaticCacheLimitMiB(limitMiB);
     } catch (_) {
-      message = '未能保存缓存上限。';
+      message = tr('未能保存缓存上限。');
     }
   }
   if (clear != null) {
     try {
       message = switch (await storage.clearCache(clear)) {
-        CacheCleanupResult.cleared => '已清理${_cacheLabel(clear)}。',
-        CacheCleanupResult.busy => '缓存正在使用，请稍后重试。',
-        CacheCleanupResult.incomplete => '部分缓存未能清理，请重试。',
+        CacheCleanupResult.cleared => trf('已清理{cache}。', {
+          'cache': _cacheLabel(clear),
+        }),
+        CacheCleanupResult.busy => tr('缓存正在使用，请稍后重试。'),
+        CacheCleanupResult.incomplete => tr('部分缓存未能清理，请重试。'),
       };
     } catch (_) {
-      message = '未能完成缓存清理，请重试。';
+      message = tr('未能完成缓存清理，请重试。');
     }
   }
   try {
     return (usage: await storage.measure(), message: message);
   } catch (_) {
-    return (usage: null, message: message ?? '暂时无法统计本机存储，请重试。');
+    return (usage: null, message: message ?? tr('暂时无法统计本机存储，请重试。'));
   }
 }
 
@@ -98,7 +101,7 @@ Future<void> _showStorageSheet(
       {
         'type': 'choice',
         'id': 'cacheLimit',
-        'label': '自动缓存上限',
+        'label': tr('自动缓存上限'),
         'value': '$limit',
         'enabled': !working,
         'options': [
@@ -111,22 +114,27 @@ Future<void> _showStorageSheet(
     if (usage case final value?) ...[
       {
         'type': 'heading',
-        'label':
-            '可清理缓存  ${_formatBytes(value.cacheBytes.values.fold(0, (a, b) => a + b))}',
+        'label': trf('可清理缓存  {size}', {
+          'size': _formatBytes(
+            value.cacheBytes.values.fold(0, (a, b) => a + b),
+          ),
+        }),
       },
       for (final kind in StorageCacheKind.values)
         {
           'type': 'button',
           'id': kind.name,
-          'label':
-              '清理${_cacheLabel(kind)}…  ${_formatBytes(value.cacheBytes[kind] ?? 0)}',
+          'label': trf('清理{cache}…  {size}', {
+            'cache': _cacheLabel(kind),
+            'size': _formatBytes(value.cacheBytes[kind] ?? 0),
+          }),
           'enabled': !working && (value.cacheBytes[kind] ?? 0) > 0,
         },
-      if (value.incomplete) {'label': '部分文件未能统计，显示的是已读取的大小。'},
+      if (value.incomplete) {'label': tr('部分文件未能统计，显示的是已读取的大小。')},
     ],
-    if (working) {'label': '正在更新存储占用…', 'busy': true},
+    if (working) {'label': tr('正在更新存储占用…'), 'busy': true},
     if (message case final status?) {'label': status},
-    {'type': 'button', 'id': 'refresh', 'label': '刷新', 'enabled': !working},
+    {'type': 'button', 'id': 'refresh', 'label': tr('刷新'), 'enabled': !working},
   ];
 
   Future<void> refresh({StorageCacheKind? clear, int? limitMiB}) async {
@@ -236,7 +244,7 @@ class _LocalStoragePanelState extends State<_LocalStoragePanel> {
     final textTheme = Theme.of(context).textTheme;
     final secondary = CNPalette.of(context).textSecondary;
     return CNDialog(
-      title: const Text(_title),
+      title: Text(_title),
       content: SizedBox(
         width: 450,
         child: Column(
@@ -250,8 +258,8 @@ class _LocalStoragePanelState extends State<_LocalStoragePanel> {
               ),
               Text(
                 usage.installationBytes == null
-                    ? '本机资料的文件大小'
-                    : '应用程序与本机资料的文件大小',
+                    ? tr('本机资料的文件大小')
+                    : tr('应用程序与本机资料的文件大小'),
                 style: TextStyle(color: secondary),
               ),
               const SizedBox(height: 12),
@@ -265,7 +273,7 @@ class _LocalStoragePanelState extends State<_LocalStoragePanel> {
             ],
             if (usage != null) ...[
               _sizeRow(
-                '可清理缓存',
+                tr('可清理缓存'),
                 usage.cacheBytes.values.fold(
                   0,
                   (total, bytes) => total + bytes,
@@ -280,14 +288,14 @@ class _LocalStoragePanelState extends State<_LocalStoragePanel> {
                     onPressed: _working || (usage.cacheBytes[kind] ?? 0) == 0
                         ? null
                         : () => _confirmClear(kind),
-                    child: const Text('清理…'),
+                    child: Text(tr('清理…')),
                   ),
                 ),
-              if (usage.incomplete) const Text('部分文件未能统计，显示的是已读取的大小。'),
+              if (usage.incomplete) Text(tr('部分文件未能统计，显示的是已读取的大小。')),
             ],
             if (_working) ...[
               const SizedBox(height: 10),
-              const LinearProgressIndicator(semanticsLabel: '正在更新存储占用'),
+              LinearProgressIndicator(semanticsLabel: tr('正在更新存储占用')),
             ],
             if (_message case final message?)
               Padding(
@@ -300,11 +308,11 @@ class _LocalStoragePanelState extends State<_LocalStoragePanel> {
       actions: [
         TextButton(
           onPressed: _working ? null : _refresh,
-          child: const Text('刷新'),
+          child: Text(tr('刷新')),
         ),
         FilledButton(
           onPressed: () => Navigator.pop(context),
-          child: const Text('完成'),
+          child: Text(tr('完成')),
         ),
       ],
     );
@@ -315,7 +323,7 @@ class _LocalStoragePanelState extends State<_LocalStoragePanel> {
     children: [
       Row(
         children: [
-          const Expanded(child: Text('自动缓存上限')),
+          Expanded(child: Text(tr('自动缓存上限'))),
           CNDropdownButton<int>(
             key: const ValueKey('automatic-cache-limit'),
             isDense: true,
@@ -365,15 +373,15 @@ class _LocalStoragePanelState extends State<_LocalStoragePanel> {
 }
 
 String _cacheLabel(StorageCacheKind kind) => switch (kind) {
-  StorageCacheKind.covers => '漫画封面缩略图',
-  StorageCacheKind.remoteDocuments => '网盘 PDF／MOBI 缓存',
-  StorageCacheKind.remoteRanges => '网盘漫画阅读缓存',
-  StorageCacheKind.webPages => '在线漫画页图',
-  StorageCacheKind.linkIcons => '作品链接图标',
+  StorageCacheKind.covers => tr('漫画封面缩略图'),
+  StorageCacheKind.remoteDocuments => tr('网盘 PDF／MOBI 缓存'),
+  StorageCacheKind.remoteRanges => tr('网盘漫画阅读缓存'),
+  StorageCacheKind.webPages => tr('在线漫画页图'),
+  StorageCacheKind.linkIcons => tr('作品链接图标'),
 };
 
 String _formatLimit(int mib) => mib == 0
-    ? '不限总量'
+    ? tr('不限总量')
     : mib % 1024 == 0
     ? '${mib ~/ 1024} GiB'
     : '$mib MiB';

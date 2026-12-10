@@ -1,6 +1,7 @@
 import 'package:comicnotes_core/comicnotes_core.dart';
 import 'package:comicnotes_design/comicnotes_design.dart';
 import 'package:comicnotes_documents/comicnotes_documents.dart';
+import 'package:comicnotes_l10n/comicnotes_l10n.dart';
 import 'package:comicnotes_library/comicnotes_library.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
@@ -112,11 +113,11 @@ class _StandaloneComicDetailState extends State<StandaloneComicDetail> {
         onBack: () => Navigator.maybePop(context),
         actions: [
           CNPopupMenuButton<bool>(
-            tooltip: '更多操作',
+            tooltip: tr('更多操作'),
             style: toolbarStyle,
             icon: const Icon(CupertinoIcons.ellipsis, size: 20),
-            itemBuilder: (_) => const [
-              PopupMenuItem(value: true, child: Text('查看完整作品详情')),
+            itemBuilder: (_) => [
+              PopupMenuItem(value: true, child: Text(tr('查看完整作品详情'))),
             ],
             onSelected: (_) => setState(() => _showSeriesDetail = true),
           ),
@@ -216,13 +217,13 @@ class _StandaloneComicDetailState extends State<StandaloneComicDetail> {
     final entry = widget.entry;
     final document = entry.document;
     final state = entry.isRead
-        ? '已读'
+        ? tr('已读')
         : entry.isReading
-        ? '正在读 · 第 ${entry.progress!.pageIndex + 1} 页'
-        : '未读';
+        ? trf('正在读 · 第 {page} 页', {'page': entry.progress!.pageIndex + 1})
+        : tr('未读');
     final format = switch (document.format) {
-      DocumentFormat.folder => '文件夹',
-      DocumentFormat.imageSequence || DocumentFormat.remotePages => '图片',
+      DocumentFormat.folder => tr('文件夹'),
+      DocumentFormat.imageSequence || DocumentFormat.remotePages => tr('图片'),
       _ => document.format.name.toUpperCase(),
     };
     final accent = palette.accentTextOn(palette.surfaceElevated);
@@ -272,7 +273,7 @@ class _StandaloneComicDetailState extends State<StandaloneComicDetail> {
               onPressed: widget.onRead,
               label: Text(
                 widget.readingActionLabel ??
-                    (widget.hasResume ? '继续阅读' : '开始阅读'),
+                    (widget.hasResume ? tr('继续阅读') : tr('开始阅读')),
               ),
             ),
             if (widget.onShowChapters case final showChapters?)
@@ -291,7 +292,7 @@ class _StandaloneComicDetailState extends State<StandaloneComicDetail> {
                   color: accent,
                   size: 17,
                 ),
-                label: Text(widget.wantToRead ? '移出欲读清单' : '加入欲读清单'),
+                label: Text(widget.wantToRead ? tr('移出欲读清单') : tr('加入欲读清单')),
                 onPressed: toggle,
               ),
             ?widget.additionalAction,
@@ -334,19 +335,22 @@ class _StandaloneComicDetailState extends State<StandaloneComicDetail> {
                       spacing: 4,
                       children: [
                         Text(
-                          '本机文件',
+                          tr('本机文件'),
                           style: theme.textTheme.titleSmall?.copyWith(
                             fontWeight: FontWeight.w600,
                           ),
                         ),
                         Text(
-                          '$format · ${document.pageCount} 页',
+                          trf('{format} · {count} 页', {
+                            'format': format,
+                            'count': document.pageCount,
+                          }),
                           style: TextStyle(color: palette.textSecondary),
                         ),
                       ],
                     ),
                   ),
-                  Text('文件详情', style: TextStyle(color: accent)),
+                  Text(tr('文件详情'), style: TextStyle(color: accent)),
                   Icon(CupertinoIcons.chevron_right, color: accent, size: 13),
                 ],
               ),
@@ -362,7 +366,7 @@ class _StandaloneComicDetailState extends State<StandaloneComicDetail> {
               style: linkStyle,
               icon: const Icon(CupertinoIcons.pencil, size: 17),
               onPressed: widget.onEdit,
-              label: const Text('编辑资料'),
+              label: Text(tr('编辑资料')),
             ),
             if (widget.showMatch)
               TextButton.icon(
@@ -371,7 +375,7 @@ class _StandaloneComicDetailState extends State<StandaloneComicDetail> {
                 onPressed: widget.onMatch == null
                     ? null
                     : () => widget.onMatch!(context),
-                label: const Text('匹配在线资料'),
+                label: Text(tr('匹配在线资料')),
               ),
           ],
         ),

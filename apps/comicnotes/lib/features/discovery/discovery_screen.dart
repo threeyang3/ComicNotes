@@ -13,6 +13,7 @@ import 'bangumi_match_dialog.dart';
 import 'comic_discovery.dart';
 import 'discovery_store.dart';
 import 'scan_report.dart';
+import 'package:comicnotes_l10n/comicnotes_l10n.dart';
 
 enum _ScanView { pending, changes, all }
 
@@ -101,11 +102,11 @@ class _DiscoveryScreenState extends State<DiscoveryScreen> {
         actions: [
           TextButton(
             onPressed: () => Navigator.pop(context),
-            child: const Text('取消'),
+            child: Text(tr('取消')),
           ),
           FilledButton(
             onPressed: () => Navigator.pop(context, values),
-            child: const Text('保存'),
+            child: Text(tr('保存')),
           ),
         ],
       ),
@@ -125,14 +126,19 @@ class _DiscoveryScreenState extends State<DiscoveryScreen> {
     final target = targets.any((s) => s.series.id.value == first.target)
         ? first.target
         : '';
-    final result = await form(single ? '编辑文件分组' : '编辑系列分组', [
-      {'id': 'name', 'label': '分组名称', 'value': first.series, 'required': true},
+    final result = await form(single ? tr('编辑文件分组') : tr('编辑系列分组'), [
+      {
+        'id': 'name',
+        'label': tr('分组名称'),
+        'value': first.series,
+        'required': true,
+      },
       {
         'id': 'target',
-        'label': '加入系列',
+        'label': tr('加入系列'),
         'value': target ?? '',
         'options': [
-          {'value': '', 'label': '新建系列'},
+          {'value': '', 'label': tr('新建系列')},
           for (final s in targets)
             {'value': s.series.id.value, 'label': s.series.title},
         ],
@@ -140,20 +146,20 @@ class _DiscoveryScreenState extends State<DiscoveryScreen> {
       if (single)
         {
           'id': 'title',
-          'label': '卷册标题',
+          'label': tr('卷册标题'),
           'value': first.title,
           'required': true,
         },
       if (single)
         {
           'id': 'edition',
-          'label': '文件版本（台版 / 日版 / 彩版 / 自定义组合）',
+          'label': tr('文件版本（台版 / 日版 / 彩版 / 自定义组合）'),
           'value': first.edition ?? '',
         },
       if (single)
         {
           'id': 'number',
-          'label': '卷号（可空）',
+          'label': tr('卷号（可空）'),
           'value': first.number?.toString() ?? '',
         },
     ]);
@@ -172,7 +178,7 @@ class _DiscoveryScreenState extends State<DiscoveryScreen> {
       if (rawNumber.isNotEmpty && (number == null || number < 0)) {
         cnShowNotice(
           context,
-          const CNNotice(title: '卷号应为非负整数，也可留空。', kind: CNNoticeKind.warning),
+          CNNotice(title: tr('卷号应为非负整数，也可留空。'), kind: CNNoticeKind.warning),
         );
         return;
       }
@@ -211,7 +217,7 @@ class _DiscoveryScreenState extends State<DiscoveryScreen> {
       context,
       title: series,
       search: (query) => model.searchMetadata(query, refresh: true),
-      confirmLabel: '使用此候选',
+      confirmLabel: tr('使用此候选'),
     );
     if (result == null || !mounted || model.busy) return;
     final key = model.groupKey(root.id, series);
@@ -242,7 +248,7 @@ class _DiscoveryScreenState extends State<DiscoveryScreen> {
       final actions = <Widget>[
         if (widget.onManageAccounts != null)
           IconButton(
-            tooltip: '管理网盘账号',
+            tooltip: tr('管理网盘账号'),
             onPressed: model.busy ? null : widget.onManageAccounts,
             icon: const CNSystemSymbol(
               'person.crop.circle',
@@ -251,23 +257,23 @@ class _DiscoveryScreenState extends State<DiscoveryScreen> {
             ),
           ),
         if (model.busy)
-          TextButton(onPressed: model.cancel, child: const Text('取消扫描')),
+          TextButton(onPressed: model.cancel, child: Text(tr('取消扫描'))),
       ];
       return Scaffold(
         appBar: CNCompactWindowToolbar.usesCompactLayout(context)
             ? LibraryCompactWindowToolbar(
                 onBack: () => Navigator.maybePop(context),
-                title: const Text(
-                  '漫画目录',
+                title: Text(
+                  tr('漫画目录'),
                   style: TextStyle(fontSize: 13, fontWeight: FontWeight.w600),
                 ),
                 actions: actions,
               )
-            : AppBar(title: const Text('漫画目录'), actions: actions),
+            : AppBar(title: Text(tr('漫画目录')), actions: actions),
         body: LayoutBuilder(
           builder: (context, constraints) {
             final narrow = constraints.maxWidth < 620;
-            const createHint = '在网盘目录菜单中选择「添加为漫画目录」。';
+            final createHint = tr('在网盘目录菜单中选择「添加为漫画目录」。');
             return Flex(
               direction: narrow ? Axis.vertical : Axis.horizontal,
               crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -276,14 +282,12 @@ class _DiscoveryScreenState extends State<DiscoveryScreen> {
                   Padding(
                     padding: const EdgeInsets.all(CNSpace.md),
                     child: roots.isEmpty
-                        ? const Text(createHint)
+                        ? Text(createHint)
                         : CNDropdownButtonFormField<String>(
                             key: ValueKey(('discovery-root', root?.id)),
                             initialValue: root?.id,
-                            hint: const Text('选择一个漫画目录'),
-                            decoration: const InputDecoration(
-                              labelText: '保存的目录',
-                            ),
+                            hint: Text(tr('选择一个漫画目录')),
+                            decoration: InputDecoration(labelText: tr('保存的目录')),
                             isExpanded: true,
                             items: [
                               for (final directory in roots)
@@ -304,9 +308,9 @@ class _DiscoveryScreenState extends State<DiscoveryScreen> {
                     width: 250,
                     child: ListView(
                       children: [
-                        const Padding(
+                        Padding(
                           padding: EdgeInsets.all(16),
-                          child: Text('保存的目录 · 手动更新'),
+                          child: Text(tr('保存的目录 · 手动更新')),
                         ),
                         for (final r in roots)
                           ListTile(
@@ -317,7 +321,7 @@ class _DiscoveryScreenState extends State<DiscoveryScreen> {
                             onTap: () => _selectRoot(r.id),
                           ),
                         if (roots.isEmpty)
-                          const Padding(
+                          Padding(
                             padding: EdgeInsets.all(20),
                             child: Text(createHint),
                           ),
@@ -330,7 +334,7 @@ class _DiscoveryScreenState extends State<DiscoveryScreen> {
                   const VerticalDivider(width: 1),
                 Expanded(
                   child: root == null
-                      ? const Center(child: Text('选择一个漫画目录'))
+                      ? Center(child: Text(tr('选择一个漫画目录')))
                       : _results(root),
                 ),
               ],
@@ -411,7 +415,7 @@ class _DiscoveryScreenState extends State<DiscoveryScreen> {
             FilledButton.icon(
               onPressed: model.busy ? null : () => model.scan(root),
               icon: const Icon(CupertinoIcons.arrow_clockwise),
-              label: const Text('扫描更新'),
+              label: Text(tr('扫描更新')),
             ),
             TextButton(
               onPressed: model.busy
@@ -420,11 +424,11 @@ class _DiscoveryScreenState extends State<DiscoveryScreen> {
                       model.remove(root.id);
                       setState(() => selected = null);
                     },
-              child: const Text('移除目录'),
+              child: Text(tr('移除目录')),
             ),
           ],
         ),
-        const Text('移除目录不会删除书库内容。在线查询仅发送作品名。', style: TextStyle(fontSize: 12)),
+        Text(tr('移除目录不会删除书库内容。在线查询仅发送作品名。'), style: TextStyle(fontSize: 12)),
         if (model.busy) ...[
           const SizedBox(height: 8),
           const LinearProgressIndicator(),
@@ -442,8 +446,8 @@ class _DiscoveryScreenState extends State<DiscoveryScreen> {
         CNSegmentedButton<_ScanView>(
           segments: [
             for (final (view, label) in [
-              (_ScanView.pending, '待处理'),
-              (_ScanView.changes, '本次变化'),
+              (_ScanView.pending, tr('待处理')),
+              (_ScanView.changes, tr('本次变化')),
               (_ScanView.all, '查看全部'),
             ])
               ButtonSegment(value: view, label: Text(label)),
@@ -455,39 +459,41 @@ class _DiscoveryScreenState extends State<DiscoveryScreen> {
           Padding(
             padding: const EdgeInsets.symmetric(vertical: 24),
             child: Text(switch (_view) {
-              _ScanView.pending => '暂无待处理内容。',
-              _ScanView.changes => '暂无本次变化。',
-              _ScanView.all => '暂无文件记录。请扫描目录。',
+              _ScanView.pending => tr('暂无待处理内容。'),
+              _ScanView.changes => tr('暂无本次变化。'),
+              _ScanView.all => tr('暂无文件记录。请扫描目录。'),
             }),
           ),
         if (candidates.isNotEmpty) ...[
-          _heading('新发现、待确认'),
+          _heading(tr('新发现、待确认')),
           for (final entry in candidates.entries)
             _group(root, entry.key, entry.value, seriesTitles),
         ],
         if (conflicts.isNotEmpty) ...[
-          _heading('归属或同卷冲突'),
+          _heading(tr('归属或同卷冲突')),
           for (final entry in conflicts.entries)
             _group(root, entry.key, entry.value, seriesTitles),
         ],
         if (changed.isNotEmpty) ...[
-          _heading('来源可能变化'),
-          const Text('忽略当前变化只会停止提醒，原作身份校验保持有效。'),
+          _heading(tr('来源可能变化')),
+          Text(tr('忽略当前变化只会停止提醒，原作身份校验保持有效。')),
           for (final item in changed)
             _item(root, item, seriesTitles, showChange: true),
         ],
         if (missing.isNotEmpty) ...[
-          _heading('完整扫描未找到'),
-          Text('扫描范围：${root.name}及其子目录。可重新扫描，书库记录仍保留。'),
+          _heading(tr('完整扫描未找到')),
+          Text(
+            trf('扫描范围：{rootName}及其子目录。可重新扫描，书库记录仍保留。', {'rootName': root.name}),
+          ),
           for (final item in missing) _item(root, item, seriesTitles),
         ],
         if (autoAdded.isNotEmpty) ...[
-          _heading('本次已自动加入'),
+          _heading(tr('本次已自动加入')),
           for (final item in autoAdded)
             _item(root, item, seriesTitles, openSeries: true),
         ],
         if (other.isNotEmpty) ...[
-          _heading('其他文件'),
+          _heading(tr('其他文件')),
           for (final item in other)
             _item(
               root,
@@ -512,32 +518,47 @@ class _DiscoveryScreenState extends State<DiscoveryScreen> {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Text('最近扫描结果', style: theme.textTheme.titleMedium),
+          Text(tr('最近扫描结果'), style: theme.textTheme.titleMedium),
           const SizedBox(height: 4),
           if (report == null)
             Text(
-              pendingCount == 0 ? '暂无扫描结果。' : '暂无本次变化记录，仍有 $pendingCount 项待处理。',
+              pendingCount == 0
+                  ? tr('暂无扫描结果。')
+                  : trf('暂无本次变化记录，仍有 {pendingCount} 项待处理。', {
+                      'pendingCount': pendingCount,
+                    }),
             )
           else ...[
-            if (report.baseline) const Text('首次扫描 · 建立目录记录'),
+            if (report.baseline) Text(tr('首次扫描 · 建立目录记录')),
             Text(_scanSummary(report, pendingCount, newPendingCount)),
             Text(
-              '最近扫描：${_date(report.startedAt)} · ${_outcome(report.outcome)}',
+              trf('最近扫描：{startedAt} · {outcome}', {
+                'startedAt': _date(report.startedAt),
+                'outcome': _outcome(report.outcome),
+              }),
             ),
             if (report.lastCompleteAt case final complete?)
-              Text('最近完整扫描：${_date(complete)}'),
+              Text(trf('最近完整扫描：{complete}', {'complete': _date(complete)})),
             if (report.outcome != ScanOutcome.complete &&
                 report.outcome != ScanOutcome.running)
-              const Text('目录未完成扫描，本次未判定新增缺失。'),
+              Text(tr('目录未完成扫描，本次未判定新增缺失。')),
             if (report.matchingFailures > 0)
-              Text('部分作品资料匹配未完成（${report.matchingFailures} 项）。'),
-            if (report.followUpInterrupted) const Text('扫描后的资料匹配或登记已中断。'),
+              Text(
+                trf('部分作品资料匹配未完成（{matchingFailures} 项）。', {
+                  'matchingFailures': report.matchingFailures,
+                }),
+              ),
+            if (report.followUpInterrupted) Text(tr('扫描后的资料匹配或登记已中断。')),
             if (report.issues.isNotEmpty)
               ExpansionTile(
                 tilePadding: EdgeInsets.zero,
                 shape: const Border(),
                 collapsedShape: const Border(),
-                title: Text('查看扫描问题（${report.issues.length}）'),
+                title: Text(
+                  trf('查看扫描问题（{issuesLength}）', {
+                    'issuesLength': report.issues.length,
+                  }),
+                ),
                 expandedCrossAxisAlignment: CrossAxisAlignment.start,
                 children: [
                   for (final issue in report.issues)
@@ -557,18 +578,32 @@ class _DiscoveryScreenState extends State<DiscoveryScreen> {
   ) {
     final found = report.discovered.length;
     final discovery = switch ((report.outcome, report.baseline, found)) {
-      (ScanOutcome.running, _, 0) => '正在扫描目录',
-      (_, true, _) => '本次发现 $found 个文件',
-      (_, false, 0) => '本次无新增',
-      (_, false, _) => '本次新发现 $found 个文件',
+      (ScanOutcome.running, _, 0) => tr('正在扫描目录'),
+      (_, true, _) => trf('本次发现 {found} 个文件', {'found': found}),
+      (_, false, 0) => tr('本次无新增'),
+      (_, false, _) => trf('本次新发现 {found} 个文件', {'found': found}),
     };
     return [
-      '$discovery，仍有 $pendingCount 项待处理。',
+      trf('{discovery}，仍有 {pendingCount} 项待处理。', {
+        'discovery': discovery,
+        'pendingCount': pendingCount,
+      }),
       if (report.autoAdded.isNotEmpty)
-        '${report.autoAdded.length} 个文件已按确认规则加入。',
-      if (newPendingCount > 0) '本次发现的文件中有 $newPendingCount 个待确认。',
-      if (report.changed.isNotEmpty) '${report.changed.length} 个文件的来源元信息发生变化。',
-      if (report.missing.isNotEmpty) '${report.missing.length} 个文件在本次完整扫描中未找到。',
+        trf('{autoAddedLength} 个文件已按确认规则加入。', {
+          'autoAddedLength': report.autoAdded.length,
+        }),
+      if (newPendingCount > 0)
+        trf('本次发现的文件中有 {newPendingCount} 个待确认。', {
+          'newPendingCount': newPendingCount,
+        }),
+      if (report.changed.isNotEmpty)
+        trf('{changedLength} 个文件的来源元信息发生变化。', {
+          'changedLength': report.changed.length,
+        }),
+      if (report.missing.isNotEmpty)
+        trf('{missingLength} 个文件在本次完整扫描中未找到。', {
+          'missingLength': report.missing.length,
+        }),
     ].join(' ');
   }
 
@@ -580,12 +615,12 @@ class _DiscoveryScreenState extends State<DiscoveryScreen> {
   }
 
   String _outcome(ScanOutcome outcome) => switch (outcome) {
-    ScanOutcome.running => '扫描中',
-    ScanOutcome.complete => '目录扫描完成',
-    ScanOutcome.partial => '部分目录扫描失败',
+    ScanOutcome.running => tr('扫描中'),
+    ScanOutcome.complete => tr('目录扫描完成'),
+    ScanOutcome.partial => tr('部分目录扫描失败'),
     ScanOutcome.cancelled => '已取消',
-    ScanOutcome.failed => '扫描失败',
-    ScanOutcome.interrupted => '扫描中断',
+    ScanOutcome.failed => tr('扫描失败'),
+    ScanOutcome.interrupted => tr('扫描中断'),
   };
 
   Widget _group(
@@ -617,7 +652,10 @@ class _DiscoveryScreenState extends State<DiscoveryScreen> {
         style: CNTypography.title.copyWith(color: palette.textPrimary),
       ),
       subtitle: Text(
-        '${items.length} 个文件${match == null ? '' : ' · ${match.title}'}',
+        trf('{itemsLength} 个文件{title}', {
+          'itemsLength': items.length,
+          'title': match == null ? '' : ' · ${match.title}',
+        }),
         style: CNTypography.bodySecondary.copyWith(
           color: palette.textSecondary,
         ),
@@ -631,18 +669,18 @@ class _DiscoveryScreenState extends State<DiscoveryScreen> {
             TextButton(
               style: quietAction,
               onPressed: model.busy ? null : () => edit(root, items),
-              child: const Text('修改分组 / 选择已有系列'),
+              child: Text(tr('修改分组 / 选择已有系列')),
             ),
             TextButton(
               style: quietAction,
               onPressed: model.busy ? null : () => search(root, title),
-              child: const Text('查找 Bangumi 作品'),
+              child: Text(tr('查找 Bangumi 作品')),
             ),
             Builder(
               builder: (context) => TextButton(
                 style: quietAction,
                 onPressed: () => ExpansibleController.of(context).collapse(),
-                child: const Text('暂不处理'),
+                child: Text(tr('暂不处理')),
               ),
             ),
           ],
@@ -670,7 +708,7 @@ class _DiscoveryScreenState extends State<DiscoveryScreen> {
         rule,
         ListTile(
           contentPadding: const EdgeInsets.symmetric(horizontal: CNSpace.xs),
-          title: const Text('暂不匹配，直接入库'),
+          title: Text(tr('暂不匹配，直接入库')),
           trailing: match == null
               ? const Icon(CupertinoIcons.checkmark_circle_fill)
               : const Icon(CupertinoIcons.circle),
@@ -693,7 +731,7 @@ class _DiscoveryScreenState extends State<DiscoveryScreen> {
                     title,
                     locators: items.map((item) => item.locator).toSet(),
                   ),
-            child: const Text('确认本组并加入书库'),
+            child: Text(tr('确认本组并加入书库')),
           ),
         ),
       ],
@@ -743,7 +781,7 @@ class _DiscoveryScreenState extends State<DiscoveryScreen> {
     final actions = [
       if (item.pending)
         IconButton(
-          tooltip: '编辑 / 拆分分组',
+          tooltip: tr('编辑 / 拆分分组'),
           onPressed: model.busy ? null : () => edit(root, [item], single: true),
           icon: const Icon(CupertinoIcons.pencil, size: 18),
         ),
@@ -752,14 +790,14 @@ class _DiscoveryScreenState extends State<DiscoveryScreen> {
           onPressed: model.busy
               ? null
               : () => model.setExcluded(root.id, item, item.pending),
-          child: Text(item.pending ? '排除' : '恢复'),
+          child: Text(item.pending ? '排除' : tr('恢复')),
         ),
       if (showChange && item.hasUnacknowledgedChange)
         TextButton(
           onPressed: model.busy
               ? null
               : () => model.acknowledgeChange(root.id, item),
-          child: const Text('忽略当前变化'),
+          child: Text(tr('忽略当前变化')),
         ),
       if (openSeries &&
           target != null &&
@@ -767,7 +805,7 @@ class _DiscoveryScreenState extends State<DiscoveryScreen> {
           widget.onOpenSeries != null)
         TextButton(
           onPressed: () => widget.onOpenSeries!(target),
-          child: const Text('查看作品'),
+          child: Text(tr('查看作品')),
         ),
     ];
     return ListTile(
@@ -789,32 +827,38 @@ class _DiscoveryScreenState extends State<DiscoveryScreen> {
             ),
           Text(
             [
-              if (editionTags.isEmpty) '版本未指定',
+              if (editionTags.isEmpty) tr('版本未指定'),
               if (remoteDocumentFormat(item.name) case final format?)
                 format.name.toUpperCase(),
-              if (item.pending && item.number == null) '卷号待确认',
-              if (missing) '未找到' else _state(item.state),
+              if (item.pending && item.number == null) tr('卷号待确认'),
+              if (missing) tr('未找到') else _state(item.state),
             ].join(' · '),
           ),
           Text(item.name),
-          if (openSeries) Text('已加入作品：$series'),
+          if (openSeries) Text(trf('已加入作品：{series}', {'series': series})),
           if (item.data['message'] case final String message) Text(message),
           if (missing) ...[
-            if (item.lastSeenAt case final seen?) Text('上次发现：${_date(seen)}'),
+            if (item.lastSeenAt case final seen?)
+              Text(trf('上次发现：{seen}', {'seen': _date(seen)})),
             if (item.missingAt case final missingAt?)
-              Text('判定未找到：${_date(missingAt)}'),
+              Text(trf('判定未找到：{missingAt}', {'missingAt': _date(missingAt)})),
           ],
           if (change != null) ...[
             if (change['oldSize'] != null || change['newSize'] != null)
               Text(
-                '大小：${_size(change['oldSize'])} → ${_size(change['newSize'])}',
+                trf('大小：{oldSize} → {newSize}', {
+                  'oldSize': _size(change['oldSize']),
+                  'newSize': _size(change['newSize']),
+                }),
               ),
             if (change['oldRevision'] != null || change['newRevision'] != null)
               Text(
-                '修订：${change['oldRevision'] ?? '未知'} → '
-                '${change['newRevision'] ?? '未知'}',
+                trf('修订：{oldRevision} → {newRevision}', {
+                  'oldRevision': change['oldRevision'] ?? '未知',
+                  'newRevision': change['newRevision'] ?? '未知',
+                }),
               ),
-            if (!item.hasUnacknowledgedChange) const Text('已忽略本次变化提醒'),
+            if (!item.hasUnacknowledgedChange) Text(tr('已忽略本次变化提醒')),
           ],
           if (actions.isNotEmpty) Wrap(spacing: 4, children: actions),
         ],
@@ -823,15 +867,17 @@ class _DiscoveryScreenState extends State<DiscoveryScreen> {
   }
 
   String _size(Object? bytes) => bytes is int
-      ? '${MaterialLocalizations.of(context).formatDecimal(bytes)} 字节'
+      ? trf('{bytes} 字节', {
+          'bytes': MaterialLocalizations.of(context).formatDecimal(bytes),
+        })
       : '未知';
 
   String _state(String state) => switch (state) {
-    'imported' => '已入库',
+    'imported' => tr('已入库'),
     'excluded' => '已排除',
-    'missing' => '未找到',
-    'changed' => '来源可能变化',
-    'conflict' => '卷号冲突，请确认',
-    _ => '待确认',
+    'missing' => tr('未找到'),
+    'changed' => tr('来源可能变化'),
+    'conflict' => tr('卷号冲突，请确认'),
+    _ => tr('待确认'),
   };
 }

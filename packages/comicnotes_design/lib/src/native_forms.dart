@@ -6,6 +6,7 @@ import 'package:flutter/services.dart';
 import 'package:flutter/cupertino.dart'
     show CupertinoAlertDialog, CupertinoDialogAction, showCupertinoDialog;
 import 'modal_activity.dart';
+import 'package:comicnotes_l10n/comicnotes_l10n.dart';
 
 /// AppKit sheets, independent of the macOS 26 Liquid Glass capability.
 abstract final class CNNativeForms {
@@ -150,7 +151,7 @@ Future<bool> cnConfirm(
       message: message,
       parentSettings: parentSettings,
       actions: [
-        const CNAlertAction(value: false, label: '取消', isCancel: true),
+        CNAlertAction(value: false, label: tr('取消'), isCancel: true),
         CNAlertAction(
           value: true,
           label: confirm,

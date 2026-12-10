@@ -1,5 +1,6 @@
 import 'package:comicnotes_core/comicnotes_core.dart';
 import 'package:comicnotes_design/comicnotes_design.dart';
+import 'package:comicnotes_l10n/comicnotes_l10n.dart';
 import 'package:flutter/material.dart';
 
 class PublicationDraft {
@@ -44,7 +45,7 @@ class _AddPublicationDialogState extends State<AddPublicationDialog> {
 
   @override
   Widget build(BuildContext context) => CNDialog(
-    title: const Text('添加条目'),
+    title: Text(tr('添加条目')),
     content: SizedBox(
       width: 390,
       child: Form(
@@ -52,21 +53,24 @@ class _AddPublicationDialogState extends State<AddPublicationDialog> {
         child: Column(
           mainAxisSize: MainAxisSize.min,
           children: [
-            _field(_series, '系列名称'),
+            _field(_series, tr('系列名称')),
             const SizedBox(height: 12),
-            _field(_title, '卷册名称'),
+            _field(_title, tr('卷册名称')),
             const SizedBox(height: 12),
             Row(
               children: [
-                Expanded(child: _field(_author, '作者（可选）', required: false)),
+                Expanded(child: _field(_author, tr('作者（可选）'), required: false)),
                 const SizedBox(width: 12),
-                SizedBox(width: 98, child: _field(_pages, '页数', number: true)),
+                SizedBox(
+                  width: 98,
+                  child: _field(_pages, tr('页数'), number: true),
+                ),
               ],
             ),
             const SizedBox(height: 12),
             CNDropdownButtonFormField<DocumentFormat>(
               initialValue: _format,
-              decoration: const InputDecoration(labelText: '格式'),
+              decoration: InputDecoration(labelText: tr('格式')),
               items: DocumentFormat.values
                   .map(
                     (format) => DropdownMenuItem(
@@ -84,9 +88,9 @@ class _AddPublicationDialogState extends State<AddPublicationDialog> {
     actions: [
       TextButton(
         onPressed: () => Navigator.pop(context),
-        child: const Text('取消'),
+        child: Text(tr('取消')),
       ),
-      FilledButton(onPressed: _save, child: const Text('添加到书库')),
+      FilledButton(onPressed: _save, child: Text(tr('添加到书库'))),
     ],
   );
 
@@ -101,10 +105,10 @@ class _AddPublicationDialogState extends State<AddPublicationDialog> {
     decoration: InputDecoration(labelText: label),
     validator: (value) {
       if (required && (value == null || value.trim().isEmpty)) {
-        return '请填写此项';
+        return tr('请填写此项');
       }
       if (number && (int.tryParse(value ?? '') ?? 0) < 1) {
-        return '请输入大于零的页数';
+        return tr('请输入大于零的页数');
       }
       return null;
     },

@@ -6,6 +6,7 @@ import 'package:flutter/services.dart';
 
 import 'cloud_accounts.dart';
 import 'cloud_provider_mark.dart';
+import 'package:comicnotes_l10n/comicnotes_l10n.dart';
 
 const _builtInClientId = String.fromEnvironment(
   'COMICNOTES_ONEDRIVE_CLIENT_ID',
@@ -45,7 +46,7 @@ class CloudAccountDraft {
   bool get _showsQuarkPin =>
       quark && (reconnect == null || _updatingLocalQuark);
   String get _quarkPinLabel =>
-      _updatingLocalQuark ? '6 位数字连接密码' : '6 位数字连接密码（选填）';
+      _updatingLocalQuark ? tr('6 位数字连接密码') : tr('6 位数字连接密码（选填）');
 
   void toggleQuarkCookie() {
     if (!quark) return;
@@ -54,40 +55,52 @@ class CloudAccountDraft {
   }
 
   String get title => _updatingLocalQuark
-      ? '更新夸克会话'
+      ? tr('更新夸克会话')
       : reconnect != null
-      ? '重新连接 ${kind.label}'
-      : '连接 ${kind.label}';
+      ? trf('重新连接 {kindLabel}', {'kindLabel': kind.label})
+      : trf('连接 {kindLabel}', {'kindLabel': kind.label});
   String get submitLabel => pan115
-      ? '继续到115网盘'
+      ? tr('继续到115网盘')
       : !quark
       ? title
       : useQuarkCookie
-      ? '确认账号一致并连接'
+      ? tr('确认账号一致并连接')
       : _updatingLocalQuark
-      ? '同意并登录同一夸克账号'
-      : '同意并打开夸克登录页';
-  String get userLabel => custom ? '用户名' : '坚果云邮箱';
-  String get passwordLabel => custom ? '密码' : '应用密码';
+      ? tr('同意并登录同一夸克账号')
+      : tr('同意并打开夸克登录页');
+  String get userLabel => custom ? tr('用户名') : tr('坚果云邮箱');
+  String get passwordLabel => custom ? tr('密码') : tr('应用密码');
   String get _quarkBindingHelp => _updatingLocalQuark
-      ? '请确认登录同一个夸克账号，并输入这条来源的连接密码。旧来源尚未设置密码时，可在原设备设置。漫笺会核对夸克返回的昵称。'
+      ? tr('请确认登录同一个夸克账号，并输入这条来源的连接密码。旧来源尚未设置密码时，可在原设备设置。漫笺会核对夸克返回的昵称。')
       : reconnect != null
-      ? '只有核验为原账号才能恢复连接。'
-      : '要跨设备接续，请在各设备选择同一个坚果云同步目录，并登录同一个夸克账号。建议设置连接密码；夸克未返回稳定账号标识时，其他设备需要用原昵称和连接密码认领来源。未设置密码的旧来源需先在原设备设置后同步。';
+      ? tr('只有核验为原账号才能恢复连接。')
+      : tr(
+          '要跨设备接续，请在各设备选择同一个坚果云同步目录，并登录同一个夸克账号。建议设置连接密码；夸克未返回稳定账号标识时，其他设备需要用原昵称和连接密码认领来源。未设置密码的旧来源需先在原设备设置后同步。',
+        );
   String get help => switch (kind) {
-    CloudSourceKind.nutstore => '在坚果云网页「账户信息 → 安全选项 → 第三方应用管理」生成应用密码。使用注册邮箱登录。',
-    CloudSourceKind.webDav => '填写服务提供的 HTTPS 目录地址。漫笺只读取此目录及其子目录。',
-    CloudSourceKind.pan115 =>
+    CloudSourceKind.nutstore => tr(
+      '在坚果云网页「账户信息 → 安全选项 → 第三方应用管理」生成应用密码。使用注册邮箱登录。',
+    ),
+    CloudSourceKind.webDav => tr('填写服务提供的 HTTPS 目录地址。漫笺只读取此目录及其子目录。'),
+    CloudSourceKind.pan115 => tr(
       '在115官方页面登录并授权 OpenList。OpenList 会接收授权结果。漫笺把登录信息保存在本机，续期和文件访问直接连接115。115 会申请查看、增加、删除及修改云盘文件的权限，漫笺只使用读取能力。'
-          ' 同一账号在同一应用中最多保留两份续期凭据。第三次授权可能使最早的一份失效。',
+      ' 同一账号在同一应用中最多保留两份续期凭据。第三次授权可能使最早的一份失效。',
+    ),
     CloudSourceKind.quark =>
       useQuarkCookie
-          ? '从夸克网页的请求标头复制 Cookie，只粘贴到此处。请确认 Cookie 来自你要连接的账号。核验通过后，登录信息保存在本机钥匙串。$_quarkBindingHelp'
-          : '在漫笺内登录夸克。漫笺会核验登录会话，只读访问网盘，登录信息保存在本机钥匙串。$_quarkBindingHelp',
+          ? trf(
+              '从夸克网页的请求标头复制 Cookie，只粘贴到此处。请确认 Cookie 来自你要连接的账号。核验通过后，登录信息保存在本机钥匙串。{_quarkBindingHelp}',
+              {'_quarkBindingHelp': _quarkBindingHelp},
+            )
+          : trf('在漫笺内登录夸克。漫笺会核验登录会话，只读访问网盘，登录信息保存在本机钥匙串。{_quarkBindingHelp}', {
+              '_quarkBindingHelp': _quarkBindingHelp,
+            }),
     CloudSourceKind.oneDrive =>
       _builtInClientId.isEmpty
-          ? '使用在 Microsoft Entra 注册的应用 Client ID。应用需支持个人 Microsoft 账号，并启用公共客户端流；授权只读取 OneDrive 文件。'
-          : '在 Microsoft 页面确认授权后，可浏览和读取 OneDrive 文件。',
+          ? tr(
+              '使用在 Microsoft Entra 注册的应用 Client ID。应用需支持个人 Microsoft 账号，并启用公共客户端流；授权只读取 OneDrive 文件。',
+            )
+          : tr('在 Microsoft 页面确认授权后，可浏览和读取 OneDrive 文件。'),
   };
 
   void edit(SourceAccount? row) {
@@ -115,11 +128,11 @@ class CloudAccountDraft {
   bool _showingForm(CloudAccounts model) => _editing || model.authorizing;
 
   String get emptyHelp => switch (kind) {
-    CloudSourceKind.nutstore => '使用坚果云邮箱和应用密码连接。',
-    CloudSourceKind.webDav => '使用服务器地址和登录信息连接。',
-    CloudSourceKind.quark => '登录夸克后浏览网盘文件。',
-    CloudSourceKind.oneDrive => '授权 Microsoft 账号后浏览 OneDrive 文件。',
-    CloudSourceKind.pan115 => '登录115网盘后，可以选择漫画文件夹或卷册。',
+    CloudSourceKind.nutstore => tr('使用坚果云邮箱和应用密码连接。'),
+    CloudSourceKind.webDav => tr('使用服务器地址和登录信息连接。'),
+    CloudSourceKind.quark => tr('登录夸克后浏览网盘文件。'),
+    CloudSourceKind.oneDrive => tr('授权 Microsoft 账号后浏览 OneDrive 文件。'),
+    CloudSourceKind.pan115 => tr('登录115网盘后，可以选择漫画文件夹或卷册。'),
   };
 
   Future<void> submit(
@@ -135,7 +148,7 @@ class CloudAccountDraft {
     final pin = enteredPin == null || enteredPin.isEmpty ? null : enteredPin;
     if ((_updatingLocalQuark && pin == null) ||
         (pin != null && !_quarkPin.hasMatch(pin))) {
-      _inputError = '请输入 6 位数字连接密码。';
+      _inputError = tr('请输入 6 位数字连接密码。');
       return;
     }
     name = fields['name'] as String? ?? name;
@@ -170,7 +183,7 @@ class CloudAccountDraft {
   String? subtitle(SourceAccount row) => custom
       ? '${row.accountId} · ${row.authProfileId}'
       : isLocalQuarkSource(row)
-      ? '按昵称匹配'
+      ? tr('按昵称匹配')
       : microsoft || quark
       ? null
       : row.accountId;
@@ -179,12 +192,12 @@ class CloudAccountDraft {
       row.lifecycle != SourceLifecycle.disconnected;
   String reconnectLabel(SourceAccount row) =>
       quark && row.lifecycle == SourceLifecycle.disconnected
-      ? '在此设备授权'
+      ? tr('在此设备授权')
       : isLocalQuarkSource(row)
-      ? '更新会话'
+      ? tr('更新会话')
       : pan115
       ? '更新授权'
-      : '重新连接';
+      : tr('重新连接');
 
   List<Map<String, Object?>> nativeItems(CloudAccounts model) {
     final rows = this.rows(model).toList();
@@ -232,9 +245,9 @@ class CloudAccountDraft {
     };
     if (!_showingForm(model)) {
       return [
-        if (quark) {'label': '登录信息保存在当前设备；书库与进度通过坚果云同步。'},
+        if (quark) {'label': tr('登录信息保存在当前设备；书库与进度通过坚果云同步。')},
         if (status != null) {'label': status},
-        {'type': 'heading', 'label': rows.isEmpty ? '尚未连接' : '已保存账号'},
+        {'type': 'heading', 'label': rows.isEmpty ? tr('尚未连接') : tr('已保存账号')},
         if (rows.isEmpty) {'label': emptyHelp},
         for (final row in rows)
           {
@@ -260,7 +273,7 @@ class CloudAccountDraft {
               if (canDisconnect(row))
                 button(
                   'disconnect:${row.id.value}',
-                  '断开连接',
+                  tr('断开连接'),
                   enabled: !model.busy,
                   symbol: 'xmark',
                   destructive: true,
@@ -272,7 +285,7 @@ class CloudAccountDraft {
             'type': 'button',
             ...button(
               'new',
-              '添加账号',
+              tr('添加账号'),
               enabled: !model.busy && canAuthorize(model),
               symbol: 'plus',
             ),
@@ -283,23 +296,30 @@ class CloudAccountDraft {
       {'type': 'heading', 'label': title, 'draftKey': draftKey},
       if (status != null) {'label': status},
       if (challenge != null) ...[
-        {'type': 'heading', 'label': '授权码：${challenge.userCode}'},
-        {'label': active ? '先复制授权码，再打开 Microsoft 登录页。' : '授权码已过期，请重新连接。'},
+        {
+          'type': 'heading',
+          'label': trf('授权码：{userCode}', {'userCode': challenge.userCode}),
+        },
+        {
+          'label': active
+              ? tr('先复制授权码，再打开 Microsoft 登录页。')
+              : tr('授权码已过期，请重新连接。'),
+        },
         {'label': challenge.verificationUri.toString()},
         actions([
-          button('copy', '复制授权码', enabled: active),
-          button('browser', '打开 Microsoft 登录页', enabled: active),
+          button('copy', tr('复制授权码'), enabled: active),
+          button('browser', tr('打开 Microsoft 登录页'), enabled: active),
         ]),
       ] else if (!model.busy) ...[
         if (!retryVerification) {'label': help},
         if (kind == CloudSourceKind.nutstore)
           {'label': WebDavStorageSource.nutstoreEndpoint.toString()},
         if (!quark && !pan115)
-          field('name', '连接名称', name, placeholder: kind.label),
+          field('name', tr('连接名称'), name, placeholder: kind.label),
         if (custom)
           field(
             'address',
-            '服务器地址',
+            tr('服务器地址'),
             address,
             placeholder: 'https://example.com/dav/',
             enabled: reconnect == null,
@@ -308,7 +328,7 @@ class CloudAccountDraft {
             (_builtInClientId.isEmpty || clientId != _builtInClientId))
           field(
             'clientId',
-            '应用 Client ID',
+            tr('应用 Client ID'),
             clientId,
             enabled: reconnect == null,
           ),
@@ -321,15 +341,19 @@ class CloudAccountDraft {
         if (_showsQuarkPin) field('pin', _quarkPinLabel, '', secure: true),
         actions([
           if (retryVerification)
-            button('retry115', '重试验证')
+            button('retry115', tr('重试验证'))
           else
             button('submit', submitLabel, submitFields: !pan115),
           if (quark)
-            button('quarkCookie', useQuarkCookie ? '返回网页登录' : '高级：输入 Cookie'),
+            button(
+              'quarkCookie',
+              useQuarkCookie ? tr('返回网页登录') : tr('高级：输入 Cookie'),
+            ),
           button('cancel', '取消'),
         ]),
       ],
-      if (model.authorizing) {'type': 'button', ...button('cancel', '取消连接')},
+      if (model.authorizing)
+        {'type': 'button', ...button('cancel', tr('取消连接'))},
     ];
   }
 }
@@ -543,7 +567,10 @@ class _CloudAccountFormState extends State<CloudAccountForm> {
       enableSuggestions: !secret,
       validator: required
           ? (value) => value == null || (secret ? value : value.trim()).isEmpty
-                ? '请填写${label.startsWith('应用') ? ' ' : ''}$label'
+                ? trf('请填写{startsWith}{label}', {
+                    'startsWith': label.startsWith('应用') ? ' ' : '',
+                    'label': label,
+                  })
                 : null
           : null,
     ),
@@ -575,12 +602,12 @@ class _CloudAccountFormState extends State<CloudAccountForm> {
           Row(
             children: [
               Text(
-                rows.isEmpty ? '尚未连接' : '已保存账号',
+                rows.isEmpty ? tr('尚未连接') : tr('已保存账号'),
                 style: theme.textTheme.titleSmall,
               ),
               if (_draft.quark) ...[
                 const SizedBox(width: 8),
-                Text('每台设备独立登录', style: theme.textTheme.bodySmall),
+                Text(tr('每台设备独立登录'), style: theme.textTheme.bodySmall),
               ],
             ],
           ),
@@ -630,7 +657,7 @@ class _CloudAccountFormState extends State<CloudAccountForm> {
                         CupertinoIcons.xmark_circle,
                         CupertinoIcons.xmark_circle,
                       ),
-                      label: const Text('断开连接'),
+                      label: Text(tr('断开连接')),
                     ),
                 ],
               ),
@@ -648,7 +675,7 @@ class _CloudAccountFormState extends State<CloudAccountForm> {
                   CupertinoIcons.plus,
                   CupertinoIcons.plus,
                 ),
-                label: const Text('添加账号'),
+                label: Text(tr('添加账号')),
               ),
             ),
           ],
@@ -665,7 +692,9 @@ class _CloudAccountFormState extends State<CloudAccountForm> {
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
                     Text(
-                      active ? '先复制授权码，再打开 Microsoft 登录页。' : '授权码已过期，请重新连接。',
+                      active
+                          ? tr('先复制授权码，再打开 Microsoft 登录页。')
+                          : tr('授权码已过期，请重新连接。'),
                     ),
                     const SizedBox(height: 8),
                     SelectableText(
@@ -695,13 +724,13 @@ class _CloudAccountFormState extends State<CloudAccountForm> {
                                 },
                           child: Text(
                             _copiedCode == challenge.userCode
-                                ? '已复制授权码'
-                                : '复制授权码',
+                                ? tr('已复制授权码')
+                                : tr('复制授权码'),
                           ),
                         ),
                         FilledButton(
                           onPressed: active ? model.openBrowser : null,
-                          child: const Text('打开 Microsoft 登录页'),
+                          child: Text(tr('打开 Microsoft 登录页')),
                         ),
                       ],
                     ),
@@ -728,14 +757,14 @@ class _CloudAccountFormState extends State<CloudAccountForm> {
                   if (!_draft.quark && !_draft.pan115)
                     _field(
                       'name',
-                      '连接名称（选填）',
+                      tr('连接名称（选填）'),
                       hint: widget.kind.label,
                       required: false,
                     ),
                   if (_draft.custom)
                     _field(
                       'address',
-                      '服务器地址',
+                      tr('服务器地址'),
                       hint: 'https://example.com/dav/',
                       readOnly: _draft.reconnect != null,
                     ),
@@ -744,7 +773,7 @@ class _CloudAccountFormState extends State<CloudAccountForm> {
                           _draft.clientId != _builtInClientId))
                     _field(
                       'clientId',
-                      '应用 Client ID',
+                      tr('应用 Client ID'),
                       readOnly: _draft.reconnect != null,
                     ),
                   if (_draft.webDav) ...[
@@ -773,7 +802,7 @@ class _CloudAccountFormState extends State<CloudAccountForm> {
                             ? _retry115Verification
                             : _submit,
                         child: Text(
-                          retryVerification ? '重试验证' : _draft.submitLabel,
+                          retryVerification ? tr('重试验证') : _draft.submitLabel,
                         ),
                       ),
                       if (_draft.quark)
@@ -783,10 +812,12 @@ class _CloudAccountFormState extends State<CloudAccountForm> {
                             _draft.toggleQuarkCookie();
                           }),
                           child: Text(
-                            _draft.useQuarkCookie ? '返回网页登录' : '高级：输入 Cookie',
+                            _draft.useQuarkCookie
+                                ? tr('返回网页登录')
+                                : tr('高级：输入 Cookie'),
                           ),
                         ),
-                      TextButton(onPressed: _cancel, child: const Text('取消')),
+                      TextButton(onPressed: _cancel, child: Text(tr('取消'))),
                     ],
                   ),
                 ],
@@ -795,7 +826,7 @@ class _CloudAccountFormState extends State<CloudAccountForm> {
           if (model.authorizing)
             Align(
               alignment: Alignment.centerLeft,
-              child: TextButton(onPressed: _cancel, child: const Text('取消连接')),
+              child: TextButton(onPressed: _cancel, child: Text(tr('取消连接'))),
             ),
         ],
       ],

@@ -3,6 +3,7 @@ import 'publication_status.dart';
 import 'package:flutter/services.dart';
 import 'package:comicnotes_design/comicnotes_design.dart';
 import 'package:comicnotes_core/comicnotes_core.dart';
+import 'package:comicnotes_l10n/comicnotes_l10n.dart';
 import 'package:comicnotes_library/comicnotes_library.dart';
 import 'package:flutter/material.dart';
 
@@ -69,24 +70,24 @@ Future<bool> editSeries(
 
   if (CNNativeForms.available) {
     final values = await CNNativeForms.show(
-      title: '编辑系列',
+      title: tr('编辑系列'),
       fields: [
         {
           'id': 'name',
-          'label': '系列名称',
+          'label': tr('系列名称'),
           'value': series.title,
           'required': true,
         },
         {
           'id': 'originalTitle',
-          'label': '原文名',
+          'label': tr('原文名'),
           'value': series.originalTitle ?? '',
         },
-        {'id': 'author', 'label': '作者', 'value': series.author ?? ''},
+        {'id': 'author', 'label': tr('作者'), 'value': series.author ?? ''},
         if (canEditStatus)
           {
             'id': 'publicationStatus',
-            'label': '连载状态',
+            'label': tr('连载状态'),
             'value': publicationStatus.name,
             'options': [
               for (final status in PublicationStatus.values)
@@ -95,18 +96,20 @@ Future<bool> editSeries(
           },
         {
           'id': 'description',
-          'label': '简介',
+          'label': tr('简介'),
           'value': series.description ?? '',
           'multiline': true,
         },
         {
           'id': 'cover',
-          'label': '系列封面',
+          'label': tr('系列封面'),
           'value': selectedCover,
           'options': [
-            {'value': '', 'label': '自动（按卷册顺序）'},
-            if (onlineCover != null) {'value': 'online', 'label': '当前在线资料封面'},
-            if (customCover != null) {'value': 'custom', 'label': '当前自定义封面'},
+            {'value': '', 'label': tr('自动（按卷册顺序）')},
+            if (onlineCover != null)
+              {'value': 'online', 'label': tr('当前在线资料封面')},
+            if (customCover != null)
+              {'value': 'custom', 'label': tr('当前自定义封面')},
             for (final entry in entries)
               {
                 'value': entry.document.id.value,
@@ -146,7 +149,7 @@ Future<bool> editSeries(
   final saved = await showDialog<bool>(
     context: context,
     builder: (context) => CNDialog(
-      title: const Text('编辑系列'),
+      title: Text(tr('编辑系列')),
       content: SizedBox(
         width: 420,
         child: SingleChildScrollView(
@@ -158,31 +161,31 @@ Future<bool> editSeries(
                 TextFormField(
                   controller: name,
                   autofocus: true,
-                  decoration: const InputDecoration(labelText: '系列名称'),
+                  decoration: InputDecoration(labelText: tr('系列名称')),
                   validator: (v) =>
-                      v == null || v.trim().isEmpty ? '请输入系列名称' : null,
+                      v == null || v.trim().isEmpty ? tr('请输入系列名称') : null,
                 ),
                 const SizedBox(height: 14),
                 TextFormField(
                   controller: originalTitle,
-                  decoration: const InputDecoration(labelText: '原文名（可选）'),
+                  decoration: InputDecoration(labelText: tr('原文名（可选）')),
                 ),
                 const SizedBox(height: 14),
                 CNDropdownButtonFormField<String>(
                   initialValue: selectedCover,
                   isExpanded: true,
-                  decoration: const InputDecoration(labelText: '系列封面'),
+                  decoration: InputDecoration(labelText: tr('系列封面')),
                   items: [
-                    const DropdownMenuItem(value: '', child: Text('自动（按卷册顺序）')),
+                    DropdownMenuItem(value: '', child: Text(tr('自动（按卷册顺序）'))),
                     if (onlineCover != null)
-                      const DropdownMenuItem(
+                      DropdownMenuItem(
                         value: 'online',
-                        child: Text('当前在线资料封面'),
+                        child: Text(tr('当前在线资料封面')),
                       ),
                     if (customCover != null)
-                      const DropdownMenuItem(
+                      DropdownMenuItem(
                         value: 'custom',
-                        child: Text('当前自定义封面'),
+                        child: Text(tr('当前自定义封面')),
                       ),
                     for (final entry in entries)
                       DropdownMenuItem(
@@ -198,14 +201,14 @@ Future<bool> editSeries(
                 const SizedBox(height: 14),
                 TextFormField(
                   controller: author,
-                  decoration: const InputDecoration(labelText: '作者（可选）'),
+                  decoration: InputDecoration(labelText: tr('作者（可选）')),
                 ),
                 if (canEditStatus) ...[
                   const SizedBox(height: 14),
                   CNDropdownButtonFormField<PublicationStatus>(
                     key: const ValueKey('series-publication-status'),
                     initialValue: publicationStatus,
-                    decoration: const InputDecoration(labelText: '连载状态'),
+                    decoration: InputDecoration(labelText: tr('连载状态')),
                     items: [
                       for (final status in PublicationStatus.values)
                         DropdownMenuItem(
@@ -223,7 +226,7 @@ Future<bool> editSeries(
                   controller: description,
                   minLines: 3,
                   maxLines: 5,
-                  decoration: const InputDecoration(labelText: '简介（可选）'),
+                  decoration: InputDecoration(labelText: tr('简介（可选）')),
                 ),
               ],
             ),
@@ -233,7 +236,7 @@ Future<bool> editSeries(
       actions: [
         TextButton(
           onPressed: () => Navigator.pop(context, false),
-          child: const Text('取消'),
+          child: Text(tr('取消')),
         ),
         FilledButton(
           onPressed: () {
@@ -253,7 +256,7 @@ Future<bool> editSeries(
             );
             Navigator.pop(context, true);
           },
-          child: const Text('保存'),
+          child: Text(tr('保存')),
         ),
       ],
     ),
@@ -273,15 +276,15 @@ Map<SeriesId, String> seriesTargetLabels(List<Series> choices) {
     counts.update(series.title, (count) => count + 1, ifAbsent: () => 1);
   }
   final labels = <SeriesId, String>{};
-  final used = <String>{...counts.keys, '新建系列…'};
+  final used = <String>{...counts.keys, tr('新建系列…')};
   for (final series in choices) {
     if (counts[series.title] == 1) {
       labels[series.id] = series.title;
       continue;
     }
     final author = series.author?.trim();
-    final base =
-        '${series.title} · ${author == null || author.isEmpty ? '作者未填写' : author}';
+    final authorLabel = author == null || author.isEmpty ? tr('作者未填写') : author;
+    final base = '${series.title} · $authorLabel';
     var label = base;
     var suffix = 2;
     while (!used.add(label)) {
@@ -337,7 +340,7 @@ Future<bool> moveToSeries(
     context: context,
     builder: (context) => StatefulBuilder(
       builder: (context, setState) => CNDialog(
-        title: const Text('更改所属系列'),
+        title: Text(tr('更改所属系列')),
         content: SizedBox(
           width: 420,
           child: Form(
@@ -350,7 +353,7 @@ Future<bool> moveToSeries(
                 CNDropdownButtonFormField<String>(
                   initialValue: selected,
                   isExpanded: true,
-                  decoration: const InputDecoration(labelText: '系列'),
+                  decoration: InputDecoration(labelText: tr('系列')),
                   items: [
                     for (final s in choices)
                       DropdownMenuItem(
@@ -360,7 +363,7 @@ Future<bool> moveToSeries(
                           overflow: TextOverflow.ellipsis,
                         ),
                       ),
-                    const DropdownMenuItem(value: '', child: Text('新建系列…')),
+                    DropdownMenuItem(value: '', child: Text(tr('新建系列…'))),
                   ],
                   onChanged: (value) => setState(() => selected = value!),
                 ),
@@ -368,9 +371,9 @@ Future<bool> moveToSeries(
                   const SizedBox(height: 14),
                   TextFormField(
                     controller: name,
-                    decoration: const InputDecoration(labelText: '新系列名称'),
+                    decoration: InputDecoration(labelText: tr('新系列名称')),
                     validator: (v) =>
-                        v == null || v.trim().isEmpty ? '请输入系列名称' : null,
+                        v == null || v.trim().isEmpty ? tr('请输入系列名称') : null,
                   ),
                 ],
               ],
@@ -380,7 +383,7 @@ Future<bool> moveToSeries(
         actions: [
           TextButton(
             onPressed: () => Navigator.pop(context, false),
-            child: const Text('取消'),
+            child: Text(tr('取消')),
           ),
           FilledButton(
             onPressed: () {
@@ -400,7 +403,7 @@ Future<bool> moveToSeries(
               catalog.movePublication(entry.publication.id, target);
               Navigator.pop(context, true);
             },
-            child: const Text('移动'),
+            child: Text(tr('移动')),
           ),
         ],
       ),

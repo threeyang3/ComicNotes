@@ -1,4 +1,5 @@
 import 'package:comicnotes_design/comicnotes_design.dart';
+import 'package:comicnotes_l10n/comicnotes_l10n.dart';
 import 'package:flutter/material.dart';
 
 import 'settings_reference_page.dart';
@@ -46,17 +47,17 @@ class _UserGuidePageState extends State<_UserGuidePage> {
           }).toList();
 
     return SettingsReferencePage(
-      title: '使用说明',
+      title: tr('使用说明'),
       search: SettingsSearchField(
         fieldKey: const ValueKey('user-guide-search'),
         controller: _search,
-        hint: '搜索使用说明',
-        clearLabel: '清除指南搜索',
+        hint: tr('搜索使用说明'),
+        clearLabel: tr('清除指南搜索'),
         onChanged: (_) => setState(() {}),
       ),
       body: SettingsReferenceList(
         itemCount: topics.length,
-        emptyMessage: '没有找到相关说明。请试试其他关键词。',
+        emptyMessage: tr('没有找到相关说明。请试试其他关键词。'),
         itemBuilder: (context, index) {
           final topic = topics[index];
           return SettingsReferenceRow(

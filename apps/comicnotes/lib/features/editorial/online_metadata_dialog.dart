@@ -3,6 +3,7 @@ import 'dart:convert';
 
 import 'package:comicnotes_database/comicnotes_database.dart';
 import 'package:comicnotes_design/comicnotes_design.dart';
+import 'package:comicnotes_l10n/comicnotes_l10n.dart';
 import 'package:flutter/cupertino.dart' show CupertinoActivityIndicator;
 import 'package:flutter/foundation.dart' show mapEquals;
 import 'package:flutter/material.dart';
@@ -170,8 +171,8 @@ class _OnlineMetadataReviewDialogState
         _matches = ranked;
         _message = ranked.isEmpty
             ? (source == OnlineMetadataSource.taiwanIsbn
-                  ? '没有检索到候选。可尝试繁体书名或 ISBN。'
-                  : '没有检索到候选。可尝试日文标题、ISBN 或其他来源。')
+                  ? tr('没有检索到候选。可尝试繁体书名或 ISBN。')
+                  : tr('没有检索到候选。可尝试日文标题、ISBN 或其他来源。'))
             : null;
         _busy = false;
       });
@@ -180,7 +181,7 @@ class _OnlineMetadataReviewDialogState
       setState(() {
         _busy = false;
         _hasError = true;
-        _message = '检索失败：$error';
+        _message = trf('检索失败：{error}', {'error': error});
       });
     }
   }
@@ -249,7 +250,7 @@ class _OnlineMetadataReviewDialogState
       _selected = _initialFields(updated);
       _loadingPublisher = false;
       if (updated.publisherVolume == null) {
-        _message = '未取得可核对的出版社资料，仍可采用书目已有字段。';
+        _message = tr('未取得可核对的出版社资料，仍可采用书目已有字段。');
       }
     });
   }
@@ -267,7 +268,7 @@ class _OnlineMetadataReviewDialogState
             session.expectedLibraryFields,
           ) ||
           jsonEncode(session.history.current.toJson()) != _openedDraft) {
-        throw StateError('书库资料或文件版本已发生变化，请重新打开整理器后检索。');
+        throw StateError(tr('书库资料或文件版本已发生变化，请重新打开整理器后检索。'));
       }
       final content = onlineFieldsContent(
         session.history.current,
@@ -292,7 +293,9 @@ class _OnlineMetadataReviewDialogState
       setState(() {
         _saving = false;
         _hasError = true;
-        _message = '${save ? '保存未完成' : '未采用候选'}：$error';
+        _message = save
+            ? trf('保存未完成：{error}', {'error': error})
+            : trf('未采用候选：{error}', {'error': error});
       });
     }
   }
@@ -304,7 +307,7 @@ class _OnlineMetadataReviewDialogState
         return Center(
           child: Semantics(
             liveRegion: true,
-            label: '正在检索书目',
+            label: tr('正在检索书目'),
             child: const CupertinoActivityIndicator(),
           ),
         );
@@ -316,7 +319,7 @@ class _OnlineMetadataReviewDialogState
         child: Padding(
           padding: const EdgeInsets.all(16),
           child: Text(
-            _hasError ? '请检查网络或更换信息源后重试。' : '选择数据源，搜索书名或 ISBN。',
+            _hasError ? tr('请检查网络或更换信息源后重试。') : tr('选择数据源，搜索书名或 ISBN。'),
             textAlign: TextAlign.center,
             style: Theme.of(context).textTheme.bodySmall,
           ),
@@ -342,12 +345,19 @@ class _OnlineMetadataReviewDialogState
               overflow: TextOverflow.ellipsis,
             ),
             subtitle: Text(
-              '${candidate.isVolume ? '逐卷书目' : '系列资料'}'
-              '${candidate.volume.isEmpty ? '' : ' · 第 ${candidate.volume} 卷'}'
-              '${candidate.isbn.isEmpty ? '' : '\nISBN ${candidate.isbn}'}'
-              '\n匹配参考 ${(item.score * 100).round()}'
-              '${item.exactIsbn ? ' · ISBN 一致' : ''}'
-              '${item.blocked ? ' · 身份冲突' : ''}',
+              [
+                [
+                  candidate.isVolume ? tr('逐卷书目') : tr('系列资料'),
+                  if (candidate.volume.isNotEmpty)
+                    trf('第 {volume} 卷', {'volume': candidate.volume}),
+                ].join(' · '),
+                if (candidate.isbn.isNotEmpty) 'ISBN ${candidate.isbn}',
+                [
+                  trf('匹配参考 {score}', {'score': (item.score * 100).round()}),
+                  if (item.exactIsbn) tr('ISBN 一致'),
+                  if (item.blocked) tr('身份冲突'),
+                ].join(' · '),
+              ].join('\n'),
               maxLines: 4,
               overflow: TextOverflow.ellipsis,
               style: item.blocked
@@ -364,7 +374,7 @@ class _OnlineMetadataReviewDialogState
 
   Widget _reviewPanel() {
     final index = _activeIndex;
-    if (index == null) return const Center(child: Text('选择候选后逐字段核对。'));
+    if (index == null) return Center(child: Text(tr('选择候选后逐字段核对。')));
     final match = _matches[index];
     final candidate = match.candidate;
     final fields = session.displayedFields;
@@ -372,6 +382,7 @@ class _OnlineMetadataReviewDialogState
     final proposals = match.proposals(_scope);
     final small = Theme.of(context).textTheme.bodySmall;
     final errorColor = Theme.of(context).colorScheme.error;
+    final kindLabel = candidate.isVolume ? tr('单行本书目') : tr('作品级资料');
     return Scrollbar(
       controller: _reviewScroll,
       child: ListView(
@@ -381,32 +392,31 @@ class _OnlineMetadataReviewDialogState
         children: [
           Text(candidate.title, style: Theme.of(context).textTheme.titleMedium),
           const SizedBox(height: 6),
-          Text(
-            '${candidate.source.label} · ${candidate.isVolume ? '单行本书目' : '作品级资料'}',
-            style: small,
-          ),
+          Text('${candidate.source.label} · $kindLabel', style: small),
           if (match.traditionalChineseVolume &&
               _scope == OnlineEditionScope.japanese)
             Padding(
               padding: const EdgeInsets.only(top: 6),
-              child: Text('所选资料将保存到日版出版参考。', style: small),
+              child: Text(tr('所选资料将保存到日版出版参考。'), style: small),
             ),
           if (candidate.catalogEdition.isNotEmpty)
             Padding(
               padding: const EdgeInsets.only(top: 6),
               child: Text(
-                '书目版次：${candidate.catalogEdition}（不修改日版／台版资源分组）',
+                trf('书目版次：{edition}（不修改日版／台版资源分组）', {
+                  'edition': candidate.catalogEdition,
+                }),
                 style: small,
               ),
             ),
           if (_loadingPublisher)
-            const Padding(
-              padding: EdgeInsets.symmetric(vertical: 8),
-              child: Text('正在按 ISBN 核对出版社资料…'),
+            Padding(
+              padding: const EdgeInsets.symmetric(vertical: 8),
+              child: Text(tr('正在按 ISBN 核对出版社资料…')),
             ),
           if (book != null) ...[
             const SizedBox(height: 8),
-            Text('出版社补全 · 小学館', style: small),
+            Text(tr('出版社补全 · 小学館'), style: small),
             _sourceLink(book.url, small),
           ],
           if (candidate.publicationDate.isNotEmpty &&
@@ -415,7 +425,9 @@ class _OnlineMetadataReviewDialogState
             Padding(
               padding: const EdgeInsets.only(top: 6),
               child: Text(
-                '来源日期：${candidate.publicationDate}（精度不足，不补造具体日期）',
+                trf('来源日期：{date}（精度不足，不补造具体日期）', {
+                  'date': candidate.publicationDate,
+                }),
                 style: small,
               ),
             ),
@@ -423,13 +435,18 @@ class _OnlineMetadataReviewDialogState
           if (match.evidence.isNotEmpty)
             Padding(
               padding: const EdgeInsets.only(top: 8),
-              child: Text('匹配依据：${match.evidence.join('；')}', style: small),
+              child: Text(
+                trf('匹配依据：{evidence}', {
+                  'evidence': match.evidence.join(tr('；')),
+                }),
+                style: small,
+              ),
             ),
           if (match.warnings.isNotEmpty)
             Padding(
               padding: const EdgeInsets.only(top: 8),
               child: Text(
-                match.warnings.join('；'),
+                match.warnings.join(tr('；')),
                 style: TextStyle(
                   color: match.blocked
                       ? errorColor
@@ -441,12 +458,12 @@ class _OnlineMetadataReviewDialogState
             Padding(
               padding: const EdgeInsets.only(top: 8),
               child: Text(
-                '身份不一致，已禁止采用。请调整检索条件后重新核对。',
+                tr('身份不一致，已禁止采用。请调整检索条件后重新核对。'),
                 style: TextStyle(color: errorColor),
               ),
             ),
           const Divider(height: 20),
-          if (proposals.isEmpty) const Text('此候选没有可采用的字段。'),
+          if (proposals.isEmpty) Text(tr('此候选没有可采用的字段。')),
           for (final entry in proposals.entries)
             CNCheckboxListTile(
               key: ValueKey('online-field-${entry.key.name}'),
@@ -467,8 +484,12 @@ class _OnlineMetadataReviewDialogState
                 style: const TextStyle(fontWeight: FontWeight.w600),
               ),
               subtitle: Text(
-                '当前：${fields[entry.key] ?? '（空）'}\n候选：${entry.value}'
-                '${session.history.current.metadata.containsKey(entry.key) ? '\n已人工编辑或明确清空，须主动勾选覆盖' : ''}',
+                [
+                  trf('当前：{value}', {'value': fields[entry.key] ?? tr('（空）')}),
+                  trf('候选：{value}', {'value': entry.value}),
+                  if (session.history.current.metadata.containsKey(entry.key))
+                    tr('已人工编辑或明确清空，须主动勾选覆盖'),
+                ].join('\n'),
                 maxLines: 7,
                 overflow: TextOverflow.ellipsis,
               ),
@@ -482,7 +503,7 @@ class _OnlineMetadataReviewDialogState
     children: [
       Expanded(child: SelectableText(url, maxLines: 2, style: style)),
       IconButton(
-        tooltip: '复制来源链接',
+        tooltip: tr('复制来源链接'),
         style: CNCompactWindowToolbar.buttonStyle(context),
         icon: const Icon(CupertinoIcons.doc_on_doc, size: 16),
         onPressed: () => Clipboard.setData(ClipboardData(text: url)),
@@ -541,10 +562,7 @@ class _OnlineMetadataReviewDialogState
               key: const ValueKey('online-source'),
               isExpanded: true,
               initialValue: _source,
-              decoration: const InputDecoration(
-                labelText: '信息源',
-                isDense: true,
-              ),
+              decoration: InputDecoration(labelText: tr('信息源'), isDense: true),
               items: [
                 for (final source in OnlineMetadataSource.values)
                   DropdownMenuItem(
@@ -583,10 +601,7 @@ class _OnlineMetadataReviewDialogState
               key: const ValueKey('online-scope'),
               isExpanded: true,
               initialValue: _scope,
-              decoration: const InputDecoration(
-                labelText: '采用目标',
-                isDense: true,
-              ),
+              decoration: InputDecoration(labelText: tr('采用目标'), isDense: true),
               items: [
                 for (final scope in OnlineEditionScope.values)
                   DropdownMenuItem(
@@ -622,10 +637,10 @@ class _OnlineMetadataReviewDialogState
               enabled: !_working,
               maxLength: 160,
               decoration: InputDecoration(
-                labelText: '书名 / ISBN',
+                labelText: tr('书名 / ISBN'),
                 hintText: _source == OnlineMetadataSource.taiwanIsbn
-                    ? '繁体书名或 ISBN'
-                    : '日文原名或 ISBN',
+                    ? tr('繁体书名或 ISBN')
+                    : tr('日文原名或 ISBN'),
                 isDense: true,
                 counterText: '',
               ),
@@ -637,7 +652,7 @@ class _OnlineMetadataReviewDialogState
           FilledButton.icon(
             onPressed: _working ? null : _search,
             icon: const Icon(CupertinoIcons.search, size: 16),
-            label: const Text('检索'),
+            label: Text(tr('检索')),
           ),
         ],
       ),
@@ -648,7 +663,7 @@ class _OnlineMetadataReviewDialogState
   Widget build(BuildContext context) => PopScope(
     canPop: !_saving,
     child: CNDialog(
-      title: const Text('在线匹配单本资料'),
+      title: Text(tr('在线匹配单本资料')),
       maxWidth: 920,
       scrollable: false,
       content: SizedBox(
@@ -664,7 +679,7 @@ class _OnlineMetadataReviewDialogState
                 if (!detailOnly) ...[
                   if (constraints.maxHeight >= 330) ...[
                     Text(
-                      '逐字段确认；日版出版参考与当前文件版别分开保存。',
+                      tr('逐字段确认；日版出版参考与当前文件版别分开保存。'),
                       style: Theme.of(context).textTheme.bodySmall,
                     ),
                     const SizedBox(height: 8),
@@ -677,7 +692,9 @@ class _OnlineMetadataReviewDialogState
                       key: const ValueKey('online-back-to-candidates'),
                       onPressed: () => setState(() => _showReview = false),
                       icon: const Icon(CupertinoIcons.chevron_left, size: 14),
-                      label: Text('返回候选（${_matches.length}）'),
+                      label: Text(
+                        trf('返回候选（{count}）', {'count': _matches.length}),
+                      ),
                     ),
                   ),
                 if (_message case final message?)
@@ -686,7 +703,7 @@ class _OnlineMetadataReviewDialogState
                     child: _lookupStatus(message),
                   ),
                 if (_openedWithDraft && _showReview)
-                  const Text('保存到书库时会一并保存当前整理草稿。'),
+                  Text(tr('保存到书库时会一并保存当前整理草稿。')),
                 const Divider(height: 12),
                 Expanded(
                   child: compact
@@ -707,18 +724,18 @@ class _OnlineMetadataReviewDialogState
       actions: [
         TextButton(
           onPressed: _saving ? null : () => Navigator.pop(context),
-          child: const Text('取消'),
+          child: Text(tr('取消')),
         ),
         TextButton(
           onPressed: _canAccept ? () => _apply(save: false) : null,
-          child: const Text('采用到草稿继续编辑'),
+          child: Text(tr('采用到草稿继续编辑')),
         ),
         FilledButton.icon(
           onPressed: _canAccept && !session.state.hasConflicts
               ? () => _apply(save: true)
               : null,
           icon: const Icon(CupertinoIcons.checkmark, size: 16),
-          label: Text(_saving ? '正在保存…' : '采用并保存到书库'),
+          label: Text(_saving ? tr('正在保存…') : tr('采用并保存到书库')),
         ),
       ],
     ),

@@ -10,6 +10,7 @@ import 'package:path/path.dart' as p;
 
 import '../sync/portable_file_folder.dart';
 import 'companion_model.dart';
+import 'package:comicnotes_l10n/comicnotes_l10n.dart';
 
 String companionSourceStamp(SourceStat stat) => companionCanonical([
   stat.locator.value,
@@ -102,7 +103,7 @@ class DefaultCompanionStorage implements CompanionStorage {
         stat.size == null ||
         stat.size! <= 0 ||
         stat.locator != target.locator) {
-      throw StateError('无法确认漫画文件位置与版本。');
+      throw StateError(tr('无法确认漫画文件位置与版本。'));
     }
     String path;
     if (target.local) {
@@ -110,7 +111,7 @@ class DefaultCompanionStorage implements CompanionStorage {
       if (!p.isAbsolute(path) ||
           await FileSystemEntity.type(path, followLinks: false) !=
               FileSystemEntityType.file) {
-        throw StateError('本地目标必须是已授权的普通漫画文件，不能为符号链接。');
+        throw StateError(tr('本地目标必须是已授权的普通漫画文件，不能为符号链接。'));
       }
       // Resolve the trusted, user-selected parent (e.g. /var on Darwin).
       path = p.join(
@@ -121,7 +122,7 @@ class DefaultCompanionStorage implements CompanionStorage {
       if (checked.type != FileSystemEntityType.file ||
           checked.size != stat.size ||
           checked.modified.toUtc() != stat.modifiedAt?.toUtc()) {
-        throw StateError('本地漫画在定位期间发生变化。');
+        throw StateError(tr('本地漫画在定位期间发生变化。'));
       }
       stat = SourceStat(
         locator: stat.locator,
@@ -135,7 +136,7 @@ class DefaultCompanionStorage implements CompanionStorage {
     } else if (target.baidu != null) {
       if ((stat.revision == null || stat.revision!.isEmpty) &&
           stat.modifiedAt == null) {
-        throw StateError('百度网盘没有返回可核实的文件版本，暂不写入外挂资料。');
+        throw StateError(tr('百度网盘没有返回可核实的文件版本，暂不写入外挂资料。'));
       }
       path = stat.path ?? '';
       if (!path.startsWith('/') ||
@@ -144,10 +145,10 @@ class DefaultCompanionStorage implements CompanionStorage {
           path.contains('\\') ||
           p.posix.normalize(path) != path ||
           path.startsWith('//')) {
-        throw StateError('百度网盘未返回明确的漫画路径，未猜测写入目录。');
+        throw StateError(tr('百度网盘未返回明确的漫画路径，未猜测写入目录。'));
       }
     } else {
-      throw StateError('此来源暂不支持外挂资料定点读写。');
+      throw StateError(tr('此来源暂不支持外挂资料定点读写。'));
     }
     cancellation.throwIfCancelled();
     return CompanionLocation(target, stat, path);
@@ -159,7 +160,7 @@ class DefaultCompanionStorage implements CompanionStorage {
   ) async {
     final fresh = await locate(location.target, cancellation);
     if (fresh.path != location.path || fresh.stamp != location.stamp) {
-      throw StateError('漫画在操作期间移动或发生变化，请重新核对。');
+      throw StateError(tr('漫画在操作期间移动或发生变化，请重新核对。'));
     }
   }
 
@@ -174,12 +175,12 @@ class DefaultCompanionStorage implements CompanionStorage {
     Future<void> add(String name, Future<String> Function() load) async {
       if (!isCompanionName(name, location.name)) return;
       if (texts.containsKey(name) || texts.length >= companionMaxRevisions) {
-        throw StateError('同目录外挂资料重复或修订过多，未忽略文件。');
+        throw StateError(tr('同目录外挂资料重复或修订过多，未忽略文件。'));
       }
       final text = await load();
       total += utf8.encode(text).length;
       if (total > companionBundleMaxBytes) {
-        throw StateError('此漫画的外挂修订总量超过 32 MiB。');
+        throw StateError(tr('此漫画的外挂修订总量超过 32 MiB。'));
       }
       texts[name] = text;
     }
@@ -202,7 +203,7 @@ class DefaultCompanionStorage implements CompanionStorage {
         if (!isCompanionName(file.name, location.name)) continue;
         if (file.kind != SourceEntryKind.file ||
             file.path != p.posix.join(location.directory, file.name)) {
-          throw StateError('同名外挂资料不是可核实的同目录文件。');
+          throw StateError(tr('同名外挂资料不是可核实的同目录文件。'));
         }
         await add(
           file.name,
@@ -216,7 +217,7 @@ class DefaultCompanionStorage implements CompanionStorage {
       final record = ManjianCompanion.decode(entry.value);
       if (entry.key != '${location.name}$companionSuffix' &&
           entry.key != companionRevisionName(location.name, record.revision)) {
-        throw StateError('外挂修订文件名与内容摘要不一致。');
+        throw StateError(tr('外挂修订文件名与内容摘要不一致。'));
       }
       records.add(record);
       names[record.revision] = entry.key;
@@ -235,15 +236,15 @@ class DefaultCompanionStorage implements CompanionStorage {
     if (!location.target.writable ||
         !isCompanionName(name, location.name) ||
         utf8.encode(payload).length > companionMaxBytes) {
-      throw StateError('目标只读或外挂资料名称无效。');
+      throw StateError(tr('目标只读或外挂资料名称无效。'));
     }
     if (location.target.local && utf8.encode(name).length > 255) {
-      throw StateError('原文件名过长，追加外挂修订名会超过本地文件系统限制。未截断名称或改写原件。');
+      throw StateError(tr('原文件名过长，追加外挂修订名会超过本地文件系统限制。未截断名称或改写原件。'));
     }
     final snapshot = ManjianCompanion.decode(payload);
     if (name != '${location.name}$companionSuffix' &&
         name != companionRevisionName(location.name, snapshot.revision)) {
-      throw StateError('外挂发布名称与修订不匹配。');
+      throw StateError(tr('外挂发布名称与修订不匹配。'));
     }
     await _recheck(location, cancellation);
     if (location.target.local) {
@@ -251,7 +252,7 @@ class DefaultCompanionStorage implements CompanionStorage {
       final kind = await FileSystemEntity.type(finalPath, followLinks: false);
       if (kind != FileSystemEntityType.notFound) {
         if (await _readLocal(finalPath, cancellation) != payload) {
-          throw StateError('已有同名文件，未覆盖；请重新读取修订。');
+          throw StateError(tr('已有同名文件，未覆盖；请重新读取修订。'));
         }
         return;
       }
@@ -262,7 +263,7 @@ class DefaultCompanionStorage implements CompanionStorage {
         final file = File(p.join(stage.path, 'payload.partial'));
         await file.writeAsString(payload, flush: true);
         if (await _readLocal(file.path, cancellation) != payload) {
-          throw StateError('本地外挂暂存文件回读失败。');
+          throw StateError(tr('本地外挂暂存文件回读失败。'));
         }
         await _recheck(location, cancellation);
         cancellation.throwIfCancelled();
@@ -281,11 +282,11 @@ class DefaultCompanionStorage implements CompanionStorage {
           );
           if (existing != FileSystemEntityType.file ||
               await _readLocal(finalPath, cancellation) != payload) {
-            throw StateError('无法安全发布外挂资料：目标已存在或无法写入。');
+            throw StateError(tr('无法安全发布外挂资料：目标已存在或无法写入。'));
           }
         }
         if (await _readLocal(finalPath, cancellation) != payload) {
-          throw StateError('外挂文件已生成，但回读未通过；请核对，未删除任何目标。');
+          throw StateError(tr('外挂文件已生成，但回读未通过；请核对，未删除任何目标。'));
         }
       } finally {
         // This operation owns this unique staging directory, never old data.
@@ -308,7 +309,7 @@ class DefaultCompanionStorage implements CompanionStorage {
         );
         if (uploaded.path != destination ||
             uploaded.size != await file.length()) {
-          throw StateError('百度网盘未确认目标文件；状态待核对。');
+          throw StateError(tr('百度网盘未确认目标文件；状态待核对。'));
         }
         final text = await _readRemote(
           location.target.source,
@@ -316,7 +317,7 @@ class DefaultCompanionStorage implements CompanionStorage {
           cancellation,
         );
         if (text != payload) {
-          throw StateError('云端外挂资料回读不一致；未覆盖或删除远端文件。');
+          throw StateError(tr('云端外挂资料回读不一致；未覆盖或删除远端文件。'));
         }
       } finally {
         try {
@@ -334,12 +335,12 @@ Future<String> _readLocal(String path, CancellationToken token) async {
   token.throwIfCancelled();
   if (await FileSystemEntity.type(path, followLinks: false) !=
       FileSystemEntityType.file) {
-    throw StateError('外挂位置不是普通文件，未跟随符号链接。');
+    throw StateError(tr('外挂位置不是普通文件，未跟随符号链接。'));
   }
   final file = File(path);
   final before = await file.stat();
   if (before.size <= 0 || before.size > companionMaxBytes) {
-    throw const FormatException('外挂文件为空或超过 8 MiB。');
+    throw FormatException(tr('外挂文件为空或超过 8 MiB。'));
   }
   final input = await file.open();
   late Uint8List bytes;
@@ -354,7 +355,7 @@ Future<String> _readLocal(String path, CancellationToken token) async {
       after.size != before.size ||
       before.modified != after.modified ||
       before.changed != after.changed) {
-    throw StateError('外挂文件在读取期间发生变化。');
+    throw StateError(tr('外挂文件在读取期间发生变化。'));
   }
   return utf8.decode(bytes);
 }
@@ -369,19 +370,19 @@ Future<String> _readRemote(
       before.size == null ||
       before.size! <= 0 ||
       before.size! > companionMaxBytes) {
-    throw const FormatException('云端外挂资料不是受支持的普通小文件。');
+    throw FormatException(tr('云端外挂资料不是受支持的普通小文件。'));
   }
   final input = await source.openRandomAccess(locator, cancellation: token);
   try {
     if (input is VersionedRandomAccessDataSource) await input.contentRevision();
     if (await input.length() != before.size) {
-      throw StateError('云端外挂文件长度发生变化。');
+      throw StateError(tr('云端外挂文件长度发生变化。'));
     }
     final bytes = await input.readExact(0, before.size!, cancellation: token);
     final after = await source.stat(locator, cancellation: token);
     token.throwIfCancelled();
     if (companionSourceStamp(before) != companionSourceStamp(after)) {
-      throw StateError('云端外挂资料在读取期间发生变化。');
+      throw StateError(tr('云端外挂资料在读取期间发生变化。'));
     }
     return utf8.decode(bytes);
   } finally {
@@ -411,7 +412,7 @@ bool _linkExclusive(String from, String to) {
   Pointer<Uint8> string(String value) {
     final data = utf8.encode(value);
     final memory = allocate(data.length + 1).cast<Uint8>();
-    if (memory == nullptr) throw StateError('无法分配路径缓冲区。');
+    if (memory == nullptr) throw StateError(tr('无法分配路径缓冲区。'));
     memory.asTypedList(data.length + 1)
       ..setAll(0, data)
       ..[data.length] = 0;

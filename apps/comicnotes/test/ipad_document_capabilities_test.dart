@@ -37,7 +37,7 @@ void main() {
       DocumentCapabilities.withoutPdf.supports(DocumentFormat.pdf),
       isFalse,
     );
-    const error = DocumentCapabilityException(
+    final error = DocumentCapabilityException(
       DocumentCapabilities.pdfUnavailable,
     );
     expect(sourceMessage(error), DocumentCapabilities.pdfUnavailable);

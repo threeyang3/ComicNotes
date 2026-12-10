@@ -2,6 +2,7 @@ import 'dart:math' as math;
 
 import 'package:comicnotes_annotations/comicnotes_annotations.dart';
 import 'package:comicnotes_core/comicnotes_core.dart';
+import 'package:comicnotes_l10n/comicnotes_l10n.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart';
@@ -97,7 +98,7 @@ String _seriesTitle(List<NoteGalleryItem> items) {
         .toList();
   }
   titles.sort();
-  return titles.firstOrNull ?? '原作不可用';
+  return titles.firstOrNull ?? tr('原作不可用');
 }
 
 class NoteGalleryTileMetrics {
@@ -426,7 +427,7 @@ class NoteGalleryLayoutView extends StatelessWidget {
                   ),
                   const SizedBox(width: 12),
                   Text(
-                    '本页 ${group.items.length} 则',
+                    trf('本页 {count} 则', {'count': group.items.length}),
                     style: Theme.of(context).textTheme.bodySmall,
                   ),
                 ],

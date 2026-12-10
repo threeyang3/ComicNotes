@@ -77,11 +77,11 @@ final class Pan115Api {
         (await _fileApi('/open/user/info', accessToken, token))['data'],
       );
       final id = _id(user['user_id']);
-      if (id == null || id == '0') throw _protocolWith('缺少有效账号 ID');
+      if (id == null || id == '0') throw _protocolWith(tr('缺少有效账号 ID'));
       final nickname = user['user_name'];
       final name = nickname is String && nickname.trim().isNotEmpty
           ? nickname
-          : '115 账号 $id';
+          : trf('115 账号 {id}', {'id': id});
       step = Pan115VerificationStep.rootDirectory;
       await _listPage('0', 0, accessToken, token);
       return (accountId: id, displayName: name);
@@ -179,8 +179,8 @@ final class Pan115Api {
         911 => _unavailable,
         _ => _protocolWith(
           code != null && code > 0 && code <= 99999999
-              ? '115 错误码 $code'
-              : '接口返回状态异常',
+              ? trf('115 错误码 {code}', {'code': code})
+              : tr('接口返回状态异常'),
         ),
       };
     }
@@ -208,22 +208,22 @@ final class Pan115Api {
       },
     );
     final count = _int(result['count']);
-    if (count == null || count < 0) throw _protocolWith('目录总数无效');
-    if (_int(result['offset']) != offset) throw _protocolWith('分页偏移不匹配');
+    if (count == null || count < 0) throw _protocolWith(tr('目录总数无效'));
+    if (_int(result['offset']) != offset) throw _protocolWith(tr('分页偏移不匹配'));
     final directory = result['cid'];
     if (directory != null && _id(directory) != id) {
-      throw _protocolWith('返回的目录不匹配');
+      throw _protocolWith(tr('返回的目录不匹配'));
     }
     final data = result['data'];
-    if (data is! List) throw _protocolWith('目录条目不是列表');
+    if (data is! List) throw _protocolWith(tr('目录条目不是列表'));
     if (data.length > _pan115PageSize) {
-      throw _protocolWith('返回条数超出分页上限');
+      throw _protocolWith(tr('返回条数超出分页上限'));
     }
     final path = _listingPath(result['path'], id);
     final items = <_Pan115Item>[];
     for (final raw in data) {
       final item = _object(raw);
-      if (_id(item['pid']) != id) throw _protocolWith('文件所属目录不符');
+      if (_id(item['pid']) != id) throw _protocolWith(tr('文件所属目录不符'));
       final name = _name(item['fn']);
       items.add(
         _Pan115Item.parse(

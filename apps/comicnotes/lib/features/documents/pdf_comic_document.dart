@@ -8,6 +8,7 @@ import 'package:comicnotes_documents/comicnotes_documents.dart';
 import 'package:crypto/crypto.dart';
 import 'package:flutter/services.dart'
     show MethodChannel, MissingPluginException, PlatformException;
+import 'package:comicnotes_l10n/comicnotes_l10n.dart';
 
 /// The verification is usable only by this freshly written copy. Cache files
 /// found on disk must keep using [PdfComicDocument.open].
@@ -43,7 +44,7 @@ final class VerifiedRemotePdfCopy {
 
     final fingerprint = 'pdf-sha256:${await sha256.bind(transfer()).first}';
     if (fingerprint != expectedFingerprint) {
-      throw const ComicDocumentException('PDF 内容已改变，请重新导入。');
+      throw ComicDocumentException(tr('PDF 内容已改变，请重新导入。'));
     }
     return VerifiedRemotePdfCopy._(staging, fingerprint);
   }
@@ -177,7 +178,7 @@ class PdfComicDocument extends ComicDocument
           ? 'pdf-sha256:${await sha256.bind(_fileChunks(source)).first}'
           : await _rangeFingerprint(cached);
       if (expectedFingerprint != null && expectedFingerprint != fingerprint) {
-        throw const ComicDocumentException('PDF 内容已改变，请重新导入。');
+        throw ComicDocumentException(tr('PDF 内容已改变，请重新导入。'));
       }
       _remoteSources[key] = cached;
       _channel.setMethodCallHandler((call) async {
@@ -217,7 +218,7 @@ class PdfComicDocument extends ComicDocument
         await cached.close();
       }
       if (error is PlatformException) {
-        throw ComicDocumentException(error.message ?? '无法流式打开 PDF。');
+        throw ComicDocumentException(error.message ?? tr('无法流式打开 PDF。'));
       }
       rethrow;
     }
@@ -235,7 +236,7 @@ class PdfComicDocument extends ComicDocument
         (index) => ComicPage(
           id: saved[index]?.id ?? PageId('${id.value}/pdf/$index'),
           index: index,
-          name: '第 ${index + 1} 页',
+          name: trf('第 {index} 页', {'index': index + 1}),
           size: 0,
           locator: SourcePageLocator(
             entryName: 'pdf-page-$index',
@@ -279,7 +280,7 @@ class PdfComicDocument extends ComicDocument
         computed = expectedFingerprint;
       }
       if (expectedFingerprint != null && expectedFingerprint != computed) {
-        throw const ComicDocumentException('PDF 内容已改变，请重新导入，以保留原有笔记的位置。');
+        throw ComicDocumentException(tr('PDF 内容已改变，请重新导入，以保留原有笔记的位置。'));
       }
       fingerprint = computed;
     } catch (_) {
@@ -338,7 +339,7 @@ class PdfComicDocument extends ComicDocument
         await input.close();
       }
       if (error is PlatformException) {
-        throw ComicDocumentException(error.message ?? '无法打开 PDF。');
+        throw ComicDocumentException(error.message ?? tr('无法打开 PDF。'));
       }
       rethrow;
     }
@@ -389,7 +390,7 @@ class PdfComicDocument extends ComicDocument
       return bytes;
     } catch (error) {
       if (error is PlatformException) {
-        throw ComicDocumentException(error.message ?? '无法渲染 PDF 页面。');
+        throw ComicDocumentException(error.message ?? tr('无法渲染 PDF 页面。'));
       }
       rethrow;
     }

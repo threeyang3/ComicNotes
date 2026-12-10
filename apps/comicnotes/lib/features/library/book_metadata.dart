@@ -5,6 +5,7 @@ import 'dart:math' as math;
 import 'package:comicnotes_core/comicnotes_core.dart';
 import 'package:comicnotes_design/comicnotes_design.dart';
 import 'package:comicnotes_documents/comicnotes_documents.dart';
+import 'package:comicnotes_l10n/comicnotes_l10n.dart';
 import 'package:comicnotes_library/comicnotes_library.dart';
 import 'package:path/path.dart' as p;
 import 'package:flutter/cupertino.dart' show CupertinoActivityIndicator;
@@ -107,7 +108,7 @@ VoidCallback? bookFileLocationsAction(
     showDialog<void>(
       context: context,
       builder: (dialogContext) => CNDialog(
-        title: const Text('文件位置'),
+        title: Text(tr('文件位置')),
         maxWidth: 540,
         content: SizedBox(
           width: 496,
@@ -123,7 +124,7 @@ VoidCallback? bookFileLocationsAction(
         actions: [
           FilledButton(
             onPressed: () => Navigator.pop(dialogContext),
-            child: const Text('完成'),
+            child: Text(tr('完成')),
           ),
         ],
       ),
@@ -172,7 +173,7 @@ Future<void> showBookMetadata(
   final edit = await showDialog<bool>(
     context: context,
     builder: (context) => CNDialog(
-      title: const Text('文件详情'),
+      title: Text(tr('文件详情')),
       maxWidth: 600,
       content: SizedBox(
         width: 552,
@@ -199,11 +200,11 @@ Future<void> showBookMetadata(
         if (onEditEditorial != null)
           TextButton(
             onPressed: () => Navigator.pop(context, true),
-            child: const Text('编辑章节与资料…'),
+            child: Text(tr('编辑章节与资料…')),
           ),
         FilledButton(
           onPressed: () => Navigator.pop(context),
-          child: const Text('完成'),
+          child: Text(tr('完成')),
         ),
       ],
     ),
@@ -294,8 +295,8 @@ Future<bool?> _showNativeBookInspector(
         ...snapshot(),
         if (entry.document.needsPreparation)
           'preparation': entry.document.preparationError == null
-              ? '正在准备'
-              : '解析失败',
+              ? tr('正在准备')
+              : tr('解析失败'),
       });
       unawaited(
         embedded?.then<void>(
@@ -335,10 +336,10 @@ Future<bool?> _showNativeBookInspector(
   }
 }
 
-const _metadataLoadingText = '正在读取书目信息…';
-const _metadataFailedText = '无法读取文件的书目信息。';
-const _pathsLoadingText = '正在读取文件路径…';
-const _pathsEmptyText = '暂无可用的文件路径';
+String get _metadataLoadingText => tr('正在读取书目信息…');
+String get _metadataFailedText => tr('无法读取文件的书目信息。');
+String get _pathsLoadingText => tr('正在读取文件路径…');
+String get _pathsEmptyText => tr('暂无可用的文件路径');
 
 class _DetailSection {
   const _DetailSection(
@@ -462,13 +463,14 @@ class _BookDetails {
     final page = progress == null ? null : progress.pageIndex + 1;
     final pageCount = document.pageCount;
     final reflowable = document.isReflowableEpub;
-    final unit = reflowable ? '节' : '页';
+    final unit = reflowable ? tr('节') : tr('页');
     final source = switch (entry.replica?.kind) {
-      DocumentReplicaKind.remote => '网盘副本',
+      DocumentReplicaKind.remote => tr('网盘副本'),
       DocumentReplicaKind.local
           when IPadOriginalFiles.isReference(entry.replica!.location) =>
-        '原文件 · 直接读取',
-      DocumentReplicaKind.local || DocumentReplicaKind.managedLocal => '本机副本',
+        tr('原文件 · 直接读取'),
+      DocumentReplicaKind.local ||
+      DocumentReplicaKind.managedLocal => tr('本机副本'),
       null => null,
     };
     final fileTitle = _distinct(info?.title, [
@@ -492,61 +494,75 @@ class _BookDetails {
       badges: [?volume],
       editionTags: editionTags,
       file: _DetailSection(
-        '文件与路径',
+        tr('文件与路径'),
         fields: [
-          ('位置', source),
-          ('格式', document.format.name.toUpperCase()),
+          (tr('位置'), source),
+          (tr('格式'), document.format.name.toUpperCase()),
           (
-            reflowable ? '内容节数' : '页数',
+            reflowable ? tr('内容节数') : tr('页数'),
             pageCount > 0 ? '$pageCount $unit' : null,
           ),
-          ('文件大小', _fileSize(document.expectedRemoteSize)),
+          (tr('文件大小'), _fileSize(document.expectedRemoteSize)),
           (
-            '目录',
+            tr('目录'),
             (info?.chapters.length ?? 0) > 0
-                ? '${info!.chapters.length} 章'
+                ? trf('{count} 章', {'count': info!.chapters.length})
                 : null,
           ),
         ],
         wideFields: [
-          ('卷册全名', entry.publication.fullTitle ?? filename),
-          if (entry.publication.fullTitle != null) ('原始文件名', filename),
-          ('文件书名', fileTitle),
-          ('导入标题', _distinct(document.title, knownTitles)),
+          (tr('卷册全名'), entry.publication.fullTitle ?? filename),
+          if (entry.publication.fullTitle != null) (tr('原始文件名'), filename),
+          (tr('文件书名'), fileTitle),
+          (tr('导入标题'), _distinct(document.title, knownTitles)),
         ],
       ),
       otherSections: [
         _DetailSection(
-          '出版与创作',
+          tr('出版与创作'),
           fields: [
-            ('出版社', info?.publisher ?? entry.editionPublisher),
-            ('出版品牌', info?.imprint),
-            ('出版日期', _date(entry.publication.releaseDate ?? info?.releaseDate)),
-            ('原版出版', _date(info?.originalReleaseDate)),
-            ('绘者', _distinct(info?.penciller, [author])),
-            if (editionTags.contains('民间')) ('译者', info?.translator),
+            (tr('出版社'), info?.publisher ?? entry.editionPublisher),
+            (tr('出版品牌'), info?.imprint),
+            (
+              tr('出版日期'),
+              _date(entry.publication.releaseDate ?? info?.releaseDate),
+            ),
+            (tr('原版出版'), _date(info?.originalReleaseDate)),
+            (tr('绘者'), _distinct(info?.penciller, [author])),
+            if (editionTags.contains('民间')) // l10n-ignore
+              (tr('译者'), info?.translator),
             ('ISBN / EAN', info?.gtin),
-            ('语言', info?.languageIso),
-            ('原作语言', _distinct(info?.originalLanguageIso, [info?.languageIso])),
+            (tr('语言'), info?.languageIso),
+            (
+              tr('原作语言'),
+              _distinct(info?.originalLanguageIso, [info?.languageIso]),
+            ),
           ],
-          wideFields: [('来源网址', info?.web)],
+          wideFields: [(tr('来源网址'), info?.web)],
         ),
         if (description != null)
-          _DetailSection(summary != null ? '本卷简介' : '作品简介', body: description),
+          _DetailSection(
+            summary != null ? tr('本卷简介') : tr('作品简介'),
+            body: description,
+          ),
         _DetailSection(
-          '阅读与书库',
+          tr('阅读与书库'),
           fields: [
-            ('阅读状态', entry.isRead ? '已读' : '未读'),
+            (tr('阅读状态'), entry.isRead ? tr('已读') : tr('未读')),
             (
-              '上次位置',
+              tr('上次位置'),
               page == null
                   ? null
                   : pageCount > 0
-                  ? '第 ${math.min(page, pageCount)} / $pageCount $unit'
-                  : '第 $page $unit',
+                  ? trf('第 {page} / {total} {unit}', {
+                      'page': math.min(page, pageCount),
+                      'total': pageCount,
+                      'unit': unit,
+                    })
+                  : trf('第 {page} {unit}', {'page': page, 'unit': unit}),
             ),
-            ('最近阅读', _date(progress?.updatedAt.toLocal())),
-            ('入库日期', _date(document.createdAt.toLocal())),
+            (tr('最近阅读'), _date(progress?.updatedAt.toLocal())),
+            (tr('入库日期'), _date(document.createdAt.toLocal())),
           ],
         ),
       ],
@@ -872,7 +888,7 @@ class _BookPaths extends StatelessWidget {
                     path.isLocal &&
                     p.isAbsolute(path.path))
                   IconButton(
-                    tooltip: '在文件资源管理器中打开位置',
+                    tooltip: tr('在文件资源管理器中打开位置'),
                     style: actionStyle,
                     icon: const Icon(CupertinoIcons.folder_open, size: 17),
                     onPressed: () async {
@@ -885,12 +901,12 @@ class _BookPaths extends StatelessWidget {
                       if (opened == true || !context.mounted) return;
                       cnShowNotice(
                         context,
-                        const CNNotice(title: '文件已移动，或 Windows 无法打开此位置。'),
+                        CNNotice(title: tr('文件已移动，或 Windows 无法打开此位置。')),
                       );
                     },
                   ),
                 IconButton(
-                  tooltip: '复制路径',
+                  tooltip: tr('复制路径'),
                   style: actionStyle,
                   onPressed: () =>
                       Clipboard.setData(ClipboardData(text: path.path)),

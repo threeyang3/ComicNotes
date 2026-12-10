@@ -3,6 +3,7 @@ import 'dart:convert';
 import 'dart:io';
 import 'dart:typed_data';
 
+import 'package:comicnotes_l10n/comicnotes_l10n.dart';
 import 'package:html/parser.dart' as html;
 import 'package:xml/xml.dart';
 
@@ -55,9 +56,9 @@ class OnlineMetadataClient
   }) {
     final trimmed = query.trim();
     if (trimmed.isEmpty || trimmed.length > 160 || trimmed.contains('\u0000')) {
-      throw const FormatException('请输入不超过 160 字的书名或 ISBN。');
+      throw FormatException(tr('请输入不超过 160 字的书名或 ISBN。'));
     }
-    if (_closed) throw StateError('检索已取消。');
+    if (_closed) throw StateError(tr('检索已取消。'));
     final targetVolume = source == OnlineMetadataSource.taiwanIsbn
         ? volume
         : null;
@@ -67,7 +68,7 @@ class OnlineMetadataClient
       return Future.value(prior.$2);
     }
     final task = _queue.then((_) async {
-      if (_closed) throw StateError('检索已取消。');
+      if (_closed) throw StateError(tr('检索已取消。'));
       final last = _lastRequest;
       if (last != null) {
         final interval = _now().difference(last);
@@ -77,12 +78,12 @@ class OnlineMetadataClient
           );
         }
       }
-      if (_closed) throw StateError('检索已取消。');
+      if (_closed) throw StateError(tr('检索已取消。'));
       _lastRequest = _now();
       final results = List<OnlineMetadataCandidate>.unmodifiable(
         await _load(source, trimmed, volume: targetVolume),
       );
-      if (_closed) throw StateError('检索已取消。');
+      if (_closed) throw StateError(tr('检索已取消。'));
       _cache.removeWhere((_, entry) => !_now().isBefore(entry.$1));
       if (_cache.length >= 32) _cache.remove(_cache.keys.first);
       _cache[key] = (_now().add(const Duration(minutes: 15)), results);
@@ -137,15 +138,15 @@ class OnlineMetadataClient
     String? taiwanForm,
     Map<String, Cookie>? taiwanSession,
   }) async {
-    final label = source?.label ?? '小学館';
+    final label = source?.label ?? '小学館'; // l10n-ignore
     final retry = _backoff[uri.host];
     if (retry != null && _now().isBefore(retry)) {
-      throw StateError('$label 请求受到限流，请稍后再试。');
+      throw StateError(trf('{label} 请求受到限流，请稍后再试。', {'label': label}));
     }
     final attempts = source == null ? 1 : 2;
     final timeout = Duration(seconds: source == null ? 8 : 20);
     for (var attempt = 0; attempt < attempts; attempt++) {
-      if (_closed) throw StateError('检索已取消。');
+      if (_closed) throw StateError(tr('检索已取消。'));
       final client = _clientFactory()
         ..connectionTimeout = Duration(seconds: source == null ? 6 : 12);
       _active.add(client);
@@ -165,7 +166,7 @@ class OnlineMetadataClient
           _backoff[uri.host] = _now().add(
             Duration(seconds: seconds.clamp(30, 3600).toInt()),
           );
-          throw StateError('$label 请求过于频繁，已暂停继续访问。');
+          throw StateError(trf('{label} 请求过于频繁，已暂停继续访问。', {'label': label}));
         }
         if (response.statusCode >= 500 && attempt + 1 < attempts) {
           await response.drain<void>().timeout(timeout);
@@ -173,17 +174,22 @@ class OnlineMetadataClient
         }
         if (response.statusCode != 200) {
           await response.drain<void>().timeout(timeout);
-          throw HttpException('$label 请求失败（HTTP ${response.statusCode}）');
+          throw HttpException(
+            trf('{label} 请求失败（HTTP {status}）', {
+              'label': label,
+              'status': response.statusCode,
+            }),
+          );
         }
         const limit = 2 * 1024 * 1024;
         if (response.contentLength > limit) {
-          throw const FormatException('在线书目超出 2 MiB 大小限制。');
+          throw FormatException(tr('在线书目超出 2 MiB 大小限制。'));
         }
         final bytes = BytesBuilder(copy: false);
         await for (final chunk in response.timeout(timeout)) {
-          if (_closed) throw StateError('检索已取消。');
+          if (_closed) throw StateError(tr('检索已取消。'));
           if (chunk.length > limit - bytes.length) {
-            throw const FormatException('在线书目超出 2 MiB 大小限制。');
+            throw FormatException(tr('在线书目超出 2 MiB 大小限制。'));
           }
           bytes.add(chunk);
         }
@@ -198,7 +204,7 @@ class OnlineMetadataClient
       }
       await Future<void>.delayed(const Duration(milliseconds: 600));
     }
-    throw StateError('$label 暂不可用。');
+    throw StateError(trf('{label} 暂不可用。', {'label': label}));
   }
 
   Future<HttpClientResponse> _openResponse(
@@ -214,7 +220,7 @@ class OnlineMetadataClient
     var form = taiwanForm;
     for (var redirects = 0; ; redirects++) {
       if (taiwanSession != null && !isTaiwanIsbnSearchUri(current)) {
-        throw const FormatException('台湾 ISBN 站返回了非书目查询地址。');
+        throw FormatException(tr('台湾 ISBN 站返回了非书目查询地址。'));
       }
       final request =
           await (post == null && form == null
@@ -259,7 +265,7 @@ class OnlineMetadataClient
       final location = response.headers.value(HttpHeaders.locationHeader);
       await response.drain<void>().timeout(timeout);
       if (location == null || redirects == 2) {
-        throw const FormatException('台湾 ISBN 站未能进入书目结果。');
+        throw FormatException(tr('台湾 ISBN 站未能进入书目结果。'));
       }
       current = current.resolve(location);
       form = null; // The public search form redirects to a GET results page.
@@ -351,7 +357,7 @@ String _plain(String input) => input
 List<OnlineMetadataCandidate> parseAniListCandidates(Object? raw) {
   final root = _map(raw);
   if (_list(root['errors']).isNotEmpty) {
-    throw const FormatException('AniList 返回了查询错误。');
+    throw FormatException(tr('AniList 返回了查询错误。'));
   }
   final media = _list(_map(_map(root['data'])['Page'])['media']);
   return [
@@ -548,8 +554,10 @@ PublisherVolumeMetadata? parseShogakukanVolume(
     isbn: expected,
     title: title,
     url: _shogakukanVolumeUri(expected).toString(),
-    paperReleaseDate: preciseDate(field('detail_paper', '発売日')),
-    ebookReleaseDate: preciseDate(field('detail_digital', '配信日')),
+    paperReleaseDate: preciseDate(field('detail_paper', '発売日')), // l10n-ignore
+    ebookReleaseDate: preciseDate(
+      field('detail_digital', '配信日'), // l10n-ignore
+    ), // l10n-ignore
   );
 }
 
@@ -570,12 +578,12 @@ List<OnlineMetadataCandidate> parseNdlCandidates(String xmlText) {
     var volume = field('dcndl:volume');
     if (volume.isEmpty) {
       final match = RegExp(
-        r'(?:\s|第)(\d+(?:\.\d+)?)\s*[巻卷]?$',
+        r'(?:\s|第)(\d+(?:\.\d+)?)\s*[巻卷]?$', // l10n-ignore
       ).firstMatch(title);
       if (match != null) volume = match[1]!;
     } else {
       final match = RegExp(
-        r'^(?:第\s*)?(\d+(?:\.\d+)?)\s*[巻卷]?$',
+        r'^(?:第\s*)?(\d+(?:\.\d+)?)\s*[巻卷]?$', // l10n-ignore
       ).firstMatch(volume);
       volume = match?[1] ?? '';
     }

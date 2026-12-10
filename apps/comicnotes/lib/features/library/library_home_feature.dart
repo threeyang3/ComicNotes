@@ -2,6 +2,7 @@ import 'dart:math' as math;
 import 'dart:ui' as ui;
 
 import 'package:comicnotes_design/comicnotes_design.dart';
+import 'package:comicnotes_l10n/comicnotes_l10n.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/semantics.dart' show CustomSemanticsAction;
 
@@ -137,8 +138,8 @@ class HomeResumeCard extends StatelessWidget {
           container: true,
           explicitChildNodes: true,
           customSemanticsActions: {
-            const CustomSemanticsAction(label: '查看作品详情'): onDetails,
-            const CustomSemanticsAction(label: '更多作品操作'): showMenu,
+            CustomSemanticsAction(label: tr('查看作品详情')): onDetails,
+            CustomSemanticsAction(label: tr('更多作品操作')): showMenu,
           },
           child: GestureDetector(
             onSecondaryTapUp: (event) => onMenu(event.globalPosition),
@@ -312,7 +313,7 @@ class HomeResumeCard extends StatelessWidget {
             _action(
               palette,
               touch: touch,
-              tooltip: '查看作品详情',
+              tooltip: tr('查看作品详情'),
               icon: const CNSystemSymbol(
                 'info.circle',
                 fallback: CupertinoIcons.info,
@@ -323,7 +324,7 @@ class HomeResumeCard extends StatelessWidget {
           _action(
             palette,
             touch: touch,
-            tooltip: '继续阅读',
+            tooltip: tr('继续阅读'),
             icon: const CNSystemSymbol(
               'play.fill',
               fallback: CupertinoIcons.play_fill,
@@ -397,7 +398,7 @@ class HomeReadingFeature extends StatelessWidget {
       container: true,
       explicitChildNodes: true,
       customSemanticsActions: {
-        const CustomSemanticsAction(label: '更多作品操作'): () {
+        CustomSemanticsAction(label: tr('更多作品操作')): () {
           final box = context.findRenderObject();
           if (box is RenderBox && box.attached && box.hasSize) {
             onMenu(box.localToGlobal(box.size.center(Offset.zero)));
@@ -541,9 +542,12 @@ class HomeReadingFeature extends StatelessWidget {
         ],
         SizedBox(height: wide ? CNSpace.md : CNSpace.xs),
         Semantics(
-          label: '阅读进度',
+          label: tr('阅读进度'),
           value: !percentageOnly && percent != null
-              ? '$position，$percent'
+              ? trf('{position}，{percent}', {
+                  'position': position,
+                  'percent': percent,
+                })
               : progressLabel,
           excludeSemantics: true,
           child: Text(
@@ -585,14 +589,14 @@ class HomeReadingFeature extends StatelessWidget {
         FilledButton(
           style: style,
           onPressed: onContinue,
-          child: const Text('继续阅读'),
+          child: Text(tr('继续阅读')),
         ),
         TextButton(
           style: style.copyWith(
             foregroundColor: WidgetStatePropertyAll(palette.accent),
           ),
           onPressed: onDetails,
-          child: Text(phone ? '详情' : '查看作品详情'),
+          child: Text(phone ? tr('详情') : tr('查看作品详情')),
         ),
       ],
     );

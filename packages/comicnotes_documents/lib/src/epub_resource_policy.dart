@@ -44,7 +44,7 @@ XmlDocument _parseTextEpubXml(Uint8List bytes) {
   // EPUB is UTF-8/UTF-16 XML. Reject custom entity declarations rather than
   // allowing unbounded expansion or external DTD resolution in later engines.
   if (RegExp(r'<!ENTITY\b', caseSensitive: false).hasMatch(text)) {
-    throw const ComicDocumentException('EPUB 使用了不支持的自定义 XML 实体。');
+    throw ComicDocumentException(tr('EPUB 使用了不支持的自定义 XML 实体。'));
   }
   return XmlDocument.parse(
     text,

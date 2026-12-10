@@ -24,7 +24,7 @@ mixin _SqliteSeriesBatch implements LibrarySeriesBatchOperations {
         [id.value, isRead ? 1 : 0, id.value, seriesId.value],
       );
       if (_database.updatedRows != 1) {
-        throw StateError('所选文件已离开当前系列，请重新选择。');
+        throw StateError(tr('所选文件已离开当前系列，请重新选择。'));
       }
     }
   });
@@ -38,16 +38,16 @@ mixin _SqliteSeriesBatch implements LibrarySeriesBatchOperations {
   }) {
     final ids = publications.toSet();
     if (source == target || ids.isEmpty) {
-      throw ArgumentError('请选择另一个系列和至少一卷。');
+      throw ArgumentError(tr('请选择另一个系列和至少一卷。'));
     }
     commitOrganizationChanges(() {
       final sourceIds = _publicationIds(source);
       if (!sourceIds.containsAll(ids) ||
           (merge && sourceIds.length != ids.length)) {
-        throw StateError('源系列的卷册已变化，请重新选择。');
+        throw StateError(tr('源系列的卷册已变化，请重新选择。'));
       }
       if (_publicationIds(target).isEmpty) {
-        throw StateError('目标系列已不在书库，请重新选择。');
+        throw StateError(tr('目标系列已不在书库，请重新选择。'));
       }
       for (final id in ids) {
         _database.execute('UPDATE publications SET series_id=? WHERE id=?', [

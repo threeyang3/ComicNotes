@@ -1,6 +1,7 @@
 import 'dart:math' as math;
 
 import 'package:comicnotes_database/comicnotes_database.dart';
+import 'package:comicnotes_l10n/comicnotes_l10n.dart';
 import 'package:comicnotes_library/comicnotes_library.dart';
 
 import '../library/edition_tags.dart'
@@ -14,8 +15,9 @@ enum OnlineMetadataSource {
   aniList('AniList', false),
   mangaDex('MangaDex', false);
 
-  const OnlineMetadataSource(this.label, this.isVolumeCatalog);
-  final String label;
+  const OnlineMetadataSource(this._label, this.isVolumeCatalog);
+  final String _label;
+  String get label => tr(_label);
   final bool isVolumeCatalog;
 }
 
@@ -23,15 +25,16 @@ enum OnlineEditionScope {
   japanese('日版出版参考'),
   current('当前文件版本');
 
-  const OnlineEditionScope(this.label);
-  final String label;
+  const OnlineEditionScope(this._label);
+  final String _label;
+  String get label => tr(_label);
 }
 
 ({OnlineMetadataSource source, OnlineEditionScope scope})
 recommendedOnlineMetadataLookup(LibraryEntry entry, {String? edition}) {
   final labels = onlineMetadataEditionLabels(entry, edition: edition);
-  return !labels.contains('日版') &&
-          labels.any(const {'台版', '港版', '繁体版'}.contains)
+  return !labels.contains('日版') && // l10n-ignore
+          labels.any(const {'台版', '港版', '繁体版'}.contains) // l10n-ignore
       ? (
           source: OnlineMetadataSource.taiwanIsbn,
           scope: OnlineEditionScope.current,
@@ -195,7 +198,7 @@ class OnlineMetadataMatch {
     return OnlineMetadataMatch(
       candidate: candidate,
       score: score,
-      evidence: [...evidence, '出版社书目 ISBN 一致'],
+      evidence: [...evidence, tr('出版社书目 ISBN 一致')],
       warnings: [
         for (final warning in warnings)
           if (warning != _partialDateWarning ||
@@ -233,7 +236,7 @@ class OnlineMetadataMatch {
   }
 }
 
-const _partialDateWarning = '出版日期精度不足，不能写入精确日期字段';
+String get _partialDateWarning => tr('出版日期精度不足，不能写入精确日期字段');
 
 String? normalizeOnlineIsbn(String? input) {
   final text = (input ?? '')
@@ -276,13 +279,16 @@ bool isCompleteOnlineDate(String value) {
 }
 
 String _key(String text) => text.toLowerCase().replaceAll(
-  RegExp(r'[\s「」『』《》【】（）()\[\]・·:：._\-、，,]+'),
+  RegExp(r'[\s「」『』《》【】（）()\[\]・·:：._\-、，,]+'), // l10n-ignore
   '',
 );
 
 String _volumeKey(String text) {
+  // l10n-ignore
   final raw = text.trim().toLowerCase().replaceAll('巻', '').replaceAll('卷', '');
-  final found = RegExp(r'^(?:第|vol\.?\s*|v\.?\s*)?(\d+)$').firstMatch(raw);
+  final found = RegExp(
+    r'^(?:第|vol\.?\s*|v\.?\s*)?(\d+)$', // l10n-ignore
+  ).firstMatch(raw); // l10n-ignore
   return found == null ? raw : int.parse(found[1]!).toString();
 }
 
@@ -326,7 +332,7 @@ double _titleSimilarity(String needle, Iterable<String> titles) {
 }
 
 bool isShogakukanPublisher(String publisher) =>
-    const {'小学館', '株式会社小学館', '小学馆'}.contains(publisher.trim());
+    const {'小学館', '株式会社小学館', '小学馆'}.contains(publisher.trim()); // l10n-ignore
 
 bool _differentLanguage(String left, String right) {
   final a = normalizeOnlineLanguage(left);
@@ -355,13 +361,15 @@ List<OnlineMetadataMatch> rankOnlineMetadata(
       normalizeOnlineIsbn(hints.searchedIsbn);
   final expectedLanguage =
       scope == OnlineEditionScope.japanese ||
-          (hints.language.isEmpty && hints.edition.contains('日版'))
+          (hints.language.isEmpty &&
+              hints.edition.contains('日版')) // l10n-ignore
       ? 'ja'
       : hints.language;
   final editionLabels = buildEditionLabels(hints.edition);
-  final hongKongEdition = editionLabels.contains('港版');
+  final hongKongEdition = editionLabels.contains('港版'); // l10n-ignore
   final traditionalChineseEdition =
-      hongKongEdition || editionLabels.any(const {'台版', '繁体版'}.contains);
+      hongKongEdition ||
+      editionLabels.any(const {'台版', '繁体版'}.contains); // l10n-ignore
   final results = <OnlineMetadataMatch>[];
   final seen = <String>{};
   for (final candidate in candidates) {
@@ -371,30 +379,30 @@ List<OnlineMetadataMatch> rankOnlineMetadata(
     final nativeIsbn = normalizeOnlineIsbn(candidate.isbn);
     final isbnMatches = expectedIsbn != null && nativeIsbn == expectedIsbn;
     if (hints.isbn.trim().isNotEmpty && expectedIsbn == null) {
-      warnings.add('本地 ISBN 校验失败');
+      warnings.add(tr('本地 ISBN 校验失败'));
       blocked = true;
     } else if (expectedIsbn != null) {
       if (nativeIsbn == null) {
-        warnings.add('来源没有可校验的 ISBN');
+        warnings.add(tr('来源没有可校验的 ISBN'));
       } else if (!isbnMatches) {
-        warnings.add('ISBN 与本卷不一致');
+        warnings.add(tr('ISBN 与本卷不一致'));
         blocked = true;
       } else {
-        evidence.add('ISBN 校验一致');
+        evidence.add(tr('ISBN 校验一致'));
       }
     }
     if (candidate.isVolume) {
       if (candidate.source == OnlineMetadataSource.taiwanIsbn &&
           (scope == OnlineEditionScope.japanese ||
-              hints.edition.contains('日版') ||
+              hints.edition.contains('日版') || // l10n-ignore
               normalizeOnlineLanguage(hints.language) == 'ja')) {
-        warnings.add('台湾 ISBN 书目不能写入日版资料');
+        warnings.add(tr('台湾 ISBN 书目不能写入日版资料'));
         blocked = true;
       }
       if (candidate.source == OnlineMetadataSource.taiwanIsbn &&
           hongKongEdition &&
           (normalizeOnlineIsbn(hints.isbn) == null || !isbnMatches)) {
-        warnings.add('缺少与当前港版相符的 ISBN，不能采用此书目');
+        warnings.add(tr('缺少与当前港版相符的 ISBN，不能采用此书目'));
         blocked = true;
       }
       final language =
@@ -405,48 +413,50 @@ List<OnlineMetadataMatch> rankOnlineMetadata(
           : candidate.language;
       if (hints.volume.trim().isNotEmpty) {
         if (candidate.volume.isEmpty) {
-          warnings.add('来源缺少卷号');
+          warnings.add(tr('来源缺少卷号'));
         } else if (_volumeKey(hints.volume) != _volumeKey(candidate.volume)) {
-          warnings.add('卷号不一致');
+          warnings.add(tr('卷号不一致'));
           blocked = true;
         } else {
-          evidence.add('卷号一致');
+          evidence.add(tr('卷号一致'));
         }
       }
       if (expectedLanguage.isNotEmpty) {
         if (language.isEmpty) {
-          warnings.add('来源没有语言信息，请确认版别');
+          warnings.add(tr('来源没有语言信息，请确认版别'));
         } else if (_differentLanguage(expectedLanguage, language)) {
-          warnings.add('出版语言不一致');
+          warnings.add(tr('出版语言不一致'));
           blocked = true;
         } else {
-          evidence.add('出版语言一致');
+          evidence.add(tr('出版语言一致'));
         }
       }
       if (scope == OnlineEditionScope.current &&
           traditionalChineseEdition &&
           normalizeOnlineLanguage(language) == 'ja') {
-        warnings.add('日文书目不属于当前繁体中文版本');
+        warnings.add(tr('日文书目不属于当前繁体中文版本'));
         blocked = true;
       }
       if (hints.publisher.trim().isNotEmpty) {
         if (candidate.publisher.isEmpty) {
-          warnings.add('来源缺少出版社');
+          warnings.add(tr('来源缺少出版社'));
         } else if (_key(hints.publisher) != _key(candidate.publisher)) {
-          warnings.add('出版社与本地记录不同，需逐字段核对');
+          warnings.add(tr('出版社与本地记录不同，需逐字段核对'));
         } else {
-          evidence.add('出版社一致');
+          evidence.add(tr('出版社一致'));
         }
       }
       if (candidate.catalogEdition.isNotEmpty) {
-        evidence.add('书目版次：${candidate.catalogEdition}');
+        evidence.add(
+          trf('书目版次：{edition}', {'edition': candidate.catalogEdition}),
+        );
       }
       if (candidate.publicationDate.isNotEmpty &&
           !isCompleteOnlineDate(candidate.publicationDate)) {
         warnings.add(_partialDateWarning);
       }
     } else {
-      evidence.add('系列级资料（没有逐卷 ISBN／发行日）');
+      evidence.add(tr('系列级资料（没有逐卷 ISBN／发行日）'));
     }
     final titleScore = _titleSimilarity(hints.title, [
       candidate.title,
@@ -499,11 +509,11 @@ EditorialContent onlineFieldsContent(
   Set<EditorialField> selected,
 ) {
   if (match.blocked) {
-    throw StateError('当前候选与本卷身份存在冲突，不能采用。');
+    throw StateError(tr('当前候选与本卷身份存在冲突，不能采用。'));
   }
   final possible = match.proposals(scope);
   if (selected.any((field) => !possible.containsKey(field))) {
-    throw StateError('候选字段已变化，请重新选择。');
+    throw StateError(tr('候选字段已变化，请重新选择。'));
   }
   if (selected.isEmpty) return current;
   final metadata = {...current.metadata};
@@ -512,8 +522,8 @@ EditorialContent onlineFieldsContent(
     metadata[field] = normalizeEditorialValue(field, possible[field]);
     final book = match.publisherVolume;
     provenance[field] = book != null && book.fields.containsKey(field)
-        ? 'online:publisher · ${book.url} · 人工逐字段确认'
-        : 'online:${match.candidate.source.name} · ${match.candidate.url} · 人工逐字段确认';
+        ? 'online:publisher · ${book.url} · 人工逐字段确认' // l10n-ignore
+        : 'online:${match.candidate.source.name} · ${match.candidate.url} · 人工逐字段确认'; // l10n-ignore
   }
   return current.copyWith(metadata: metadata, provenance: provenance);
 }

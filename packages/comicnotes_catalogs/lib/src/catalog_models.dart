@@ -1,3 +1,5 @@
+import 'package:comicnotes_l10n/comicnotes_l10n.dart';
+
 import 'catalog_exception.dart';
 
 const atomNamespace = 'http://www.w3.org/2005/Atom';
@@ -205,9 +207,9 @@ final class CatalogEntry {
 
   CatalogEntry mergeDetails(CatalogEntry details) {
     if (identityIsStable && details.identityIsStable && details.id != id) {
-      throw const CatalogException(
+      throw CatalogException(
         kind: CatalogErrorKind.invalidResponse,
-        message: '完整条目与目录条目标识不同',
+        message: tr('完整条目与目录条目标识不同'),
       );
     }
     String linkKind(CatalogLink link) =>

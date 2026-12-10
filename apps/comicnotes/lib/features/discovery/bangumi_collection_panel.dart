@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 import '../settings/app_preferences.dart';
 import 'bangumi_account.dart';
 import 'bangumi_account_dialog.dart';
+import 'package:comicnotes_l10n/comicnotes_l10n.dart';
 
 class BangumiCollectionPanel extends StatelessWidget {
   const BangumiCollectionPanel({
@@ -74,8 +75,8 @@ class BangumiCollectionPanel extends StatelessWidget {
                 icon: const Icon(CupertinoIcons.link, size: 14),
                 label: Text(
                   account.restoreError == null
-                      ? '连接 Bangumi 账号…'
-                      : '重新连接 Bangumi 账号…',
+                      ? tr('连接 Bangumi 账号…')
+                      : tr('重新连接 Bangumi 账号…'),
                 ),
               ),
             if (showCommunity) _CommunityTags(tags: displayedCommunityTags),
@@ -135,8 +136,10 @@ class _CollectionDetailsState extends State<_CollectionDetails> {
       );
       final progress = [
         if (collection?.statusLabel == '在读') ...[
-          if ((collection?.volumes ?? 0) > 0) '已读 ${collection!.volumes} 卷',
-          if ((collection?.chapters ?? 0) > 0) '已读 ${collection!.chapters} 话',
+          if ((collection?.volumes ?? 0) > 0)
+            trf('已读 {volumes} 卷', {'volumes': collection!.volumes}),
+          if ((collection?.chapters ?? 0) > 0)
+            trf('已读 {chapters} 话', {'chapters': collection!.chapters}),
         ],
       ];
       final personalTags = collection?.tags ?? const <String>[];
@@ -158,7 +161,7 @@ class _CollectionDetailsState extends State<_CollectionDetails> {
                 if (collection?.statusLabel case final String status)
                   Text([status, ...progress].join(' · '), style: secondary),
                 IconButton(
-                  tooltip: '刷新 Bangumi 收藏',
+                  tooltip: tr('刷新 Bangumi 收藏'),
                   style: IconButton.styleFrom(
                     minimumSize: const Size.square(28),
                     padding: EdgeInsets.zero,
@@ -185,7 +188,7 @@ class _CollectionDetailsState extends State<_CollectionDetails> {
             Text(
               error is BangumiAccountException
                   ? error.message
-                  : '暂时无法读取 Bangumi 收藏，请重试。',
+                  : tr('暂时无法读取 Bangumi 收藏，请重试。'),
               style: secondary,
             ),
           if (hasPersonalTags) ...[
@@ -214,7 +217,7 @@ class _CommunityTags extends StatelessWidget {
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
         Text(
-          '社区',
+          tr('社区'),
           style: CNTypography.label.copyWith(color: palette.textSecondary),
         ),
         const SizedBox(height: 4),

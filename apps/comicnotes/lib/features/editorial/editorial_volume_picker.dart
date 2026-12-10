@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:comicnotes_core/comicnotes_core.dart';
 import 'package:comicnotes_database/comicnotes_database.dart';
 import 'package:comicnotes_design/comicnotes_design.dart';
+import 'package:comicnotes_l10n/comicnotes_l10n.dart';
 import 'package:comicnotes_library/comicnotes_library.dart';
 import 'package:flutter/material.dart';
 
@@ -153,9 +154,9 @@ class _EditorialVolumePickerState extends State<EditorialVolumePicker> {
     final count = _chapterCounts[id];
     return CNBadge(
       label: switch (count) {
-        null => '目录待扫描',
-        0 => '缺目录',
-        _ => '已有目录 $count',
+        null => tr('目录待扫描'),
+        0 => tr('缺目录'),
+        _ => trf('已有目录 {count}', {'count': count}),
       },
       color: (count ?? 0) > 0 ? palette.accent : palette.textSecondary,
     );
@@ -171,7 +172,7 @@ class _EditorialVolumePickerState extends State<EditorialVolumePicker> {
         selected.document.pageCount > 0;
     final small = Theme.of(context).textTheme.bodySmall;
     return CNDialog(
-      title: Text(_batch ? '选择要审核的卷册' : '卷册资料'),
+      title: Text(_batch ? tr('选择要审核的卷册') : tr('卷册资料')),
       maxWidth: 720,
       scrollable: false,
       content: SizedBox(
@@ -191,7 +192,7 @@ class _EditorialVolumePickerState extends State<EditorialVolumePicker> {
                     batchMetadata: true,
                   )),
                   icon: const Icon(CupertinoIcons.search, size: 16),
-                  label: const Text('批量补全卷册资料'),
+                  label: Text(tr('批量补全卷册资料')),
                 ),
               ),
             TextField(
@@ -199,14 +200,14 @@ class _EditorialVolumePickerState extends State<EditorialVolumePicker> {
               controller: _search,
               maxLength: 160,
               decoration: InputDecoration(
-                labelText: '搜索卷名或版本',
+                labelText: tr('搜索卷名或版本'),
                 prefixIcon: const Icon(CupertinoIcons.search, size: 18),
                 counterText: '',
                 isDense: true,
                 suffixIcon: _search.text.isEmpty
                     ? null
                     : IconButton(
-                        tooltip: '清除搜索',
+                        tooltip: tr('清除搜索'),
                         icon: const Icon(CupertinoIcons.xmark_circle, size: 16),
                         onPressed: () {
                           _search.clear();
@@ -226,11 +227,11 @@ class _EditorialVolumePickerState extends State<EditorialVolumePicker> {
                     onPressed: !_pager.pending && _pager.items.any(_canBatch)
                         ? _selectPage
                         : null,
-                    child: const Text('全选当前页'),
+                    child: Text(tr('全选当前页')),
                   ),
                   TextButton(
                     onPressed: _pager.pending ? null : _selectOnlyMissing,
-                    child: const Text('仅选缺目录卷'),
+                    child: Text(tr('仅选缺目录卷')),
                   ),
                 ],
               ),
@@ -244,14 +245,14 @@ class _EditorialVolumePickerState extends State<EditorialVolumePicker> {
                       child: Column(
                         mainAxisSize: MainAxisSize.min,
                         children: [
-                          const Text('暂时无法读取书库列表。'),
+                          Text(tr('暂时无法读取书库列表。')),
                           TextButton.icon(
                             onPressed: _pager.reload,
                             icon: const Icon(
                               CupertinoIcons.arrow_clockwise,
                               size: 16,
                             ),
-                            label: const Text('重试'),
+                            label: Text(tr('重试')),
                           ),
                         ],
                       ),
@@ -259,7 +260,7 @@ class _EditorialVolumePickerState extends State<EditorialVolumePicker> {
                   : _pager.items.isEmpty
                   ? Center(
                       child: Text(
-                        _pager.pending ? '正在筛选…' : '没有找到卷册。',
+                        _pager.pending ? tr('正在筛选…') : tr('没有找到卷册。'),
                         style: small,
                       ),
                     )
@@ -301,8 +302,8 @@ class _EditorialVolumePickerState extends State<EditorialVolumePicker> {
                                         ?entry.edition,
                                       ].join(' · ')
                                     : entry.document.isReflowableEpub
-                                    ? '文字 EPUB 使用原生目录'
-                                    : '该格式不支持批量目录',
+                                    ? tr('文字 EPUB 使用原生目录')
+                                    : tr('该格式不支持批量目录'),
                               ),
                             );
                           }
@@ -352,20 +353,23 @@ class _EditorialVolumePickerState extends State<EditorialVolumePicker> {
               children: [
                 Expanded(
                   child: Text(
-                    '第 ${_pager.page} 页 · 本页 ${_pager.items.length} 卷',
+                    trf('第 {page} 页 · 本页 {count} 卷', {
+                      'page': _pager.page,
+                      'count': _pager.items.length,
+                    }),
                     maxLines: 1,
                     overflow: TextOverflow.ellipsis,
                     style: small,
                   ),
                 ),
                 IconButton(
-                  tooltip: '上一页',
+                  tooltip: tr('上一页'),
                   style: CNCompactWindowToolbar.buttonStyle(context),
                   onPressed: _pager.hasPrevious ? _pager.previous : null,
                   icon: const Icon(CupertinoIcons.chevron_left, size: 15),
                 ),
                 IconButton(
-                  tooltip: '下一页',
+                  tooltip: tr('下一页'),
                   style: CNCompactWindowToolbar.buttonStyle(context),
                   onPressed: _pager.hasNext ? _pager.next : null,
                   icon: const Icon(CupertinoIcons.chevron_right, size: 15),
@@ -374,7 +378,7 @@ class _EditorialVolumePickerState extends State<EditorialVolumePicker> {
             ),
             if (!_batch && selected != null && !canMatch)
               Text(
-                '此卷还没有稳定页面记录，请先正常打开一次。',
+                tr('此卷还没有稳定页面记录，请先正常打开一次。'),
                 maxLines: 2,
                 overflow: TextOverflow.ellipsis,
                 style: small,
@@ -385,11 +389,11 @@ class _EditorialVolumePickerState extends State<EditorialVolumePicker> {
       actions: [
         TextButton(
           onPressed: () => Navigator.pop(context),
-          child: const Text('取消'),
+          child: Text(tr('取消')),
         ),
         TextButton(
           onPressed: _toggleBatch,
-          child: Text(_batch ? '返回单卷' : '批量审核目录'),
+          child: Text(_batch ? tr('返回单卷') : tr('批量审核目录')),
         ),
         if (_batch)
           FilledButton(
@@ -401,17 +405,17 @@ class _EditorialVolumePickerState extends State<EditorialVolumePicker> {
                     batch: _batchIds.toList(),
                     batchMetadata: false,
                   )),
-            child: Text('审核所选 ${_batchIds.length} 卷'),
+            child: Text(trf('审核所选 {count} 卷', {'count': _batchIds.length})),
           )
         else ...[
           TextButton(
             onPressed: selected == null ? null : () => _choose(false),
-            child: const Text('编辑目录与资料'),
+            child: Text(tr('编辑目录与资料')),
           ),
           FilledButton.icon(
             onPressed: canMatch ? () => _choose(true) : null,
             icon: const Icon(CupertinoIcons.search, size: 16),
-            label: const Text('在线匹配本卷'),
+            label: Text(tr('在线匹配本卷')),
           ),
         ],
       ],

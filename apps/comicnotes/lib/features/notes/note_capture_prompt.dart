@@ -2,6 +2,7 @@ import 'dart:async';
 
 import 'package:comicnotes_annotations/comicnotes_annotations.dart';
 import 'package:comicnotes_design/comicnotes_design.dart';
+import 'package:comicnotes_l10n/comicnotes_l10n.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
@@ -12,22 +13,28 @@ String defaultCaptureTitle({
   NormalizedRect? region,
 }) {
   final label = switch (kind) {
-    AnnotationKind.bookmark => '页面书签',
-    AnnotationKind.region => '画面收藏',
-    AnnotationKind.pageNote => '整页笔记',
+    AnnotationKind.bookmark => tr('页面书签'),
+    AnnotationKind.region => tr('画面收藏'),
+    AnnotationKind.pageNote => tr('整页笔记'),
   };
   final position = region == null ? null : _regionPosition(region);
-  return [label, '第 ${pageIndex + 1} 页', ?position].join(' · ');
+  return [
+    label,
+    trf('第 {page} 页', {'page': pageIndex + 1}),
+    ?position,
+  ].join(' · ');
 }
 
 String _regionPosition(NormalizedRect region) {
   final x = ((region.left + region.right) * 1.5).floor().clamp(0, 2);
   final y = ((region.top + region.bottom) * 1.5).floor().clamp(0, 2);
-  return const [
-    ['左上', '上方', '右上'],
-    ['左侧', '中央', '右侧'],
-    ['左下', '下方', '右下'],
-  ][y][x];
+  return tr(
+    const [
+      ['左上', '上方', '右上'],
+      ['左侧', '中央', '右侧'],
+      ['左下', '下方', '右下'],
+    ][y][x],
+  );
 }
 
 /// A reader-owned prompt, so changing volumes or leaving disposes its timer
@@ -205,7 +212,7 @@ class _CaptureNameBarState extends State<_CaptureNameBar> {
     if (_saving) return;
     final title = _title.text.trim();
     if (title.isEmpty) {
-      setState(() => _error = '请输入名称，或取消以保留原名称。');
+      setState(() => _error = tr('请输入名称，或取消以保留原名称。'));
       return;
     }
     setState(() {
@@ -222,7 +229,7 @@ class _CaptureNameBarState extends State<_CaptureNameBar> {
       if (mounted) {
         setState(() {
           _saving = false;
-          _error = '名称未能保存，输入已保留。请重试或稍后在笔记中修改。';
+          _error = tr('名称未能保存，输入已保留。请重试或稍后在笔记中修改。');
         });
       }
     }
@@ -273,10 +280,10 @@ class _CaptureNameBarState extends State<_CaptureNameBar> {
                       liveRegion: !_editing,
                       child: Text(
                         _editing
-                            ? '修改名称'
+                            ? tr('修改名称')
                             : bookmark
-                            ? '已添加页面书签'
-                            : '已收藏画面',
+                            ? tr('已添加页面书签')
+                            : tr('已收藏画面'),
                         style: TextStyle(
                           color: palette.textSecondary,
                           fontSize: 13,
@@ -288,10 +295,10 @@ class _CaptureNameBarState extends State<_CaptureNameBar> {
                     TextButton(
                       key: const ValueKey('note-capture-name'),
                       onPressed: _edit,
-                      child: const Text('命名'),
+                      child: Text(tr('命名')),
                     ),
                   IconButton(
-                    tooltip: _editing ? '取消命名' : '关闭命名提示',
+                    tooltip: _editing ? tr('取消命名') : tr('关闭命名提示'),
                     onPressed: _saving ? null : _dismiss,
                     constraints: const BoxConstraints(
                       minWidth: 32,
@@ -311,7 +318,7 @@ class _CaptureNameBarState extends State<_CaptureNameBar> {
                   textInputAction: TextInputAction.done,
                   onSubmitted: (_) => _save(),
                   decoration: InputDecoration(
-                    labelText: bookmark ? '书签名称' : '画面名称',
+                    labelText: bookmark ? tr('书签名称') : tr('画面名称'),
                     isDense: true,
                     errorText: _error,
                     errorMaxLines: 3,
@@ -323,13 +330,13 @@ class _CaptureNameBarState extends State<_CaptureNameBar> {
                   children: [
                     TextButton(
                       onPressed: _saving ? null : _dismiss,
-                      child: const Text('取消'),
+                      child: Text(tr('取消')),
                     ),
                     const SizedBox(width: 8),
                     FilledButton(
                       key: const ValueKey('note-capture-save'),
                       onPressed: _saving ? null : _save,
-                      child: Text(_saving ? '保存中…' : '保存'),
+                      child: Text(_saving ? tr('保存中…') : tr('保存')),
                     ),
                   ],
                 ),

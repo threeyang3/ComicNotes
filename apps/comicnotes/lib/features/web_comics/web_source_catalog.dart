@@ -4,6 +4,7 @@ import 'package:crypto/crypto.dart' show sha256;
 import 'package:flutter/services.dart' show rootBundle;
 
 import 'web_comic_http.dart';
+import 'package:comicnotes_l10n/comicnotes_l10n.dart';
 
 const twi4Asset = 'assets/web_comics/twi4.js';
 const mangaDexSourceUrl =
@@ -14,7 +15,7 @@ const comicEssayAsset = 'assets/web_comics/comic_essay.js';
 enum BuiltInWebSource {
   comicEssay(
     'kadokawa_comic_essay',
-    'コミックエッセイ劇場',
+    'コミックエッセイ劇場', // l10n-ignore
     '日文原版 · KADOKAWA',
     comicEssayAsset,
     browseCatalog: true,
@@ -22,7 +23,7 @@ enum BuiltInWebSource {
   ),
   twi4(
     'seikaisha_twi4',
-    'ツイ４（星海社）',
+    'ツイ４（星海社）', // l10n-ignore
     '日文原版 · 四格漫画',
     twi4Asset,
     browseCatalog: true,
@@ -39,13 +40,14 @@ enum BuiltInWebSource {
   const BuiltInWebSource(
     this.id,
     this.title,
-    this.description,
+    this._description,
     this.location, {
     this.digest,
     this.browseCatalog = false,
     this.rightToLeft = false,
   });
-  final String id, title, description, location;
+  final String id, title, _description, location;
+  String get description => tr(_description);
   final String? digest;
   final bool browseCatalog, rightToLeft;
 
@@ -86,11 +88,13 @@ Future<String> downloadSourceScript(
 }) async {
   final response = await http.read(url, limit: maxSourceScriptBytes);
   if (response.status != 200) {
-    throw FormatException('下载书源失败（HTTP ${response.status}）。');
+    throw FormatException(
+      trf('下载书源失败（HTTP {status}）。', {'status': response.status}),
+    );
   }
   if (expectedDigest != null &&
       sha256.convert(response.bytes).toString() != expectedDigest) {
-    throw const FormatException('书源脚本校验失败，请稍后重试。');
+    throw FormatException(tr('书源脚本校验失败，请稍后重试。'));
   }
   return utf8.decode(response.bytes);
 }

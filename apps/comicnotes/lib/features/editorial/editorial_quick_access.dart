@@ -3,6 +3,7 @@ import 'package:comicnotes_database/comicnotes_database.dart';
 import 'package:comicnotes_design/comicnotes_design.dart';
 import 'package:comicnotes_documents/comicnotes_documents.dart';
 import 'package:comicnotes_editorial_native/comicnotes_editorial_native.dart';
+import 'package:comicnotes_l10n/comicnotes_l10n.dart';
 import 'package:comicnotes_library/comicnotes_library.dart';
 import 'package:flutter/material.dart';
 
@@ -124,7 +125,7 @@ class EditorialAccessScope extends InheritedWidget {
           CNNotice(
             title: error is StateError
                 ? error.message.toString()
-                : '资料匹配未完成；请重新打开后核对，漫画原文件未修改。',
+                : tr('资料匹配未完成；请重新打开后核对，漫画原文件未修改。'),
             kind: CNNoticeKind.error,
           ),
         );
@@ -150,7 +151,7 @@ class EditorialAccessScope extends InheritedWidget {
         if (context.mounted) {
           cnShowNotice(
             context,
-            const CNNotice(title: '匹配资料已保存到书库', kind: CNNoticeKind.success),
+            CNNotice(title: tr('匹配资料已保存到书库'), kind: CNNoticeKind.success),
           );
         }
       }
@@ -263,7 +264,7 @@ class _SeriesEditorialButtonState extends State<SeriesEditorialButton> {
     if (access == null || !access.supported) return const SizedBox.shrink();
     return IconButton(
       key: const ValueKey('series-metadata-entry'),
-      tooltip: '卷册资料',
+      tooltip: tr('卷册资料'),
       style: CNCompactWindowToolbar.buttonStyle(context),
       onPressed: _busy ? null : () => _open(access),
       icon: const Icon(CupertinoIcons.doc_text, size: 16),

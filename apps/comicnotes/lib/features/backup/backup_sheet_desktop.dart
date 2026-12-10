@@ -1,4 +1,5 @@
 import 'package:comicnotes_design/comicnotes_design.dart';
+import 'package:comicnotes_l10n/comicnotes_l10n.dart';
 import 'package:flutter/material.dart';
 import 'package:file_selector/file_selector.dart';
 import 'library_backup.dart';
@@ -22,12 +23,12 @@ class _BackupSheetState extends State<BackupSheet> {
   void initState() {
     super.initState();
     _pending = widget.backup.hasPendingRestore;
-    if (_pending) _status = '有待恢复任务。请退出再启动漫笺，或取消待恢复任务。';
+    if (_pending) _status = tr('有待恢复任务。请退出再启动漫笺，或取消待恢复任务。');
   }
 
   Future<void> _run(Future<void> Function() operation) async {
     if (widget.isDownloading()) {
-      setState(() => _status = '请等待下载完成，或先取消下载。');
+      setState(() => _status = tr('请等待下载完成，或先取消下载。'));
       return;
     }
     setState(() {
@@ -38,7 +39,7 @@ class _BackupSheetState extends State<BackupSheet> {
       await operation();
     } catch (_) {
       if (mounted) {
-        setState(() => _status = '操作未完成：请检查备份完整性、可用空间及所选文件夹权限。原资料未删除。');
+        setState(() => _status = tr('操作未完成：请检查备份完整性、可用空间及所选文件夹权限。原资料未删除。'));
       }
     } finally {
       if (mounted) setState(() => _busy = false);
@@ -46,29 +47,33 @@ class _BackupSheetState extends State<BackupSheet> {
   }
 
   Future<void> _backup() => _run(() async {
-    final path = await getDirectoryPath(confirmButtonText: '保存备份');
+    final path = await getDirectoryPath(confirmButtonText: tr('保存备份'));
     if (path == null) return;
     final output = await widget.backup.create(path);
-    if (mounted) setState(() => _status = '备份完成\n$output');
+    if (mounted) {
+      setState(() => _status = trf('备份完成\n{output}', {'output': output}));
+    }
   });
   Future<void> _restore() => _run(() async {
-    final path = await getDirectoryPath(confirmButtonText: '选择漫笺备份文件夹');
+    final path = await getDirectoryPath(confirmButtonText: tr('选择漫笺备份文件夹'));
     if (path == null) return;
     final info = await widget.backup.inspect(path);
     if (!mounted) return;
     final confirmed = await cnConfirm(
       context,
-      title: '恢复这份资料库？',
-      message:
-          '备份时间：${info['createdAt']}\n下次启动将使用此备份。恢复前的完整资料会保留，可用于回退；凭据不变。仅支持同一 Mac 的资料目录。',
-      confirm: '准备恢复',
+      title: tr('恢复这份资料库？'),
+      message: trf(
+        '备份时间：{createdAt}\n下次启动将使用此备份。恢复前的完整资料会保留，可用于回退；凭据不变。仅支持同一 Mac 的资料目录。',
+        {'createdAt': info['createdAt']},
+      ),
+      confirm: tr('准备恢复'),
     );
     if (confirmed != true) return;
     await widget.backup.prepareRestore(path);
     if (mounted) {
       setState(() {
         _pending = true;
-        _status = '恢复已准备好。请退出漫笺，再重新打开。退出前的新改动会留在恢复前副本中。';
+        _status = tr('恢复已准备好。请退出漫笺，再重新打开。退出前的新改动会留在恢复前副本中。');
       });
     }
   });
@@ -76,7 +81,7 @@ class _BackupSheetState extends State<BackupSheet> {
   Widget build(BuildContext context) => PopScope(
     canPop: !_busy,
     child: CNDialog(
-      title: const Text('备份与恢复'),
+      title: Text(tr('备份与恢复')),
       content: SizedBox(
         width: 520,
         child: SingleChildScrollView(
@@ -84,8 +89,8 @@ class _BackupSheetState extends State<BackupSheet> {
             mainAxisSize: MainAxisSize.min,
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              const Text(
-                '保存书库、笔记图片、阅读进度、设置和已下载漫画。恢复适用于此设备上的同一资料库，外部原文件与登录信息需另外保管。',
+              Text(
+                tr('保存书库、笔记图片、阅读进度、设置和已下载漫画。恢复适用于此设备上的同一资料库，外部原文件与登录信息需另外保管。'),
               ),
               const SizedBox(height: 20),
               Wrap(
@@ -95,7 +100,7 @@ class _BackupSheetState extends State<BackupSheet> {
                   FilledButton.icon(
                     icon: const Icon(CupertinoIcons.archivebox, size: 16),
                     onPressed: _busy || _pending ? null : _backup,
-                    label: const Text('创建备份'),
+                    label: Text(tr('创建备份')),
                   ),
                   OutlinedButton.icon(
                     icon: const Icon(
@@ -103,7 +108,7 @@ class _BackupSheetState extends State<BackupSheet> {
                       size: 16,
                     ),
                     onPressed: _busy || _pending ? null : _restore,
-                    label: const Text('从备份恢复'),
+                    label: Text(tr('从备份恢复')),
                   ),
                 ],
               ),
@@ -126,11 +131,11 @@ class _BackupSheetState extends State<BackupSheet> {
                           if (mounted) {
                             setState(() {
                               _pending = false;
-                              _status = '已取消待恢复任务';
+                              _status = tr('已取消待恢复任务');
                             });
                           }
                         }),
-                  child: const Text('取消待恢复任务'),
+                  child: Text(tr('取消待恢复任务')),
                 ),
             ],
           ),
@@ -139,7 +144,7 @@ class _BackupSheetState extends State<BackupSheet> {
       actions: [
         TextButton(
           onPressed: _busy ? null : () => Navigator.pop(context),
-          child: const Text('关闭'),
+          child: Text(tr('关闭')),
         ),
       ],
     ),
@@ -162,35 +167,40 @@ Future<void> showBackupPanel(
   }
   var busy = false;
   var pending = backup.hasPendingRestore;
-  var status = pending ? '已有待恢复任务，请退出后重新打开漫笺。' : '';
+  var status = pending ? tr('已有待恢复任务，请退出后重新打开漫笺。') : '';
   late CNNativePanel panel;
   List<Map<String, Object?>> content() => [
-    {'label': '备份书库、笔记图片、阅读进度、设置和已下载漫画。恢复适用于这台 Mac。登录信息和外部原文件不包含在备份中。'},
+    {'label': tr('备份书库、笔记图片、阅读进度、设置和已下载漫画。恢复适用于这台 Mac。登录信息和外部原文件不包含在备份中。')},
     {
       'type': 'button',
       'id': 'backup',
-      'label': '创建备份',
+      'label': tr('创建备份'),
       'enabled': !busy && !pending,
     },
     {
       'type': 'button',
       'id': 'restore',
-      'label': '从备份恢复',
+      'label': tr('从备份恢复'),
       'enabled': !busy && !pending,
     },
     if (pending)
-      {'type': 'button', 'id': 'cancel', 'label': '取消待恢复任务', 'enabled': !busy},
-    if (busy) {'label': '正在处理，请稍候…', 'busy': true},
+      {
+        'type': 'button',
+        'id': 'cancel',
+        'label': tr('取消待恢复任务'),
+        'enabled': !busy,
+      },
+    if (busy) {'label': tr('正在处理，请稍候…'), 'busy': true},
     if (status.isNotEmpty) {'label': status},
   ];
   panel = CNNativePanel(
-    title: '备份与恢复',
+    title: tr('备份与恢复'),
     items: content(),
     parentSettings: parentSettings,
     onAction: (id, _) async {
       if (busy) return;
       if (isDownloading()) {
-        status = '请等待下载完成，或先取消下载。';
+        status = tr('请等待下载完成，或先取消下载。');
         await panel.update(content());
         return;
       }
@@ -200,34 +210,38 @@ Future<void> showBackupPanel(
         if (id == 'cancel') {
           await backup.cancelRestore();
           pending = false;
-          status = '已取消待恢复任务';
+          status = tr('已取消待恢复任务');
         } else {
           final path = await panel.directory(
-            id == 'backup' ? '保存备份' : '选择备份文件夹',
+            id == 'backup' ? tr('保存备份') : tr('选择备份文件夹'),
           );
           if (path != null) {
             if (id == 'backup') {
-              status = '备份完成\n${await backup.create(path)}';
+              status = trf('备份完成\n{output}', {
+                'output': await backup.create(path),
+              });
             } else {
               final info = await backup.inspect(path);
               if (context.mounted &&
                   await cnConfirm(
                     context,
-                    title: '恢复这份资料库？',
-                    message:
-                        '备份时间：${info['createdAt']}\n下次启动使用此备份，当前资料将保留为恢复前副本。',
-                    confirm: '准备恢复',
+                    title: tr('恢复这份资料库？'),
+                    message: trf(
+                      tr('备份时间：{createdAt}\n下次启动使用此备份，当前资料将保留为恢复前副本。'),
+                      {'createdAt': info['createdAt']},
+                    ),
+                    confirm: tr('准备恢复'),
                     parentSettings: parentSettings,
                   )) {
                 await backup.prepareRestore(path);
                 pending = true;
-                status = '已准备恢复。请退出漫笺，再重新打开。';
+                status = tr('已准备恢复。请退出漫笺，再重新打开。');
               }
             }
           }
         }
       } catch (_) {
-        status = '操作未完成，请检查备份完整性、空间和文件夹权限。原资料未删除。';
+        status = tr('操作未完成，请检查备份完整性、空间和文件夹权限。原资料未删除。');
       } finally {
         busy = false;
         await panel.update(content());

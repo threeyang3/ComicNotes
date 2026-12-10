@@ -10,6 +10,7 @@ import 'package:flutter/services.dart';
 
 import 'library_sync_codec.dart';
 import 'sync_timestamp.dart';
+import 'package:comicnotes_l10n/comicnotes_l10n.dart';
 
 class ReadingProgressSyncController extends ChangeNotifier {
   ReadingProgressSyncController({
@@ -159,11 +160,11 @@ class ReadingProgressSyncController extends ChangeNotifier {
       error = null;
       await operation();
     } on PlatformException catch (exception) {
-      error = exception.message ?? '无法访问同步文件夹，请重新选择。';
+      error = exception.message ?? tr('无法访问同步文件夹，请重新选择。');
     } on FormatException {
-      error = '这台 Mac 的同步文件无法读取。请保留原文件并检查同步文件夹。';
+      error = tr('这台 Mac 的同步文件无法读取。请保留原文件并检查同步文件夹。');
     } catch (_) {
-      error = '无法完成 iCloud 同步，请稍后重试。';
+      error = tr('无法完成 iCloud 同步，请稍后重试。');
     } finally {
       busy = false;
       if (!_disposed) notifyListeners();
@@ -193,7 +194,7 @@ class ReadingProgressSyncController extends ChangeNotifier {
           incomingDeleted.addAll(peer.libraryDeleted);
         }
       } on FormatException {
-        error = '有一份其他设备的同步数据无法读取，已跳过。';
+        error = tr('有一份其他设备的同步数据无法读取，已跳过。');
       }
     }
     final deletionChanges = incomingDeleted.isEmpty

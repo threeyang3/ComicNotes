@@ -8,6 +8,7 @@ import 'package:comicnotes_source_quark/comicnotes_source_quark.dart';
 import 'package:flutter/foundation.dart' show debugPrint;
 
 import 'pdf_comic_document.dart';
+import 'package:comicnotes_l10n/comicnotes_l10n.dart';
 
 final class QuarkReaderPreviewDocument extends LeasedDocument {
   QuarkReaderPreviewDocument(
@@ -29,9 +30,9 @@ final class QuarkReaderPreviewDocument extends LeasedDocument {
   ({int size, int bytes, int requests}) get transfer => _transfer();
 }
 
-const _originalChanged = SourceException(
+final _originalChanged = SourceException(
   kind: SourceErrorKind.integrity,
-  message: '夸克原文件与书库登记的版本不同。',
+  message: tr('夸克原文件与书库登记的版本不同。'),
   retryable: false,
 );
 
@@ -138,7 +139,7 @@ Future<QuarkReaderPreviewDocument?> openLibraryQuarkPreview(
           validate: (cached) async {
             final header = await cached.readExact(0, min(1024, total));
             if (!String.fromCharCodes(header).contains('%PDF-')) {
-              throw const ComicDocumentException('夸克未返回可阅读的 PDF 预览。');
+              throw ComicDocumentException(tr('夸克未返回可阅读的 PDF 预览。'));
             }
             binding.check(cancellation);
           },
@@ -147,7 +148,7 @@ Future<QuarkReaderPreviewDocument?> openLibraryQuarkPreview(
       if (opened.pageCount == 0 ||
           (preview.pageCount != null &&
               opened.pageCount != preview.pageCount)) {
-        throw const ComicDocumentException('夸克 PDF 预览的页数无法核对。');
+        throw ComicDocumentException(tr('夸克 PDF 预览的页数无法核对。'));
       }
     }
     final after = await source.stat(

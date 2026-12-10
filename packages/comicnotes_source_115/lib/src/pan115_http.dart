@@ -119,7 +119,7 @@ final class _Pan115Http {
         data = jsonDecode(utf8.decode(bytes.takeBytes()));
       } on FormatException {
         throw response.status == 200
-            ? _protocolWith('返回内容无法解析')
+            ? _protocolWith(tr('返回内容无法解析'))
             : _apiHttpError(response.status);
       }
       if (data is! Map<String, Object?>) throw _protocol;

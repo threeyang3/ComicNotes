@@ -10,6 +10,7 @@ import 'package:comicnotes_sources/comicnotes_sources.dart';
 import '../library/import_title.dart';
 import 'scan_report.dart';
 import 'publication_status_adoption.dart';
+import 'package:comicnotes_l10n/comicnotes_l10n.dart';
 
 enum SeriesMetadataField {
   author('作者', 'author', 'author'),
@@ -18,11 +19,14 @@ enum SeriesMetadataField {
   cover('作品封面', 'cover_uri', 'coverLocal'),
   tags('在线标签', null, 'tags');
 
-  const SeriesMetadataField(this.label, this._column, this._dataKey);
+  const SeriesMetadataField(this._label, this.__column, this.__dataKey);
 
-  final String label;
-  final String? _column;
-  final String _dataKey;
+  final String _label;
+  String get label => tr(_label);
+  final String? __column;
+  String? get _column => __column == null ? null : tr(__column);
+  final String __dataKey;
+  String get _dataKey => tr(__dataKey);
 }
 
 class SeriesMetadataFieldPreview {
@@ -53,7 +57,7 @@ class ComicRoot {
 class DiscoveryStore {
   DiscoveryStore(this.db, {this.onOrganizationChanged}) {
     db.execute(
-      "UPDATE comic_roots SET status='扫描中断 · 请重新扫描' WHERE status='正在扫描'",
+      tr("UPDATE comic_roots SET status='扫描中断 · 请重新扫描' WHERE status='正在扫描'"),
     );
     for (final row in db.select(
       'SELECT root_id, data FROM comic_scan_reports',
@@ -87,7 +91,7 @@ class DiscoveryStore {
   ];
   ComicRoot add(String source, String locator, String name) {
     db.execute(
-      "INSERT OR IGNORE INTO comic_roots VALUES (?,?,?,?,'尚未扫描',NULL)",
+      tr("INSERT OR IGNORE INTO comic_roots VALUES (?,?,?,?,'尚未扫描',NULL)"),
       [generateUuidV4(), source, locator, name],
     );
     return roots.firstWhere(

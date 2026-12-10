@@ -1,6 +1,7 @@
 import 'dart:math' as math;
 
 import 'package:comicnotes_design/comicnotes_design.dart';
+import 'package:comicnotes_l10n/comicnotes_l10n.dart';
 import 'package:flutter/foundation.dart' show mapEquals;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -89,7 +90,7 @@ class LibraryTable<T> extends StatefulWidget {
     this.onContextMenu,
     this.batchSelection,
     this.onToggleBatchItem,
-    this.titleLabel = '书名',
+    this.titleLabel,
     this.visibleColumns,
     this.columnStyles = const {},
     this.columnWidths = const {},
@@ -113,7 +114,7 @@ class LibraryTable<T> extends StatefulWidget {
   final void Function(BuildContext, T, Offset)? onContextMenu;
   final Set<Object>? batchSelection;
   final ValueChanged<Object>? onToggleBatchItem;
-  final String titleLabel;
+  final String? titleLabel;
   final Set<String>? visibleColumns;
   final Map<String, LibraryColumnStyle> columnStyles;
   final Map<String, double> columnWidths;
@@ -142,7 +143,7 @@ class LibraryTableState<T> extends State<LibraryTable<T>> {
 
   LibraryTableColumn<T> get _titleColumn => LibraryTableColumn<T>(
     column: LibraryListColumn.title,
-    label: widget.titleLabel,
+    label: widget.titleLabel ?? tr('书名'),
     width: 136,
     value: widget.title,
   );
@@ -352,7 +353,7 @@ class LibraryTableState<T> extends State<LibraryTable<T>> {
     final label = _label(column);
     final sortable = column.buildCell == null;
     final sorted = _sortColumn == id;
-    final direction = _ascending ? '升序' : '降序';
+    final direction = _ascending ? tr('升序') : tr('降序');
     final increase = _clampWidth(id, width + 16);
     final decrease = _clampWidth(id, width - 16);
     void fit() => _fitColumn(context, column, label, titleWidth);
@@ -365,18 +366,18 @@ class LibraryTableState<T> extends State<LibraryTable<T>> {
               libraryContextMenuItem(
                 value: _ColumnAction.filter,
                 icon: CupertinoIcons.line_horizontal_3_decrease,
-                label: '筛选此列…',
+                label: tr('筛选此列…'),
               ),
             libraryContextMenuItem(
               value: _ColumnAction.fit,
               icon: CupertinoIcons.resize_h,
-              label: sortable ? '适应内容宽度' : '恢复默认宽度',
+              label: sortable ? tr('适应内容宽度') : tr('恢复默认宽度'),
             ),
             if (sortable && _columnWidths.containsKey(id.name))
               libraryContextMenuItem(
                 value: _ColumnAction.reset,
                 icon: CupertinoIcons.arrow_counterclockwise,
-                label: '恢复默认列宽',
+                label: tr('恢复默认列宽'),
               ),
           ]);
       if (!context.mounted) return;
@@ -411,8 +412,8 @@ class LibraryTableState<T> extends State<LibraryTable<T>> {
               hint: !sortable
                   ? null
                   : sorted
-                  ? '切换排序方向'
-                  : '按此列排序',
+                  ? tr('切换排序方向')
+                  : tr('按此列排序'),
               child: InkWell(
                 key: ValueKey('library-column-header-${id.name}'),
                 canRequestFocus: !mac || sortable,
@@ -459,9 +460,9 @@ class LibraryTableState<T> extends State<LibraryTable<T>> {
             ),
           ),
           Semantics(
-            label: '$label列宽',
+            label: trf('{label}列宽', {'label': label}),
             value: '${width.round()}',
-            hint: sortable ? '双击适应内容宽度' : '双击恢复默认宽度',
+            hint: sortable ? tr('双击适应内容宽度') : tr('双击恢复默认宽度'),
             onTap: fit,
             increasedValue: increase > width ? '${increase.round()}' : null,
             decreasedValue: decrease < width ? '${decrease.round()}' : null,
@@ -473,7 +474,7 @@ class LibraryTableState<T> extends State<LibraryTable<T>> {
                 : null,
             child: ExcludeSemantics(
               child: Tooltip(
-                message: sortable ? '拖动调整列宽，双击适应内容' : '拖动调整列宽，双击恢复默认',
+                message: sortable ? tr('拖动调整列宽，双击适应内容') : tr('拖动调整列宽，双击恢复默认'),
                 child: MouseRegion(
                   cursor: SystemMouseCursors.resizeLeftRight,
                   child: GestureDetector(
@@ -604,7 +605,7 @@ class LibraryTableState<T> extends State<LibraryTable<T>> {
                   }
                 }
               },
-        child: Text(allSelected ? '取消全选' : '全选'),
+        child: Text(allSelected ? tr('取消全选') : tr('全选')),
       ),
     );
   }
@@ -636,7 +637,7 @@ class LibraryTableState<T> extends State<LibraryTable<T>> {
 
     return [
       Semantics(
-        label: '详情栏宽度',
+        label: tr('详情栏宽度'),
         value: '${width.round()}',
         increasedValue: width < maximum
             ? '${(width + 20).clamp(minimum, maximum).round()}'
@@ -644,12 +645,12 @@ class LibraryTableState<T> extends State<LibraryTable<T>> {
         decreasedValue: width > minimum
             ? '${(width - 20).clamp(minimum, maximum).round()}'
             : null,
-        hint: '双击恢复默认宽度',
+        hint: tr('双击恢复默认宽度'),
         onIncrease: width < maximum ? () => change(width + 20) : null,
         onDecrease: width > minimum ? () => change(width - 20) : null,
         onTap: () => change(0),
         child: Tooltip(
-          message: '拖动调整详情栏宽度，双击恢复',
+          message: tr('拖动调整详情栏宽度，双击恢复'),
           child: MouseRegion(
             cursor: SystemMouseCursors.resizeLeftRight,
             child: GestureDetector(
@@ -821,7 +822,7 @@ class LibraryTableState<T> extends State<LibraryTable<T>> {
           const Divider(height: 1),
           Expanded(
             child: items.isEmpty && widget.filters.isNotEmpty
-                ? const Center(child: Text('没有符合筛选条件的漫画'))
+                ? Center(child: Text(tr('没有符合筛选条件的漫画')))
                 : ListView.builder(
                     primary: false,
                     itemExtent: rowHeight,
@@ -918,7 +919,7 @@ class LibraryTableState<T> extends State<LibraryTable<T>> {
                               SizedBox(
                                 width: editWidth,
                                 child: IconButton(
-                                  tooltip: '编辑元数据',
+                                  tooltip: tr('编辑元数据'),
                                   onPressed: editMetadata,
                                   icon: Icon(
                                     CupertinoIcons.pencil,
@@ -1090,7 +1091,7 @@ class _LibraryPreview extends StatelessWidget {
         color: palette.sidebar.withValues(alpha: .55),
         child: Center(
           child: Text(
-            '选择一行查看封面',
+            tr('选择一行查看封面'),
             style: TextStyle(fontSize: 12, color: palette.textSecondary),
           ),
         ),

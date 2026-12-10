@@ -1,6 +1,7 @@
 # ComicNotes (漫笺) Package Architecture & Dependency Direction
 
 ```text
+comicnotes_l10n (pure Dart: interface language selection & Japanese UI catalogue)
 comicnotes_core (pure Dart: domain models, stable IDs, locators)
   ├── comicnotes_annotations (notes, bookmarks, regions, export contracts)
   ├── comicnotes_library (series, volumes, shelves, filtering/sorting)

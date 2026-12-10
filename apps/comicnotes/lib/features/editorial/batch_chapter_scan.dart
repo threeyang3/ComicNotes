@@ -1,5 +1,6 @@
 import 'package:comicnotes_core/comicnotes_core.dart';
 import 'package:comicnotes_documents/comicnotes_documents.dart';
+import 'package:comicnotes_l10n/comicnotes_l10n.dart';
 
 import 'chapter_alignment.dart';
 import 'chapter_candidates.dart';
@@ -41,9 +42,9 @@ Future<BatchChapterScan> scanBatchChapterDirectory(
     ];
     if (native.isNotEmpty) {
       final label = switch (format) {
-        DocumentFormat.epub => 'EPUB 原生目录',
-        DocumentFormat.pdf => 'PDF 原生书签',
-        _ => 'CBZ 内嵌目录',
+        DocumentFormat.epub => tr('EPUB 原生目录'),
+        DocumentFormat.pdf => tr('PDF 原生书签'),
+        _ => tr('CBZ 内嵌目录'),
       };
       return (
         rows: [
@@ -70,7 +71,7 @@ Future<BatchChapterScan> scanBatchChapterDirectory(
                 title: candidate.chapter.title,
                 printed: null,
                 suggested: candidate.chapter.pageIndex,
-                evidence: '文件名或子目录',
+                evidence: tr('文件名或子目录'),
                 source: 'filename',
               ),
           ],
@@ -81,7 +82,7 @@ Future<BatchChapterScan> scanBatchChapterDirectory(
     }
   }
   if (ocrLanguage == null) {
-    throw StateError('文件未提供可用目录，当前无法使用文字识别。可以手动添加章节。');
+    throw StateError(tr('文件未提供可用目录，当前无法使用文字识别。可以手动添加章节。'));
   }
   final scan = await scanChapterToc(
     document: document,

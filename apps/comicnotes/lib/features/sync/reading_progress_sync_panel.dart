@@ -4,16 +4,20 @@ import 'package:comicnotes_design/comicnotes_design.dart';
 import 'package:flutter/material.dart';
 
 import 'reading_progress_sync.dart';
+import 'package:comicnotes_l10n/comicnotes_l10n.dart';
 
-const _title = 'iCloud 书库与进度';
-const _folderDescription =
-    '在每台 Mac 选择 iCloud Drive 中的同一个文件夹，即可同步相同版本漫画的页码和读完状态。';
-const _migrationDescription =
-    '坚果云已启用。可选择原来的 iCloud Drive 同步文件夹，读取旧的阅读进度和书库记录。此迁移为只读。';
-const _libraryLabel = '同步书库记录和来源路径';
-const _libraryDescription =
-    '在各台 Mac 开启此选项后，可以看到已导入的漫画。缺少漫画文件时会显示来源路径，其中可能包含原 Mac 的用户名和目录名。';
-const _scope = '漫画文件、笔记和登录信息仍保存在原处。关闭此选项会保留已同步的书库记录。';
+final _title = tr('iCloud 书库与进度');
+final _folderDescription = tr(
+  '在每台 Mac 选择 iCloud Drive 中的同一个文件夹，即可同步相同版本漫画的页码和读完状态。',
+);
+final _migrationDescription = tr(
+  '坚果云已启用。可选择原来的 iCloud Drive 同步文件夹，读取旧的阅读进度和书库记录。此迁移为只读。',
+);
+final _libraryLabel = tr('同步书库记录和来源路径');
+final _libraryDescription = tr(
+  '在各台 Mac 开启此选项后，可以看到已导入的漫画。缺少漫画文件时会显示来源路径，其中可能包含原 Mac 的用户名和目录名。',
+);
+final _scope = tr('漫画文件、笔记和登录信息仍保存在原处。关闭此选项会保留已同步的书库记录。');
 
 bool _canToggleLibrary(ReadingProgressSyncController model) =>
     model.folderName != null && !model.busy;
@@ -22,17 +26,23 @@ String _description(ReadingProgressSyncController model) =>
     model.nutstoreActive ? _migrationDescription : _folderDescription;
 
 String _syncLabel(ReadingProgressSyncController model) =>
-    model.nutstoreActive ? '从 iCloud 读取旧记录' : '立即同步';
+    model.nutstoreActive ? tr('从 iCloud 读取旧记录') : tr('立即同步');
 
 String _status(ReadingProgressSyncController model) {
-  if (model.busy) return '正在检查 iCloud 同步…';
-  if (model.folderName == null) return '尚未启用';
-  if (model.waitingForICloud) return '等待 iCloud Drive 下载其他设备的同步记录…';
+  if (model.busy) return tr('正在检查 iCloud 同步…');
+  if (model.folderName == null) return tr('尚未启用');
+  if (model.waitingForICloud) return tr('等待 iCloud Drive 下载其他设备的同步记录…');
   final last = model.lastSyncedAt;
-  if (last == null) return '已选择同步文件夹';
-  final action = model.nutstoreActive ? '最近读取' : '最近同步';
+  if (last == null) return tr('已选择同步文件夹');
+  final action = model.nutstoreActive ? tr('最近读取') : tr('最近同步');
   String two(int value) => value.toString().padLeft(2, '0');
-  return '$action：${last.month} 月 ${last.day} 日 ${two(last.hour)}:${two(last.minute)}';
+  return trf('{action}：{month} 月 {day} 日 {hour}:{minute}', {
+    'action': action,
+    'month': last.month,
+    'day': last.day,
+    'hour': two(last.hour),
+    'minute': two(last.minute),
+  });
 }
 
 Future<void> showReadingProgressSyncPanel(
@@ -46,7 +56,7 @@ Future<void> showReadingProgressSyncPanel(
       builder: (context) => AnimatedBuilder(
         animation: model,
         builder: (context, _) => CNDialog(
-          title: const Text(_title),
+          title: Text(_title),
           content: SizedBox(
             width: 420,
             child: Column(
@@ -55,7 +65,8 @@ Future<void> showReadingProgressSyncPanel(
               children: [
                 Text(_description(model)),
                 const SizedBox(height: 12),
-                if (model.folderName case final folder?) Text('同步文件夹：$folder'),
+                if (model.folderName case final folder?)
+                  Text(trf('同步文件夹：{folder}', {'folder': folder})),
                 Semantics(liveRegion: true, child: Text(_status(model))),
                 if (model.error case final error?)
                   Text(
@@ -68,7 +79,7 @@ Future<void> showReadingProgressSyncPanel(
                 CNSwitchListTile(
                   contentPadding: EdgeInsets.zero,
                   dense: true,
-                  title: const Text(_libraryLabel),
+                  title: Text(_libraryLabel),
                   value: model.librarySyncEnabled,
                   onChanged: _canToggleLibrary(model)
                       ? model.setLibrarySyncEnabled
@@ -86,12 +97,12 @@ Future<void> showReadingProgressSyncPanel(
                     if (model.folderName == null)
                       FilledButton(
                         onPressed: model.busy ? null : model.chooseFolder,
-                        child: const Text('选择 iCloud Drive 文件夹…'),
+                        child: Text(tr('选择 iCloud Drive 文件夹…')),
                       )
                     else
                       OutlinedButton(
                         onPressed: model.busy ? null : model.chooseFolder,
-                        child: const Text('更换文件夹…'),
+                        child: Text(tr('更换文件夹…')),
                       ),
                     if (model.folderName != null) ...[
                       FilledButton(
@@ -102,7 +113,7 @@ Future<void> showReadingProgressSyncPanel(
                       ),
                       TextButton(
                         onPressed: model.busy ? null : model.disable,
-                        child: const Text('停用同步'),
+                        child: Text(tr('停用同步')),
                       ),
                     ],
                   ],
@@ -113,7 +124,7 @@ Future<void> showReadingProgressSyncPanel(
           actions: [
             TextButton(
               onPressed: () => Navigator.of(context).pop(),
-              child: const Text('完成'),
+              child: Text(tr('完成')),
             ),
           ],
         ),
@@ -125,7 +136,10 @@ Future<void> showReadingProgressSyncPanel(
   List<Map<String, Object?>> content() => [
     {'label': _description(model)},
     if (model.folderName case final folder?)
-      {'type': 'heading', 'label': '同步文件夹：$folder'},
+      {
+        'type': 'heading',
+        'label': trf('同步文件夹：{folder}', {'folder': folder}),
+      },
     {'label': _status(model)},
     if (model.error case final error?) {'label': error},
     {
@@ -146,14 +160,16 @@ Future<void> showReadingProgressSyncPanel(
     {
       'type': 'button',
       'id': 'choose',
-      'label': model.folderName == null ? '选择 iCloud Drive 文件夹…' : '更换文件夹…',
+      'label': model.folderName == null
+          ? tr('选择 iCloud Drive 文件夹…')
+          : tr('更换文件夹…'),
       'enabled': !model.busy,
     },
     if (model.folderName != null)
       {
         'type': 'button',
         'id': 'disable',
-        'label': '停用同步',
+        'label': tr('停用同步'),
         'enabled': !model.busy,
       },
   ];

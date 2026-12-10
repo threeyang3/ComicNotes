@@ -8,6 +8,7 @@ import 'package:xml/xml.dart';
 import 'cbz_document.dart';
 import 'comic_document.dart';
 import 'epub_publication.dart';
+import 'package:comicnotes_l10n/comicnotes_l10n.dart';
 
 part 'epub_navigation.dart';
 part 'epub_text_document.dart';
@@ -77,7 +78,7 @@ class EpubComicDocument extends ComicDocument
       Future<XmlDocument> xml(String path) => _epubXml(archive, path);
       final container = await xml('META-INF/container.xml');
       final rootfiles = _elements(container, 'rootfile').toList();
-      if (rootfiles.isEmpty) throw const ComicDocumentException('EPUB 缺少内容目录。');
+      if (rootfiles.isEmpty) throw ComicDocumentException(tr('EPUB 缺少内容目录。'));
       final packagePath = _resolve(
         '',
         rootfiles.first.getAttribute('full-path') ?? '',
@@ -86,14 +87,14 @@ class EpubComicDocument extends ComicDocument
       if (archive.contains('META-INF/encryption.xml')) {
         final encryption = await xml('META-INF/encryption.xml');
         if (_elements(encryption, 'EncryptedData').isNotEmpty) {
-          throw const ComicDocumentException('暂不支持含加密资源的 EPUB。');
+          throw ComicDocumentException(tr('暂不支持含加密资源的 EPUB。'));
         }
       }
       final manifest = <String, _Item>{};
       for (final item in _elements(package, 'item')) {
         final itemId = item.getAttribute('id');
         if (itemId == null || manifest.containsKey(itemId)) {
-          throw const ComicDocumentException('EPUB 资源目录无效。');
+          throw ComicDocumentException(tr('EPUB 资源目录无效。'));
         }
         manifest[itemId] = _Item(
           _resolve(packagePath, item.getAttribute('href') ?? ''),
@@ -124,7 +125,7 @@ class EpubComicDocument extends ComicDocument
         if (ref.getAttribute('linear') == 'no') continue;
         final item = manifest[ref.getAttribute('idref')];
         if (item == null)
-          throw const ComicDocumentException('EPUB 阅读顺序引用了不存在的资源。');
+          throw ComicDocumentException(tr('EPUB 阅读顺序引用了不存在的资源。'));
         spineItems.add(item);
       }
       final coverLocator = cover == null ? null : archive.locator(cover);
@@ -166,7 +167,7 @@ class EpubComicDocument extends ComicDocument
         }
       }
       if (pageSources.isEmpty) {
-        throw const ComicDocumentException('EPUB 没有可阅读的漫画页。');
+        throw ComicDocumentException(tr('EPUB 没有可阅读的漫画页。'));
       }
       final fingerprint = _computeFingerprint(
         rtl: rtl,
@@ -174,7 +175,7 @@ class EpubComicDocument extends ComicDocument
         coverLocator: coverLocator,
       );
       if (expectedFingerprint != null && expectedFingerprint != fingerprint) {
-        throw const ComicDocumentException('EPUB 内容或阅读顺序已改变，请重新导入。');
+        throw ComicDocumentException(tr('EPUB 内容或阅读顺序已改变，请重新导入。'));
       }
       final saved = {for (final page in pageMap) page.pageIndex: page.id};
       final pages = [
@@ -182,7 +183,7 @@ class EpubComicDocument extends ComicDocument
           ComicPage(
             id: saved[index] ?? PageId('${id.value}/epub/$index'),
             index: index,
-            name: '第 ${index + 1} 页',
+            name: trf('第 {index} 页', {'index': index + 1}),
             chapterResource: page.logicalName,
             size: page.locator.uncompressedSize,
             locator: page.locator,
@@ -211,7 +212,7 @@ class EpubComicDocument extends ComicDocument
     } catch (error) {
       await archive.close();
       if (error is ComicDocumentException || error is SourceException) rethrow;
-      throw ComicDocumentException('无法解析 EPUB：$error');
+      throw ComicDocumentException(trf('无法解析 EPUB：{error}', {'error': error}));
     }
   }
 
@@ -437,8 +438,8 @@ class EpubComicDocument extends ComicDocument
           !separateBlocks ||
           visibleText.isNotEmpty ||
           composite) {
-        throw const ComicDocumentException(
-          '此 EPUB 含文字或复合版面；当前支持每页一张图片的漫画，暂不支持文字重排。',
+        throw ComicDocumentException(
+          tr('此 EPUB 含文字或复合版面；当前支持每页一张图片的漫画，暂不支持文字重排。'),
         );
       }
       for (final image in images) {
@@ -451,7 +452,7 @@ class EpubComicDocument extends ComicDocument
             );
         final imagePath = _resolve(item.path, href ?? '');
         if (!imageResources.contains(imagePath)) {
-          throw const ComicDocumentException('EPUB 页面引用了不支持的图片资源。');
+          throw ComicDocumentException(tr('EPUB 页面引用了不支持的图片资源。'));
         }
         imagePaths.add(imagePath);
       }
@@ -476,7 +477,9 @@ class EpubComicDocument extends ComicDocument
                 },
             ];
     } else {
-      throw ComicDocumentException('暂不支持此 EPUB 页面类型：${item.type}');
+      throw ComicDocumentException(
+        trf('暂不支持此 EPUB 页面类型：{type}', {'type': item.type}),
+      );
     }
 
     for (final (index, path) in imagePaths.indexed) {
@@ -501,13 +504,13 @@ class EpubComicDocument extends ComicDocument
         uri.hasAuthority ||
         uri.hasQuery ||
         uri.path.startsWith('/')) {
-      throw const ComicDocumentException('EPUB 包含不支持的外部资源路径。');
+      throw ComicDocumentException(tr('EPUB 包含不支持的外部资源路径。'));
     }
     final path = p.posix.normalize(
       p.posix.join(p.posix.dirname(base), Uri.decodeComponent(uri.path)),
     );
     if (path == '..' || path.startsWith('../') || path.contains('\\')) {
-      throw const ComicDocumentException('EPUB 资源路径超出文档范围。');
+      throw ComicDocumentException(tr('EPUB 资源路径超出文档范围。'));
     }
     return path;
   }

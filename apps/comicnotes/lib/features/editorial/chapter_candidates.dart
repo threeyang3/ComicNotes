@@ -1,6 +1,7 @@
 import 'package:comicnotes_core/comicnotes_core.dart';
 import 'package:comicnotes_database/comicnotes_database.dart';
 import 'package:comicnotes_documents/comicnotes_documents.dart';
+import 'package:comicnotes_l10n/comicnotes_l10n.dart';
 
 /// Candidates are local proposals. A printed page number is not a file anchor.
 class ChapterCandidate {
@@ -17,18 +18,19 @@ class ChapterCandidate {
       ChapterCandidate(chapter: value, printedPage: printedPage);
 }
 
-const _chapterNumber = r'[0-9０-９一二三四五六七八九十百千零〇两]+';
+const _chapterNumber = r'[0-9０-９一二三四五六七八九十百千零〇两]+'; // l10n-ignore
 const _chapterNumberWithPart = '$_chapterNumber(?:[.．]$_chapterNumber)?';
+// l10n-ignore
 const _numberedHeading =
     r'第\s*'
     '$_chapterNumberWithPart'
-    r'\s*[话話章回幕节節]|'
-    r'(?:[话話章回幕节節]|その|[#＃])\s*'
+    r'\s*[话話章回幕节節]|' // l10n-ignore
+    r'(?:[话話章回幕节節]|その|[#＃])\s*' // l10n-ignore
     '$_chapterNumberWithPart|'
     r'(?:(?:chapter|chap\.?|ch\.?|episode)\s*|c)'
     '$_chapterNumberWithPart';
 const _namedHeading =
-    r'序章|[终終]章|番外(?:篇)?|特[别別]篇|[附後后]記|附[录錄]|'
+    r'序章|[终終]章|番外(?:篇)?|特[别別]篇|[附後后]記|附[录錄]|' // l10n-ignore
     r'(?:extra|prologue|epilogue)(?![a-zA-Z])';
 
 const chapterHeadingPattern = '(?:$_numberedHeading|$_namedHeading)';
@@ -138,7 +140,7 @@ List<EditorialChapter> mergeChapterCandidates(
   };
   for (final candidate in candidates) {
     if (!candidate.pageReviewed) {
-      throw StateError('印刷页码尚未核对到文件页，请先指定起始页。');
+      throw StateError(tr('印刷页码尚未核对到文件页，请先指定起始页。'));
     }
     final c = candidate.chapter;
     if (seen.add((c.title.trim(), c.pageId, c.pageIndex))) result.add(c);

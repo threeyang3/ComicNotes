@@ -12,6 +12,7 @@ import '../settings/local_storage_service.dart';
 import 'document_capabilities.dart';
 import 'mobi_content_versions.dart';
 import 'pdf_comic_document.dart';
+import 'package:comicnotes_l10n/comicnotes_l10n.dart';
 
 export 'pdf_comic_document.dart' show PdfComicDocument;
 
@@ -130,9 +131,7 @@ class LocalDocumentFactory
               );
             }
             if (await source.length() != recorded.size) {
-              throw const ComicDocumentException(
-                'MOBI 文件大小已变化，请重新导入以保留原笔记的位置。',
-              );
+              throw ComicDocumentException(tr('MOBI 文件大小已变化，请重新导入以保留原笔记的位置。'));
             }
             cancellation?.throwIfCancelled();
             verified = true;
@@ -232,9 +231,9 @@ class LocalDocumentFactory
       } catch (_) {
         // Preserve the actionable download requirement after cleanup.
       }
-      throw const SourceException(
+      throw SourceException(
         kind: SourceErrorKind.rangeUnsupported,
-        message: '此在线 PDF 需要完整文件校验，请明确下载后阅读。',
+        message: tr('此在线 PDF 需要完整文件校验，请明确下载后阅读。'),
         retryable: false,
       );
     }
@@ -433,7 +432,7 @@ class LocalDocumentFactory
     '.pdf' => DocumentFormat.pdf,
     '.epub' => DocumentFormat.epub,
     '.mobi' => DocumentFormat.mobi,
-    _ => throw const ComicDocumentException('目前可导入 CBZ、PDF、EPUB 和 MOBI 6 文件。'),
+    _ => throw ComicDocumentException(tr('目前可导入 CBZ、PDF、EPUB 和 MOBI 6 文件。')),
   };
 
   static Future<void> _validateFirstContent(ComicDocument document) async {

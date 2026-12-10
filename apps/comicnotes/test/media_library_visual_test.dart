@@ -350,10 +350,7 @@ void main() {
       expect(readIds(), {...initialReadIds, third, fourth});
       expect(savedPositions(), initialPositions);
       expect(
-        find.descendant(
-          of: dock,
-          matching: find.textContaining(RegExp(r'(^| · )84 / 180$')),
-        ),
+        find.descendant(of: dock, matching: find.textContaining('下一卷 · 第 5 卷')),
         findsOneWidget,
       );
       expect(fixture.openCount, 0);

@@ -6,6 +6,7 @@ import 'package:flutter/foundation.dart';
 
 import 'light_novel_models.dart';
 import '../sync/reading_data_versions.dart';
+import 'package:comicnotes_l10n/comicnotes_l10n.dart';
 
 export 'light_novel_models.dart';
 
@@ -21,15 +22,15 @@ class LightNovelStore extends ChangeNotifier {
         _state = _LightNovelSnapshot.fromJson(json);
       } else if (file?.existsSync() ?? false) {
         if (file!.lengthSync() > maximumFileBytes) {
-          throw const FormatException('轻小说模块资料超过 16 MiB，未自动截断。');
+          throw FormatException(tr('轻小说模块资料超过 16 MiB，未自动截断。'));
         }
         restored = jsonDecode(file!.readAsStringSync());
         _state = _LightNovelSnapshot.fromJson(restored);
       }
     } on FormatException catch (error) {
-      _loadError = '轻小说模块资料无法读取：${error.message}';
+      _loadError = trf('轻小说模块资料无法读取：{message}', {'message': error.message});
     } on FileSystemException {
-      _loadError = '轻小说模块资料无法读取，请检查文件和本机存储权限。';
+      _loadError = tr('轻小说模块资料无法读取，请检查文件和本机存储权限。');
     }
     _sync = ReadingDataVersions.bootstrap(_syncValues(_state.notes));
     if (_loadError == null &&
@@ -45,7 +46,7 @@ class LightNovelStore extends ChangeNotifier {
         }
         _sync = versions;
       } on FormatException {
-        _loadError = '轻小说同步修订无法读取，已保留原文件，请先恢复有效备份。';
+        _loadError = tr('轻小说同步修订无法读取，已保留原文件，请先恢复有效备份。');
       }
     }
   }
@@ -107,7 +108,7 @@ class LightNovelStore extends ChangeNotifier {
 
   void classifySeries(SeriesId id, {bool lightNovel = true}) {
     _requireEnabled();
-    lightNovelIdentifier(id.value, '系列 ID');
+    lightNovelIdentifier(id.value, tr('系列 ID'));
     final next = {..._state.seriesIds};
     if (lightNovel) {
       next.add(id);
@@ -123,10 +124,10 @@ class LightNovelStore extends ChangeNotifier {
     _requireEnabled();
     final next = <SeriesId>{};
     for (final id in ids) {
-      lightNovelIdentifier(id.value, '系列 ID');
+      lightNovelIdentifier(id.value, tr('系列 ID'));
       next.add(id);
       if (next.length > maximumSeries) {
-        throw const FormatException('轻小说系列数量超过 4096，未修改原有分类。');
+        throw FormatException(tr('轻小说系列数量超过 4096，未修改原有分类。'));
       }
     }
     _commit(_state.copyWith(seriesIds: Set.unmodifiable(next)));
@@ -157,7 +158,7 @@ class LightNovelStore extends ChangeNotifier {
     final safe = LightNovelEdition.fromJson(edition.toJson());
     final next = {..._state.editions, safe.documentId: safe};
     if (next.length > maximumEditions) {
-      throw const FormatException('轻小说版本记录超过 10000，未移除已有版本。');
+      throw FormatException(tr('轻小说版本记录超过 10000，未移除已有版本。'));
     }
     _commit(_state.copyWith(editions: Map.unmodifiable(next)));
   }
@@ -208,7 +209,7 @@ class LightNovelStore extends ChangeNotifier {
   }) {
     _requireEnabled();
     if (_state.notes.length >= maximumNotes) {
-      throw const FormatException('文字笔记超过 10000，未移除已有笔记。');
+      throw FormatException(tr('文字笔记超过 10000，未移除已有笔记。'));
     }
     final now = _clock().toUtc();
     final safe = LightNovelTextNote.fromJson(
@@ -225,7 +226,7 @@ class LightNovelStore extends ChangeNotifier {
       ).toJson(),
     );
     if (safe.kind == LightNovelNoteKind.excerpt && safe.anchor.cfi == null) {
-      throw const FormatException('新增摘录需要有效的 EPUB 文字位置，请重新选择正文。');
+      throw FormatException(tr('新增摘录需要有效的 EPUB 文字位置，请重新选择正文。'));
     }
     _commit(
       _state.copyWith(
@@ -244,12 +245,12 @@ class LightNovelStore extends ChangeNotifier {
   }) {
     _requireEnabled();
     final previous = _state.notes[id];
-    if (previous == null) throw StateError('文字笔记已不存在，未创建同名记录。');
+    if (previous == null) throw StateError(tr('文字笔记已不存在，未创建同名记录。'));
     if (anchor != null &&
         !anchor.matches(previous.documentId, previous.fingerprint)) {
       final local = _localView(previous);
       if (!anchor.matches(local.documentId, local.fingerprint)) {
-        throw const FormatException('不能把文字笔记移动到另一文档或文件版本。');
+        throw FormatException(tr('不能把文字笔记移动到另一文档或文件版本。'));
       }
       // An editor receives the local view; normalize its proven document alias
       // back to the stored identity before making a new causal revision.
@@ -345,12 +346,12 @@ class LightNovelStore extends ChangeNotifier {
       final note = LightNovelTextNote.fromJson(row.value);
       if (notes.containsKey(note.id)) {
         // Reusing a note ID for another file revision is never a relink.
-        throw const FormatException('文字笔记 ID 与另一文档版本冲突，已保留原资料。');
+        throw FormatException(tr('文字笔记 ID 与另一文档版本冲突，已保留原资料。'));
       }
       notes[note.id] = note;
     }
     if (notes.length > maximumNotes) {
-      throw const FormatException('文字笔记超过本机上限，未删除已有笔记。');
+      throw FormatException(tr('文字笔记超过本机上限，未删除已有笔记。'));
     }
     final next = _state.copyWith(notes: Map.unmodifiable(notes));
     final encoded = jsonEncode({
@@ -358,10 +359,10 @@ class LightNovelStore extends ChangeNotifier {
       'readingSync': versions.toLocalJson(_syncValues(notes)),
     });
     if (utf8.encode(encoded).length > maximumFileBytes) {
-      throw const FormatException('轻小说模块资料超过 16 MiB，未删除或截断已有内容。');
+      throw FormatException(tr('轻小说模块资料超过 16 MiB，未删除或截断已有内容。'));
     }
     return () {
-      if (!identical(_sync, previous)) throw StateError('文字笔记已更新，请重试同步。');
+      if (!identical(_sync, previous)) throw StateError(tr('文字笔记已更新，请重试同步。'));
       _commit(next, sync: versions);
       return true;
     };
@@ -386,17 +387,17 @@ class LightNovelStore extends ChangeNotifier {
 
   void _requireEnabled() {
     _ensureWritable();
-    if (!enabled) throw StateError('请先启用内置轻小说模块，再修改模块资料。');
+    if (!enabled) throw StateError(tr('请先启用内置轻小说模块，再修改模块资料。'));
   }
 
   void _ensureAlive() {
-    if (_disposed) throw StateError('轻小说模块资料已关闭。');
+    if (_disposed) throw StateError(tr('轻小说模块资料已关闭。'));
   }
 
   void _ensureWritable() {
     _ensureAlive();
     if (_loadError != null) {
-      throw StateError('现有轻小说资料未能读取；请先恢复有效备份，未覆盖原文件。');
+      throw StateError(tr('现有轻小说资料未能读取；请先恢复有效备份，未覆盖原文件。'));
     }
   }
 
@@ -416,7 +417,7 @@ class LightNovelStore extends ChangeNotifier {
       'readingSync': versions.toLocalJson(_syncValues(next.notes)),
     });
     if (utf8.encode(encoded).length > maximumFileBytes) {
-      throw const FormatException('轻小说模块资料超过 16 MiB，未删除或截断已有内容。');
+      throw FormatException(tr('轻小说模块资料超过 16 MiB，未删除或截断已有内容。'));
     }
     if (!restoring && encoded == jsonEncode(toJson())) return;
     final destination = file;
@@ -462,24 +463,24 @@ class _LightNovelSnapshot {
   final Map<String, LightNovelTextNote> notes;
 
   factory _LightNovelSnapshot.fromJson(Object? value) {
-    final json = lightNovelObject(value, '轻小说模块资料');
+    final json = lightNovelObject(value, tr('轻小说模块资料'));
     if (json['schemaVersion'] != LightNovelStore.currentSchemaVersion) {
-      throw const FormatException('轻小说模块资料版本不受支持，请使用兼容版本或恢复备份。');
+      throw FormatException(tr('轻小说模块资料版本不受支持，请使用兼容版本或恢复备份。'));
     }
     final installed = json['installed'];
     final enabled = json['enabled'];
     if (installed is! bool || enabled is! bool || enabled && !installed) {
-      throw const FormatException('轻小说模块的安装或启用状态无效。');
+      throw FormatException(tr('轻小说模块的安装或启用状态无效。'));
     }
     final moduleVersion = lightNovelText(
       json['moduleVersion'],
-      '轻小说模块版本',
+      tr('轻小说模块版本'),
       maximum: 64,
     );
     if (!RegExp(
       r'^\d+\.\d+\.\d+(?:[-+][A-Za-z0-9.-]+)?$',
     ).hasMatch(moduleVersion)) {
-      throw const FormatException('轻小说模块版本标识无效。');
+      throw FormatException(tr('轻小说模块版本标识无效。'));
     }
     // Check aggregate growth while parsing records, instead of first building
     // an arbitrarily large set of otherwise individually valid text notes.
@@ -499,31 +500,31 @@ class _LightNovelSnapshot {
     void reserve(Object? row, {required bool afterPrevious}) {
       bytes += utf8.encode(jsonEncode(row)).length + (afterPrevious ? 1 : 0);
       if (bytes > LightNovelStore.maximumFileBytes) {
-        throw const FormatException('轻小说模块资料超过 16 MiB，未自动截断。');
+        throw FormatException(tr('轻小说模块资料超过 16 MiB，未自动截断。'));
       }
     }
 
     final series = _rows(
       json['seriesIds'],
       LightNovelStore.maximumSeries,
-      '系列分类',
+      tr('系列分类'),
     );
     final seriesIds = <SeriesId>{};
     for (final row in series) {
-      final id = SeriesId(lightNovelIdentifier(row, '系列 ID'));
+      final id = SeriesId(lightNovelIdentifier(row, tr('系列 ID')));
       reserve(id.value, afterPrevious: seriesIds.isNotEmpty);
-      if (!seriesIds.add(id)) throw const FormatException('轻小说系列分类有重复 ID。');
+      if (!seriesIds.add(id)) throw FormatException(tr('轻小说系列分类有重复 ID。'));
     }
     final editions = <DocumentId, LightNovelEdition>{};
     for (final row in _rows(
       json['editions'],
       LightNovelStore.maximumEditions,
-      '版本资料',
+      tr('版本资料'),
     )) {
       final edition = LightNovelEdition.fromJson(row);
       reserve(edition.toJson(), afterPrevious: editions.isNotEmpty);
       if (editions.containsKey(edition.documentId)) {
-        throw const FormatException('同一文档有重复的轻小说版本记录，未按名称合并。');
+        throw FormatException(tr('同一文档有重复的轻小说版本记录，未按名称合并。'));
       }
       editions[edition.documentId] = edition;
     }
@@ -531,12 +532,12 @@ class _LightNovelSnapshot {
     for (final row in _rows(
       json['notes'],
       LightNovelStore.maximumNotes,
-      '文字笔记',
+      tr('文字笔记'),
     )) {
       final note = LightNovelTextNote.fromJson(row);
       reserve(note.toJson(), afterPrevious: notes.isNotEmpty);
       if (notes.containsKey(note.id)) {
-        throw const FormatException('文字笔记有重复 ID，未覆盖任何记录。');
+        throw FormatException(tr('文字笔记有重复 ID，未覆盖任何记录。'));
       }
       notes[note.id] = note;
     }
@@ -586,7 +587,12 @@ class _LightNovelSnapshot {
 
 List<Object?> _rows(Object? value, int maximum, String field) {
   if (value is! List || value.length > maximum) {
-    throw FormatException('$field 需要是最多 $maximum 项的列表，未自动截断。');
+    throw FormatException(
+      trf('{field} 需要是最多 {maximum} 项的列表，未自动截断。', {
+        'field': field,
+        'maximum': maximum,
+      }),
+    );
   }
   return value;
 }

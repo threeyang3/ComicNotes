@@ -4,6 +4,7 @@ import 'dart:collection';
 import 'package:comicnotes_core/comicnotes_core.dart';
 import 'package:comicnotes_design/comicnotes_design.dart';
 import 'package:comicnotes_documents/comicnotes_documents.dart';
+import 'package:comicnotes_l10n/comicnotes_l10n.dart';
 import 'package:comicnotes_library/comicnotes_library.dart';
 import 'package:flutter/cupertino.dart' show CupertinoSlidingSegmentedControl;
 import 'package:flutter/material.dart';
@@ -115,7 +116,7 @@ class _SeriesChapterPanelState extends State<_SeriesChapterPanel> {
         final label = editionIdentityLabel(candidate) ?? '';
         final edition = _editions.putIfAbsent(
           label,
-          () => (label: label.isEmpty ? '未注明版本' : label, volumes: {}),
+          () => (label: label.isEmpty ? tr('未注明版本') : label, volumes: {}),
         );
         edition.volumes.putIfAbsent(index, () => []).add(candidate);
       }
@@ -255,7 +256,7 @@ class _SeriesChapterPanelState extends State<_SeriesChapterPanel> {
 
   @override
   Widget build(BuildContext context) {
-    const closeLabel = '关闭聚合目录';
+    final closeLabel = tr('关闭聚合目录');
     final palette = CNPalette.of(context);
     final missingVolume = !_showAll && !_files.containsKey(_selectedVolume);
     final visibleVolumes = _showAll ? _files.keys.toList() : [_selectedVolume];
@@ -269,7 +270,7 @@ class _SeriesChapterPanelState extends State<_SeriesChapterPanel> {
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                const Text('聚合目录'),
+                Text(tr('聚合目录')),
                 Text(
                   widget.title,
                   maxLines: 1,
@@ -291,7 +292,7 @@ class _SeriesChapterPanelState extends State<_SeriesChapterPanel> {
                 _request?.cancel();
                 Navigator.of(context).pop();
               },
-              icon: const Icon(
+              icon: Icon(
                 CupertinoIcons.xmark_circle_fill,
                 semanticLabel: closeLabel,
                 size: 19,
@@ -314,7 +315,7 @@ class _SeriesChapterPanelState extends State<_SeriesChapterPanel> {
               children: [
                 CupertinoSlidingSegmentedControl<bool>(
                   groupValue: _showAll,
-                  children: const {true: Text('全部卷册'), false: Text('单卷目录')},
+                  children: {true: Text(tr('全部卷册')), false: Text(tr('单卷目录'))},
                   onValueChanged: (value) {
                     if (value == null || value == _showAll) return;
                     setState(() => _showAll = value);
@@ -340,14 +341,14 @@ class _SeriesChapterPanelState extends State<_SeriesChapterPanel> {
                             );
                           },
                     icon: const Icon(CupertinoIcons.doc_on_doc, size: 16),
-                    label: const Text('批量扫描/整理目录'),
+                    label: Text(tr('批量扫描/整理目录')),
                   ),
               ],
             ),
             const SizedBox(height: 10),
             Expanded(
               child: missingVolume
-                  ? const Center(child: Text('此版别没有这一卷'))
+                  ? Center(child: Text(tr('此版别没有这一卷')))
                   : ListView.builder(
                       key: ValueKey((
                         _selectedEdition,
@@ -366,7 +367,7 @@ class _SeriesChapterPanelState extends State<_SeriesChapterPanel> {
 
   Widget _editionPicker(CNPalette palette) => _directoryPicker(
     palette,
-    tooltip: '选择目录版别',
+    tooltip: tr('选择目录版别'),
     selected: _selectedEdition,
     label: _editions[_selectedEdition]!.label,
     options: {
@@ -386,7 +387,7 @@ class _SeriesChapterPanelState extends State<_SeriesChapterPanel> {
     );
     return _directoryPicker(
       palette,
-      tooltip: '选择目录卷册',
+      tooltip: tr('选择目录卷册'),
       selected: _selectedVolume,
       label: options[_selectedVolume] ?? widget.volumes[_selectedVolume].title,
       options: options,
@@ -502,7 +503,7 @@ class _SeriesChapterPanelState extends State<_SeriesChapterPanel> {
                 ),
                 if (variants.length > 1)
                   CNPopupMenuButton<LibraryEntry>(
-                    tooltip: '选择目录文件',
+                    tooltip: tr('选择目录文件'),
                     initialValue: entry,
                     onSelected: (selected) {
                       if (selected.document.id == id) return;
@@ -577,7 +578,9 @@ class _SeriesChapterPanelState extends State<_SeriesChapterPanel> {
                         Expanded(child: Text(chapter.title)),
                         const SizedBox(width: 12),
                         Semantics(
-                          label: '第 ${chapter.pageIndex + 1} 页',
+                          label: trf('第 {page} 页', {
+                            'page': chapter.pageIndex + 1,
+                          }),
                           excludeSemantics: true,
                           child: Text(
                             'P.${chapter.pageIndex + 1}',
@@ -603,14 +606,14 @@ class _SeriesChapterPanelState extends State<_SeriesChapterPanel> {
                       _errors.remove(id);
                       _load();
                     },
-                    child: const Text('重试'),
+                    child: Text(tr('重试')),
                   ),
                 ],
               )
             else if (chapters != null && supportsSeriesChapters(entry))
               Row(
                 children: [
-                  Expanded(child: Text('此卷没有章节目录', style: secondary)),
+                  Expanded(child: Text(tr('此卷没有章节目录'), style: secondary)),
                   if (widget.onAddDirectory case final add?)
                     TextButton(
                       key: ValueKey('series-directory-add:${id.value}'),
@@ -619,7 +622,7 @@ class _SeriesChapterPanelState extends State<_SeriesChapterPanel> {
                           : () => _editDirectories([
                               id,
                             ], () => add(context, entry)),
-                      child: const Text('添加目录'),
+                      child: Text(tr('添加目录')),
                     ),
                 ],
               )
@@ -628,10 +631,10 @@ class _SeriesChapterPanelState extends State<_SeriesChapterPanel> {
                 padding: const EdgeInsets.symmetric(vertical: 6),
                 child: Text(
                   !supportsSeriesChapters(entry)
-                      ? '此文件格式暂不支持目录预览'
+                      ? tr('此文件格式暂不支持目录预览')
                       : _loading == id
-                      ? '正在读取目录…'
-                      : '等待读取目录',
+                      ? tr('正在读取目录…')
+                      : tr('等待读取目录'),
                   style: secondary,
                 ),
               ),

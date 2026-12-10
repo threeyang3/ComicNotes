@@ -5,6 +5,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
 import 'bangumi_account.dart';
+import 'package:comicnotes_l10n/comicnotes_l10n.dart';
 
 const _bangumiTokenUrl = 'https://next.bgm.tv/demo/access-token';
 
@@ -37,58 +38,58 @@ Future<void> _showNativeAccount(BangumiAccount account) async {
           'label':
               '${profile.nickname.isEmpty ? profile.username : profile.nickname} · @${profile.username}',
         },
-      {'label': '连接后可在匹配的作品里查看收藏标签和阅读进度。'},
+      {'label': tr('连接后可在匹配的作品里查看收藏标签和阅读进度。')},
       if (entering) ...[
         {
           'type': 'button',
           'id': 'tokenPage',
-          'label': '前往 Bangumi 创建令牌',
+          'label': tr('前往 Bangumi 创建令牌'),
           'symbol': 'arrow.up.right',
         },
         {
           'type': 'secureField',
           'id': 'token',
-          'label': '个人访问令牌',
-          'placeholder': '粘贴 Bangumi 访问令牌',
+          'label': tr('个人访问令牌'),
+          'placeholder': tr('粘贴 Bangumi 访问令牌'),
           'enabled': !account.busy,
         },
         {
           'type': 'button',
           'id': 'connect',
-          'label': '连接',
+          'label': tr('连接'),
           'enabled': !account.busy,
           'submitFields': true,
         },
-        {'label': '令牌保存在这台 Mac 的钥匙串中。'},
+        {'label': tr('令牌保存在这台 Mac 的钥匙串中。')},
       ] else
         {
           'type': 'button',
           'id': 'replace',
-          'label': '更换令牌',
+          'label': tr('更换令牌'),
           'enabled': !account.busy,
         },
       if (account.hasSavedCredentials)
         {
           'type': 'button',
           'id': 'disconnect',
-          'label': '断开连接',
+          'label': tr('断开连接'),
           'enabled': !account.busy,
         },
       if (profile == null && account.restoreError != null)
         {
           'type': 'button',
           'id': 'retry',
-          'label': '重试连接',
+          'label': tr('重试连接'),
           'enabled': !account.busy,
         },
-      if (account.busy) {'label': '正在连接…'},
+      if (account.busy) {'label': tr('正在连接…')},
       if (error != null) {'label': error},
     ];
   }
 
   void refresh() => unawaited(panel.update(items()));
   panel = CNNativePanel(
-    title: 'Bangumi 账号',
+    title: tr('Bangumi 账号'),
     parentSettings: true,
     items: items(),
     onAction: (id, value) async {
@@ -108,7 +109,7 @@ Future<void> _showNativeAccount(BangumiAccount account) async {
                 ? (value['token'] as String?)?.trim()
                 : null;
             if (token == null || token.isEmpty) {
-              feedback = '请粘贴 Bangumi 访问令牌。';
+              feedback = tr('请粘贴 Bangumi 访问令牌。');
             } else {
               await account.signIn(token);
               replacing = false;
@@ -202,7 +203,7 @@ class _BangumiAccountDialogState extends State<_BangumiAccountDialog> {
       final palette = CNPalette.of(context);
       final error = _error ?? account.restoreError;
       return CNDialog(
-        title: const Text('Bangumi 账号'),
+        title: Text(tr('Bangumi 账号')),
         content: SizedBox(
           width: 430,
           child: Column(
@@ -222,13 +223,13 @@ class _BangumiAccountDialogState extends State<_BangumiAccountDialog> {
                 ),
                 const SizedBox(height: 12),
               ],
-              const Text('连接后可在匹配的作品里查看个人收藏标签、已读卷数和话数。'),
+              Text(tr('连接后可在匹配的作品里查看个人收藏标签、已读卷数和话数。')),
               if (enteringToken) ...[
                 const SizedBox(height: 8),
                 TextButton.icon(
                   onPressed: _openTokenPage,
                   icon: const Icon(CupertinoIcons.arrow_up_right, size: 14),
-                  label: const Text('前往 Bangumi 登录并创建令牌'),
+                  label: Text(tr('前往 Bangumi 登录并创建令牌')),
                 ),
                 if (_showTokenPage)
                   const Padding(
@@ -245,14 +246,14 @@ class _BangumiAccountDialogState extends State<_BangumiAccountDialog> {
                   enableIMEPersonalizedLearning: false,
                   textInputAction: TextInputAction.done,
                   onSubmitted: (_) => _connect(),
-                  decoration: const InputDecoration(
-                    labelText: '个人访问令牌',
-                    hintText: '粘贴 Bangumi 访问令牌',
+                  decoration: InputDecoration(
+                    labelText: tr('个人访问令牌'),
+                    hintText: tr('粘贴 Bangumi 访问令牌'),
                   ),
                 ),
                 const SizedBox(height: 8),
                 Text(
-                  '令牌保存在这台 Mac 的钥匙串中。',
+                  tr('令牌保存在这台 Mac 的钥匙串中。'),
                   style: TextStyle(color: palette.textSecondary, fontSize: 12),
                 ),
               ],
@@ -278,14 +279,14 @@ class _BangumiAccountDialogState extends State<_BangumiAccountDialog> {
                         onPressed: account.busy
                             ? null
                             : () => _perform(account.restore),
-                        child: const Text('重试连接'),
+                        child: Text(tr('重试连接')),
                       ),
                     if (account.hasSavedCredentials)
                       TextButton(
                         onPressed: account.busy
                             ? null
                             : () => _perform(account.signOut),
-                        child: const Text('断开连接'),
+                        child: Text(tr('断开连接')),
                       ),
                   ],
                 ),
@@ -296,7 +297,7 @@ class _BangumiAccountDialogState extends State<_BangumiAccountDialog> {
         actions: [
           TextButton(
             onPressed: () => Navigator.pop(context),
-            child: const Text('关闭'),
+            child: Text(tr('关闭')),
           ),
           if (enteringToken)
             ValueListenableBuilder<TextEditingValue>(
@@ -305,7 +306,7 @@ class _BangumiAccountDialogState extends State<_BangumiAccountDialog> {
                 onPressed: account.busy || value.text.trim().isEmpty
                     ? null
                     : _connect,
-                child: const Text('连接'),
+                child: Text(tr('连接')),
               ),
             )
           else
@@ -313,7 +314,7 @@ class _BangumiAccountDialogState extends State<_BangumiAccountDialog> {
               onPressed: account.busy
                   ? null
                   : () => setState(() => _replacing = true),
-              child: const Text('更换令牌'),
+              child: Text(tr('更换令牌')),
             ),
         ],
       );

@@ -50,32 +50,10 @@ extension OfficialWebViewPolicy on OfficialComicSite {
   // their display order and leave lazy images on the CDN until the reader asks.
   String get pageManifestScript {
     final copy = isCopyManga;
-    return """
-    (() => {
-      const copy = $copy;
-      const nodes = document.querySelectorAll(copy ? '.comicContent-list li img' :
-        'amp-img.comic-contain__item[id^="chapter-img-"]');
-      if (!nodes.length || nodes.length > 2000) return null;
-      const images = Array.from(nodes, img => {
-        const raw = copy ? img.getAttribute('data-src') || img.getAttribute('src') :
-          img.getAttribute('src') || img.getAttribute('data-src');
-        return raw ? new URL(raw, document.baseURI).href : '';
-      });
-      const titles = document.title.split(' - ');
-      titles.pop();
-      const label = (copy ? titles.pop() : titles.shift()) || '';
-      const title = titles.join(' - ') || document.querySelector('h1')?.textContent.trim() || '$title';
-      const links = Array.from(document.querySelectorAll('a[href]')).filter(a => a.getAttribute('href').trim());
-      const prior = links.find(a => /上一[頁页]/.test(a.textContent)) ||
-        links.find(a => /上一[話话]/.test(a.textContent));
-      const next = links.find(a => /下一[頁页]/.test(a.textContent)) ||
-        links.find(a => /下一[話话]/.test(a.textContent));
-      const count = copy ? Number(document.querySelector('.comicCount')?.textContent) : nodes.length;
-      return JSON.stringify({url:location.href, images, title, label, total:count,
-        previous:prior?.href, next:next?.href,
-        previousTitle:prior?.textContent.trim(), nextTitle:next?.textContent.trim()});
-    })()
-    """;
+    return trf(
+      '\n    (() => {\n      const copy = {copy};\n      const nodes = document.querySelectorAll(copy ? \'.comicContent-list li img\' :\n        \'amp-img.comic-contain__item[id^="chapter-img-"]\');\n      if (!nodes.length || nodes.length > 2000) return null;\n      const images = Array.from(nodes, img => {\n        const raw = copy ? img.getAttribute(\'data-src\') || img.getAttribute(\'src\') :\n          img.getAttribute(\'src\') || img.getAttribute(\'data-src\');\n        return raw ? new URL(raw, document.baseURI).href : \'\';\n      });\n      const titles = document.title.split(\' - \');\n      titles.pop();\n      const label = (copy ? titles.pop() : titles.shift()) || \'\';\n      const title = titles.join(\' - \') || document.querySelector(\'h1\')?.textContent.trim() || \'{title}\';\n      const links = Array.from(document.querySelectorAll(\'a[href]\')).filter(a => a.getAttribute(\'href\').trim());\n      const prior = links.find(a => /上一[頁页]/.test(a.textContent)) ||\n        links.find(a => /上一[話话]/.test(a.textContent));\n      const next = links.find(a => /下一[頁页]/.test(a.textContent)) ||\n        links.find(a => /下一[話话]/.test(a.textContent));\n      const count = copy ? Number(document.querySelector(\'.comicCount\')?.textContent) : nodes.length;\n      return JSON.stringify({url:location.href, images, title, label, total:count,\n        previous:prior?.href, next:next?.href,\n        previousTitle:prior?.textContent.trim(), nextTitle:next?.textContent.trim()});\n    })()\n    ',
+      {'copy': copy, 'title': title},
+    );
   }
 }
 
@@ -103,7 +81,7 @@ class _CopyPageList {
   Future<String> resolve(int index, CancellationToken? cancellation) async {
     while (index >= images.length) {
       cancellation?.throwIfCancelled();
-      if (!active()) throw const ComicDocumentException('阅读已结束。');
+      if (!active()) throw ComicDocumentException(tr('阅读已结束。'));
       var advance = _advancing;
       if (advance == null || advance.abandoned) {
         advance = _advancing = SharedWebRead(
@@ -193,7 +171,7 @@ class _CopyPageList {
         ),
       );
       token.throwIfCancelled();
-      if (!active()) throw const ComicDocumentException('阅读已结束。');
+      if (!active()) throw ComicDocumentException(tr('阅读已结束。'));
       if (result?.value case final List raw) {
         final added = raw.cast<String>();
         final distinct = added.toSet();
@@ -208,7 +186,10 @@ class _CopyPageList {
         }
       }
       throw ComicPageUnavailable(
-        '网站已提供前 $offset 页，暂未载入第 ${offset + 1} 页。请稍后重试。',
+        trf('网站已提供前 {offset} 页，暂未载入第 {offset2} 页。请稍后重试。', {
+          'offset': offset,
+          'offset2': offset + 1,
+        }),
       );
     } finally {
       stop();

@@ -1,3 +1,4 @@
+import 'package:comicnotes_l10n/comicnotes_l10n.dart';
 import 'package:flutter/foundation.dart' show setEquals;
 
 typedef SeriesEditionScope = ({String seriesId, String? media});
@@ -28,9 +29,11 @@ class SeriesEditionFilter {
       _mode == _EditionMode.untagged || (isExact && tags.isEmpty);
   bool get isAll => _mode == _EditionMode.all;
   String get label {
-    if (isAll) return '全部版本';
-    final condition = isUntagged ? '未标注' : tags.join(' · ');
-    return isInverted ? '排除 $condition' : condition;
+    if (isAll) return tr('全部版本');
+    final condition = isUntagged ? tr('未标注') : tags.join(' · ');
+    return isInverted
+        ? trf('排除 {condition}', {'condition': condition})
+        : condition;
   }
 
   SeriesEditionFilter inverted() => isAll

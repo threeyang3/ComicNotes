@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:io';
 
 import 'package:comicnotes_design/comicnotes_design.dart';
+import 'package:comicnotes_l10n/comicnotes_l10n.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:path/path.dart' as p;
@@ -17,12 +18,12 @@ Future<void> showIPadComputerImport(
     session = await IPadComputerImportSession.start();
   } on SocketException {
     if (context.mounted) {
-      await _showError(context, '请让 iPad 和电脑连接同一 Wi-Fi 或有线网络，再开启接收。');
+      await _showError(context, tr('请让 iPad 和电脑连接同一 Wi-Fi 或有线网络，再开启接收。'));
     }
     return;
   } on FileSystemException {
     if (context.mounted) {
-      await _showError(context, '无法准备接收目录。请检查 iPad 的可用空间。');
+      await _showError(context, tr('无法准备接收目录。请检查 iPad 的可用空间。'));
     }
     return;
   }
@@ -44,12 +45,12 @@ Future<void> _showError(BuildContext context, String message) =>
     showDialog<void>(
       context: context,
       builder: (context) => CNDialog(
-        title: const Text('无法从电脑接收'),
+        title: Text(tr('无法从电脑接收')),
         content: Text(message),
         actions: [
           TextButton(
             onPressed: () => Navigator.pop(context),
-            child: const Text('好'),
+            child: Text(tr('好')),
           ),
         ],
       ),
@@ -104,16 +105,16 @@ class _ComputerImportDialogState extends State<_ComputerImportDialog> {
         session.accepting,
         session.receiving,
       )) {
-        (_, true) => ('正在接收文件…', CupertinoIcons.arrow_down_circle),
-        (false, false) => ('接收已停止', CupertinoIcons.pause_circle),
-        (true, false) when paths.isEmpty => ('等待电脑发送', CupertinoIcons.wifi),
+        (_, true) => (tr('正在接收文件…'), CupertinoIcons.arrow_down_circle),
+        (false, false) => (tr('接收已停止'), CupertinoIcons.pause_circle),
+        (true, false) when paths.isEmpty => (tr('等待电脑发送'), CupertinoIcons.wifi),
         (true, false) => (
-          '已接收 ${paths.length} 个文件',
+          trf('已接收 {count} 个文件', {'count': paths.length}),
           CupertinoIcons.check_mark_circled,
         ),
       };
       return CNDialog(
-        title: const Text('从电脑接收漫画'),
+        title: Text(tr('从电脑接收漫画')),
         content: SizedBox(
           width: 460,
           child: Column(
@@ -121,7 +122,7 @@ class _ComputerImportDialogState extends State<_ComputerImportDialog> {
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
               if (session.accepting) ...[
-                Text('在电脑浏览器打开接收网址', style: textTheme.titleSmall),
+                Text(tr('在电脑浏览器打开接收网址'), style: textTheme.titleSmall),
                 const SizedBox(height: CNSpace.xs),
                 DecoratedBox(
                   decoration: BoxDecoration(
@@ -146,7 +147,7 @@ class _ComputerImportDialogState extends State<_ComputerImportDialog> {
                         ),
                         const SizedBox(width: CNSpace.xs),
                         Tooltip(
-                          message: '复制接收网址',
+                          message: tr('复制接收网址'),
                           child: TextButton(
                             onPressed: _copyAddress,
                             style: TextButton.styleFrom(
@@ -157,7 +158,7 @@ class _ComputerImportDialogState extends State<_ComputerImportDialog> {
                             ),
                             child: Semantics(
                               liveRegion: true,
-                              child: Text(_copied ? '已复制' : '复制'),
+                              child: Text(_copied ? tr('已复制') : tr('复制')),
                             ),
                           ),
                         ),
@@ -166,7 +167,7 @@ class _ComputerImportDialogState extends State<_ComputerImportDialog> {
                   ),
                 ),
                 const SizedBox(height: CNSpace.xs),
-                Text('让电脑和 iPad 连接同一网络，接收时保持漫笺在前台。', style: secondary),
+                Text(tr('让电脑和 iPad 连接同一网络，接收时保持漫笺在前台。'), style: secondary),
                 const SizedBox(height: CNSpace.md),
                 Divider(height: 1, color: palette.separator),
                 const SizedBox(height: CNSpace.sm),
@@ -183,15 +184,18 @@ class _ComputerImportDialogState extends State<_ComputerImportDialog> {
               ),
               if (session.receiving) ...[
                 const SizedBox(height: CNSpace.xs),
-                const LinearProgressIndicator(
-                  semanticsLabel: '正在接收文件',
+                LinearProgressIndicator(
+                  semanticsLabel: tr('正在接收文件'),
                   borderRadius: CNRadius.pill,
                 ),
               ],
               if (paths.isNotEmpty) ...[
                 const SizedBox(height: CNSpace.xs),
                 if (!session.accepting || session.receiving)
-                  Text('已接收 ${paths.length} 个文件', style: secondary),
+                  Text(
+                    trf('已接收 {count} 个文件', {'count': paths.length}),
+                    style: secondary,
+                  ),
                 for (final path in paths)
                   Padding(
                     padding: const EdgeInsets.symmetric(vertical: CNSpace.xxs),
@@ -218,7 +222,9 @@ class _ComputerImportDialogState extends State<_ComputerImportDialog> {
               if (!session.accepting) ...[
                 const SizedBox(height: CNSpace.xs),
                 Text(
-                  paths.isEmpty ? '关闭窗口后，可以重新开启接收。' : '可以继续检查并导入已收到的文件。',
+                  paths.isEmpty
+                      ? tr('关闭窗口后，可以重新开启接收。')
+                      : tr('可以继续检查并导入已收到的文件。'),
                   style: secondary,
                 ),
               ],
@@ -228,13 +234,13 @@ class _ComputerImportDialogState extends State<_ComputerImportDialog> {
         actions: [
           TextButton(
             onPressed: () => Navigator.pop(context, false),
-            child: const Text('关闭'),
+            child: Text(tr('关闭')),
           ),
           FilledButton(
             onPressed: paths.isEmpty || session.receiving
                 ? null
                 : () => Navigator.pop(context, true),
-            child: const Text('检查并导入'),
+            child: Text(tr('检查并导入')),
           ),
         ],
       );

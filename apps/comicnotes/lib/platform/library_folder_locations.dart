@@ -2,6 +2,7 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:comicnotes_core/comicnotes_core.dart';
+import 'package:comicnotes_l10n/comicnotes_l10n.dart';
 import 'package:file_selector/file_selector.dart';
 
 import 'package:flutter/foundation.dart';
@@ -62,13 +63,13 @@ class LibraryFolderLocations extends ChangeNotifier {
         _read(value);
       }
     } on PlatformException {
-      _message = '无法恢复自选文件夹授权。';
+      _message = tr('无法恢复自选文件夹授权。');
     } on MissingPluginException {
       return;
     } on FormatException {
-      _message = '无法读取自选文件夹设置。';
+      _message = tr('无法读取自选文件夹设置。');
     } on FileSystemException {
-      _message = '无法读取自选文件夹设置。';
+      _message = tr('无法读取自选文件夹设置。');
     }
     notifyListeners();
   }
@@ -141,12 +142,12 @@ class LibraryFolderLocations extends ChangeNotifier {
       }
     } on PlatformException catch (error) {
       _message = acceptable.contains(error.code)
-          ? '所选文件夹暂时不可写，请重新选择。'
-          : '无法更新文件夹设置，请稍后重试。';
+          ? tr('所选文件夹暂时不可写，请重新选择。')
+          : tr('无法更新文件夹设置，请稍后重试。');
     } on FileSystemException {
-      _message = '所选文件夹暂时不可写，请重新选择。';
+      _message = tr('所选文件夹暂时不可写，请重新选择。');
     } on MissingPluginException {
-      _message = '当前平台无法使用自选文件夹。';
+      _message = tr('当前平台无法使用自选文件夹。');
     } finally {
       _busy = false;
       notifyListeners();
@@ -164,7 +165,7 @@ class LibraryFolderLocations extends ChangeNotifier {
     LibraryFolderLocation? selected;
     if (choose) {
       final path = await getDirectoryPath(
-        confirmButtonText: '选择文件夹',
+        confirmButtonText: tr('选择文件夹'),
         initialDirectory: current?.path,
       );
       if (path == null) return;

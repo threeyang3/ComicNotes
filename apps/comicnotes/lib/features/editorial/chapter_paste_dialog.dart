@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:comicnotes_database/comicnotes_database.dart';
 import 'package:comicnotes_design/comicnotes_design.dart';
 import 'package:comicnotes_documents/comicnotes_documents.dart';
+import 'package:comicnotes_l10n/comicnotes_l10n.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
@@ -112,7 +113,7 @@ class _ChapterPasteDialogState extends State<_ChapterPasteDialog> {
     final viewport = MediaQuery.sizeOf(context);
     final previewHeight = (viewport.height * .34).clamp(156.0, 290.0);
     return CNDialog(
-      title: const Text('粘贴章节目录'),
+      title: Text(tr('粘贴章节目录')),
       maxWidth: 760,
       content: SizedBox(
         width: 720,
@@ -128,11 +129,11 @@ class _ChapterPasteDialogState extends State<_ChapterPasteDialog> {
               maxLines: 5,
               maxLength: 131072,
               onChanged: _editText,
-              decoration: const InputDecoration(
-                labelText: '目录文本（每行一章）',
-                hintText: '第1话 标题 5\n第2话 另一章 … 23',
+              decoration: InputDecoration(
+                labelText: tr('目录文本（每行一章）'),
+                hintText: tr('第1话 标题 5\n第2话 另一章 … 23'),
                 counterText: '',
-                border: OutlineInputBorder(),
+                border: const OutlineInputBorder(),
               ),
             ),
             Wrap(
@@ -140,9 +141,9 @@ class _ChapterPasteDialogState extends State<_ChapterPasteDialog> {
               runSpacing: 4,
               crossAxisAlignment: WrapCrossAlignment.center,
               children: [
-                const Text('印刷页 ＋ 偏移量 ＝ 文件页'),
+                Text(tr('印刷页 ＋ 偏移量 ＝ 文件页')),
                 IconButton(
-                  tooltip: '减少偏移量',
+                  tooltip: tr('减少偏移量'),
                   onPressed: () => _stepOffset(-1),
                   icon: const Icon(Icons.remove),
                 ),
@@ -160,14 +161,14 @@ class _ChapterPasteDialogState extends State<_ChapterPasteDialog> {
                       LengthLimitingTextInputFormatter(9),
                     ],
                     onChanged: (_) => setState(() {}),
-                    decoration: const InputDecoration(
+                    decoration: InputDecoration(
                       isDense: true,
-                      labelText: '偏移量',
+                      labelText: tr('偏移量'),
                     ),
                   ),
                 ),
                 IconButton(
-                  tooltip: '增加偏移量',
+                  tooltip: tr('增加偏移量'),
                   onPressed: () => _stepOffset(1),
                   icon: const Icon(Icons.add),
                 ),
@@ -195,10 +196,16 @@ class _ChapterPasteDialogState extends State<_ChapterPasteDialog> {
                 ),
               Text(
                 _entries.length > maximumEditorialChapters
-                    ? '一次最多添加 $maximumEditorialChapters 个章节。'
+                    ? trf('一次最多添加 {max} 个章节。', {
+                        'max': maximumEditorialChapters,
+                      })
                     : chapters == null
-                    ? '请为待填章节指定文件页，并检查页码是否在 1–$_pageCount 内。'
-                    : '已确认 ${chapters.length} 个起始页，可加入草稿后继续修改。',
+                    ? trf('请为待填章节指定文件页，并检查页码是否在 1–{count} 内。', {
+                        'count': _pageCount,
+                      })
+                    : trf('已确认 {count} 个起始页，可加入草稿后继续修改。', {
+                        'count': chapters.length,
+                      }),
                 style: Theme.of(context).textTheme.bodySmall,
               ),
             ],
@@ -208,19 +215,19 @@ class _ChapterPasteDialogState extends State<_ChapterPasteDialog> {
       actions: [
         TextButton(
           onPressed: () => Navigator.pop(context),
-          child: const Text('取消'),
+          child: Text(tr('取消')),
         ),
         OutlinedButton(
           onPressed: chapters == null
               ? null
               : () => Navigator.pop(context, (chapters: chapters, save: false)),
-          child: const Text('加入草稿'),
+          child: Text(tr('加入草稿')),
         ),
         FilledButton(
           onPressed: chapters == null
               ? null
               : () => Navigator.pop(context, (chapters: chapters, save: true)),
-          child: const Text('加入并保存'),
+          child: Text(tr('加入并保存')),
         ),
       ],
     );
@@ -246,11 +253,14 @@ class _ChapterPasteDialogState extends State<_ChapterPasteDialog> {
           overflow: TextOverflow.ellipsis,
         ),
         subtitle: Text(switch ((printed, page, valid)) {
-          (null, null, _) => '待填文件页',
-          (null, final page?, true) => '文件第 $page 页',
-          (final printed?, final page?, true) => '印刷第 $printed 页 → 文件第 $page 页',
-          (_, null, _) => '请输入偏移量',
-          (_, final page?, false) => '文件第 $page 页超出范围',
+          (null, null, _) => tr('待填文件页'),
+          (null, final page?, true) => trf('文件第 {page} 页', {'page': page}),
+          (final printed?, final page?, true) => trf(
+            '印刷第 {printed} 页 → 文件第 {page} 页',
+            {'printed': printed, 'page': page},
+          ),
+          (_, null, _) => tr('请输入偏移量'),
+          (_, final page?, false) => trf('文件第 {page} 页超出范围', {'page': page}),
         }),
         trailing: printed != null
             ? null
@@ -259,8 +269,8 @@ class _ChapterPasteDialogState extends State<_ChapterPasteDialog> {
                 child: TextFormField(
                   key: ValueKey('chapter-paste-file-page-$index'),
                   initialValue: _entered[index]?.toString(),
-                  decoration: const InputDecoration(
-                    labelText: '文件页',
+                  decoration: InputDecoration(
+                    labelText: tr('文件页'),
                     isDense: true,
                   ),
                   keyboardType: TextInputType.number,
@@ -357,7 +367,7 @@ class _PastedChapterPreviewState extends State<_PastedChapterPreview> {
           mainAxisAlignment: MainAxisAlignment.center,
           spacing: 6,
           children: [
-            if (page != null) Text('原页预览 · 文件第 $page 页'),
+            if (page != null) Text(trf('原页预览 · 文件第 {page} 页', {'page': page})),
             Expanded(
               child: FutureBuilder<Uint8List?>(
                 key: ValueKey(page),
@@ -371,18 +381,18 @@ class _PastedChapterPreviewState extends State<_PastedChapterPreview> {
                       fit: BoxFit.contain,
                       cacheHeight: 560,
                       errorBuilder: (_, _, _) =>
-                          const Center(child: Text('暂时无法预览该页')),
+                          Center(child: Text(tr('暂时无法预览该页'))),
                     ),
                   ),
                   AsyncSnapshot(connectionState: ConnectionState.done) =>
-                    const Center(child: Text('暂时无法预览该页')),
+                    Center(child: Text(tr('暂时无法预览该页'))),
                   _ => Center(
                     child: Text(
                       !widget.canReadImages
-                          ? '打开原文件后可预览'
+                          ? tr('打开原文件后可预览')
                           : page == null
-                          ? '选择有有效页码的章节预览'
-                          : '正在读取原页…',
+                          ? tr('选择有有效页码的章节预览')
+                          : tr('正在读取原页…'),
                     ),
                   ),
                 },

@@ -8,12 +8,12 @@ final class ManjianSettingsWindow: NSObject, NSToolbarDelegate, NSWindowDelegate
     case general, reading, accounts, data, shortcuts, help
     var title: String {
       switch self {
-      case .general: return "通用"
-      case .reading: return "阅读"
-      case .accounts: return "账号"
-      case .data: return "数据"
-      case .shortcuts: return "快捷键"
-      case .help: return "帮助"
+      case .general: return ManjianLocale.text("通用", "一般")
+      case .reading: return ManjianLocale.text("阅读", "閲覧")
+      case .accounts: return ManjianLocale.text("账号", "アカウント")
+      case .data: return ManjianLocale.text("数据", "データ")
+      case .shortcuts: return ManjianLocale.text("快捷键", "ショートカット")
+      case .help: return ManjianLocale.text("帮助", "ヘルプ")
       }
     }
     var symbol: String {
@@ -64,7 +64,7 @@ final class ManjianSettingsWindow: NSObject, NSToolbarDelegate, NSWindowDelegate
     self.channel = channel
     self.showLibrary = showLibrary
     super.init()
-    window.title = "漫笺设置"
+    window.title = ManjianLocale.text("漫笺设置", "漫箋の設定")
     window.identifier = .init("manjian-settings-window")
     window.isReleasedWhenClosed = false
     window.minSize = NSSize(width: 570, height: 440)
@@ -87,7 +87,7 @@ final class ManjianSettingsWindow: NSObject, NSToolbarDelegate, NSWindowDelegate
     window.toolbar = toolbar
     let root = NSView()
     window.contentView = root
-    search.placeholderString = "搜索设置"
+    search.placeholderString = ManjianLocale.text("搜索设置", "設定を検索")
     search.delegate = self
     search.sendsSearchStringImmediately = true
     search.translatesAutoresizingMaskIntoConstraints = false
@@ -166,12 +166,45 @@ final class ManjianSettingsWindow: NSObject, NSToolbarDelegate, NSWindowDelegate
     window.invalidateShadow()
   }
 
+  func refreshLanguage() {
+    window.title = ManjianLocale.text("漫笺设置", "漫箋の設定")
+    search.placeholderString = ManjianLocale.text("搜索设置", "設定を検索")
+    if let toolbar = window.toolbar {
+      for item in toolbar.items {
+        if item.itemIdentifier == Self.categoriesItem {
+          let label = ManjianLocale.text("设置分类", "設定カテゴリ")
+          item.label = label
+          item.paletteLabel = label
+          if let solid = solidCategoriesControl {
+            for (index, cat) in Category.allCases.enumerated() {
+              solid.setLabel(cat.title, forSegment: index)
+            }
+          } else if let group = categoriesControl {
+            for (index, cat) in Category.allCases.enumerated() where index < group.subitems.count {
+              group.subitems[index].label = cat.title
+              group.subitems[index].title = cat.title
+            }
+          }
+        } else if let cat = Category.allCases.first(where: { $0.identifier == item.itemIdentifier }) {
+          item.label = cat.title
+          item.paletteLabel = cat.title
+        }
+      }
+    }
+    refreshSystemLabel()
+    if !snapshot.isEmpty {
+      render(preserveScroll: true)
+    }
+  }
+
   func update(_ arguments: [String: Any]) {
     let prior = snapshot["statuses"] as? NSDictionary
     let priorActions = snapshot["actions"] as? NSDictionary
+    let priorSections = snapshot["sections"] as? NSArray
     guard accept(arguments, opening: false) else { return }
     if prior != (snapshot["statuses"] as? NSDictionary) ||
-       priorActions != (snapshot["actions"] as? NSDictionary) {
+       priorActions != (snapshot["actions"] as? NSDictionary) ||
+       priorSections != (snapshot["sections"] as? NSArray) {
       render(preserveScroll: true)
     } else {
       applyValues()
@@ -250,7 +283,7 @@ final class ManjianSettingsWindow: NSObject, NSToolbarDelegate, NSWindowDelegate
         control.segmentStyle = .rounded
         control.selectedSegment = Category.allCases.firstIndex(of: category) ?? 0
         let item = NSToolbarItem(itemIdentifier: identifier)
-        item.label = "设置分类"
+        item.label = ManjianLocale.text("设置分类", "設定カテゴリ")
         item.paletteLabel = item.label
         item.autovalidates = false
         item.view = control
@@ -262,7 +295,7 @@ final class ManjianSettingsWindow: NSObject, NSToolbarDelegate, NSWindowDelegate
       let item = NSToolbarItemGroup(itemIdentifier: identifier,
         titles: Category.allCases.map(\.title), selectionMode: .selectOne,
         labels: Category.allCases.map(\.title), target: self, action: #selector(selectGroupedCategory(_:)))
-      item.label = "设置分类"
+      item.label = ManjianLocale.text("设置分类", "設定カテゴリ")
       item.paletteLabel = item.label
       item.autovalidates = false
       item.selectedIndex = Category.allCases.firstIndex(of: category) ?? 0
@@ -375,7 +408,7 @@ final class ManjianSettingsWindow: NSObject, NSToolbarDelegate, NSWindowDelegate
         status.setContentHuggingPriority(.defaultLow, for: .horizontal)
         status.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
         systemLabel = status
-        let open = NSButton(title: "打开 macOS 系统设置…", target: self, action: #selector(openSystemSettings))
+        let open = NSButton(title: ManjianLocale.text("打开 macOS 系统设置…", "macOS システム設定を開く…"), target: self, action: #selector(openSystemSettings))
         open.bezelStyle = .rounded
         open.setContentHuggingPriority(.defaultHigh, for: .horizontal)
         open.setContentCompressionResistancePriority(.required, for: .horizontal)
@@ -400,7 +433,7 @@ final class ManjianSettingsWindow: NSObject, NSToolbarDelegate, NSWindowDelegate
       views.append(box)
       if !description.isEmpty { views.append(label(description, small: true)) }
     }
-    if views.isEmpty { views.append(label("没有匹配的设置。尝试“外观”“亮度”或“同步”。")) }
+    if views.isEmpty { views.append(label(ManjianLocale.text("没有匹配的设置。尝试“外观”“亮度”或“同步”。", "一致する設定がありません。「外観」「明るさ」「同期」などで検索してみてください。"))) }
     let stack = vertical(views, spacing: 12,
       insets: NSEdgeInsets(top: 12, left: 24, bottom: 24, right: 24))
     stack.translatesAutoresizingMaskIntoConstraints = false
@@ -454,7 +487,7 @@ final class ManjianSettingsWindow: NSObject, NSToolbarDelegate, NSWindowDelegate
       slider.widthAnchor.constraint(equalToConstant: 160).isActive = true
       control = slider
     default:
-      let button = NSButton(title: item["button"] as? String ?? "管理…", target: self, action: #selector(action(_:)))
+      let button = NSButton(title: item["button"] as? String ?? ManjianLocale.text("管理…", "管理…"), target: self, action: #selector(action(_:)))
       button.bezelStyle = .rounded
       control = button
     }
@@ -502,7 +535,7 @@ final class ManjianSettingsWindow: NSObject, NSToolbarDelegate, NSWindowDelegate
       let statuses = (snapshot["statuses"] as? [String: [[String: Any]]])?[id] ?? []
       if statuses.isEmpty {
         contents.append(label((snapshot["actions"] as? [String: Bool])?[id] == true
-          ? item["detail"] as? String ?? "" : "当前不可用", small: true))
+          ? item["detail"] as? String ?? "" : ManjianLocale.text("当前不可用", "現在利用できません"), small: true))
       }
       if ["accounts", "bangumi"].contains(id), !statuses.isEmpty {
         let details = vertical(statuses.map { statusRow($0, alignStatus: true) }, spacing: 8,
@@ -630,13 +663,13 @@ final class ManjianSettingsWindow: NSObject, NSToolbarDelegate, NSWindowDelegate
       switch id {
       case "homeProgressStyle":
         cover(26, 8, 25, 41, 0)
-        text("第 1 卷", 58, 33, 8)
+        text(ManjianLocale.text("第 1 卷", "第 1 巻"), 58, 33, 8)
         if selection == "percentage" {
           text("64%", 98, 33, 9, color: accent)
         } else {
           block(58, 24, 59, 3, accent.withAlphaComponent(0.17))
           block(58, 24, 38, 3, accent)
-          text("第 64 / 100 页", 58, 12, 7, color: .secondaryLabelColor)
+          text(ManjianLocale.text("第 64 / 100 页", "64 / 100 ページ"), 58, 12, 7, color: .secondaryLabelColor)
         }
       case "volumeReadingStyle":
         for index in 0..<2 {
@@ -645,13 +678,13 @@ final class ManjianSettingsWindow: NSObject, NSToolbarDelegate, NSWindowDelegate
             block(24, y - 3, 100, 22, index == 0 ? sidebar : NSColor.systemGreen.withAlphaComponent(0.16))
           }
           cover(28, y, 11, 16, index)
-          text("第 \(index + 1) 卷", 45, y + 3, 8)
+          text(ManjianLocale.text("第 \(index + 1) 卷", "第 \(index + 1) 巻"), 45, y + 3, 8)
           if selection == "buttons" {
             let dot = NSBezierPath(ovalIn: NSRect(x: 109, y: y + 4, width: 8, height: 8))
             if index == 0 { NSColor.tertiaryLabelColor.setStroke(); dot.stroke() }
             else { NSColor.systemGreen.withAlphaComponent(0.55).setFill(); dot.fill() }
           } else {
-            text(index == 0 ? "未读" : "已读", 102, y + 3, 7, color: .secondaryLabelColor)
+            text(index == 0 ? ManjianLocale.text("未读", "未読") : ManjianLocale.text("已读", "既読"), 102, y + 3, 7, color: .secondaryLabelColor)
           }
         }
       case "seriesVolumeLayout" where !selection.hasPrefix("gallery"):
@@ -661,7 +694,7 @@ final class ManjianSettingsWindow: NSObject, NSToolbarDelegate, NSWindowDelegate
           let x = CGFloat(26 + (index % columns) * 49)
           let y = CGFloat(42 - (index / columns) * (compact ? 15 : 22))
           cover(x, y - 5, compact ? 8 : 11, compact ? 11 : 16, index)
-          text("第 \(index + 1) 卷", x + 15, y, 7)
+          text(ManjianLocale.text("第 \(index + 1) 卷", "第 \(index + 1) 巻"), x + 15, y, 7)
           block(x + 15, y - 3, columns == 2 ? 24 : 51, 2, sidebar)
         }
       default:
@@ -675,11 +708,12 @@ final class ManjianSettingsWindow: NSObject, NSToolbarDelegate, NSWindowDelegate
           let y = 47 - height
           cover(x, y, width, height, index)
           if id == "showHomeComicTitles" && value as? Bool == true {
-            text(["月与海", "纸飞机", "星际旅人"][index % 3], x, y - 9, 5.5)
+            let samples = ManjianLocale.isJapanese ? ["月と海", "紙飛行機", "星旅人"] : ["月与海", "纸飞机", "星际旅人"]
+            text(samples[index % 3], x, y - 9, 5.5)
           }
           if id == "showPublicationStatusOnCovers" && value as? Bool == true {
             block(x + 2, y + height - 10, 17, 8, canvas)
-            text("连载中", x + 3, y + height - 9.5, 4.5, color: accent)
+            text(ManjianLocale.text("连载中", "連載中"), x + 3, y + height - 9.5, 4.5, color: accent)
           }
         }
       }
@@ -704,15 +738,19 @@ final class ManjianSettingsWindow: NSObject, NSToolbarDelegate, NSWindowDelegate
     return value as? String ?? ""
   }
   private func refreshSystemLabel() {
-    let motion = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion ? "开启" : "关闭"
-    let contrast = NSWorkspace.shared.accessibilityDisplayShouldIncreaseContrast ? "开启" : "关闭"
-    let transparency = NSWorkspace.shared.accessibilityDisplayShouldReduceTransparency ? "开启" : "关闭"
-    systemLabel?.stringValue = "减少动态效果：\(motion) · 减少透明度：\(transparency) · 高对比度：\(contrast)"
+    let on = ManjianLocale.text("开启", "オン")
+    let off = ManjianLocale.text("关闭", "オフ")
+    let motion = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion ? on : off
+    let contrast = NSWorkspace.shared.accessibilityDisplayShouldIncreaseContrast ? on : off
+    let transparency = NSWorkspace.shared.accessibilityDisplayShouldReduceTransparency ? on : off
+    systemLabel?.stringValue = ManjianLocale.isJapanese
+      ? "視差効果を減らす：\(motion) · 透明度を下げる：\(transparency) · コントラストを上げる：\(contrast)"
+      : "减少动态效果：\(motion) · 减少透明度：\(transparency) · 高对比度：\(contrast)"
   }
   @objc private func openSystemSettings() {
     guard let url = NSWorkspace.shared.urlForApplication(withBundleIdentifier: "com.apple.systempreferences"),
           NSWorkspace.shared.open(url) else {
-      errorLabel.stringValue = "无法打开系统设置，请从 Apple 菜单进入。"
+      errorLabel.stringValue = ManjianLocale.text("无法打开系统设置，请从 Apple 菜单进入。", "システム設定を開けません。Apple メニューから開いてください。")
       return
     }
   }
@@ -736,7 +774,7 @@ final class ManjianSettingsWindow: NSObject, NSToolbarDelegate, NSWindowDelegate
     channel.invokeMethod("action", arguments: ["id": id]) { [weak self] response in
       guard let self, self.requestGeneration == generation else { return }
       if let error = response as? FlutterError {
-        self.errorLabel.stringValue = error.message ?? "操作暂不可用。"
+        self.errorLabel.stringValue = error.message ?? ManjianLocale.text("操作暂不可用。", "この操作は現在利用できません。")
       } else {
         self.errorLabel.stringValue = ""
       }
@@ -750,20 +788,20 @@ final class ManjianSettingsWindow: NSObject, NSToolbarDelegate, NSWindowDelegate
     guard !saving, window.attachedSheet == nil, let id = sender.identifier?.rawValue,
           let keys = snapshot["shortcutKeys"] as? [String: String] else { return }
     let alert = NSAlert()
-    alert.messageText = sender.accessibilityLabel() ?? "更改快捷键"
-    alert.informativeText = "按下要使用的组合键。"
+    alert.messageText = sender.accessibilityLabel() ?? ManjianLocale.text("更改快捷键", "ショートカットを変更")
+    alert.informativeText = ManjianLocale.text("按下要使用的组合键。", "使用するキーの組み合わせを押してください。")
     let preview = NSTextField(labelWithString: valueText(value(id)))
     preview.font = .monospacedSystemFont(ofSize: 14, weight: .medium)
     preview.frame = NSRect(x: 0, y: 0, width: 250, height: 22)
-    preview.setAccessibilityLabel("选定的快捷键")
+    preview.setAccessibilityLabel(ManjianLocale.text("选定的快捷键", "選択したショートカット"))
     alert.accessoryView = preview
-    let saveButton = alert.addButton(withTitle: "保存")
+    let saveButton = alert.addButton(withTitle: ManjianLocale.text("保存", "保存"))
     saveButton.isEnabled = false
     saveButton.keyEquivalent = ""
-    let cancelButton = alert.addButton(withTitle: "取消")
+    let cancelButton = alert.addButton(withTitle: ManjianLocale.text("取消", "キャンセル"))
     cancelButton.keyEquivalent = "\u{1b}"
-    alert.addButton(withTitle: "恢复默认")
-    alert.addButton(withTitle: "停用")
+    alert.addButton(withTitle: ManjianLocale.text("恢复默认", "デフォルトに戻す"))
+    alert.addButton(withTitle: ManjianLocale.text("停用", "無効にする"))
     var draft: String?
     let alertWindow = alert.window
     let monitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { event in
@@ -780,7 +818,7 @@ final class ManjianSettingsWindow: NSObject, NSToolbarDelegate, NSWindowDelegate
       if flags.contains(.shift) { modifiers.append("shift"); display += "⇧" }
       draft = (modifiers + [token]).joined(separator: "+")
       let labels = [
-        "left": "←", "right": "→", "up": "↑", "down": "↓", "space": "空格",
+        "left": "←", "right": "→", "up": "↑", "down": "↓", "space": ManjianLocale.text("空格", "スペース"),
         "enter": "Return", "backspace": "⌫", "delete": "⌦",
         "pageUp": "Page Up", "pageDown": "Page Down", "home": "Home", "end": "End",
       ]
@@ -823,7 +861,7 @@ final class ManjianSettingsWindow: NSObject, NSToolbarDelegate, NSWindowDelegate
         self.errorLabel.stringValue = ""
         self.update(values)
       } else {
-        self.errorLabel.stringValue = (result as? FlutterError)?.message ?? "设置未能保存，请重试。"
+        self.errorLabel.stringValue = (result as? FlutterError)?.message ?? ManjianLocale.text("设置未能保存，请重试。", "設定を保存できませんでした。もう一度お試しください。")
       }
       self.applyValues()
     }
@@ -855,7 +893,7 @@ private final class ManjianSkinPreview: NSView {
       stack.spacing = 3
       return stack
     }
-    let row = NSStackView(views: [column(light, title: "浅色"), column(dark, title: "深色")])
+    let row = NSStackView(views: [column(light, title: ManjianLocale.text("浅色", "ライト")), column(dark, title: ManjianLocale.text("深色", "ダーク"))])
     row.alignment = .top
     row.spacing = 10
     row.translatesAutoresizingMaskIntoConstraints = false
@@ -874,7 +912,7 @@ private final class ManjianSkinPreview: NSView {
       view.image = NSImage(size: NSSize(width: 94, height: 42), flipped: false) { rect in
         Self.draw(option, mode: mode, in: rect)
       }
-      view.setAccessibilityLabel((option["label"] ?? "") + (mode == "light" ? "浅色预览" : "深色预览"))
+      view.setAccessibilityLabel((option["label"] ?? "") + (mode == "light" ? ManjianLocale.text("浅色预览", "ライトプレビュー") : ManjianLocale.text("深色预览", "ダークプレビュー")))
     }
   }
 

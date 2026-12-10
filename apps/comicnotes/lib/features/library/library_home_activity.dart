@@ -1,5 +1,6 @@
 import 'package:comicnotes_annotations/comicnotes_annotations.dart';
 import 'package:comicnotes_design/comicnotes_design.dart';
+import 'package:comicnotes_l10n/comicnotes_l10n.dart';
 import 'package:comicnotes_library/comicnotes_library.dart';
 import 'package:flutter/material.dart';
 
@@ -123,13 +124,13 @@ class LibraryHomeActivity extends StatelessWidget {
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
         _ActivityHeading(
-          title: '本周阅读',
-          tooltip: '查看阅读统计',
+          title: tr('本周阅读'),
+          tooltip: tr('查看阅读统计'),
           actionKey: const ValueKey('home-open-reading-statistics'),
           onPressed: onShowStatistics,
         ),
         if (total == 0)
-          const _ActivityHint('本周暂无阅读记录')
+          _ActivityHint(tr('本周暂无阅读记录'))
         else ...[
           Text(
             formatReadingTime(total),
@@ -165,15 +166,15 @@ class LibraryHomeActivity extends StatelessWidget {
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
         _ActivityHeading(
-          title: '最近笔记',
-          tooltip: '查看全部笔记',
+          title: tr('最近笔记'),
+          tooltip: tr('查看全部笔记'),
           actionKey: const ValueKey('home-open-notes'),
           onPressed: onShowNotes,
         ),
         if (notes == null)
-          const _ActivityHint('暂时无法读取笔记')
+          _ActivityHint(tr('暂时无法读取笔记'))
         else if (notes.isEmpty)
-          const _ActivityHint('暂无笔记')
+          _ActivityHint(tr('暂无笔记'))
         else
           for (final note in notes)
             _RecentNote(
@@ -256,19 +257,31 @@ class _WeeklyBars extends StatelessWidget {
   final List<int> elapsed;
   final int today;
 
-  static const _weekdays = ['一', '二', '三', '四', '五', '六', '日'];
+  static List<String> get _weekdays => [
+    tr('一'),
+    tr('二'),
+    tr('三'),
+    tr('四'),
+    tr('五'),
+    tr('六'),
+    tr('日'),
+  ];
 
   @override
   Widget build(BuildContext context) {
     const chartHeight = 29.0;
     final palette = CNPalette.of(context);
     final maxDay = elapsed.reduce((a, b) => a > b ? a : b);
+    final weekdays = _weekdays;
     return Row(
       children: [
-        for (var day = 0; day < _weekdays.length; day++)
+        for (var day = 0; day < weekdays.length; day++)
           Expanded(
             child: Tooltip(
-              message: '周${_weekdays[day]} ${formatReadingTime(elapsed[day])}',
+              message: trf('周{day} {time}', {
+                'day': weekdays[day],
+                'time': formatReadingTime(elapsed[day]),
+              }),
               child: Column(
                 mainAxisSize: MainAxisSize.min,
                 spacing: CNSpace.xxs,
@@ -297,7 +310,7 @@ class _WeeklyBars extends StatelessWidget {
                     ),
                   ),
                   Text(
-                    _weekdays[day],
+                    weekdays[day],
                     maxLines: 1,
                     overflow: TextOverflow.ellipsis,
                     style: CNTypography.caption.copyWith(
@@ -332,7 +345,7 @@ class _RecentNote extends StatelessWidget {
         ? title
         : body.isNotEmpty
         ? body
-        : '未命名笔记';
+        : tr('未命名笔记');
     final source = note.source?.seriesTitle.trim() ?? '';
     final date = note.updatedAt.toLocal();
     final secondary = CNTypography.caption.copyWith(

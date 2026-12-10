@@ -1,3 +1,4 @@
+import 'package:comicnotes_l10n/comicnotes_l10n.dart';
 import 'package:comicnotes_library/comicnotes_library.dart';
 import 'package:comicnotes_core/comicnotes_core.dart';
 import 'publication_status.dart';
@@ -10,8 +11,9 @@ enum LibraryReadingFilter {
   reading('阅读中'),
   completed('已读完');
 
-  const LibraryReadingFilter(this.label);
-  final String label;
+  const LibraryReadingFilter(this._label);
+  final String _label;
+  String get label => tr(_label);
 
   bool includes(LibraryEntry entry) => switch (this) {
     all => true,
@@ -37,20 +39,20 @@ List<LibraryEntry> filterLibraryEntries(
   if (!reading.includes(entry) || !author.includes(entry.series)) {
     return false;
   }
-  if (filter != '画集' &&
+  if (filter != '画集' && // l10n-ignore
       publication != LibraryPublicationFilter.all &&
       (!entry.hasPublicationStatus || !publication.includes(entry.series))) {
     return false;
   }
   return switch (filter) {
-    '最近阅读' => entry.progress != null,
-    '正在阅读' => entry.hasResumePosition,
-    '未读' => !entry.isRead && !entry.isReading,
-    '已读完' => entry.isRead,
-    '已下载' => downloaded.contains(entry.document.id),
-    '本地导入' => imported.contains(entry.document.id),
-    '欲读清单' => wantToRead.contains(entry.series.id),
-    '画集' => PublicationSection.isArtbookOrReference(entry),
+    '最近阅读' => entry.progress != null, // l10n-ignore
+    '正在阅读' => entry.hasResumePosition, // l10n-ignore
+    '未读' => !entry.isRead && !entry.isReading, // l10n-ignore
+    '已读完' => entry.isRead, // l10n-ignore
+    '已下载' => downloaded.contains(entry.document.id), // l10n-ignore
+    '本地导入' => imported.contains(entry.document.id), // l10n-ignore
+    '欲读清单' => wantToRead.contains(entry.series.id), // l10n-ignore
+    '画集' => PublicationSection.isArtbookOrReference(entry), // l10n-ignore
     _ =>
       !filter.startsWith('tag:') ||
           (tagsBySeries[entry.series.id.value]?.contains(filter.substring(4)) ??

@@ -37,6 +37,7 @@ import 'series_backdrop.dart';
 import 'library_storage.dart';
 import 'media_library_filter.dart' show seriesPublicationDate;
 import '../settings/app_preferences.dart';
+import 'package:comicnotes_l10n/comicnotes_l10n.dart';
 import 'package:flutter/services.dart';
 import 'book_metadata.dart';
 import 'dart:math' as math;
@@ -490,40 +491,44 @@ class SeriesDetailScreen extends StatelessWidget {
           };
     final coverCommands = [
       if (onChooseSeriesCover case final choose?)
-        LibraryMenuCommand('选择系列封面…', CupertinoIcons.photo, choose),
+        LibraryMenuCommand(tr('选择系列封面…'), CupertinoIcons.photo, choose),
       if (onCropSeriesCover case final crop?)
-        LibraryMenuCommand('裁剪系列封面…', CupertinoIcons.crop, crop),
+        LibraryMenuCommand(tr('裁剪系列封面…'), CupertinoIcons.crop, crop),
       if (onResetSeriesCover case final reset?)
         LibraryMenuCommand(
-          '恢复自动封面',
+          tr('恢复自动封面'),
           CupertinoIcons.arrow_counterclockwise,
           reset,
         ),
       if (manageBackground case final manage? when !cinematic)
-        LibraryMenuCommand('作品背景…', CupertinoIcons.photo_on_rectangle, manage),
+        LibraryMenuCommand(
+          tr('作品背景…'),
+          CupertinoIcons.photo_on_rectangle,
+          manage,
+        ),
     ];
     void showCoverActions() => showLibraryActionPanel(
       context,
-      title: onManageSeriesBackground == null ? '系列封面' : '封面与背景',
+      title: onManageSeriesBackground == null ? tr('系列封面') : tr('封面与背景'),
       commands: coverCommands,
     );
 
     final editCommand = LibraryMenuCommand(
-      '编辑系列…',
+      tr('编辑系列…'),
       CupertinoIcons.pencil,
       onEdit,
     );
     final mergeCommand = onMergeSeries == null
         ? null
         : LibraryMenuCommand(
-            '合并系列…',
+            tr('合并系列…'),
             CupertinoIcons.arrow_merge,
             onMergeSeries,
           );
     final moveCommand = onMoveToPrivacySpace == null
         ? null
         : LibraryMenuCommand(
-            '移入隐私空间…',
+            tr('移入隐私空间…'),
             CupertinoIcons.lock,
             onMoveToPrivacySpace,
           );
@@ -566,19 +571,19 @@ class SeriesDetailScreen extends StatelessWidget {
       if (moveCommand case final command?) command.item(menuContext),
       if (manageBackground case final manage?)
         LibraryMenuCommand(
-          '作品背景…',
+          tr('作品背景…'),
           CupertinoIcons.photo_on_rectangle,
           manage,
         ).item(menuContext),
       if (summary.documents.isEmpty && coverCommands.isNotEmpty)
         LibraryMenuCommand(
-          '系列封面…',
+          tr('系列封面…'),
           CupertinoIcons.photo,
           showCoverActions,
         ).item(menuContext),
       if (discovery case final model? when summary.hasPublicationStatus) ...[
         LibraryMenuCommand(
-          '出版参考…',
+          tr('出版参考…'),
           CupertinoIcons.book,
           () => showSeriesPublicationReferenceDialog(
             context,
@@ -760,7 +765,7 @@ class SeriesDetailScreen extends StatelessWidget {
         readingActionLabel: resume?.actionLabel,
         readingPositionLabel:
             resume?.nextVolumeLabel ??
-            (resume?.canContinue == false ? '上次阅读已结束' : null),
+            (resume?.canContinue == false ? tr('上次阅读已结束') : null),
         additionalAction: !cinematic && !_privateWorkspace && discovery != null
             ? SeriesOneClickEnrichButton(
                 model: discovery!,
@@ -824,13 +829,20 @@ class SeriesDetailScreen extends StatelessWidget {
               : firstSeriesEntry(readingSummary));
       final page = current?.progress?.pageIndex;
       final pageCount = current?.document.pageCount ?? 0;
-      final unit = current?.document.isReflowableEpub == true ? '节' : '页';
+      final unit = current?.document.isReflowableEpub == true
+          ? tr('节')
+          : tr('页');
       final position =
           resume?.nextVolumeLabel ??
-          (resume?.canContinue == false ? '上次阅读已结束' : null) ??
+          (resume?.canContinue == false ? tr('上次阅读已结束') : null) ??
           (page != null && current != null
               ? '${volumeDisplayName(current)} · ${page + 1}${pageCount > 0 ? ' / $pageCount' : ' $unit'}'
-              : '未开始阅读${pageCount > 0 ? ' · 共 $pageCount $unit' : ''}');
+              : pageCount > 0
+              ? trf('未开始阅读 · 共 {count} {unit}', {
+                  'count': pageCount,
+                  'unit': unit,
+                })
+              : tr('未开始阅读'));
       final volumes = entries.where(
         (entry) => entry.publication.type == PublicationType.volume,
       );
@@ -864,7 +876,7 @@ class SeriesDetailScreen extends StatelessWidget {
         ...coverCommands,
         if (manageBackground case final manage? when cinematic)
           LibraryMenuCommand(
-            '作品背景…',
+            tr('作品背景…'),
             CupertinoIcons.photo_on_rectangle,
             manage,
           ),
@@ -887,7 +899,9 @@ class SeriesDetailScreen extends StatelessWidget {
             changes,
         ]),
         builder: (context, _) => SeriesPortraitDock(
-          primaryLabel: unavailable ? '暂不可读' : resume?.actionLabel ?? '开始阅读',
+          primaryLabel: unavailable
+              ? tr('暂不可读')
+              : resume?.actionLabel ?? tr('开始阅读'),
           onPrimary: current == null
               ? null
               : () => resume == null ? onOpen(current) : _openResume(resume),
@@ -915,12 +929,14 @@ class SeriesDetailScreen extends StatelessWidget {
                     PopupMenuItem(
                       enabled: !selectionBusy,
                       value: () => onToggleRead(current),
-                      child: Text(current.isRead ? '标记本卷为未读' : '标记本卷为已读'),
+                      child: Text(
+                        current.isRead ? tr('标记本卷为未读') : tr('标记本卷为已读'),
+                      ),
                     ),
                     PopupMenuItem(
                       enabled: !selectionBusy && unread.isNotEmpty,
                       value: () => markRead(unread),
-                      child: const Text('标记全部为已读'),
+                      child: Text(tr('标记全部为已读')),
                     ),
                   ],
                   if (toggleSelection != null || selectingVolumes) ...[
@@ -928,7 +944,7 @@ class SeriesDetailScreen extends StatelessWidget {
                     PopupMenuItem(
                       enabled: toggleSelection != null,
                       value: toggleSelection,
-                      child: Text(selectingVolumes ? '退出多选' : '多选卷册'),
+                      child: Text(selectingVolumes ? tr('退出多选') : tr('多选卷册')),
                     ),
                   ],
                 ],
@@ -1112,7 +1128,7 @@ class SeriesDetailScreen extends StatelessWidget {
         : cinematic
         ? [
             actionMenu(
-              '更多操作',
+              tr('更多操作'),
               'ellipsis',
               CupertinoIcons.ellipsis,
               (menuContext) => [
@@ -1121,7 +1137,7 @@ class SeriesDetailScreen extends StatelessWidget {
                 if (moveCommand case final command?) command.item(menuContext),
                 if (manageBackground case final manage?)
                   LibraryMenuCommand(
-                    '作品背景…',
+                    tr('作品背景…'),
                     CupertinoIcons.photo_on_rectangle,
                     manage,
                   ).item(menuContext),
@@ -1165,7 +1181,7 @@ class SeriesDetailScreen extends StatelessWidget {
                 ],
                 const PopupMenuDivider(),
                 LibraryMenuCommand(
-                  '经典详情',
+                  tr('经典详情'),
                   CupertinoIcons.sidebar_left,
                   () => _saveDisplaySetting(
                     context,
@@ -1180,14 +1196,14 @@ class SeriesDetailScreen extends StatelessWidget {
           ]
         : [
             actionMenu(
-              '作品资料',
+              tr('作品资料'),
               'info.circle',
               CupertinoIcons.info_circle,
               workMenuItems,
               iconOnly: true,
             ),
             actionMenu(
-              '复制链接',
+              tr('复制链接'),
               'link',
               CupertinoIcons.link,
               linkMenuItems,
@@ -1360,10 +1376,10 @@ class SeriesDetailScreen extends StatelessWidget {
             key: ValueKey((summary.series.id, scopeKey)),
             documents: documents,
             selectAllLabel: showSections
-                ? '全选本栏'
+                ? tr('全选本栏')
                 : editionFilter.isAll
-                ? '全选'
-                : '全选筛选结果',
+                ? tr('全选')
+                : tr('全选筛选结果'),
             onRename: onRenameVolumes,
             onCrop: onCropVolumes,
             onQueue: onQueueVolumes,
@@ -1430,19 +1446,21 @@ class SeriesDetailScreen extends StatelessWidget {
                         children: [
                           Text(
                             readingHome || summary.documents.isEmpty
-                                ? '这部作品暂无登记文件。'
+                                ? tr('这部作品暂无登记文件。')
                                 : editionFilter.isInverted
-                                ? '反选后暂无卷册。'
+                                ? tr('反选后暂无卷册。')
                                 : editionFilter.tags.length > 1
-                                ? '没有同时符合所选标签的卷册。'
-                                : '「${editionFilter.label}」中暂无文件。',
+                                ? tr('没有同时符合所选标签的卷册。')
+                                : trf('「{label}」中暂无文件。', {
+                                    'label': editionFilter.label,
+                                  }),
                           ),
                           if (!readingHome && !editionFilter.isAll)
                             TextButton(
                               onPressed: () => onEditionFilterChanged(
                                 const SeriesEditionFilter.all(),
                               ),
-                              child: const Text('显示全部版本'),
+                              child: Text(tr('显示全部版本')),
                             ),
                         ],
                       ),
@@ -1701,7 +1719,7 @@ class SeriesDetailScreen extends StatelessWidget {
                                   bottom: CNSpace.lg,
                                 ),
                                 child: SeriesWorkspaceHeading(
-                                  title: '卷册与资源',
+                                  title: tr('卷册与资源'),
                                   trailing: workspaceMenu,
                                 ),
                               ),
@@ -2029,7 +2047,7 @@ class SeriesDetailScreen extends StatelessWidget {
           ? _phoneToolbar(context, palette, actions)
           : iPadWorkspace
           ? AppBar(
-              title: const Text('隐私空间'),
+              title: Text(tr('隐私空间')),
               actions: [
                 ...actions,
                 const SizedBox(width: CNSpace.xs),
@@ -2060,7 +2078,7 @@ class SeriesDetailScreen extends StatelessWidget {
                 backgroundColor: Colors.transparent,
                 actions: actions,
                 title: Text(
-                  '作品详情',
+                  tr('作品详情'),
                   style: TextStyle(fontSize: 13, color: palette.textSecondary),
                 ),
               ),
@@ -2128,7 +2146,7 @@ class SeriesDetailScreen extends StatelessWidget {
                         sourceActions: sourceCommands.isEmpty
                             ? null
                             : actionMenu(
-                                '资料来源',
+                                tr('资料来源'),
                                 'globe',
                                 CupertinoIcons.globe,
                                 sourceMenuItems,
@@ -2154,7 +2172,7 @@ class SeriesDetailScreen extends StatelessWidget {
                                       CrossAxisAlignment.stretch,
                                   children: [
                                     SeriesWorkspaceHeading(
-                                      title: '笔记与记录',
+                                      title: tr('笔记与记录'),
                                       trailing: workspaceMenu,
                                     ),
                                     const SizedBox(height: CNSpace.lg),
@@ -2167,7 +2185,7 @@ class SeriesDetailScreen extends StatelessWidget {
                                     if (personalActivity != null) ...[
                                       const SizedBox(height: CNSpace.xl),
                                       Text(
-                                        '阅读与感受',
+                                        tr('阅读与感受'),
                                         style: CNTypography.headline.copyWith(
                                           color: palette.textPrimary,
                                         ),
@@ -2192,18 +2210,24 @@ class SeriesDetailScreen extends StatelessWidget {
               child: fullSeries
                   ? CNEmptyState(
                       title: summary.series.title,
-                      description: '这部作品暂无登记文件。',
+                      description: tr('这部作品暂无登记文件。'),
                       action: relatedLinks,
                     )
                   : Center(
                       child: Column(
                         mainAxisSize: MainAxisSize.min,
                         children: [
-                          Text('「${storageScope ?? '当前书架'}」中已没有这部作品的文件。'),
+                          Text(
+                            trf('「{scope}」中已没有这部作品的文件。', {
+                              'scope': storageScope != null
+                                  ? tr(storageScope!)
+                                  : tr('当前书架'),
+                            }),
+                          ),
                           const SizedBox(height: 12),
                           TextButton(
                             onPressed: () => Navigator.pop(context),
-                            child: const Text('返回书架'),
+                            child: Text(tr('返回书架')),
                           ),
                         ],
                       ),
@@ -2242,7 +2266,7 @@ class SeriesDetailScreen extends StatelessWidget {
                   start: 16,
                   child: CNGlassCapsule(
                     child: IconButton(
-                      tooltip: '返回',
+                      tooltip: tr('返回'),
                       onPressed: () => Navigator.maybePop(context),
                       style: seriesVolumeTouchStyle(context),
                       icon: const CNSystemSymbol(
@@ -2268,7 +2292,7 @@ class SeriesDetailScreen extends StatelessWidget {
                   child: Semantics(
                     header: true,
                     child: Text(
-                      '作品详情',
+                      tr('作品详情'),
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
                       style: CNTypography.title.copyWith(
@@ -2395,20 +2419,26 @@ class SeriesDetailScreen extends StatelessWidget {
     )?.year;
     final publicationCount = readingSummary.publicationCount;
     final publicationUnit = switch (section) {
-      PublicationSection.main => '卷',
-      PublicationSection.special => '篇特辑',
-      PublicationSection.artbook => '本画集',
-      PublicationSection.reference => '项资料',
+      PublicationSection.main => tr('卷'),
+      PublicationSection.special => tr('篇特辑'),
+      PublicationSection.artbook => tr('本画集'),
+      PublicationSection.reference => tr('项资料'),
     };
     final fileCount = readingSummary.documents.length;
     final localFileCount = readingSummary.documents
         .where((entry) => storage.availableLocal.contains(entry.document.id))
         .length;
     final facts = [
-      if (year != null) '$year 年',
-      if (publicationCount > 0) '馆藏 $publicationCount $publicationUnit',
-      if (showResourceCounts && fileCount != publicationCount) '$fileCount 个资源',
-      if (showResourceCounts && localFileCount > 0) '$localFileCount 个本机可读',
+      if (year != null) trf('{year} 年', {'year': year}),
+      if (publicationCount > 0)
+        trf('馆藏 {count} {unit}', {
+          'count': publicationCount,
+          'unit': publicationUnit,
+        }),
+      if (showResourceCounts && fileCount != publicationCount)
+        trf('{count} 个资源', {'count': fileCount}),
+      if (showResourceCounts && localFileCount > 0)
+        trf('{count} 个本机可读', {'count': localFileCount}),
     ];
     final palette = CNPalette.of(context);
     final credits = model != null
@@ -2511,8 +2541,12 @@ class SeriesDetailScreen extends StatelessWidget {
         Flexible(
           child: Text(
             '${date.month}/${date.day} $time$editionSuffix',
-            semanticsLabel:
-                '上次阅读 ${date.month} 月 ${date.day} 日 $time$editionSuffix',
+            semanticsLabel: trf('上次阅读 {month} 月 {day} 日 {time}{edition}', {
+              'month': date.month,
+              'day': date.day,
+              'time': time,
+              'edition': editionSuffix,
+            }),
             style: CNTypography.caption.copyWith(color: color),
           ),
         ),
@@ -2533,10 +2567,7 @@ class SeriesDetailScreen extends StatelessWidget {
     } catch (_) {
       cnShowNotice(
         context,
-        const CNNotice(
-          title: '显示设置未能保存，请检查本机存储权限后重试。',
-          kind: CNNoticeKind.error,
-        ),
+        CNNotice(title: tr('显示设置未能保存，请检查本机存储权限后重试。'), kind: CNNoticeKind.error),
         replaceCurrent: true,
       );
     }
@@ -2682,7 +2713,7 @@ class SeriesDetailScreen extends StatelessWidget {
         onVolumeGroupChanged(groups[index].entries.first.document.id);
     Widget groupMenu() => SeriesVolumeMenuButton<int>(
       key: const ValueKey('series-group-menu'),
-      tooltip: '选择卷册范围',
+      tooltip: tr('选择卷册范围'),
       symbol: 'number.square',
       icon: CupertinoIcons.number_square,
       initialValue: activeGroup,
@@ -2702,8 +2733,8 @@ class SeriesDetailScreen extends StatelessWidget {
         !showSections && section != null && section != PublicationSection.main
             ? section.label
             : readingHome
-            ? '卷册'
-            : '卷册列表',
+            ? tr('卷册')
+            : tr('卷册列表'),
         key: const ValueKey('series-volume-list-heading'),
         maxLines: 1,
         overflow: TextOverflow.ellipsis,
@@ -2727,16 +2758,18 @@ class SeriesDetailScreen extends StatelessWidget {
           if (linkedGroup != null)
             SeriesVolumeMenuButton<SeriesEditionFilter>(
               key: const ValueKey('series-reading-edition-menu'),
-              tooltip: '切换阅读版本',
+              tooltip: tr('切换阅读版本'),
               symbol: 'doc.on.doc',
               icon: CupertinoIcons.doc_on_doc,
               itemBuilder: (_) => [
                 PopupMenuItem(
                   value: const SeriesEditionFilter.all(),
                   child: Text(
-                    storageScope == '画集' || storageScope == '轻小说'
-                        ? '恢复阅读首页原设置'
-                        : '自动选择（优先台版）',
+                    storageScope == '画集' ||
+                            storageScope ==
+                                '轻小说' // l10n-ignore
+                        ? tr('恢复阅读首页原设置')
+                        : tr('自动选择（优先台版）'),
                   ),
                 ),
                 const PopupMenuDivider(),
@@ -2745,7 +2778,10 @@ class SeriesDetailScreen extends StatelessWidget {
                     value: group,
                     checked: group == linkedGroup,
                     child: Text(
-                      '${group.label} · ${editionCatalog.counts[group]} 个文件',
+                      trf('{label} · {count} 个文件', {
+                        'label': group.label,
+                        'count': editionCatalog.counts[group],
+                      }),
                     ),
                   ),
               ],
@@ -2789,7 +2825,7 @@ class SeriesDetailScreen extends StatelessWidget {
           ? null
           : IconButton(
               key: const ValueKey('series-reading-all-volumes'),
-              tooltip: '全部卷册',
+              tooltip: tr('全部卷册'),
               onPressed: onManageResources,
               style: mac
                   ? macLibraryIconStyle(context, size: const Size.square(28))
@@ -2835,7 +2871,10 @@ class SeriesDetailScreen extends StatelessWidget {
                       preferredReadingEdition != null &&
                       readingEdition?.key != preferredReadingEdition)
               Text(
-                '原选版本当前不可用，暂显示${linkedGroup?.label ?? readingEdition?.label ?? '可用版本'}。',
+                trf('原选版本当前不可用，暂显示{label}。', {
+                  'label':
+                      linkedGroup?.label ?? readingEdition?.label ?? tr('可用版本'),
+                }),
                 key: const ValueKey('series-reading-edition-fallback'),
                 style: CNTypography.caption.copyWith(
                   color: palette.textSecondary,
@@ -2884,7 +2923,7 @@ class SeriesDetailScreen extends StatelessWidget {
               const <LibraryEntry>[];
     final metadataCommand =
         editorial != null && editorial.supported && summary.documents.isNotEmpty
-        ? LibraryMenuCommand('卷册资料…', CupertinoIcons.doc_text, () {
+        ? LibraryMenuCommand(tr('卷册资料…'), CupertinoIcons.doc_text, () {
             if (context.mounted) {
               unawaited(
                 editorial.openSeries(
@@ -2899,14 +2938,14 @@ class SeriesDetailScreen extends StatelessWidget {
     final batchCommands = [
       if (editorial?.supported == true && editionEntries.isNotEmpty)
         LibraryMenuCommand(
-          '批量补全卷册资料…',
+          tr('批量补全卷册资料…'),
           CupertinoIcons.doc_on_doc,
           () =>
               unawaited(editorial!.openBatchMetadata(context, editionEntries)),
         ),
       if (onBatchEdition case final batch?)
         LibraryMenuCommand(
-          '批量设置版本…',
+          tr('批量设置版本…'),
           CupertinoIcons.doc_on_doc,
           () => batch({
             if (groups.isNotEmpty && (groups.length > 1 || showSections))
@@ -2916,19 +2955,21 @@ class SeriesDetailScreen extends StatelessWidget {
         ),
       if (onFillDirectoryEditions != null)
         LibraryMenuCommand(
-          fillingDirectoryEditions ? '正在识别目录版别…' : '从目录补齐全系列版别',
+          fillingDirectoryEditions ? tr('正在识别目录版别…') : tr('从目录补齐全系列版别'),
           CupertinoIcons.folder,
           fillingDirectoryEditions ? null : onFillDirectoryEditions,
         ),
       if (onFillMangaTag != null && summary.documents.isNotEmpty)
         LibraryMenuCommand(
-          fillingMangaTag ? '正在读取全系列 MangaTag 侧车…' : '从 MangaTag 补齐全系列资料',
+          fillingMangaTag
+              ? tr('正在读取全系列 MangaTag 侧车…')
+              : tr('从 MangaTag 补齐全系列资料'),
           CupertinoIcons.doc_text,
           fillingMangaTag ? null : onFillMangaTag,
         ),
       if (onRepairCovers != null && summary.documents.isNotEmpty)
         LibraryMenuCommand(
-          repairingCovers ? '正在补齐全系列卷册封面…' : '补齐全系列卷册封面',
+          repairingCovers ? tr('正在补齐全系列卷册封面…') : tr('补齐全系列卷册封面'),
           CupertinoIcons.arrow_clockwise,
           repairingCovers ? null : onRepairCovers,
         ),
@@ -2937,7 +2978,7 @@ class SeriesDetailScreen extends StatelessWidget {
 
     Widget batchTool() => SeriesVolumeMenuButton<LibraryMenuCommand>(
       key: const ValueKey('series-volume-batch-tools'),
-      tooltip: '卷册管理',
+      tooltip: tr('卷册管理'),
       symbol: 'wrench.and.screwdriver',
       icon: CupertinoIcons.wrench,
       itemBuilder: (context) => [
@@ -2956,7 +2997,7 @@ class SeriesDetailScreen extends StatelessWidget {
         if (includeBatch && hasManagement) batchTool(),
         IconButton(
           key: const ValueKey('series-volume-view-toggle'),
-          tooltip: gallery ? '切换到卷册列表' : '切换到卷册画廊',
+          tooltip: gallery ? tr('切换到卷册列表') : tr('切换到卷册画廊'),
           style: mac
               ? macLibraryIconStyle(context, size: const Size.square(32))
               : touch
@@ -2976,7 +3017,7 @@ class SeriesDetailScreen extends StatelessWidget {
         ),
         SeriesVolumeMenuButton<Object>(
           key: const ValueKey('series-display-settings'),
-          tooltip: '卷册显示设置',
+          tooltip: tr('卷册显示设置'),
           symbol: 'slider.horizontal.3',
           icon: CupertinoIcons.slider_horizontal_3,
           onSelected: (value) => _saveDisplaySetting(context, () {
@@ -3013,7 +3054,7 @@ class SeriesDetailScreen extends StatelessWidget {
               CNCheckedMenuItem(
                 value: size,
                 checked: preferences.seriesVolumesPerPage == size,
-                child: Text('每页 $size 卷'),
+                child: Text(trf('每页 {count} 卷', {'count': size})),
               ),
           ],
         ),
@@ -3027,7 +3068,7 @@ class SeriesDetailScreen extends StatelessWidget {
         if (groups.length > 1) ...[
           groupMenu(),
           IconButton(
-            tooltip: '上一组卷册',
+            tooltip: tr('上一组卷册'),
             padding: EdgeInsets.zero,
             visualDensity: touch
                 ? VisualDensity.standard
@@ -3053,7 +3094,7 @@ class SeriesDetailScreen extends StatelessWidget {
             ),
           ),
           IconButton(
-            tooltip: '下一组卷册',
+            tooltip: tr('下一组卷册'),
             padding: EdgeInsets.zero,
             visualDensity: touch
                 ? VisualDensity.standard
@@ -3141,7 +3182,7 @@ class SeriesDetailScreen extends StatelessWidget {
             Padding(
               padding: const EdgeInsets.only(top: 4, bottom: 6),
               child: Text(
-                '仅显示「$storageScope」中的文件',
+                trf('仅显示「{scope}」中的文件', {'scope': tr(storageScope!)}),
                 style: TextStyle(fontSize: 12, color: palette.textSecondary),
               ),
             ),
@@ -3198,13 +3239,13 @@ class SeriesDetailScreen extends StatelessWidget {
                 children: [
                   if (editionFilter.isInverted)
                     Text(
-                      '排除',
+                      tr('排除'),
                       style: CNTypography.caption.copyWith(
                         color: palette.textSecondary,
                       ),
                     ),
                   if (editionFilter.isUntagged)
-                    const EditionTag(label: '未标注')
+                    EditionTag(label: tr('未标注'))
                   else
                     for (final label in editionFilter.tags)
                       EditionTag(label: label),
@@ -3213,13 +3254,15 @@ class SeriesDetailScreen extends StatelessWidget {
                     onPressed: () =>
                         onEditionFilterChanged(editionFilter.inverted()),
                     style: filterActionStyle,
-                    child: Text(editionFilter.isInverted ? '取消反选' : '反选版本'),
+                    child: Text(
+                      editionFilter.isInverted ? tr('取消反选') : tr('反选版本'),
+                    ),
                   ),
                   TextButton(
                     onPressed: () =>
                         onEditionFilterChanged(const SeriesEditionFilter.all()),
                     style: filterActionStyle,
-                    child: const Text('清除筛选'),
+                    child: Text(tr('清除筛选')),
                   ),
                 ],
               ),
@@ -3235,7 +3278,7 @@ class SeriesDetailScreen extends StatelessWidget {
     final inShelf = seriesShelves.isNotEmpty;
     return CNPopupMenuButton<VoidCallback>(
       position: PopupMenuPosition.under,
-      tooltip: inShelf ? '已收藏到书架（点击管理）' : '收藏到书架',
+      tooltip: inShelf ? tr('已收藏到书架（点击管理）') : tr('收藏到书架'),
       icon: CNSystemSymbol(
         inShelf ? 'books.vertical.fill' : 'books.vertical',
         fallback: inShelf
@@ -3266,10 +3309,10 @@ class SeriesDetailScreen extends StatelessWidget {
       value: onCreateShelf,
       height: CNTheme.usesTouchLayout(context) ? 44 : 30,
       padding: const EdgeInsets.symmetric(horizontal: 12),
-      child: const Row(
+      child: Row(
         children: [
-          SizedBox(width: 22, child: Icon(CupertinoIcons.plus, size: 15)),
-          Text('新建书架…'),
+          const SizedBox(width: 22, child: Icon(CupertinoIcons.plus, size: 15)),
+          Text(tr('新建书架…')),
         ],
       ),
     ),

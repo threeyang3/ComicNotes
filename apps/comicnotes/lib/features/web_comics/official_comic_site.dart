@@ -1,3 +1,5 @@
+import 'package:comicnotes_l10n/comicnotes_l10n.dart';
+
 enum OfficialComicSite {
   copyMangaCn('拷贝漫画（国内）', 'www.copy4000.com', {
     'www.copy4000.com',
@@ -17,8 +19,9 @@ enum OfficialComicSite {
     'www.twbzmg.com',
   });
 
-  const OfficialComicSite(this.title, this.homeHost, this.hosts);
-  final String title, homeHost;
+  const OfficialComicSite(this._title, this.homeHost, this.hosts);
+  final String _title, homeHost;
+  String get title => tr(_title);
   final Set<String> hosts;
   bool get isCopyManga => this == copyManga || this == copyMangaCn;
 
@@ -44,7 +47,7 @@ enum OfficialComicSite {
       isHome(uri) || isSearch(uri) || workPage(uri) != null;
 
   static final _japaneseCategory = RegExp(
-    r'^(?:(?:地[區区]|原[產产]地|分[類类])\s*[:：]\s*|推薦|推荐|熱門|热门)?(?:日漫|日本(?:漫[畫画])?)$',
+    r'^(?:(?:地[區区]|原[產产]地|分[類类])\s*[:：]\s*|推薦|推荐|熱門|热门)?(?:日漫|日本(?:漫[畫画])?)$', // l10n-ignore
   );
   static bool isJapaneseCategory(String label) =>
       _japaneseCategory.hasMatch(label.trim());

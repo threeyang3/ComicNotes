@@ -6,6 +6,7 @@ import 'package:path/path.dart' as p;
 
 import 'local_file_data_source.dart';
 import 'source_exception.dart';
+import 'package:comicnotes_l10n/comicnotes_l10n.dart';
 
 typedef _FileVersion = ({int size, int modified, int changed});
 
@@ -34,9 +35,9 @@ class LocalFileFingerprintCache {
       final current = await FileStat.stat(path);
       if (current.type != FileSystemEntityType.file ||
           _version(current) != version) {
-        throw const SourceException(
+        throw SourceException(
           kind: SourceErrorKind.integrity,
-          message: '漫画文件在打开期间已变化，请重试。',
+          message: tr('漫画文件在打开期间已变化，请重试。'),
           retryable: true,
         );
       }

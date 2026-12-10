@@ -3,6 +3,7 @@ import 'dart:typed_data';
 import 'dart:ui' as ui;
 
 import 'package:comicnotes_design/comicnotes_design.dart';
+import 'package:comicnotes_l10n/comicnotes_l10n.dart';
 import 'package:flutter/material.dart';
 
 import '../covers/cover_crop_preview.dart';
@@ -98,7 +99,10 @@ class _SeriesBackgroundCropDialogState
     );
     return CNDialog(
       maxWidth: 800,
-      title: Text('裁剪作品背景 · ${widget.title}', maxLines: 2),
+      title: Text(
+        trf('裁剪作品背景 · {title}', {'title': widget.title}),
+        maxLines: 2,
+      ),
       content: SizedBox(
         width: 720,
         child: Column(
@@ -133,7 +137,7 @@ class _SeriesBackgroundCropDialogState
             if (_loadFailed) ...[
               const SizedBox(height: CNSpace.sm),
               Text(
-                '无法载入背景图片。',
+                tr('无法载入背景图片。'),
                 style: TextStyle(color: Theme.of(context).colorScheme.error),
               ),
               TextButton(
@@ -141,12 +145,12 @@ class _SeriesBackgroundCropDialogState
                   setState(() => _loadFailed = false);
                   _load();
                 },
-                child: const Text('重新载入'),
+                child: Text(tr('重新载入')),
               ),
             ] else if (source != null) ...[
               const SizedBox(height: CNSpace.sm),
               Text(
-                '拖动选区调整位置，拖动四角缩放。选区比例与阅读首页一致。',
+                tr('拖动选区调整位置，拖动四角缩放。选区比例与阅读首页一致。'),
                 style: CNTypography.caption.copyWith(
                   color: palette.textSecondary,
                 ),
@@ -159,7 +163,7 @@ class _SeriesBackgroundCropDialogState
                   CupertinoIcons.arrow_counterclockwise,
                   size: 16,
                 ),
-                label: const Text('重置选区'),
+                label: Text(tr('重置选区')),
               ),
             ],
           ],
@@ -168,14 +172,14 @@ class _SeriesBackgroundCropDialogState
       actions: [
         TextButton(
           onPressed: () => Navigator.of(context).pop(),
-          child: const Text('取消'),
+          child: Text(tr('取消')),
         ),
         FilledButton(
           key: const ValueKey('series-background-crop-preview'),
           onPressed: crop == null
               ? null
               : () => Navigator.of(context).pop(crop.intersect(_imageBounds)),
-          child: const Text('查看预览'),
+          child: Text(tr('查看预览')),
         ),
       ],
     );
@@ -215,7 +219,7 @@ Rect _viewportCrop(Size image, double aspectRatio, [Rect? initialCrop]) {
 
 Future<({ui.Image image, Size size})> _decodeSource(Uint8List bytes) async {
   if (bytes.isEmpty || bytes.length > SeriesBackgroundStore.maxInputBytes) {
-    throw const FormatException('背景图片大小无效');
+    throw FormatException(tr('背景图片大小无效'));
   }
   final buffer = await ui.ImmutableBuffer.fromUint8List(bytes);
   ui.ImageDescriptor? descriptor;
@@ -229,7 +233,7 @@ Future<({ui.Image image, Size size})> _decodeSource(Uint8List bytes) async {
         width > SeriesBackgroundStore.maxSourceEdge ||
         height > SeriesBackgroundStore.maxSourceEdge ||
         width * height > SeriesBackgroundStore.maxSourcePixels) {
-      throw const FormatException('背景图片尺寸过大');
+      throw FormatException(tr('背景图片尺寸过大'));
     }
     final scale = math.min(
       1.0,

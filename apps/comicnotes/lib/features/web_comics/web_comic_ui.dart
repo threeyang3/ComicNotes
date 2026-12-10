@@ -2,6 +2,7 @@ import 'package:comicnotes_design/comicnotes_design.dart';
 import 'package:flutter/material.dart';
 
 import '../library/library_macos_chrome.dart';
+import 'package:comicnotes_l10n/comicnotes_l10n.dart';
 
 // The first frame after selecting a source belongs to its native page,
 // including while the source is still starting.
@@ -38,4 +39,4 @@ PreferredSizeWidget webComicBar(
 }
 
 String webComicError(Object error) =>
-    error is FormatException ? error.message : '书源未能完成请求，请检查网络或更新书源后重试。';
+    error is FormatException ? error.message : tr('书源未能完成请求，请检查网络或更新书源后重试。');

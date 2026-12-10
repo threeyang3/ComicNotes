@@ -2,6 +2,7 @@ import 'dart:collection';
 import 'dart:convert';
 
 import 'package:comicnotes_core/comicnotes_core.dart';
+import 'package:comicnotes_l10n/comicnotes_l10n.dart';
 import 'package:sqlite3/sqlite3.dart';
 
 import '../sync/reading_data_versions.dart';
@@ -212,9 +213,9 @@ class EpubReaderStateStore {
       _persistence?.restore(this);
       _hasDatabaseSnapshot = _persistence != null;
     } on FormatException {
-      _storageError = 'EPUB 阅读资料无法读取，已保留原资料。';
+      _storageError = tr('EPUB 阅读资料无法读取，已保留原资料。');
     } on SqliteException {
-      _storageError = 'EPUB 阅读资料无法读取，请检查本机存储。';
+      _storageError = tr('EPUB 阅读资料无法读取，请检查本机存储。');
     }
   }
 
@@ -306,7 +307,7 @@ class EpubReaderStateStore {
         }
         _sync = restored;
       } on FormatException {
-        _syncError = 'EPUB 同步修订无法读取，已保留原资料，请先恢复有效备份。';
+        _syncError = tr('EPUB 同步修订无法读取，已保留原资料，请先恢复有效备份。');
         _unreadSync = raw;
       }
     }
@@ -427,7 +428,7 @@ class EpubReaderStateStore {
     );
     if (current.bookmarks.length >= maximumBookmarksPerDocument ||
         total >= maximumBookmarks) {
-      throw StateError('书签数量已达到上限，请先删除不再需要的书签。');
+      throw StateError(tr('书签数量已达到上限，请先删除不再需要的书签。'));
     }
     final bookmark = EpubReaderBookmark(
       id: generateUuidV4(),
@@ -544,14 +545,14 @@ class EpubReaderStateStore {
       final mark = EpubReaderBookmark.tryFromJson(row.value)!;
       if (++totalBookmarks > maximumBookmarks ||
           current.bookmarks.length >= maximumBookmarksPerDocument) {
-        throw const FormatException('同步书签超过本机上限，未删除已有书签。');
+        throw FormatException(tr('同步书签超过本机上限，未删除已有书签。'));
       }
       documents[key] = current.copyWith(
         bookmarks: [...current.bookmarks, mark],
       );
     }
     if (documents.length > maximumDocuments) {
-      throw const FormatException('同步书签文档超过本机上限，未删除已有书签。');
+      throw FormatException(tr('同步书签文档超过本机上限，未删除已有书签。'));
     }
     locations.sort((a, b) {
       final time = b.updatedAt.compareTo(a.updatedAt);
@@ -577,7 +578,9 @@ class EpubReaderStateStore {
     }
     merged = merged.retainLocations(retained);
     return () {
-      if (!identical(_sync, previous)) throw StateError('EPUB 阅读资料已更新，请重试同步。');
+      if (!identical(_sync, previous)) {
+        throw StateError(tr('EPUB 阅读资料已更新，请重试同步。'));
+      }
       _commit(_settings, LinkedHashMap.of(documents), sync: merged);
       return true;
     };
@@ -614,7 +617,7 @@ class EpubReaderStateStore {
 
   _EpubDocumentState _record(String id, String fingerprint) {
     if (!_validIdentifier(id) || !_validIdentifier(fingerprint)) {
-      throw ArgumentError('需要有效的 EPUB 文档和版本标识。');
+      throw ArgumentError(tr('需要有效的 EPUB 文档和版本标识。'));
     }
     return _documents[_key(id, fingerprint)] ??
         _EpubDocumentState(documentId: id, fingerprint: fingerprint);
@@ -639,7 +642,7 @@ class EpubReaderStateStore {
           .where((entry) => entry.value.bookmarks.isEmpty)
           .firstOrNull;
       if (disposable == null) {
-        throw StateError('已保存的 EPUB 书签文档过多，请先清理不再需要的书签。');
+        throw StateError(tr('已保存的 EPUB 书签文档过多，请先清理不再需要的书签。'));
       }
       evicted = next.remove(disposable.key);
     }
@@ -698,7 +701,7 @@ class EpubReaderStateStore {
 
   static EpubReaderLocation _requireLocation(EpubReaderLocation value) {
     final safe = EpubReaderLocation.tryFromJson(value.toJson());
-    if (safe == null) throw ArgumentError('EPUB 阅读位置无效。');
+    if (safe == null) throw ArgumentError(tr('EPUB 阅读位置无效。'));
     return safe;
   }
 }
@@ -739,7 +742,9 @@ String _bookmarkTitle(Object? value, EpubReaderLocation location) {
   final title = value is String
       ? value.replaceAll(RegExp(r'[\x00-\x1f\x7f]'), ' ').trim()
       : '';
-  if (title.isEmpty) return '阅读位置 ${location.spineIndex + 1}';
+  if (title.isEmpty) {
+    return trf('阅读位置 {index}', {'index': location.spineIndex + 1});
+  }
   return String.fromCharCodes(title.runes.take(160));
 }
 

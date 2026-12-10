@@ -481,9 +481,9 @@ void main() {
       ),
       findsOneWidget,
     );
-    expect(find.text('继续阅读'), findsOneWidget);
+    expect(find.text('重新阅读'), findsOneWidget);
 
-    await tester.tap(find.text('继续阅读'));
+    await tester.tap(find.text('重新阅读'));
     await tester.pumpAndSettle();
     await tester.pump();
     // Stable PageId wins over the stale persisted index.

@@ -1,5 +1,6 @@
 import 'package:comicnotes_core/comicnotes_core.dart';
 import 'package:comicnotes_design/comicnotes_design.dart';
+import 'package:comicnotes_l10n/comicnotes_l10n.dart';
 import 'package:comicnotes_library/comicnotes_library.dart';
 import 'package:flutter/material.dart';
 
@@ -17,9 +18,9 @@ extension SeriesSummaryPublicationStatus on SeriesSummary {
 
 extension PublicationStatusLabel on PublicationStatus {
   String get label => switch (this) {
-    PublicationStatus.unknown => '未知',
-    PublicationStatus.ongoing => '连载中',
-    PublicationStatus.completed => '已完结',
+    PublicationStatus.unknown => tr('未知'),
+    PublicationStatus.ongoing => tr('连载中'),
+    PublicationStatus.completed => tr('已完结'),
   };
 }
 
@@ -29,8 +30,9 @@ enum LibraryPublicationFilter {
   completed('已完结'),
   unknown('连载状态未知');
 
-  const LibraryPublicationFilter(this.label);
-  final String label;
+  const LibraryPublicationFilter(this._label);
+  final String _label;
+  String get label => tr(_label);
 
   bool includes(Series series) => switch (this) {
     all => true,
@@ -56,9 +58,9 @@ class PublicationStatusBadge extends StatelessWidget {
   Widget build(BuildContext context) {
     final palette = CNPalette.of(context);
     final label = showPrefix
-        ? '连载状态：${status.label}'
+        ? trf('连载状态：{status}', {'status': status.label})
         : status == PublicationStatus.unknown
-        ? '状态未知'
+        ? tr('状态未知')
         : status.label;
     final color = switch (status) {
       PublicationStatus.unknown => palette.textSecondary,
@@ -85,7 +87,7 @@ class PublicationStatusBadge extends StatelessWidget {
           }
         : color;
     return Semantics(
-      label: '连载状态：${status.label}',
+      label: trf('连载状态：{status}', {'status': status.label}),
       excludeSemantics: true,
       child: DecoratedBox(
         decoration: BoxDecoration(

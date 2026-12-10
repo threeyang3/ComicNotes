@@ -1,4 +1,5 @@
 import 'package:comicnotes_core/comicnotes_core.dart';
+import 'package:comicnotes_l10n/comicnotes_l10n.dart';
 import 'package:comicnotes_library/comicnotes_library.dart';
 
 import '../library/edition_tags.dart'
@@ -268,11 +269,11 @@ String readerVolumeDetails(
   if (includeTitle) publicationFullName(entry),
   if (includeFormat) entry.document.format.name.toUpperCase(),
   switch (entry.replica) {
-    null => '读取位置待确认',
+    null => tr('读取位置待确认'),
     final replica when replica.availability != DocumentAvailability.available =>
-      '当前副本暂不可用',
-    final replica when replica.kind == DocumentReplicaKind.remote => '远程副本',
-    _ => '本地副本',
+      tr('当前副本暂不可用'),
+    final replica when replica.kind == DocumentReplicaKind.remote => tr('远程副本'),
+    _ => tr('本地副本'),
   },
 ].join(' · ');
 

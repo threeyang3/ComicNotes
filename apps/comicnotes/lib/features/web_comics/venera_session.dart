@@ -10,6 +10,7 @@ import 'package:html/dom.dart';
 import 'package:html/parser.dart' as html;
 
 import 'web_comic_http.dart';
+import 'package:comicnotes_l10n/comicnotes_l10n.dart';
 
 /// A selected source gets one worker and one JS heap. Browsing the library
 /// and listing installed source names never start this worker.
@@ -60,7 +61,7 @@ class VeneraSession {
       }
     } else {
       final error = FormatException(
-        message is List ? message.first.toString() : '书源会话已结束。',
+        message is List ? message.first.toString() : tr('书源会话已结束。'),
       );
       if (!_ready.isCompleted) _ready.completeError(error);
       _failPending(error);
@@ -70,7 +71,7 @@ class VeneraSession {
 
   Future<Object?> call(String method, [List args = const []]) async {
     final port = await _ready.future;
-    if (_closed) throw StateError('书源会话已结束。');
+    if (_closed) throw StateError(tr('书源会话已结束。'));
     final id = _next++;
     final reply = _pending[id] = Completer<Object?>();
     port.send([id, method, args]);
@@ -78,7 +79,7 @@ class VeneraSession {
       return await reply.future.timeout(const Duration(seconds: 40));
     } on TimeoutException {
       close();
-      throw const FormatException('书源运行超时，请返回并重新打开。');
+      throw FormatException(tr('书源运行超时，请返回并重新打开。'));
     } finally {
       _pending.remove(id);
     }
@@ -94,7 +95,7 @@ class VeneraSession {
   void close() {
     if (_closed) return;
     _closed = true;
-    _failPending(StateError('书源会话已结束。'));
+    _failPending(StateError(tr('书源会话已结束。')));
     if (_stop case final stop?) {
       stop.send(null);
     } else {
@@ -119,7 +120,7 @@ void _run((SendPort, String, String) input) async {
   final nodes = <int, ({Element element, int document})>{};
   var nextNode = 0;
   int addNode(Element element, int document) {
-    if (nodes.length >= 30000) throw const FormatException('网页太大。');
+    if (nodes.length >= 30000) throw FormatException(tr('网页太大。'));
     final id = nextNode++;
     nodes[id] = (element: element, document: document);
     return id;
@@ -136,7 +137,7 @@ void _run((SendPort, String, String) input) async {
       return null;
     }
     final entry = nodes[id];
-    if (entry == null) throw const FormatException('网页已关闭。');
+    if (entry == null) throw FormatException(tr('网页已关闭。'));
     final e = entry.element;
     int node(Element child) => addNode(child, entry.document);
     return switch (args['action']) {
@@ -151,7 +152,7 @@ void _run((SendPort, String, String) input) async {
         null => null,
       },
       'all' => e.querySelectorAll(value).map(node).toList(),
-      _ => throw const FormatException('不支持此网页操作。'),
+      _ => throw FormatException(tr('不支持此网页操作。')),
     };
   });
   js.onMessage('request', (dynamic args) async {
@@ -180,7 +181,7 @@ void _run((SendPort, String, String) input) async {
       multiLine: true,
     ).firstMatch(source)?.group(1);
     if (name == null) {
-      throw const FormatException('未找到 Venera 的 ComicSource 类。');
+      throw FormatException(tr('未找到 Venera 的 ComicSource 类。'));
     }
     evaluate(bootstrap);
     evaluate(
@@ -205,7 +206,7 @@ void _run((SendPort, String, String) input) async {
             )
             .timeout(const Duration(seconds: 38));
         if (result is! String || result.length > 4 * 1024 * 1024) {
-          throw const FormatException('书源返回的数据太大。');
+          throw FormatException(tr('书源返回的数据太大。'));
         }
         reply.send([id, true, jsonDecode(result)]);
       } catch (e) {

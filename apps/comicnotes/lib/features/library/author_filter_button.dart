@@ -1,5 +1,6 @@
 import 'package:comicnotes_design/comicnotes_design.dart';
 import 'package:comicnotes_core/comicnotes_core.dart';
+import 'package:comicnotes_l10n/comicnotes_l10n.dart';
 import 'package:flutter/material.dart';
 
 import 'author_filter.dart';
@@ -32,17 +33,17 @@ class LibraryAuthorFilterButton extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final label = filter.isAll
-        ? '全部作者'
+        ? tr('全部作者')
         : filter.keys.length == 1
         ? filter.keys.single.isEmpty
-              ? '未填写作者'
+              ? tr('未填写作者')
               : series
                         .where((item) => filter.includes(item))
                         .firstOrNull
                         ?.author
                         ?.trim() ??
                     filter.keys.single
-        : '作者：${filter.keys.length} 项';
+        : trf('作者：{count} 项', {'count': filter.keys.length});
     final palette = CNPalette.of(context);
     final color = filter.isAll ? palette.textSecondary : palette.accent;
     Future<void> choose() async {
@@ -61,7 +62,7 @@ class LibraryAuthorFilterButton extends StatelessWidget {
           Semantics(
             value: label,
             child: IconButton(
-              tooltip: '筛选作者',
+              tooltip: tr('筛选作者'),
               style:
                   CNCompactWindowToolbar.buttonStyle(
                     context,
@@ -77,7 +78,7 @@ class LibraryAuthorFilterButton extends StatelessWidget {
           )
         else
           Tooltip(
-            message: '筛选作者',
+            message: tr('筛选作者'),
             child: TextButton.icon(
               style: TextButton.styleFrom(foregroundColor: color),
               onPressed: onChanged == null ? null : choose,
@@ -94,7 +95,7 @@ class LibraryAuthorFilterButton extends StatelessWidget {
           ),
         if (!filter.isAll)
           IconButton(
-            tooltip: '清除作者筛选',
+            tooltip: tr('清除作者筛选'),
             style: compact ? CNCompactWindowToolbar.buttonStyle(context) : null,
             visualDensity: VisualDensity.compact,
             onPressed: onChanged == null
@@ -125,7 +126,7 @@ class _AuthorFilterDialogState extends State<_AuthorFilterDialog> {
       if (!widget.options.any((item) => item.key == key))
         LibraryAuthorOption(
           key: key,
-          label: key.isEmpty ? '未填写作者' : key,
+          label: key.isEmpty ? tr('未填写作者') : key,
           seriesCount: 0,
         ),
   ];
@@ -141,7 +142,7 @@ class _AuthorFilterDialogState extends State<_AuthorFilterDialog> {
         'author-option:${option.key}': index,
     };
     return CNDialog(
-      title: const Text('筛选作者'),
+      title: Text(tr('筛选作者')),
       maxWidth: 460,
       constraints: const BoxConstraints(maxWidth: 460, maxHeight: 600),
       scrollable: false,
@@ -160,9 +161,9 @@ class _AuthorFilterDialogState extends State<_AuthorFilterDialog> {
                   children: [
                     TextField(
                       key: const ValueKey('author-filter-search'),
-                      decoration: const InputDecoration(
-                        labelText: '查找作者',
-                        prefixIcon: Icon(CupertinoIcons.search),
+                      decoration: InputDecoration(
+                        labelText: tr('查找作者'),
+                        prefixIcon: const Icon(CupertinoIcons.search),
                       ),
                       onChanged: (value) =>
                           setState(() => _query = libraryAuthorKey(value)),
@@ -170,18 +171,20 @@ class _AuthorFilterDialogState extends State<_AuthorFilterDialog> {
                     const SizedBox(height: 8),
                     Text(
                       _selected.isEmpty
-                          ? '显示全部作者；可多选。'
-                          : '已选 ${_selected.length} 项；同一系列只计数一次。',
+                          ? tr('显示全部作者；可多选。')
+                          : trf('已选 {count} 项；同一系列只计数一次。', {
+                              'count': _selected.length,
+                            }),
                     ),
                   ],
                 ),
               ),
             ),
             if (options.isEmpty)
-              const SliverToBoxAdapter(
+              SliverToBoxAdapter(
                 child: Padding(
-                  padding: EdgeInsets.all(20),
-                  child: Text('没有匹配的作者。'),
+                  padding: const EdgeInsets.all(20),
+                  child: Text(tr('没有匹配的作者。')),
                 ),
               )
             else
@@ -195,7 +198,9 @@ class _AuthorFilterDialogState extends State<_AuthorFilterDialog> {
                     key: ValueKey('author-option:${option.key}'),
                     value: _selected.contains(option.key),
                     title: Text(option.label),
-                    subtitle: Text('${option.seriesCount} 个系列'),
+                    subtitle: Text(
+                      trf('{count} 个系列', {'count': option.seriesCount}),
+                    ),
                     onChanged: (selected) => setState(() {
                       selected == true
                           ? _selected.add(option.key)
@@ -210,17 +215,17 @@ class _AuthorFilterDialogState extends State<_AuthorFilterDialog> {
       actions: [
         TextButton(
           onPressed: () => setState(_selected.clear),
-          child: const Text('清空选择'),
+          child: Text(tr('清空选择')),
         ),
         TextButton(
           onPressed: () => Navigator.pop(context),
-          child: const Text('取消'),
+          child: Text(tr('取消')),
         ),
         FilledButton(
           key: const ValueKey('author-filter-apply'),
           onPressed: () =>
               Navigator.pop(context, LibraryAuthorFilter(_selected)),
-          child: const Text('应用筛选'),
+          child: Text(tr('应用筛选')),
         ),
       ],
     );

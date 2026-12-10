@@ -5,6 +5,7 @@ import 'package:comicnotes_database/comicnotes_database.dart';
 import 'package:comicnotes_design/comicnotes_design.dart';
 import 'package:comicnotes_documents/comicnotes_documents.dart';
 import 'package:comicnotes_editorial_native/comicnotes_editorial_native.dart';
+import 'package:comicnotes_l10n/comicnotes_l10n.dart';
 import 'package:comicnotes_reader/comicnotes_reader.dart'
     show ReaderPhoneToolbar;
 import 'package:comicnotes_translation/comicnotes_translation.dart';
@@ -100,9 +101,10 @@ enum _EpubPanel {
   notes('文字笔记', CupertinoIcons.pencil_ellipsis_rectangle, 'note.text'),
   settings('文字与排版', CupertinoIcons.textformat_size, 'textformat.size');
 
-  const _EpubPanel(this.label, this.icon, this.symbol);
-  final String label, symbol;
+  const _EpubPanel(this._label, this.icon, this.symbol);
+  final String _label, symbol;
   final IconData icon;
+  String get label => tr(_label);
 }
 
 class _EpubReaderScreenState extends State<EpubReaderScreen>
@@ -173,7 +175,7 @@ class _EpubReaderScreenState extends State<EpubReaderScreen>
               };
     WidgetsBinding.instance.addObserver(this);
     if (target != null && !validTarget) {
-      _error = '文字笔记与当前文件版本不一致，未跳到其他版本。';
+      _error = tr('文字笔记与当前文件版本不一致，未跳到其他版本。');
     }
   }
 
@@ -199,7 +201,7 @@ class _EpubReaderScreenState extends State<EpubReaderScreen>
         try {
           widget.contentSearch?.forget(target.id);
         } catch (_) {}
-        throw const ContentSearchTargetUnavailable();
+        throw ContentSearchTargetUnavailable();
       }
       final index = widget.contentSearch;
       if (index?.enabled == true) {
@@ -273,10 +275,7 @@ class _EpubReaderScreenState extends State<EpubReaderScreen>
     _warnedPersistence = true;
     cnShowNotice(
       context,
-      const CNNotice(
-        title: '阅读位置或设置未能保存，请检查本机存储权限。',
-        kind: CNNoticeKind.warning,
-      ),
+      CNNotice(title: tr('阅读位置或设置未能保存，请检查本机存储权限。'), kind: CNNoticeKind.warning),
       replaceCurrent: true,
     );
   }
@@ -354,7 +353,7 @@ class _EpubReaderScreenState extends State<EpubReaderScreen>
       if (mounted && !_closing) {
         cnShowNotice(
           context,
-          const CNNotice(title: '阅读操作未完成，请重试。', kind: CNNoticeKind.error),
+          CNNotice(title: tr('阅读操作未完成，请重试。'), kind: CNNoticeKind.error),
           replaceCurrent: true,
         );
       }
@@ -507,7 +506,7 @@ class _EpubReaderScreenState extends State<EpubReaderScreen>
   );
 
   Widget _phoneMenu() => CNPopupMenuButton<VoidCallback>(
-    tooltip: '更多阅读操作',
+    tooltip: tr('更多阅读操作'),
     icon: const CNSystemSymbol(
       'ellipsis',
       fallback: CupertinoIcons.ellipsis,
@@ -534,18 +533,15 @@ class _EpubReaderScreenState extends State<EpubReaderScreen>
       if (widget.onChooseVolume case final choose?)
         PopupMenuItem(
           value: () => _switchVolume(choose),
-          child: const Text('选择卷册…'),
+          child: Text(tr('选择卷册…')),
         ),
       if (widget.onPreviousVolume case final previous?)
         PopupMenuItem(
           value: () => _switchVolume(previous),
-          child: const Text('上一卷'),
+          child: Text(tr('上一卷')),
         ),
       if (widget.onNextVolume case final next?)
-        PopupMenuItem(
-          value: () => _switchVolume(next),
-          child: const Text('下一卷'),
-        ),
+        PopupMenuItem(value: () => _switchVolume(next), child: Text(tr('下一卷'))),
     ],
   );
 
@@ -592,7 +588,7 @@ class _EpubReaderScreenState extends State<EpubReaderScreen>
       _panelButton(_EpubPanel.settings),
       if (widget.onChooseVolume != null)
         IconButton(
-          tooltip: '选择卷册',
+          tooltip: tr('选择卷册'),
           style: style,
           onPressed: _busy ? null : () => _switchVolume(widget.onChooseVolume),
           icon: const CNSystemSymbol(
@@ -650,13 +646,13 @@ class _EpubReaderScreenState extends State<EpubReaderScreen>
           if (!_ready && _error == null)
             ColoredBox(
               color: _pageColor,
-              child: const Center(
+              child: Center(
                 child: Column(
                   mainAxisSize: MainAxisSize.min,
                   children: [
-                    CircularProgressIndicator(strokeWidth: 2),
-                    SizedBox(height: 18),
-                    Text('正在排版…'),
+                    const CircularProgressIndicator(strokeWidth: 2),
+                    const SizedBox(height: 18),
+                    Text(tr('正在排版…')),
                   ],
                 ),
               ),
@@ -674,13 +670,13 @@ class _EpubReaderScreenState extends State<EpubReaderScreen>
                       children: [
                         const Icon(CupertinoIcons.book, size: 36),
                         const SizedBox(height: 16),
-                        const Text('本章暂时无法显示'),
+                        Text(tr('本章暂时无法显示')),
                         const SizedBox(height: 10),
                         Text(error, textAlign: TextAlign.center),
                         const SizedBox(height: 20),
                         FilledButton.tonal(
                           onPressed: _retry,
-                          child: const Text('重试'),
+                          child: Text(tr('重试')),
                         ),
                       ],
                     ),
@@ -708,17 +704,25 @@ class _EpubReaderScreenState extends State<EpubReaderScreen>
     final palette = CNPalette.of(context);
     final chapters = _publication.spine.where((item) => item.linear).toList();
     final chapter = chapters.indexOf(_publication.spine[_spineIndex]);
-    final position = chapter < 0 ? '附属内容' : '${chapter + 1}/${chapters.length}';
+    final position = chapter < 0
+        ? tr('附属内容')
+        : '${chapter + 1}/${chapters.length}';
     final semanticPosition = chapter < 0
-        ? '附属内容'
-        : '章节 ${chapter + 1} / ${chapters.length}';
+        ? tr('附属内容')
+        : trf('章节 {current} / {total}', {
+            'current': chapter + 1,
+            'total': chapters.length,
+          });
     final location = _location;
     final page = location == null
         ? ''
         : ' · ${location.page}/${location.pageCount}';
     final semanticPage = location == null
         ? ''
-        : ' · 本章 ${location.page} / ${location.pageCount}';
+        : trf(' · 本章 {page} / {pageCount}', {
+            'page': location.page,
+            'pageCount': location.pageCount,
+          });
     final rightToLeft = phone && _publication.rightToLeft;
     final style = phone
         ? IconButton.styleFrom(
@@ -729,7 +733,7 @@ class _EpubReaderScreenState extends State<EpubReaderScreen>
           )
         : null;
     final previous = IconButton(
-      tooltip: '上一页',
+      tooltip: tr('上一页'),
       onPressed: !_ready || _busy || location?.atStart == true
           ? null
           : () => _turn(false),
@@ -739,10 +743,10 @@ class _EpubReaderScreenState extends State<EpubReaderScreen>
     final next = location?.atEnd == true && widget.onNextVolume != null
         ? TextButton(
             onPressed: _busy ? null : () => _switchVolume(widget.onNextVolume),
-            child: const Text('下一卷'),
+            child: Text(tr('下一卷')),
           )
         : IconButton(
-            tooltip: '下一页',
+            tooltip: tr('下一页'),
             onPressed: !_ready || _busy || location?.atEnd == true
                 ? null
                 : () => _turn(true),
@@ -823,7 +827,7 @@ class _EpubReaderScreenState extends State<EpubReaderScreen>
                   runSpacing: 4,
                   children: [
                     Text(
-                      '正在查阅，未更新阅读进度',
+                      tr('正在查阅，未更新阅读进度'),
                       style: CNTypography.bodySecondary.copyWith(
                         color: palette.textSecondary,
                       ),
@@ -839,7 +843,7 @@ class _EpubReaderScreenState extends State<EpubReaderScreen>
                         widget.onContinueReading?.call();
                         _flushPosition();
                       },
-                      child: const Text('继续阅读'),
+                      child: Text(tr('继续阅读')),
                     ),
                   ],
                 ),
@@ -856,7 +860,7 @@ class _EpubReaderScreenState extends State<EpubReaderScreen>
             title: Text(label),
             trailing: TextButton(
               onPressed: widget.onCancelVolume,
-              child: const Text('取消'),
+              child: Text(tr('取消')),
             ),
           ),
         Expanded(

@@ -7,6 +7,7 @@ import '../features/automation/agent_server.dart';
 import '../features/automation/agent_settings.dart';
 import '../features/discovery/bangumi_account.dart';
 import '../features/discovery/discovery_store.dart';
+import '../features/discovery/japanese_metadata_provider.dart';
 import '../features/discovery/series_metadata.dart';
 import '../features/discovery/wikipedia_publication_service.dart';
 import '../features/sources/remote_preparation_controller.dart';
@@ -62,6 +63,7 @@ import '../features/privacy/private_library_store.dart';
 import 'package:comicnotes_annotations/comicnotes_annotations.dart';
 import 'package:comicnotes_application/comicnotes_application.dart';
 import 'package:comicnotes_database/comicnotes_database.dart';
+import 'package:comicnotes_l10n/comicnotes_l10n.dart';
 import 'package:comicnotes_library/comicnotes_library.dart';
 import 'package:path/path.dart' as p;
 import 'package:path_provider/path_provider.dart';
@@ -515,9 +517,15 @@ Future<AppDependencies> openAppDependencies({
       database,
       onOrganizationChanged: catalog.organizationDidChange,
     ),
-    metadata: BangumiMetadataProvider(
-      discoveryStore,
-      p.join(directory.path, 'metadata-covers'),
+    metadata: LocaleAwareMetadataProvider(
+      bangumi: BangumiMetadataProvider(
+        discoveryStore,
+        p.join(directory.path, 'metadata-covers'),
+      ),
+      japanese: JapaneseWikipediaMetadataProvider(
+        discoveryStore,
+        p.join(directory.path, 'metadata-covers'),
+      ),
     ),
     onRegistered: preparations.schedule,
     isReading: () => preparations.isReading,
@@ -550,15 +558,15 @@ Future<AppDependencies> openAppDependencies({
         if (row.provider == 'baidu')
           BrowseSourceInfo(
             row.id,
-            row.displayName.trim().isEmpty ? '百度网盘' : row.displayName,
+            row.displayName.trim().isEmpty ? tr('百度网盘') : row.displayName,
             BaiduLocator.directory('/'),
             accounts.restoring
-                ? '正在恢复来源'
+                ? tr('正在恢复来源')
                 : accounts.rows.firstWhere((r) => r.id == row.id.value).status,
             providerId: row.provider,
             accountId: row.accountId,
             authProfileId: row.authProfileId,
-            providerLabel: '百度网盘',
+            providerLabel: tr('百度网盘'),
             accountName: savedCloudAccountName(row),
             disconnected: row.lifecycle == SourceLifecycle.disconnected,
             connectionNeedsAttention:
@@ -569,14 +577,16 @@ Future<AppDependencies> openAppDependencies({
           BrowseSourceInfo(
             row.id,
             row.displayName.trim().isEmpty
-                ? (kind == CloudSourceKind.quark ? '夸克网盘' : kind.label)
+                ? (kind == CloudSourceKind.quark ? tr('夸克网盘') : kind.label)
                 : row.displayName,
             kind.root,
-            accounts.restoring ? '正在恢复来源' : accounts.cloud.rowStatus(row),
+            accounts.restoring ? tr('正在恢复来源') : accounts.cloud.rowStatus(row),
             providerId: row.provider,
             accountId: row.accountId,
             authProfileId: row.authProfileId,
-            providerLabel: kind == CloudSourceKind.quark ? '夸克网盘' : kind.label,
+            providerLabel: kind == CloudSourceKind.quark
+                ? tr('夸克网盘')
+                : kind.label,
             accountName: savedCloudAccountName(row),
             disconnected: row.lifecycle == SourceLifecycle.disconnected,
             requiresReauthorization: requiresReauthorization(row),

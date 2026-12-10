@@ -1,3 +1,4 @@
+import 'package:comicnotes_l10n/comicnotes_l10n.dart';
 import 'package:comicnotes_library/comicnotes_library.dart';
 
 import '../reader/reader_volume_sequence.dart';
@@ -16,19 +17,22 @@ class SeriesResume {
   DateTime? get updatedAt => previous.progress?.updatedAt;
   bool get canContinue => state != SeriesResumeState.finished;
   bool get startsAtBeginning => state != SeriesResumeState.inProgress;
-  String get actionLabel => canContinue ? '继续阅读' : '重新阅读';
+  String get actionLabel => canContinue ? tr('继续阅读') : tr('重新阅读');
 
   String? get nextVolumeLabel {
     if (state != SeriesResumeState.nextVolume) return null;
     final missing = gap;
     final title = readerVolumeTitle(entry, includeEdition: false);
     return [
-      '下一卷',
+      tr('下一卷'),
       title,
       if (missing != null)
         missing.first == missing.last
-            ? '缺第 ${missing.first} 卷'
-            : '缺第 ${missing.first}–${missing.last} 卷',
+            ? trf('缺第 {first} 卷', {'first': missing.first})
+            : trf('缺第 {first}–{last} 卷', {
+                'first': missing.first,
+                'last': missing.last,
+              }),
     ].join(' · ');
   }
 }

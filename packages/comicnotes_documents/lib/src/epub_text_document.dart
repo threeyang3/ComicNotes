@@ -35,8 +35,9 @@ abstract final class EpubDocument {
           );
         } on ComicDocumentException catch (error) {
           if (error.message.contains('文字或复合版面')) {
-            throw const ComicDocumentException(
-              '此 EPUB 使用固定版式的文字或复合页面，当前文字阅读器仅支持可重排版式。',
+            // l10n-ignore
+            throw ComicDocumentException(
+              tr('此 EPUB 使用固定版式的文字或复合页面，当前文字阅读器仅支持可重排版式。'),
             );
           }
           rethrow;
@@ -86,8 +87,8 @@ abstract final class EpubDocument {
         );
       }
       if (package.fixedLayout) {
-        throw const ComicDocumentException(
-          '此 EPUB 使用固定版式的文字或复合页面，当前文字阅读器仅支持可重排版式。',
+        throw ComicDocumentException(
+          tr('此 EPUB 使用固定版式的文字或复合页面，当前文字阅读器仅支持可重排版式。'),
         );
       }
       return await EpubTextDocument._open(
@@ -100,7 +101,7 @@ abstract final class EpubDocument {
     } catch (error) {
       await archive.close();
       if (error is ComicDocumentException || error is SourceException) rethrow;
-      throw ComicDocumentException('无法解析 EPUB：$error');
+      throw ComicDocumentException(trf('无法解析 EPUB：{error}', {'error': error}));
     }
   }
 }
@@ -148,11 +149,11 @@ final class EpubTextDocument extends ComicDocument
   }) async {
     final version = package.xml.rootElement.getAttribute('version') ?? '';
     if (!version.startsWith('2.') && !version.startsWith('3.')) {
-      throw const ComicDocumentException('当前文字阅读器支持 EPUB 2 和 EPUB 3。');
+      throw ComicDocumentException(tr('当前文字阅读器支持 EPUB 2 和 EPUB 3。'));
     }
     for (final item in package.spine) {
       if (package.manifest[item.id]!.type != 'application/xhtml+xml') {
-        throw const ComicDocumentException('文字 EPUB 的阅读顺序包含不支持的页面类型。');
+        throw ComicDocumentException(tr('文字 EPUB 的阅读顺序包含不支持的页面类型。'));
       }
     }
     final fingerprintInput = [
@@ -162,7 +163,7 @@ final class EpubTextDocument extends ComicDocument
     final digest = sha256.convert(utf8.encode(jsonEncode(fingerprintInput)));
     final fingerprint = 'epub-text-v1:$digest';
     if (expectedFingerprint != null && expectedFingerprint != fingerprint) {
-      throw const ComicDocumentException('EPUB 内容或阅读顺序已改变，请重新导入。');
+      throw ComicDocumentException(tr('EPUB 内容或阅读顺序已改变，请重新导入。'));
     }
     final navigation = await package.readNavigation(archive);
     final language = package.field('language');
@@ -187,7 +188,7 @@ final class EpubTextDocument extends ComicDocument
             index: index,
             path: package.manifest[item.id]!.path,
             mediaType: package.manifest[item.id]!.type,
-            title: titles[index] ?? '第 ${index + 1} 节',
+            title: titles[index] ?? trf('第 {index} 节', {'index': index + 1}),
             linear: item.linear,
           ),
       ],
@@ -240,7 +241,7 @@ final class EpubTextDocument extends ComicDocument
 
   @override
   Future<Uint8List> readPage(int index) =>
-      Future.error(const ComicDocumentException('文字 EPUB 没有固定图片页，请使用文字阅读器。'));
+      Future.error(ComicDocumentException(tr('文字 EPUB 没有固定图片页，请使用文字阅读器。')));
 
   @override
   Future<Uint8List> readCover() async {
@@ -257,7 +258,7 @@ final class EpubTextDocument extends ComicDocument
         ? 'application/oebps-package+xml'
         : _package.byPath[path]?.type;
     if (mediaType == null || !_epubAllowedMediaTypes.contains(mediaType)) {
-      throw const ComicDocumentException('EPUB 资源不在可读取的内容目录中。');
+      throw ComicDocumentException(tr('EPUB 资源不在可读取的内容目录中。'));
     }
     final markup = _epubMarkupTypes.contains(mediaType);
     final bytes = await _archive.read(
@@ -406,7 +407,7 @@ final class _TextEpubPackage {
       container,
       'rootfile',
     ).firstOrNull;
-    if (rootfile == null) throw const ComicDocumentException('EPUB 缺少内容目录。');
+    if (rootfile == null) throw ComicDocumentException(tr('EPUB 缺少内容目录。'));
     final path = EpubComicDocument._resolve(
       '',
       rootfile.getAttribute('full-path') ?? '',
@@ -423,7 +424,7 @@ final class _TextEpubPackage {
       final resource = EpubComicDocument._resolve(path, href);
       _checkEpubResourcePath(resource);
       if (id.isEmpty || manifest.containsKey(id) || manifest.length >= 50000) {
-        throw const ComicDocumentException('EPUB 资源目录无效或过大。');
+        throw ComicDocumentException(tr('EPUB 资源目录无效或过大。'));
       }
       final item = _Item(
         resource,
@@ -435,7 +436,7 @@ final class _TextEpubPackage {
           : null;
       if (stylesheetAliases.containsKey(resource) &&
           (alias == null || stylesheetAliases[resource] != alias)) {
-        throw const ComicDocumentException('EPUB 资源目录无效或过大。');
+        throw ComicDocumentException(tr('EPUB 资源目录无效或过大。'));
       }
       stylesheetAliases[resource] = alias;
       manifest[id] = item;
@@ -455,7 +456,7 @@ final class _TextEpubPackage {
     )) {
       final id = element.getAttribute('idref') ?? '';
       if (!manifest.containsKey(id) || spine.length >= 50000) {
-        throw const ComicDocumentException('EPUB 阅读顺序引用了不存在的资源或章节过多。');
+        throw ComicDocumentException(tr('EPUB 阅读顺序引用了不存在的资源或章节过多。'));
       }
       final properties = (element.getAttribute('properties') ?? '').split(
         RegExp(r'\s+'),
@@ -466,7 +467,7 @@ final class _TextEpubPackage {
       spine.add((id: id, linear: element.getAttribute('linear') != 'no'));
     }
     if (!spine.any((item) => item.linear)) {
-      throw const ComicDocumentException('EPUB 没有可阅读的正文。');
+      throw ComicDocumentException(tr('EPUB 没有可阅读的正文。'));
     }
     String? cover;
     for (final item in manifest.values) {
@@ -508,7 +509,7 @@ final class _TextEpubPackage {
         if (algorithm != 'http://www.idpf.org/2008/embedding' ||
             item == null ||
             !_epubFontTypes.contains(item.type)) {
-          throw const ComicDocumentException('此 EPUB 含不支持的加密资源或字体混淆方式。');
+          throw ComicDocumentException(tr('此 EPUB 含不支持的加密资源或字体混淆方式。'));
         }
         obfuscatedFonts.add(resource);
       }
@@ -520,7 +521,7 @@ final class _TextEpubPackage {
             ?.innerText
             .replaceAll(RegExp(r'[\x09\x0a\x0d\x20]'), '');
         if (uid == null || uid.isEmpty)
-          throw const ComicDocumentException('EPUB 缺少还原内嵌字体的书籍标识。');
+          throw ComicDocumentException(tr('EPUB 缺少还原内嵌字体的书籍标识。'));
         fontKey = sha1.convert(utf8.encode(uid)).bytes;
       }
     }
@@ -646,7 +647,7 @@ final class _TextEpubPackage {
       for (final (index, item) in spine.indexed)
         if (item.linear)
           EpubNavigationItem(
-            title: '第 ${index + 1} 节',
+            title: trf('第 {index} 节', {'index': index + 1}),
             href: manifest[item.id]!.path
                 .split('/')
                 .map(Uri.encodeComponent)

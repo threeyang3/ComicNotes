@@ -7,6 +7,7 @@ import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:flutter/material.dart';
 
 import 'reader_preview_cache.dart';
+import 'package:comicnotes_l10n/comicnotes_l10n.dart';
 
 class ReaderPageScrubber extends StatefulWidget {
   static const _barHeight = 42.0;
@@ -217,8 +218,8 @@ class _ReaderPageScrubberState extends State<ReaderPageScrubber> {
                             )
                           : Center(
                               child: _previewFailed
-                                  ? const Text(
-                                      '预览不可用',
+                                  ? Text(
+                                      tr('预览不可用'),
                                       style: TextStyle(fontSize: 11),
                                     )
                                   : const SizedBox(
@@ -233,7 +234,10 @@ class _ReaderPageScrubberState extends State<ReaderPageScrubber> {
                   ),
                   const SizedBox(height: 6),
                   Text(
-                    '第 ${(_previewPage ?? 0) + 1} / ${widget.pageCount} 页',
+                    trf('第 {_previewPage} / {pageCount} 页', {
+                      '_previewPage': (_previewPage ?? 0) + 1,
+                      'pageCount': widget.pageCount,
+                    }),
                     style: const TextStyle(fontSize: 11),
                   ),
                 ],
@@ -470,13 +474,13 @@ class _ReaderPageScrubberState extends State<ReaderPageScrubber> {
                       children: [
                         if (widget.showVolumeControls) ...[
                           _volumeButton(
-                            '选择卷册',
+                            tr('选择卷册'),
                             'square.stack',
                             CupertinoIcons.square_stack,
                             widget.onChooseVolume,
                           ),
                           _volumeButton(
-                            '上一卷',
+                            tr('上一卷'),
                             'backward.end',
                             CupertinoIcons.backward_end,
                             widget.onPreviousVolume,

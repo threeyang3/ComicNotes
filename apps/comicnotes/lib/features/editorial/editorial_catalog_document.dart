@@ -3,6 +3,7 @@ import 'dart:typed_data';
 import 'package:comicnotes_core/comicnotes_core.dart';
 import 'package:comicnotes_database/comicnotes_database.dart';
 import 'package:comicnotes_documents/comicnotes_documents.dart';
+import 'package:comicnotes_l10n/comicnotes_l10n.dart';
 import 'package:comicnotes_library/comicnotes_library.dart';
 
 /// A catalog-only view for metadata editing. Creating it performs no file or
@@ -16,7 +17,7 @@ ComicDocument editorialCatalogSnapshot(
       document.fingerprint == null ||
       document.fingerprint!.isEmpty ||
       document.pageCount < 1) {
-    throw StateError('请先打开一次此卷，建立稳定的文档与页面记录后再匹配资料。');
+    throw StateError(tr('请先打开一次此卷，建立稳定的文档与页面记录后再匹配资料。'));
   }
   return _CatalogEditorialDocument(
     document,
@@ -76,7 +77,7 @@ class _CatalogEditorialDocument implements ComicDocument, ComicInfoDocument {
 
   @override
   Future<Uint8List> readPage(int index) =>
-      Future.error(StateError('此会话仅编辑书库资料，没有打开漫画文件。'));
+      Future.error(StateError(tr('此会话仅编辑书库资料，没有打开漫画文件。')));
   @override
   void close() {}
 }

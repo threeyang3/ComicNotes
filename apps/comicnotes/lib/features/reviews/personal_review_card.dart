@@ -1,4 +1,5 @@
 import 'package:comicnotes_design/comicnotes_design.dart';
+import 'package:comicnotes_l10n/comicnotes_l10n.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
@@ -62,7 +63,7 @@ class _PersonalReviewCardState extends State<PersonalReviewCard> {
         selected.key,
         expectedToken: conflict.token,
       );
-      setState(() => _message = '已保存选择，其他设备同步后也会采用此评价。');
+      setState(() => _message = tr('已保存选择，其他设备同步后也会采用此评价。'));
       widget.onChanged?.call();
     } catch (error) {
       setState(() => _message = _reviewError(error));
@@ -78,7 +79,7 @@ class _PersonalReviewCardState extends State<PersonalReviewCard> {
   Future<void> _showSources() => showDialog<void>(
     context: context,
     builder: (dialogContext) => CNDialog(
-      title: const Text('来源评价'),
+      title: Text(tr('来源评价')),
       content: SizedBox(
         width: 460,
         child: PersonalReviewCard(
@@ -92,7 +93,7 @@ class _PersonalReviewCardState extends State<PersonalReviewCard> {
       actions: [
         TextButton(
           onPressed: () => Navigator.pop(dialogContext),
-          child: const Text('完成'),
+          child: Text(tr('完成')),
         ),
       ],
     ),
@@ -103,7 +104,7 @@ class _PersonalReviewCardState extends State<PersonalReviewCard> {
     final hasReview = review?.hasContent == true;
     final rating = hasReview ? review?.rating : null;
     final comment = hasReview ? review!.comment : '';
-    final editTooltip = hasReview ? '编辑我的评价' : '写评价';
+    final editTooltip = hasReview ? tr('编辑我的评价') : tr('写评价');
     return Column(
       mainAxisSize: MainAxisSize.min,
       crossAxisAlignment: CrossAxisAlignment.start,
@@ -141,14 +142,14 @@ class _PersonalReviewCardState extends State<PersonalReviewCard> {
               ),
             if (widget.loadBangumi != null || hasSources)
               IconButton(
-                tooltip: '来源评价',
+                tooltip: tr('来源评价'),
                 onPressed: _showSources,
                 style: CNCompactWindowToolbar.buttonStyle(context),
                 icon: const Icon(CupertinoIcons.cloud_download, size: 16),
               ),
             if (widget.store.conflictFor(widget.target) != null)
               IconButton(
-                tooltip: '核对评价冲突',
+                tooltip: tr('核对评价冲突'),
                 onPressed: _showConflicts,
                 style: CNCompactWindowToolbar.buttonStyle(context),
                 icon: const CNSystemSymbol(
@@ -206,15 +207,15 @@ class _PersonalReviewCardState extends State<PersonalReviewCard> {
       final snapshot = await widget.loadBangumi!();
       if (!mounted || request != _request) return;
       if (snapshot == null) {
-        setState(() => _message = '当前账号没有此条目的收藏评价。');
+        setState(() => _message = tr('当前账号没有此条目的收藏评价。'));
         return;
       }
       if (snapshot.source.provider != ReviewSourceProvider.bangumi) {
-        throw const FormatException('读取的评价来源不匹配。');
+        throw FormatException(tr('读取的评价来源不匹配。'));
       }
       store.linkSource(target, snapshot.source);
       store.recordSourceSnapshot(target, snapshot);
-      setState(() => _message = '已读取来源评价，核对后可采纳为我的评价。');
+      setState(() => _message = tr('已读取来源评价，核对后可采纳为我的评价。'));
     } catch (error) {
       if (mounted && request == _request) {
         setState(() => _message = _reviewError(error));
@@ -231,28 +232,31 @@ class _PersonalReviewCardState extends State<PersonalReviewCard> {
     final confirmed = await showDialog<bool>(
       context: context,
       builder: (context) => CNDialog(
-        title: const Text('采纳来源评价'),
+        title: Text(tr('采纳来源评价')),
         content: Column(
           mainAxisSize: MainAxisSize.min,
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
             Text(
-              '将 ${snapshot.source.provider.label} 的以下内容用于《${widget.title}》：',
+              trf('将 {provider} 的以下内容用于《{title}》：', {
+                'provider': snapshot.source.provider.label,
+                'title': widget.title,
+              }),
             ),
             const SizedBox(height: 12),
             _snapshotText(snapshot),
             const SizedBox(height: 12),
-            const Text('来源中提供的字段将替换当前评价；未提供的字段保留。'),
+            Text(tr('来源中提供的字段将替换当前评价；未提供的字段保留。')),
           ],
         ),
         actions: [
           TextButton(
             onPressed: () => Navigator.pop(context, false),
-            child: const Text('取消'),
+            child: Text(tr('取消')),
           ),
           FilledButton(
             onPressed: () => Navigator.pop(context, true),
-            child: const Text('确认采纳'),
+            child: Text(tr('确认采纳')),
           ),
         ],
       ),
@@ -270,7 +274,7 @@ class _PersonalReviewCardState extends State<PersonalReviewCard> {
         expectedRevision: revision,
         expectedSourceRevision: snapshot.sourceRevision,
       );
-      setState(() => _message = '已保存为我的评价。');
+      setState(() => _message = tr('已保存为我的评价。'));
       widget.onChanged?.call();
     } catch (error) {
       setState(() => _message = _reviewError(error));
@@ -282,9 +286,9 @@ class _PersonalReviewCardState extends State<PersonalReviewCard> {
     final store = widget.store;
     final confirmed = await cnConfirm(
       context,
-      title: '解除评价来源关联',
-      message: '移除此来源的关联和已读取副本，保留已经保存的我的评价。',
-      confirm: '解除关联',
+      title: tr('解除评价来源关联'),
+      message: tr('移除此来源的关联和已读取副本，保留已经保存的我的评价。'),
+      confirm: tr('解除关联'),
       destructive: true,
     );
     if (confirmed != true ||
@@ -326,8 +330,8 @@ class _PersonalReviewCardState extends State<PersonalReviewCard> {
               children: [
                 Text(
                   widget.target.kind == ReviewTargetKind.series
-                      ? '我的系列评价'
-                      : '我的单本评价',
+                      ? tr('我的系列评价')
+                      : tr('我的单本评价'),
                   style: Theme.of(context).textTheme.titleSmall,
                 ),
                 Text(personalRatingLabel(hasReview ? review?.rating : null)),
@@ -337,7 +341,7 @@ class _PersonalReviewCardState extends State<PersonalReviewCard> {
             Text(
               hasReview && review!.comment.isNotEmpty
                   ? review.comment
-                  : '记录读后的感受，也可以只评分或只写短评。',
+                  : tr('记录读后的感受，也可以只评分或只写短评。'),
               maxLines: 4,
               overflow: TextOverflow.ellipsis,
             ),
@@ -353,7 +357,7 @@ class _PersonalReviewCardState extends State<PersonalReviewCard> {
                     fallback: CupertinoIcons.square_pencil,
                     size: 16,
                   ),
-                  label: Text(hasReview ? '编辑我的评价' : '写评价'),
+                  label: Text(hasReview ? tr('编辑我的评价') : tr('写评价')),
                 ),
                 if (widget.store.conflictFor(widget.target)
                     case final conflict?)
@@ -364,7 +368,11 @@ class _PersonalReviewCardState extends State<PersonalReviewCard> {
                       fallback: CupertinoIcons.arrow_right_arrow_left,
                       size: 16,
                     ),
-                    label: Text('核对评价冲突（${conflict.candidates.length}）'),
+                    label: Text(
+                      trf('核对评价冲突（{count}）', {
+                        'count': conflict.candidates.length,
+                      }),
+                    ),
                   ),
                 if (widget.loadBangumi != null)
                   TextButton.icon(
@@ -380,7 +388,7 @@ class _PersonalReviewCardState extends State<PersonalReviewCard> {
                             fallback: CupertinoIcons.cloud_download,
                             size: 16,
                           ),
-                    label: Text(_loading ? '读取中…' : '读取 Bangumi 我的评价'),
+                    label: Text(_loading ? tr('读取中…') : tr('读取 Bangumi 我的评价')),
                   ),
               ],
             ),
@@ -399,17 +407,24 @@ class _PersonalReviewCardState extends State<PersonalReviewCard> {
                 children: [
                   Expanded(
                     child: Text(
-                      '${source.provider.label} 来源副本 · 账号 ${source.accountScope}\n'
-                      '${switch (source.entityType) {
-                        'subject' => '条目',
-                        'work' => '作品',
-                        _ => '系列',
-                      }} ${source.entityId}',
+                      trf(
+                        '{provider} 来源副本 · 账号 {account}\n{entityType} {entityId}',
+                        {
+                          'provider': source.provider.label,
+                          'account': source.accountScope,
+                          'entityType': switch (source.entityType) {
+                            'subject' => tr('条目'),
+                            'work' => tr('作品'),
+                            _ => tr('系列'),
+                          },
+                          'entityId': source.entityId,
+                        },
+                      ),
                       style: Theme.of(context).textTheme.bodySmall,
                     ),
                   ),
                   IconButton(
-                    tooltip: '解除评价来源关联',
+                    tooltip: tr('解除评价来源关联'),
                     onPressed: () => _unlink(source),
                     icon: const CNSystemSymbol(
                       'link.badge.minus',
@@ -431,11 +446,11 @@ class _PersonalReviewCardState extends State<PersonalReviewCard> {
                             snapshot.hasComment
                         ? () => _adopt(snapshot)
                         : null,
-                    child: const Text('采纳为我的评价'),
+                    child: Text(tr('采纳为我的评价')),
                   ),
                 ),
               ] else
-                const Text('尚未读取来源评价。'),
+                Text(tr('尚未读取来源评价。')),
             ],
           ],
         ),
@@ -448,20 +463,25 @@ Future<PersonalReviewConflictCandidate?> _chooseReviewConflict(
   BuildContext context,
   PersonalReviewConflict conflict,
 ) async {
-  const help = '各设备的评价和清除状态均已保留。核对完整内容后选择要继续使用的版本；稍后处理会保留全部候选。';
+  final help = tr('各设备的评价和清除状态均已保留。核对完整内容后选择要继续使用的版本；稍后处理会保留全部候选。');
   if (CNNativeForms.available) {
     late final CNNativePanel panel;
     panel = CNNativePanel(
-      title: '评价同步冲突',
+      title: tr('评价同步冲突'),
       items: [
         {'label': help},
         for (var index = 0; index < conflict.candidates.length; index++) ...[
-          {'type': 'heading', 'label': '候选 ${index + 1}'},
+          {
+            'type': 'heading',
+            'label': trf('候选 {index}', {'index': index + 1}),
+          },
           {'label': _reviewConflictDetails(conflict.candidates[index])},
           {
             'type': 'button',
             'id': conflict.candidates[index].key,
-            'label': conflict.candidates[index].deleted ? '保留清除状态' : '保留这个评价',
+            'label': conflict.candidates[index].deleted
+                ? tr('保留清除状态')
+                : tr('保留这个评价'),
           },
         ],
       ],
@@ -474,13 +494,13 @@ Future<PersonalReviewConflictCandidate?> _chooseReviewConflict(
   return showDialog<PersonalReviewConflictCandidate>(
     context: context,
     builder: (dialogContext) => CNDialog(
-      title: const Text('评价同步冲突'),
+      title: Text(tr('评价同步冲突')),
       content: SizedBox(
         width: 560,
         height: 420,
         child: ListView(
           children: [
-            const Text(help),
+            Text(help),
             for (var index = 0; index < conflict.candidates.length; index++)
               Padding(
                 padding: const EdgeInsets.only(top: 20),
@@ -488,7 +508,7 @@ Future<PersonalReviewConflictCandidate?> _chooseReviewConflict(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
                     Text(
-                      '候选 ${index + 1}',
+                      trf('候选 {index}', {'index': index + 1}),
                       style: Theme.of(dialogContext).textTheme.titleMedium,
                     ),
                     const SizedBox(height: 8),
@@ -505,8 +525,8 @@ Future<PersonalReviewConflictCandidate?> _chooseReviewConflict(
                       ),
                       child: Text(
                         conflict.candidates[index].deleted
-                            ? '保留清除状态'
-                            : '保留这个评价',
+                            ? tr('保留清除状态')
+                            : tr('保留这个评价'),
                       ),
                     ),
                   ],
@@ -518,7 +538,7 @@ Future<PersonalReviewConflictCandidate?> _chooseReviewConflict(
       actions: [
         TextButton(
           onPressed: () => Navigator.pop(dialogContext),
-          child: const Text('稍后处理'),
+          child: Text(tr('稍后处理')),
         ),
       ],
     ),
@@ -529,21 +549,23 @@ String _reviewConflictDetails(PersonalReviewConflictCandidate row) => [
   if (row.updatedAt.millisecondsSinceEpoch != 0)
     row.updatedAt.toLocal().toString(),
   if (row.deleted)
-    '此版本已清除评价。'
+    tr('此版本已清除评价。')
   else ...[
     personalRatingLabel(row.rating),
-    row.comment.isEmpty ? '短评为空' : row.comment,
+    row.comment.isEmpty ? tr('短评为空') : row.comment,
   ],
 ].join('\n\n');
 
 Widget _snapshotText(ReviewSourceSnapshot snapshot, {int? maxLines}) => Text(
   snapshot.deleted
-      ? '来源评价已删除；采纳后会清除我的评价。'
+      ? tr('来源评价已删除；采纳后会清除我的评价。')
       : [
           if (snapshot.hasRating) personalRatingLabel(snapshot.rating),
           if (snapshot.hasComment)
-            snapshot.comment?.isNotEmpty == true ? snapshot.comment! : '短评为空',
-          if (!snapshot.hasRating && !snapshot.hasComment) '来源未提供评分或短评。',
+            snapshot.comment?.isNotEmpty == true
+                ? snapshot.comment!
+                : tr('短评为空'),
+          if (!snapshot.hasRating && !snapshot.hasComment) tr('来源未提供评分或短评。'),
         ].join('\n'),
   maxLines: maxLines,
   overflow: maxLines == null ? null : TextOverflow.ellipsis,
@@ -565,20 +587,20 @@ Future<bool> showPersonalReviewEditor(
       var message = '';
       while (context.mounted) {
         final values = await CNNativeForms.show(
-          title: '评价《$title》',
+          title: trf('评价《{title}》', {'title': title}),
           message: message,
-          submit: '保存评价',
-          secondaryAction: canClear ? '清除评价' : null,
+          submit: tr('保存评价'),
+          secondaryAction: canClear ? tr('清除评价') : null,
           fields: [
             {
               'id': 'rating',
-              'label': '我的评分（0–10）',
-              'help': '支持小数；留空表示未评分。',
+              'label': tr('我的评分（0–10）'),
+              'help': tr('支持小数；留空表示未评分。'),
               'value': rating,
             },
             {
               'id': 'comment',
-              'label': '我的短评',
+              'label': tr('我的短评'),
               'multiline': true,
               'maxLength': 10000,
               'value': comment,
@@ -637,7 +659,7 @@ String? _ratingError(String? value) {
   if (text.isEmpty) return null;
   final rating = double.tryParse(text);
   return rating == null || !rating.isFinite || rating < 0 || rating > 10
-      ? '请输入 0–10 之间的数值。'
+      ? tr('请输入 0–10 之间的数值。')
       : null;
 }
 
@@ -696,7 +718,7 @@ class _PersonalReviewEditorState extends State<_PersonalReviewEditor> {
 
   @override
   Widget build(BuildContext context) => CNDialog(
-    title: Text('评价《${widget.title}》'),
+    title: Text(trf('评价《{title}》', {'title': widget.title})),
     content: SizedBox(
       width: 460,
       child: Form(
@@ -710,9 +732,9 @@ class _PersonalReviewEditorState extends State<_PersonalReviewEditor> {
               keyboardType: const TextInputType.numberWithOptions(
                 decimal: true,
               ),
-              decoration: const InputDecoration(
-                labelText: '我的评分（0–10）',
-                helperText: '支持小数；留空表示未评分。',
+              decoration: InputDecoration(
+                labelText: tr('我的评分（0–10）'),
+                helperText: tr('支持小数；留空表示未评分。'),
               ),
               validator: _ratingError,
             ),
@@ -722,7 +744,7 @@ class _PersonalReviewEditorState extends State<_PersonalReviewEditor> {
               minLines: 4,
               maxLines: 8,
               maxLength: 10000,
-              decoration: const InputDecoration(labelText: '我的短评'),
+              decoration: InputDecoration(labelText: tr('我的短评')),
               validator: (value) {
                 try {
                   validatePersonalComment(value ?? '');
@@ -747,13 +769,13 @@ class _PersonalReviewEditorState extends State<_PersonalReviewEditor> {
       if (_previous != null && !_previous.deleted)
         TextButton(
           onPressed: () => _save(clear: true),
-          child: const Text('清除评价'),
+          child: Text(tr('清除评价')),
         ),
       TextButton(
         onPressed: () => Navigator.pop(context, false),
-        child: const Text('取消'),
+        child: Text(tr('取消')),
       ),
-      FilledButton(onPressed: _save, child: const Text('保存评价')),
+      FilledButton(onPressed: _save, child: Text(tr('保存评价'))),
     ],
   );
 }
@@ -761,5 +783,5 @@ class _PersonalReviewEditorState extends State<_PersonalReviewEditor> {
 String _reviewError(Object error) => switch (error) {
   ReviewConflictException(:final message) => message,
   FormatException(:final message) => message,
-  _ => '评价操作未完成，请重试。',
+  _ => tr('评价操作未完成，请重试。'),
 };

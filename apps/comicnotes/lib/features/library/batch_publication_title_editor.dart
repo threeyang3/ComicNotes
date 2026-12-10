@@ -2,6 +2,7 @@ import 'dart:math' as math;
 
 import 'package:comicnotes_core/comicnotes_core.dart';
 import 'package:comicnotes_design/comicnotes_design.dart';
+import 'package:comicnotes_l10n/comicnotes_l10n.dart';
 import 'package:comicnotes_library/comicnotes_library.dart';
 import 'package:flutter/material.dart';
 
@@ -68,11 +69,11 @@ class _BatchTitleEditorState extends State<_BatchTitleEditor> {
   late final _filenameHints = widget.entries
       .map(volumeNameFromFilename)
       .toList();
-  final _prefix = TextEditingController(text: '第 ');
+  final _prefix = TextEditingController(text: tr('第 '));
   late final _start = TextEditingController(
     text: '${widget.entries.first.publication.number ?? 1}',
   );
-  final _suffix = TextEditingController(text: ' 卷');
+  final _suffix = TextEditingController(text: tr(' 卷'));
   var _digits = 1;
   String? _error;
   String? _ruleError;
@@ -95,7 +96,7 @@ class _BatchTitleEditorState extends State<_BatchTitleEditor> {
   void _generateSequence() {
     final start = int.tryParse(_start.text.trim());
     if (start == null || start < 0 || start > 999999) {
-      setState(() => _ruleError = '请输入 0–999999 之间的起始序号');
+      setState(() => _ruleError = tr('请输入 0–999999 之间的起始序号'));
       return;
     }
     for (var index = 0; index < _titles.length; index++) {
@@ -128,8 +129,8 @@ class _BatchTitleEditorState extends State<_BatchTitleEditor> {
       _filenameResult = skipped == 0
           ? null
           : useSequenceFormat
-          ? '$skipped 卷的文件名缺失、卷号无法识别或与书库不符，保留当前草稿。'
-          : '$skipped 卷的文件名缺失或卷号与书库不符，保留当前草稿。';
+          ? trf('{skipped} 卷的文件名缺失、卷号无法识别或与书库不符，保留当前草稿。', {'skipped': skipped})
+          : trf('{skipped} 卷的文件名缺失或卷号与书库不符，保留当前草稿。', {'skipped': skipped});
     });
   }
 
@@ -139,7 +140,7 @@ class _BatchTitleEditorState extends State<_BatchTitleEditor> {
     for (var index = 0; index < widget.entries.length; index++) {
       final title = _titles[index].text.trim();
       if (title.isEmpty) {
-        setState(() => _error = '第 ${index + 1} 个卷名不能为空');
+        setState(() => _error = trf('第 {index} 个卷名不能为空', {'index': index + 1}));
         return;
       }
       final publication = widget.entries[index].publication;
@@ -173,7 +174,7 @@ class _BatchTitleEditorState extends State<_BatchTitleEditor> {
     } on ArgumentError catch (error) {
       setState(() => _error = error.message.toString());
     } catch (_) {
-      setState(() => _error = '卷名未能保存，请重试。');
+      setState(() => _error = tr('卷名未能保存，请重试。'));
     }
   }
 
@@ -201,14 +202,14 @@ class _BatchTitleEditorState extends State<_BatchTitleEditor> {
     minTileHeight: 38,
     shape: const Border(),
     collapsedShape: const Border(),
-    title: const Text('按序号生成'),
+    title: Text(tr('按序号生成')),
     children: [
       Row(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           Expanded(
             child: _labeledRule(
-              '前缀',
+              tr('前缀'),
               TextField(
                 key: const ValueKey('batch-title-prefix'),
                 controller: _prefix,
@@ -220,7 +221,7 @@ class _BatchTitleEditorState extends State<_BatchTitleEditor> {
           const SizedBox(width: 12),
           Expanded(
             child: _labeledRule(
-              '后缀',
+              tr('后缀'),
               TextField(
                 key: const ValueKey('batch-title-suffix'),
                 controller: _suffix,
@@ -237,7 +238,7 @@ class _BatchTitleEditorState extends State<_BatchTitleEditor> {
         children: [
           Expanded(
             child: _labeledRule(
-              '起始序号',
+              tr('起始序号'),
               TextField(
                 key: const ValueKey('batch-title-start'),
                 controller: _start,
@@ -250,7 +251,7 @@ class _BatchTitleEditorState extends State<_BatchTitleEditor> {
           const SizedBox(width: 12),
           Expanded(
             child: _labeledRule(
-              '序号格式',
+              tr('序号格式'),
               CNDropdownButtonFormField<int>(
                 value: _digits,
                 isExpanded: true,
@@ -278,12 +279,12 @@ class _BatchTitleEditorState extends State<_BatchTitleEditor> {
         children: [
           TextButton(
             onPressed: () => _generateFromFilenames(useSequenceFormat: true),
-            child: const Text('套用到文件名卷号'),
+            child: Text(tr('套用到文件名卷号')),
           ),
           TextButton.icon(
             onPressed: _generateSequence,
             icon: const Icon(CupertinoIcons.wand_stars, size: 16),
-            label: const Text('生成预览'),
+            label: Text(tr('生成预览')),
           ),
         ],
       ),
@@ -303,9 +304,13 @@ class _BatchTitleEditorState extends State<_BatchTitleEditor> {
       maxWidth: 650,
       title: Row(
         children: [
-          Expanded(child: Text('批量修改卷名 · ${widget.entries.length} 卷')),
+          Expanded(
+            child: Text(
+              trf('批量修改卷名 · {count} 卷', {'count': widget.entries.length}),
+            ),
+          ),
           Tooltip(
-            message: '显示名称用于书库。全名留空时使用原始文件名。生成后可逐项修改。',
+            message: tr('显示名称用于书库。全名留空时使用原始文件名。生成后可逐项修改。'),
             child: Icon(
               CupertinoIcons.info,
               size: 17,
@@ -333,10 +338,10 @@ class _BatchTitleEditorState extends State<_BatchTitleEditor> {
                 TextButton.icon(
                   onPressed: _generateFromFilenames,
                   icon: const Icon(CupertinoIcons.wand_stars, size: 16),
-                  label: const Text('按文件名生成'),
+                  label: Text(tr('按文件名生成')),
                 ),
                 IconButton(
-                  tooltip: '恢复原卷名',
+                  tooltip: tr('恢复原卷名'),
                   onPressed: () {
                     for (var index = 0; index < _titles.length; index++) {
                       _titles[index].text = _initialTitles[index];
@@ -373,17 +378,20 @@ class _BatchTitleEditorState extends State<_BatchTitleEditor> {
                   final filename = _filenames[index];
                   final source = [
                     if (multipleSeries) entry.series.title,
-                    filename ?? '无原始文件名 · ${entry.publication.title}',
+                    filename ??
+                        trf('无原始文件名 · {title}', {
+                          'title': entry.publication.title,
+                        }),
                   ].join(' · ');
                   final title = TextField(
                     key: ValueKey('batch-title-${entry.publication.id.value}'),
                     controller: _titles[index],
                     decoration: InputDecoration(
                       isDense: true,
-                      labelText: '显示名称',
+                      labelText: tr('显示名称'),
                       errorText:
                           _error != null && _titles[index].text.trim().isEmpty
-                          ? '请输入卷名'
+                          ? tr('请输入卷名')
                           : null,
                     ),
                   );
@@ -394,7 +402,7 @@ class _BatchTitleEditorState extends State<_BatchTitleEditor> {
                     controller: _fullTitles[index],
                     decoration: InputDecoration(
                       isDense: true,
-                      labelText: '全名',
+                      labelText: tr('全名'),
                       floatingLabelBehavior: FloatingLabelBehavior.always,
                       hintText: filename ?? defaultPublicationFullName(entry),
                     ),
@@ -455,9 +463,9 @@ class _BatchTitleEditorState extends State<_BatchTitleEditor> {
       actions: [
         TextButton(
           onPressed: () => Navigator.pop(context, false),
-          child: const Text('取消'),
+          child: Text(tr('取消')),
         ),
-        FilledButton(onPressed: _save, child: const Text('保存卷名')),
+        FilledButton(onPressed: _save, child: Text(tr('保存卷名'))),
       ],
     );
   }

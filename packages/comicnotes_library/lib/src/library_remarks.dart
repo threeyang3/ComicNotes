@@ -1,4 +1,5 @@
 import 'package:comicnotes_core/comicnotes_core.dart';
+import 'package:comicnotes_l10n/comicnotes_l10n.dart';
 
 enum LibraryRemarkKind { series, publication }
 
@@ -14,7 +15,8 @@ final class LibraryRemarkTarget {
   final LibraryRemarkKind kind;
   final String id;
 
-  String get label => kind == LibraryRemarkKind.series ? '系列备注' : '卷册备注';
+  String get label =>
+      kind == LibraryRemarkKind.series ? tr('系列备注') : tr('卷册备注');
 
   @override
   bool operator ==(Object other) =>
@@ -37,7 +39,7 @@ abstract interface class LibraryRemarksStore {
 
 String normalizeLibraryRemark(String text) {
   if (text.length > 10000 || text.contains('\u0000')) {
-    throw const FormatException('备注最多 10000 字，不能包含空字符。');
+    throw FormatException(tr('备注最多 10000 字，不能包含空字符。'));
   }
   return text.trim();
 }

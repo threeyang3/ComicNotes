@@ -5,6 +5,7 @@ import 'package:comicnotes_database/comicnotes_database.dart';
 import 'package:comicnotes_design/comicnotes_design.dart';
 import 'package:comicnotes_documents/comicnotes_documents.dart';
 import 'package:comicnotes_editorial_native/comicnotes_editorial_native.dart';
+import 'package:comicnotes_l10n/comicnotes_l10n.dart';
 import 'package:comicnotes_library/comicnotes_library.dart';
 import 'package:flutter/material.dart';
 
@@ -38,7 +39,7 @@ List<MetadataSuggestion> editorialSourceSuggestions(
         MetadataSuggestion(
           item.key,
           item.value as String,
-          '已关联 Bangumi 资料',
+          tr('已关联 Bangumi 资料'),
           url: url,
         ),
   ];
@@ -46,7 +47,7 @@ List<MetadataSuggestion> editorialSourceSuggestions(
 
 Future<String?> editorialLocalPath(LibraryEntry entry) async {
   for (final path in knownBookFilePaths(entry)) {
-    if (!const {'本地路径', '本机副本路径'}.contains(path.label)) continue;
+    if (!{tr('本地路径'), tr('本机副本路径')}.contains(path.label)) continue;
     if (await File(path.path).exists()) return path.path;
   }
   return null;
@@ -99,7 +100,7 @@ Future<EditorialResult?> openLibraryEditorial(
     }
     if (!context.mounted) return null;
     final current = catalog.browseDocument(entry.document.id);
-    if (current == null) throw StateError('书库记录已移除。');
+    if (current == null) throw StateError(tr('书库记录已移除。'));
     final path = readable ? await editorialLocalPath(current) : null;
     if (!context.mounted) return null;
     return await showEditorialDialog(
@@ -122,7 +123,10 @@ Future<EditorialResult?> openLibraryEditorial(
     if (context.mounted) {
       cnShowNotice(
         context,
-        CNNotice(title: '无法打开整理工具：$error', kind: CNNoticeKind.error),
+        CNNotice(
+          title: trf('无法打开整理工具：{error}', {'error': error}),
+          kind: CNNoticeKind.error,
+        ),
       );
     }
     return null;
@@ -134,7 +138,7 @@ Future<EditorialResult?> openLibraryEditorial(
         cnShowNotice(
           context,
           CNNotice(
-            title: '整理已结束，但文件资源未能正常关闭：$error',
+            title: trf('整理已结束，但文件资源未能正常关闭：{error}', {'error': error}),
             kind: CNNoticeKind.warning,
           ),
         );

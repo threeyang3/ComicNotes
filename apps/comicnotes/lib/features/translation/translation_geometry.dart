@@ -1,5 +1,6 @@
 import 'package:comicnotes_annotations/comicnotes_annotations.dart';
 import 'package:comicnotes_editorial_native/comicnotes_editorial_native.dart';
+import 'package:comicnotes_l10n/comicnotes_l10n.dart';
 import 'package:comicnotes_translation/comicnotes_translation.dart';
 
 /// The reader persists boxes in unrotated image coordinates. Vision reports
@@ -83,10 +84,7 @@ List<TranslationBlock> translationBlocksFromOcr(OcrResult result) {
       if (blocks.length >= 256 ||
           text.length > 8000 ||
           totalCharacters + text.length > 64000) {
-        throw const TranslationFailure(
-          'ocr_too_large',
-          '这一页的识别文字较多，请缩小框选区域后翻译。',
-        );
+        throw TranslationFailure('ocr_too_large', tr('这一页的识别文字较多，请缩小框选区域后翻译。'));
       }
       blocks.add(
         TranslationBlock(

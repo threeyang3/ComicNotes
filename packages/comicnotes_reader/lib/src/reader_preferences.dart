@@ -1,9 +1,10 @@
 import 'reader_gutter.dart';
 import 'reader_line_enhancement.dart';
+import 'package:comicnotes_l10n/comicnotes_l10n.dart';
 
 export 'reader_line_enhancement.dart' show ReaderLineEnhancement;
 
-const continueOnLocalVolumeEndTurnLabel = '翻过本卷末页自动进入下一卷';
+final continueOnLocalVolumeEndTurnLabel = tr('翻过本卷末页自动进入下一卷');
 
 /// Serializable reading defaults; null direction follows the document metadata.
 class ReaderPreferences {
@@ -103,8 +104,9 @@ enum ReaderAnnotationDisplay {
   outline('仅边框'),
   filled('半透明填色');
 
-  const ReaderAnnotationDisplay(this.label);
-  final String label;
+  const ReaderAnnotationDisplay(this._label);
+  final String _label;
+  String get label => tr(_label);
 
   static ReaderAnnotationDisplay? fromName(Object? value) =>
       values.where((mode) => mode.name == value).firstOrNull;

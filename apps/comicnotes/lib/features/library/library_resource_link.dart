@@ -1,5 +1,6 @@
 import 'package:comicnotes_core/comicnotes_core.dart';
 import 'package:comicnotes_design/comicnotes_design.dart';
+import 'package:comicnotes_l10n/comicnotes_l10n.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
@@ -24,7 +25,7 @@ sealed class LibraryResourceLink {
   }
 
   factory LibraryResourceLink.parse(String raw) {
-    const invalid = FormatException('无法识别的漫笺资源链接');
+    final invalid = FormatException(tr('无法识别的漫笺资源链接'));
     if (raw.length > 4096 ||
         !_prefix.hasMatch(raw) ||
         _invalidEscape.hasMatch(raw)) {
@@ -94,11 +95,11 @@ Future<void> copyLibraryResourceLink(
   try {
     await Clipboard.setData(ClipboardData(text: text));
     notice = CNNotice(
-      title: markdownLabel == null ? '已复制链接' : '已复制 Markdown 链接',
+      title: markdownLabel == null ? tr('已复制链接') : tr('已复制 Markdown 链接'),
       kind: CNNoticeKind.success,
     );
   } catch (_) {
-    notice = const CNNotice(title: '复制链接失败，请重试。', kind: CNNoticeKind.error);
+    notice = CNNotice(title: tr('复制链接失败，请重试。'), kind: CNNoticeKind.error);
   }
   if (!context.mounted) return;
   cnShowNotice(context, notice, replaceCurrent: true);

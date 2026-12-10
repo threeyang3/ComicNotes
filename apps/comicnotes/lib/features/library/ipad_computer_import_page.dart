@@ -1,9 +1,44 @@
-const iPadComputerImportPage = r'''
+import 'dart:convert';
+
+import 'package:comicnotes_l10n/comicnotes_l10n.dart';
+
+String get iPadComputerImportPage {
+  final locale = AppLocale.current == AppLanguage.ja ? 'ja' : 'zh-CN';
+  final s = jsonEncode;
+  final title = tr('发送漫画到漫笺');
+  final subtitle = tr('发送完成后，到 iPad 上点「检查并导入」。');
+  final dropTitle = tr('将漫画文件拖到这里');
+  final formats = tr('CBZ、PDF、图片 EPUB、MOBI');
+  final pickLabel = tr('选择文件');
+  final queueLabel = tr('发送队列');
+  final progressLabel = tr('当前文件发送进度');
+  final selectMultiple = tr('可以一次选择多个文件。');
+  final sendBtn = tr('发送到 iPad');
+  final jsStrings = s({
+    'sendingBtn': tr('正在发送…'),
+    'sendBtn': sendBtn,
+    'retryBtn': tr('重试失败文件'),
+    'remove': tr('移除'),
+    'removeAria': tr('移除 {name}'),
+    'waiting': tr('待发送'),
+    'pendingCount': tr('{count} 个文件待发送。'),
+    'selectMultiple': selectMultiple,
+    'skipped': tr('有 {count} 个空文件或格式不支持的文件已跳过。'),
+    'incomplete': tr('文件未完成发送。'),
+    'disconnected': tr('连接已断开，请检查 iPad 上的接收窗口。'),
+    'sendingProgress': tr('正在发送第 {current} 个文件，共 {total} 个。'),
+    'sending': tr('发送中'),
+    'received': tr('iPad 已接收'),
+    'sendFailed': tr('发送失败。{message}'),
+    'sentSummary': tr('已发送 {count} 个文件，请在 iPad 上检查并导入。'),
+    'failedSummary': tr('有 {count} 个文件发送失败，可以重试。'),
+  });
+  return '''
 <!doctype html>
-<html lang="zh-CN">
+<html lang="$locale">
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>发送漫画到漫笺</title>
+<title>$title</title>
 <style>
   :root {
     color-scheme: light dark;
@@ -123,25 +158,29 @@ const iPadComputerImportPage = r'''
 </style>
 <main>
   <header>
-    <h1>发送漫画到漫笺</h1>
-    <p>发送完成后，到 iPad 上点「检查并导入」。</p>
+    <h1>$title</h1>
+    <p>$subtitle</p>
   </header>
   <form id="send">
     <div id="drop">
-      <strong>将漫画文件拖到这里</strong>
-      <span id="formats">CBZ、PDF、图片 EPUB、MOBI</span>
+      <strong>$dropTitle</strong>
+      <span id="formats">$formats</span>
       <input id="files" type="file" accept=".cbz,.pdf,.epub,.mobi" multiple hidden>
-      <button id="pick" type="button" aria-describedby="formats">选择文件</button>
+      <button id="pick" type="button" aria-describedby="formats">$pickLabel</button>
     </div>
-    <ul id="queue" aria-label="发送队列" hidden></ul>
-    <progress id="progress" aria-label="当前文件发送进度" max="100" hidden></progress>
+    <ul id="queue" aria-label="$queueLabel" hidden></ul>
+    <progress id="progress" aria-label="$progressLabel" max="100" hidden></progress>
     <div class="actions">
-      <p id="status" role="status">可以一次选择多个文件。</p>
-      <button id="submit" type="submit" disabled>发送到 iPad</button>
+      <p id="status" role="status">$selectMultiple</p>
+      <button id="submit" type="submit" disabled>$sendBtn</button>
     </div>
   </form>
 </main>
 <script>
+  const T = $jsStrings;
+  function fmt(template, args) {
+    return template.replace(/\\{(\\w+)\\}/g, (_, k) => args[k]);
+  }
   const files = document.getElementById('files');
   const pick = document.getElementById('pick');
   const drop = document.getElementById('drop');
@@ -162,10 +201,10 @@ const iPadComputerImportPage = r'''
     pick.disabled = sending;
     button.disabled = sending || !entries.some(ready);
     button.textContent = sending
-      ? '正在发送…'
+      ? T.sendingBtn
       : entries.some((entry) => entry.phase === 'waiting')
-        ? '发送到 iPad'
-        : entries.some(ready) ? '重试失败文件' : '发送到 iPad';
+        ? T.sendBtn
+        : entries.some(ready) ? T.retryBtn : T.sendBtn;
     for (const entry of entries) {
       entry.remove.disabled = sending;
       entry.remove.hidden = entry.phase === 'sent';
@@ -181,7 +220,7 @@ const iPadComputerImportPage = r'''
   function formatSize(bytes) {
     const units = ['B', 'KB', 'MB', 'GB'];
     const scale = Math.min(3, Math.floor(Math.log(bytes) / Math.log(1024)));
-    return new Intl.NumberFormat('zh-CN', { maximumFractionDigits: 1 })
+    return new Intl.NumberFormat('$locale', { maximumFractionDigits: 1 })
       .format(bytes / Math.pow(1024, scale)) + ' ' + units[scale];
   }
 
@@ -189,7 +228,7 @@ const iPadComputerImportPage = r'''
     if (sending) return;
     let rejected = 0;
     for (const file of selection) {
-      const extension = file.name.match(/\.[^.]+$/)?.[0].toLowerCase();
+      const extension = file.name.match(/\\.[^.]+\$/)?.[0].toLowerCase();
       if (!extensions.has(extension) || !file.size) {
         rejected++;
         continue;
@@ -211,8 +250,8 @@ const iPadComputerImportPage = r'''
       const remove = document.createElement('button');
       remove.type = 'button';
       remove.className = 'remove';
-      remove.textContent = '移除';
-      remove.setAttribute('aria-label', '移除 ' + file.name);
+      remove.textContent = T.remove;
+      remove.setAttribute('aria-label', fmt(T.removeAria, {name: file.name}));
       const entry = {file, state, remove};
       remove.addEventListener('click', () => {
         entries.splice(entries.indexOf(entry), 1);
@@ -220,7 +259,7 @@ const iPadComputerImportPage = r'''
         pick.focus();
         showSelection();
       });
-      mark(entry, 'waiting', '待发送');
+      mark(entry, 'waiting', T.waiting);
       controls.append(remove);
       row.append(description, controls);
       queue.append(row);
@@ -231,9 +270,9 @@ const iPadComputerImportPage = r'''
 
   function showSelection(rejected = 0) {
     const pending = entries.filter(ready).length;
-    const message = pending ? pending + ' 个文件待发送。' : '可以一次选择多个文件。';
+    const message = pending ? fmt(T.pendingCount, {count: pending}) : T.selectMultiple;
     status.textContent = rejected
-      ? '有 ' + rejected + ' 个空文件或格式不支持的文件已跳过。' + (pending ? message : '')
+      ? fmt(T.skipped, {count: rejected}) + (pending ? message : '')
       : message;
     updateControls();
   }
@@ -276,8 +315,8 @@ const iPadComputerImportPage = r'''
       };
       request.onload = () => request.status === 201
         ? resolve()
-        : reject(request.responseText || '文件未完成发送。');
-      request.onerror = () => reject('连接已断开，请检查 iPad 上的接收窗口。');
+        : reject(request.responseText || T.incomplete);
+      request.onerror = () => reject(T.disconnected);
       request.send(file);
     });
   }
@@ -291,24 +330,25 @@ const iPadComputerImportPage = r'''
     progress.hidden = false;
     let sent = 0;
     for (const [index, entry] of pending.entries()) {
-      status.textContent = '正在发送第 ' + (index + 1) + ' 个文件，共 ' + pending.length + ' 个。';
-      mark(entry, 'sending', '发送中');
+      status.textContent = fmt(T.sendingProgress, {current: index + 1, total: pending.length});
+      mark(entry, 'sending', T.sending);
       progress.value = 0;
       try {
         await send(entry.file);
-        mark(entry, 'sent', 'iPad 已接收');
+        mark(entry, 'sent', T.received);
         sent++;
       } catch (message) {
-        mark(entry, 'failed', '发送失败。' + message);
+        mark(entry, 'failed', fmt(T.sendFailed, {message}));
       }
     }
     progress.hidden = true;
     sending = false;
     updateControls();
     const failed = pending.length - sent;
-    status.textContent = (sent ? '已发送 ' + sent + ' 个文件，请在 iPad 上检查并导入。' : '')
-      + (failed ? '有 ' + failed + ' 个文件发送失败，可以重试。' : '');
+    status.textContent = (sent ? fmt(T.sentSummary, {count: sent}) : '')
+      + (failed ? fmt(T.failedSummary, {count: failed}) : '');
   });
 </script>
 </html>
 ''';
+}

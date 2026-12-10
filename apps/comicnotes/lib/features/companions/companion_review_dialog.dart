@@ -2,6 +2,7 @@ import 'dart:math' as math;
 
 import 'package:comicnotes_database/comicnotes_database.dart';
 import 'package:comicnotes_design/comicnotes_design.dart';
+import 'package:comicnotes_l10n/comicnotes_l10n.dart';
 import 'package:flutter/material.dart';
 
 import '../editorial/editorial_session.dart';
@@ -52,7 +53,7 @@ class _CompanionReviewDialogState extends State<CompanionReviewDialog> {
   Widget build(BuildContext context) {
     final head = _head;
     return CNDialog(
-      title: const Text('比较外挂资料与书库'),
+      title: Text(tr('比较外挂资料与书库')),
       maxWidth: 800,
       content: SizedBox(
         width: 680,
@@ -63,8 +64,8 @@ class _CompanionReviewDialogState extends State<CompanionReviewDialog> {
             const SizedBox(height: 12),
             Text(
               widget.read.bundle.hasConflicts
-                  ? '有多个并发修订，请逐个查看；不会按时间挑选胜者。'
-                  : '抽样内容相符。选择字段只载入草稿，不立即覆盖书库。',
+                  ? tr('有多个并发修订，请逐个查看；不会按时间挑选胜者。')
+                  : tr('抽样内容相符。选择字段只载入草稿，不立即覆盖书库。'),
             ),
             for (final candidate in widget.read.bundle.heads)
               ListTile(
@@ -74,10 +75,14 @@ class _CompanionReviewDialogState extends State<CompanionReviewDialog> {
                       ? CupertinoIcons.largecircle_fill_circle
                       : CupertinoIcons.circle,
                 ),
-                title: Text('修订 ${candidate.revision.substring(0, 12)}'),
+                title: Text(
+                  trf('修订 {id}', {'id': candidate.revision.substring(0, 12)}),
+                ),
                 subtitle: Text(
-                  '${candidate.content.metadata.length} 个字段 · '
-                  '${candidate.content.chapters.length} 项目录',
+                  trf('{fields} 个字段 · {chapters} 项目录', {
+                    'fields': candidate.content.metadata.length,
+                    'chapters': candidate.content.chapters.length,
+                  }),
                 ),
                 onTap: () => setState(() => _choose(candidate)),
               ),
@@ -95,8 +100,11 @@ class _CompanionReviewDialogState extends State<CompanionReviewDialog> {
                   }),
                   title: Text(entry.key.label),
                   subtitle: Text(
-                    '书库：${widget.session.displayedFields[entry.key] ?? '空'}\n'
-                    '外挂：${entry.value ?? '（明确清空）'}',
+                    trf('书库：{library}\n外挂：{companion}', {
+                      'library':
+                          widget.session.displayedFields[entry.key] ?? tr('空'),
+                      'companion': entry.value ?? tr('（明确清空）'),
+                    }),
                     maxLines: 8,
                   ),
                 ),
@@ -104,16 +112,23 @@ class _CompanionReviewDialogState extends State<CompanionReviewDialog> {
               CheckboxListTile(
                 value: _chapters,
                 onChanged: (value) => setState(() => _chapters = value == true),
-                title: const Text('采用这份目录设置'),
+                title: Text(tr('采用这份目录设置')),
                 subtitle: Text(
                   head.content.overridesChapters
-                      ? '${head.content.chapters.length} 项人工目录；空目录表示明确清空。'
-                      : '跟随文件原生目录，不是清空原文件目录。',
+                      ? trf('{count} 项人工目录；空目录表示明确清空。', {
+                          'count': head.content.chapters.length,
+                        })
+                      : tr('跟随文件原生目录，不是清空原文件目录。'),
                 ),
               ),
               for (final chapter in head.content.chapters.take(80))
-                Text('第 ${chapter.pageIndex + 1} 页 · ${chapter.displayTitle}'),
-              if (head.content.chapters.length > 80) const Text('此处仅预览前 80 项。'),
+                Text(
+                  trf('第 {page} 页 · {title}', {
+                    'page': chapter.pageIndex + 1,
+                    'title': chapter.displayTitle,
+                  }),
+                ),
+              if (head.content.chapters.length > 80) Text(tr('此处仅预览前 80 项。')),
             ],
           ],
         ),
@@ -121,7 +136,7 @@ class _CompanionReviewDialogState extends State<CompanionReviewDialog> {
       actions: [
         TextButton(
           onPressed: () => Navigator.pop(context),
-          child: const Text('仅查看／返回'),
+          child: Text(tr('仅查看／返回')),
         ),
         FilledButton(
           onPressed: head == null || (_fields.isEmpty && !_chapters)
@@ -130,7 +145,7 @@ class _CompanionReviewDialogState extends State<CompanionReviewDialog> {
                   context,
                   CompanionImportChoice(head, {..._fields}, _chapters),
                 ),
-          child: const Text('采用所选到草稿'),
+          child: Text(tr('采用所选到草稿')),
         ),
       ],
     );

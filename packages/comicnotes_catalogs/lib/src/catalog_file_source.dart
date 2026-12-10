@@ -4,24 +4,25 @@ import 'dart:math' as math;
 import 'dart:typed_data';
 
 import 'package:comicnotes_core/comicnotes_core.dart';
+import 'package:comicnotes_l10n/comicnotes_l10n.dart';
 import 'package:comicnotes_sources/comicnotes_sources.dart';
 
 import 'catalog_exception.dart';
 import 'catalog_http_client.dart';
 
-const _rangeUnsupported = SourceException(
+SourceException get _rangeUnsupported => SourceException(
   kind: SourceErrorKind.rangeUnsupported,
-  message: '此服务未提供可核验的分段读取，请明确下载完整文件后阅读。',
+  message: tr('此服务未提供可核验的分段读取，请明确下载完整文件后阅读。'),
   retryable: false,
 );
-const _changed = SourceException(
+SourceException get _changed => SourceException(
   kind: SourceErrorKind.integrity,
-  message: '远端文件版本或长度已变化，已停止读取并保留原进度与笔记。',
+  message: tr('远端文件版本或长度已变化，已停止读取并保留原进度与笔记。'),
   retryable: false,
 );
-const _badFile = SourceException(
+SourceException get _badFile => SourceException(
   kind: SourceErrorKind.protocol,
-  message: '来源没有返回有效的漫画文件。',
+  message: tr('来源没有返回有效的漫画文件。'),
   retryable: false,
 );
 
@@ -307,9 +308,9 @@ final class CatalogFileStorageSource
     SourceLocator locator, {
     CancellationToken? cancellation,
   }) async {
-    throw const SourceException(
+    throw SourceException(
       kind: SourceErrorKind.protocol,
-      message: '请从在线书库浏览目录。',
+      message: tr('请从在线书库浏览目录。'),
       retryable: false,
     );
   }
@@ -404,16 +405,16 @@ final class CatalogFileStorageSource
           await stat(locator, cancellation: operation.token);
       final size = before.size;
       if (size == null || size <= 0) {
-        throw const SourceException(
+        throw SourceException(
           kind: SourceErrorKind.protocol,
-          message: '服务器未提供完整文件长度，暂不能安全离线下载。',
+          message: tr('服务器未提供完整文件长度，暂不能安全离线下载。'),
           retryable: false,
         );
       }
       if (size > maxDownloadBytes) {
-        throw const SourceException(
+        throw SourceException(
           kind: SourceErrorKind.protocol,
-          message: '此文件超过本次离线下载大小上限。',
+          message: tr('此文件超过本次离线下载大小上限。'),
           retryable: false,
         );
       }

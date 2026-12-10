@@ -1,4 +1,5 @@
 import 'package:comicnotes_core/comicnotes_core.dart';
+import 'package:comicnotes_l10n/comicnotes_l10n.dart';
 
 enum ReviewTargetKind { publication, series }
 
@@ -6,7 +7,7 @@ enum ReviewTargetKind { publication, series }
 /// independent and are never calculated from the volume scores.
 class ReviewTarget {
   ReviewTarget({required this.kind, required this.id}) {
-    _identity(id, '评价对象');
+    _identity(id, tr('评价对象'));
   }
 
   factory ReviewTarget.publication(PublicationId id) =>
@@ -24,7 +25,7 @@ class ReviewTarget {
         .where((value) => value.name == json['type'])
         .firstOrNull;
     if (kind == null || json['id'] is! String) {
-      throw const FormatException('评价对象无效。');
+      throw FormatException(tr('评价对象无效。'));
     }
     return ReviewTarget(kind: kind, id: json['id']! as String);
   }
@@ -53,12 +54,12 @@ class ReviewSourceIdentity {
     required this.entityType,
     required this.entityId,
   }) {
-    _identity(accountScope, '来源账号');
-    _identity(entityId, '来源对象');
+    _identity(accountScope, tr('来源账号'));
+    _identity(entityId, tr('来源对象'));
     if (provider == ReviewSourceProvider.bangumi
         ? entityType != 'subject' || !RegExp(r'^[1-9]\d*$').hasMatch(entityId)
         : !const {'work', 'series'}.contains(entityType)) {
-      throw const FormatException('评价来源的对象类型无效。');
+      throw FormatException(tr('评价来源的对象类型无效。'));
     }
   }
 
@@ -80,7 +81,7 @@ class ReviewSourceIdentity {
         json['accountScope'] is! String ||
         json['entityType'] is! String ||
         json['entityId'] is! String) {
-      throw const FormatException('评价来源身份无效。');
+      throw FormatException(tr('评价来源身份无效。'));
     }
     return ReviewSourceIdentity(
       provider: provider,
@@ -114,7 +115,7 @@ class PersonalReview {
   }) {
     validatePersonalRating(rating);
     validatePersonalComment(comment);
-    if (revision < 1) throw const FormatException('评价版本无效。');
+    if (revision < 1) throw FormatException(tr('评价版本无效。'));
   }
 
   final ReviewTarget target;
@@ -144,7 +145,7 @@ class PersonalReview {
         json['target'] is! Map ||
         json['revision'] is! int ||
         json['comment'] is! String) {
-      throw const FormatException('评价数据版本或内容无效。');
+      throw FormatException(tr('评价数据版本或内容无效。'));
     }
     return PersonalReview(
       target: ReviewTarget.fromJson(_map(json['target'])),
@@ -175,11 +176,11 @@ class ReviewSourceSnapshot {
     this.comment,
     this.deleted = false,
   }) {
-    _identity(sourceRevision, '来源版本');
+    _identity(sourceRevision, tr('来源版本'));
     validatePersonalRating(rating);
     validatePersonalComment(comment ?? '');
     if ((!hasRating && rating != null) || (!hasComment && comment != null)) {
-      throw const FormatException('未观察的评价字段不能包含值。');
+      throw FormatException(tr('未观察的评价字段不能包含值。'));
     }
   }
 
@@ -208,12 +209,12 @@ class ReviewSourceSnapshot {
         json['source'] is! Map ||
         json['fields'] is! Map ||
         json['deleted'] is! bool) {
-      throw const FormatException('来源评价的版本或内容无效。');
+      throw FormatException(tr('来源评价的版本或内容无效。'));
     }
     final fields = _map(json['fields']);
     if (fields.keys.any((key) => key != 'rating' && key != 'comment') ||
         (fields['comment'] != null && fields['comment'] is! String)) {
-      throw const FormatException('来源评价字段无效。');
+      throw FormatException(tr('来源评价字段无效。'));
     }
     return ReviewSourceSnapshot(
       source: ReviewSourceIdentity.fromJson(_map(json['source'])),
@@ -237,18 +238,18 @@ class ReviewConflictException implements Exception {
 
 void validatePersonalRating(double? value) {
   if (value != null && (!value.isFinite || value < 0 || value > 10)) {
-    throw const FormatException('评分须为 0–10 之间的数值，可留空。');
+    throw FormatException(tr('评分须为 0–10 之间的数值，可留空。'));
   }
 }
 
 void validatePersonalComment(String value) {
   if (value.length > 10000 || value.contains('\u0000')) {
-    throw const FormatException('短评最多 10000 字，不能包含空字符。');
+    throw FormatException(tr('短评最多 10000 字，不能包含空字符。'));
   }
 }
 
 String personalRatingLabel(double? rating) {
-  if (rating == null) return '未评分';
+  if (rating == null) return tr('未评分');
   final value = rating == rating.roundToDouble()
       ? rating.toInt().toString()
       : rating.toString();
@@ -259,7 +260,7 @@ void _identity(String value, String label) {
   if (value.trim().isEmpty ||
       value.length > 500 ||
       RegExp(r'[\x00-\x1f\x7f]').hasMatch(value)) {
-    throw FormatException('$label 无效。');
+    throw FormatException(trf('{label} 无效。', {'label': label}));
   }
 }
 
@@ -267,11 +268,11 @@ Map<String, Object?> _map(Object? value) =>
     Map<String, Object?>.from(value! as Map);
 double? _rating(Object? value) {
   if (value == null) return null;
-  if (value is! num) throw const FormatException('评分格式无效。');
+  if (value is! num) throw FormatException(tr('评分格式无效。'));
   return value.toDouble();
 }
 
 DateTime _time(Object? value) {
-  if (value is! String) throw const FormatException('评价时间无效。');
+  if (value is! String) throw FormatException(tr('评价时间无效。'));
   return DateTime.parse(value).toUtc();
 }

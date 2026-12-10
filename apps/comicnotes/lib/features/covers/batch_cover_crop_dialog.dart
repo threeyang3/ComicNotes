@@ -5,6 +5,7 @@ import 'dart:ui' as ui;
 
 import 'package:comicnotes_core/comicnotes_core.dart';
 import 'package:comicnotes_design/comicnotes_design.dart';
+import 'package:comicnotes_l10n/comicnotes_l10n.dart';
 import 'package:comicnotes_library/comicnotes_library.dart';
 import 'package:flutter/material.dart';
 
@@ -157,7 +158,7 @@ class _BatchCoverCropDialogState extends State<_BatchCoverCropDialog> {
             _loading = false;
             _error = error is FormatException
                 ? error.message
-                : '无法读取此卷封面，请检查原文件或当前封面图片。';
+                : tr('无法读取此卷封面，请检查原文件或当前封面图片。');
           });
           return;
         }
@@ -256,7 +257,7 @@ class _BatchCoverCropDialogState extends State<_BatchCoverCropDialog> {
       canPop: !_running,
       child: CNDialog(
         maxWidth: 680,
-        title: const Text('批量裁剪封面'),
+        title: Text(tr('批量裁剪封面')),
         content: SizedBox(
           width: 580,
           child: Column(
@@ -265,8 +266,10 @@ class _BatchCoverCropDialogState extends State<_BatchCoverCropDialog> {
             children: [
               Text(
                 widget.scopeNotice == null
-                    ? '${widget.entries.length} 卷 · 同卷的不同版本共用封面'
-                    : '${widget.entries.length} 卷',
+                    ? trf('{count} 卷 · 同卷的不同版本共用封面', {
+                        'count': widget.entries.length,
+                      })
+                    : trf('{count} 卷', {'count': widget.entries.length}),
               ),
               if (widget.scopeNotice case final notice?)
                 Padding(
@@ -276,9 +279,9 @@ class _BatchCoverCropDialogState extends State<_BatchCoverCropDialog> {
               const SizedBox(height: 12),
               if (editing) ...[
                 CNSegmentedButton<bool>(
-                  segments: const [
-                    ButtonSegment(value: false, label: Text('原漫画封面')),
-                    ButtonSegment(value: true, label: Text('当前封面')),
+                  segments: [
+                    ButtonSegment(value: false, label: Text(tr('原漫画封面'))),
+                    ButtonSegment(value: true, label: Text(tr('当前封面'))),
                   ],
                   selected: {_currentCover},
                   onSelectionChanged: (selection) {
@@ -329,7 +332,7 @@ class _BatchCoverCropDialogState extends State<_BatchCoverCropDialog> {
                 const SizedBox(height: 12),
                 if (_usesStandardFrame) ...[
                   Text(
-                    '拖动选框调整位置，拖动四角调整大小。所有选中的卷册共用同一套 2:3 构图，可切换预览核对。',
+                    tr('拖动选框调整位置，拖动四角调整大小。所有选中的卷册共用同一套 2:3 构图，可切换预览核对。'),
                     style: Theme.of(context).textTheme.bodySmall,
                   ),
                   const SizedBox(height: 8),
@@ -345,7 +348,7 @@ class _BatchCoverCropDialogState extends State<_BatchCoverCropDialog> {
                       : _error != null || _image == null
                       ? Center(
                           child: Text(
-                            _error ?? '无法读取封面',
+                            _error ?? tr('无法读取封面'),
                             style: TextStyle(
                               color: Theme.of(context).colorScheme.error,
                             ),
@@ -356,7 +359,7 @@ class _BatchCoverCropDialogState extends State<_BatchCoverCropDialog> {
                 Row(
                   children: [
                     IconButton(
-                      tooltip: '上一卷预览',
+                      tooltip: tr('上一卷预览'),
                       onPressed: _index == 0
                           ? null
                           : () {
@@ -379,7 +382,7 @@ class _BatchCoverCropDialogState extends State<_BatchCoverCropDialog> {
                       ),
                     ),
                     IconButton(
-                      tooltip: '下一卷预览',
+                      tooltip: tr('下一卷预览'),
                       onPressed: _index == widget.entries.length - 1
                           ? null
                           : () {
@@ -401,14 +404,21 @@ class _BatchCoverCropDialogState extends State<_BatchCoverCropDialog> {
                 const SizedBox(height: 10),
                 Text(
                   _stop
-                      ? '正在停止…'
-                      : '正在处理 ${_processed + 1} / ${widget.entries.length}',
+                      ? tr('正在停止…')
+                      : trf('正在处理 {current} / {total}', {
+                          'current': _processed + 1,
+                          'total': widget.entries.length,
+                        }),
                 ),
               ] else if (result != null) ...[
                 Text(
-                  '已保存 ${result.saved} 卷'
-                  '${result.failed > 0 ? ' · 失败 ${result.failed} 卷' : ''}'
-                  '${result.stopped ? ' · 未处理 ${result.remaining} 卷' : ''}',
+                  [
+                    trf('已保存 {saved} 卷', {'saved': result.saved}),
+                    if (result.failed > 0)
+                      trf('失败 {failed} 卷', {'failed': result.failed}),
+                    if (result.stopped)
+                      trf('未处理 {remaining} 卷', {'remaining': result.remaining}),
+                  ].join(' · '),
                 ),
                 if (result.failures.isNotEmpty)
                   SizedBox(
@@ -434,22 +444,24 @@ class _BatchCoverCropDialogState extends State<_BatchCoverCropDialog> {
           if (_running)
             TextButton(
               onPressed: _stop ? null : () => setState(() => _stop = true),
-              child: const Text('停止剩余'),
+              child: Text(tr('停止剩余')),
             )
           else if (result != null)
             FilledButton(
               onPressed: () => Navigator.pop(context, result),
-              child: const Text('完成'),
+              child: Text(tr('完成')),
             )
           else ...[
             TextButton(
               onPressed: () => Navigator.pop(context),
-              child: const Text('取消'),
+              child: Text(tr('取消')),
             ),
             FilledButton(
               key: const ValueKey('batch-cover-apply'),
               onPressed: _canApply ? _run : null,
-              child: Text('应用到 ${widget.entries.length} 卷'),
+              child: Text(
+                trf('应用到 {count} 卷', {'count': widget.entries.length}),
+              ),
             ),
           ],
         ],
@@ -468,14 +480,14 @@ const _presets = [
 ];
 
 String _presetLabel(CoverCropPreset preset) => switch (preset) {
-  CoverCropPreset.leftHalf => '左半边',
-  CoverCropPreset.rightHalf => '右半边',
-  CoverCropPreset.portrait => '居中 2:3',
-  CoverCropPreset.book => '居中 3:4',
-  CoverCropPreset.square => '居中 1:1',
-  CoverCropPreset.landscape => '居中 16:9',
-  CoverCropPreset.standardCoverFrame => '标准封面框',
-  CoverCropPreset.free => '完整',
+  CoverCropPreset.leftHalf => tr('左半边'),
+  CoverCropPreset.rightHalf => tr('右半边'),
+  CoverCropPreset.portrait => tr('居中 2:3'),
+  CoverCropPreset.book => tr('居中 3:4'),
+  CoverCropPreset.square => tr('居中 1:1'),
+  CoverCropPreset.landscape => tr('居中 16:9'),
+  CoverCropPreset.standardCoverFrame => tr('标准封面框'),
+  CoverCropPreset.free => tr('完整'),
 };
 
 class _RulePainter extends CustomPainter {

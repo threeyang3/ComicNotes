@@ -1,4 +1,5 @@
 import 'package:comicnotes_design/comicnotes_design.dart';
+import 'package:comicnotes_l10n/comicnotes_l10n.dart';
 import 'package:flutter/material.dart';
 
 import 'author_filter.dart';
@@ -15,8 +16,9 @@ enum _FilterOperator {
   empty('为空'),
   present('不为空');
 
-  const _FilterOperator(this.label);
-  final String label;
+  const _FilterOperator(this._label);
+  final String _label;
+  String get label => tr(_label);
 
   bool get needsValue => this != empty && this != present;
 }
@@ -123,7 +125,7 @@ Future<LibraryFilterSelection?> showLibraryFilters(
     context: context,
     builder: (context) => StatefulBuilder(
       builder: (context, refresh) => CNDialog(
-        title: const Text('筛选'),
+        title: Text(tr('筛选')),
         maxWidth: 540,
         content: SizedBox(
           width: 490,
@@ -142,16 +144,16 @@ Future<LibraryFilterSelection?> showLibraryFilters(
                   padding: EdgeInsets.symmetric(vertical: 8),
                   child: Divider(height: 1),
                 ),
-                const Text(
-                  '字段条件',
-                  style: TextStyle(fontWeight: FontWeight.w600),
+                Text(
+                  tr('字段条件'),
+                  style: const TextStyle(fontWeight: FontWeight.w600),
                 ),
                 const SizedBox(height: 6),
               ],
               if (conditions.length > 1)
-                const Padding(
-                  padding: EdgeInsets.only(bottom: 8),
-                  child: Text('同时满足以下条件'),
+                Padding(
+                  padding: const EdgeInsets.only(bottom: 8),
+                  child: Text(tr('同时满足以下条件')),
                 ),
               for (final (index, filter) in conditions.indexed)
                 Padding(
@@ -188,7 +190,7 @@ Future<LibraryFilterSelection?> showLibraryFilters(
                     ids.add(nextId++);
                   }),
                   icon: const Icon(CupertinoIcons.plus, size: 14),
-                  label: const Text('添加条件'),
+                  label: Text(tr('添加条件')),
                 ),
             ],
           ),
@@ -200,18 +202,18 @@ Future<LibraryFilterSelection?> showLibraryFilters(
                 quick: emptyLibraryQuickFilters,
                 fields: const <LibraryTableFilter>[],
               )),
-              child: const Text('清除筛选'),
+              child: Text(tr('清除筛选')),
             ),
           TextButton(
             onPressed: () => Navigator.pop(context),
-            child: const Text('取消'),
+            child: Text(tr('取消')),
           ),
           FilledButton(
             onPressed: conditions.every((filter) => filter._valid)
                 ? () =>
                       Navigator.pop(context, (quick: quick, fields: conditions))
                 : null,
-            child: const Text('应用筛选'),
+            child: Text(tr('应用筛选')),
           ),
         ],
       ),
@@ -247,7 +249,7 @@ class _QuickFilterPresets extends StatelessWidget {
         if (filters.author.keys.contains(option.key)) option.key: option.label,
       for (final key in filters.author.keys)
         if (!authors.any((author) => author.key == key))
-          key: key.isEmpty ? '未填写作者' : key,
+          key: key.isEmpty ? tr('未填写作者') : key,
     };
 
     void setAuthor(LibraryAuthorFilter author) => onChanged((
@@ -274,7 +276,7 @@ class _QuickFilterPresets extends StatelessWidget {
     );
     return Column(
       children: [
-        row('阅读状态', [
+        row(tr('阅读状态'), [
           for (final value in LibraryReadingFilter.values)
             _PresetChip(
               key: ValueKey('reading-preset-${value.name}'),
@@ -288,7 +290,7 @@ class _QuickFilterPresets extends StatelessWidget {
             ),
         ]),
         if (showPublicationStatus)
-          row('连载状态', [
+          row(tr('连载状态'), [
             for (final value in LibraryPublicationFilter.values)
               _PresetChip(
                 key: ValueKey('publication-preset-${value.name}'),
@@ -301,10 +303,10 @@ class _QuickFilterPresets extends StatelessWidget {
                 )),
               ),
           ]),
-        row('作者', [
+        row(tr('作者'), [
           _PresetChip(
             key: const ValueKey('author-preset-all'),
-            label: '全部作者',
+            label: tr('全部作者'),
             selected: filters.author.isAll,
             onPressed: () => setAuthor(const LibraryAuthorFilter.all()),
           ),
@@ -335,7 +337,7 @@ class _QuickFilterPresets extends StatelessWidget {
               textStyle: CNTheme.withSystemFont(const TextStyle(fontSize: 12)),
             ),
             icon: const Icon(CupertinoIcons.search, size: 13),
-            label: const Text('查找作者'),
+            label: Text(tr('查找作者')),
           ),
         ]),
       ],
@@ -433,7 +435,7 @@ class _FilterRow extends StatelessWidget {
             key: ValueKey(filter.column),
             initialValue: filter.column,
             isExpanded: true,
-            decoration: const InputDecoration(isDense: true, labelText: '字段'),
+            decoration: InputDecoration(isDense: true, labelText: tr('字段')),
             items: [
               for (final field in columns)
                 DropdownMenuItem(
@@ -452,7 +454,7 @@ class _FilterRow extends StatelessWidget {
             key: ValueKey(filter._operator),
             initialValue: filter._operator,
             isExpanded: true,
-            decoration: const InputDecoration(isDense: true, labelText: '条件'),
+            decoration: InputDecoration(isDense: true, labelText: tr('条件')),
             items: [
               for (final operator in _FilterOperator.values)
                 if (operator != _FilterOperator.atLeast &&
@@ -480,9 +482,9 @@ class _FilterRow extends StatelessWidget {
               ? CNDropdownButtonFormField<String>(
                   initialValue: filter._value.isEmpty ? null : filter._value,
                   isExpanded: true,
-                  decoration: const InputDecoration(
+                  decoration: InputDecoration(
                     isDense: true,
-                    labelText: '取值',
+                    labelText: tr('取值'),
                   ),
                   items: [
                     for (final value in options)
@@ -506,13 +508,13 @@ class _FilterRow extends StatelessWidget {
                     isDense: true,
                     labelText:
                         numeric && filter.column == LibraryListColumn.progress
-                        ? '百分比（0–100）'
-                        : '取值',
+                        ? tr('百分比（0–100）')
+                        : tr('取值'),
                   ),
                 ),
         ),
         IconButton(
-          tooltip: '移除此条件',
+          tooltip: tr('移除此条件'),
           onPressed: onRemove,
           icon: const Icon(CupertinoIcons.xmark, size: 13),
         ),
