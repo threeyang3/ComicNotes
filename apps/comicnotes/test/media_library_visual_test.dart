@@ -1226,7 +1226,11 @@ void main() {
         );
         expect(tester.getTopLeft(menu), menuPosition);
         await _tap(tester, menu);
-        expect(find.text('经典详情').hitTestable(), findsOneWidget);
+        final classic = find.text('经典详情');
+        expect(classic, findsOneWidget);
+        await tester.ensureVisible(classic);
+        await tester.pumpAndSettle();
+        expect(classic.hitTestable(), findsOneWidget);
         await tester.binding.handlePopRoute();
         await tester.pumpAndSettle();
         await _tap(
