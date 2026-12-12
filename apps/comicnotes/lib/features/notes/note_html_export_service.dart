@@ -1,5 +1,6 @@
 import 'dart:convert';
 import 'dart:io';
+import 'dart:typed_data';
 
 import 'package:comicnotes_annotations/comicnotes_annotations.dart';
 import 'package:comicnotes_core/comicnotes_core.dart';
@@ -42,12 +43,11 @@ class NoteHtmlExportService {
     Map<String, String> sourceTitles = const {},
     bool Function()? isCancelled,
   }) async {
-    void check() {
-      if (isCancelled?.call() ?? false) throw const AnnotationExportCancelled();
-    }
+    void check() => AnnotationExportCancelled.check(isCancelled);
 
     check();
     final notes = List<Annotation>.unmodifiable(annotations);
+    final titles = Map<String, String>.unmodifiable(sourceTitles);
     if (notes.isEmpty) throw StateError(tr('没有可导出的笔记'));
     final ids = <AnnotationId>{};
     if (notes.any((note) => !ids.add(note.id))) {
@@ -66,117 +66,22 @@ class NoteHtmlExportService {
         final warnings = <String>{};
         final htmlName = '$name.html';
         final file = File(p.join(staging.path, htmlName));
-        await file.writeAsString(_header(title, notes.length));
-        for (final note in notes) {
-          check();
-          final block = StringBuffer();
-          var pageIndex = note.pageIndex;
-          String? imageData;
-          String? warning;
-          if (note.kind != AnnotationKind.bookmark) {
-            final resolved = await resolveImage(note);
+        final writer = await file.open(mode: FileMode.write);
+        try {
+          await writer.writeString(_header(title, notes.length));
+          for (final note in notes) {
             check();
-            if (resolved.bytes.length > 256 * 1024 * 1024) {
-              throw FormatException(tr('图片超过 256 MiB 的导出读取上限'));
-            }
-            if (resolved.provenance?['pageIndex'] case final int page) {
-              pageIndex = page;
-            }
-            final pixels = await cropAnnotationImage(note, resolved);
-            check();
-            imageData = base64Encode(pixels);
-            warning = resolved.warning;
-            if (resolved.quality == AnnotationImageQuality.displayCache) {
-              warning ??= tr('图片来自导入或渲染缓存');
-            }
+            final source =
+                titles[note.documentId.value] ?? note.documentId.value;
+            final warning = await _writeArticle(writer, note, source, check);
             if (warning != null) warnings.add(warning);
           }
-          final identity = _escape.convert(note.id.value);
-          block.writeln(
-            '<article id="note-$identity" data-annotation-id="$identity">',
-          );
-          block.writeln(
-            '<h2>${_escape.convert(note.title.trim().isEmpty ? _kind(note) : note.title)}</h2>',
-          );
-          if (imageData != null) {
-            block.writeln(
-              '<figure><img src="data:image/png;base64,$imageData" '
-              'alt="${noteExportImageLabel(note)}"></figure>',
-            );
-          }
-          if (note.body.isNotEmpty) {
-            block.writeln('<p class="body">${_escape.convert(note.body)}</p>');
-          }
-          if (note.tags.isNotEmpty) {
-            final tagsLabel = tr('标签');
-            block.writeln('<ul class="tags" aria-label="$tagsLabel">');
-            for (final tag in note.tags) {
-              block.writeln('<li>${_escape.convert(tag)}</li>');
-            }
-            block.writeln('</ul>');
-          }
-          final source =
-              sourceTitles[note.documentId.value] ?? note.documentId.value;
-          final sourceLabel = tr('出处');
-          final pageHeading = tr('页面');
-          final documentIdLabel = tr('文档 ID');
-          final pageIdLabel = tr('页面 ID');
-          final noteIdLabel = tr('笔记 ID');
-          final reviewStatusLabel = tr('整理状态');
-          final reviewStatusValue =
-              note.reviewStatus == AnnotationReviewStatus.organized
-              ? tr('已整理')
-              : tr('待整理');
-          final updatedAtLabel = tr('更新时间');
-          final backToSourceLabel = tr('回到原作');
-          block.writeln('<dl>');
-          block.writeln(
-            '<dt>$sourceLabel</dt><dd>${_escape.convert(source)}</dd>',
-          );
-          if (note.spread case final spread?) {
-            block.writeln(
-              '<dt>$pageHeading</dt><dd>${capturedSpreadLabel(spread)}</dd>',
-            );
-          } else if (pageIndex != null) {
-            final pageLabel = trf('第 {page} 页', {'page': pageIndex + 1});
-            block.writeln('<dt>$pageHeading</dt><dd>$pageLabel</dd>');
-          }
-          if (note.point case final point?) {
-            final pointLabel = tr('点批注（页面归一化坐标）');
-            block.writeln(
-              '<dt>$pointLabel</dt><dd>${notePointCoordinates(point)}</dd>',
-            );
-          }
-          block.writeln(
-            '<dt>$documentIdLabel</dt><dd>${_escape.convert(note.documentId.value)}</dd>',
-          );
-          block.writeln(
-            '<dt>$pageIdLabel</dt><dd>${_escape.convert(notePageIds(note))}</dd>',
-          );
-          block.writeln('<dt>$noteIdLabel</dt><dd>$identity</dd>');
-          block.writeln(
-            '<dt>$reviewStatusLabel</dt><dd>$reviewStatusValue</dd>',
-          );
-          block.writeln(
-            '<dt>$updatedAtLabel</dt><dd><time datetime="${note.updatedAt.toUtc().toIso8601String()}">'
-            '${note.updatedAt.toUtc().toIso8601String()}</time></dd>',
-          );
-          block.writeln('</dl>');
-          block.writeln(
-            '<p><a href="${_escape.convert(NoteSourceLink.fromAnnotation(note).uri.toString())}">$backToSourceLabel</a></p>',
-          );
-          if (warning != null) {
-            block.writeln('<p class="warning">${_escape.convert(warning)}</p>');
-          }
-          block.writeln('</article>');
-          await file.writeAsString(block.toString(), mode: FileMode.append);
+          check();
+          await writer.writeString('</main></body></html>\n');
+          await writer.flush();
+        } finally {
+          await writer.close();
         }
-        check();
-        await file.writeAsString(
-          '</main></body></html>\n',
-          mode: FileMode.append,
-          flush: true,
-        );
         check();
         return NoteHtmlExportResult(
           directory: output,
@@ -186,6 +91,117 @@ class NoteHtmlExportService {
         );
       },
     );
+  }
+
+  Future<String?> _writeArticle(
+    RandomAccessFile writer,
+    Annotation note,
+    String source,
+    void Function() check,
+  ) async {
+    final block = StringBuffer();
+    final identity = _escape.convert(note.id.value);
+    block.writeln(
+      '<article id="note-$identity" data-annotation-id="$identity">',
+    );
+    final heading = note.title.trim().isEmpty ? _kind(note) : note.title;
+    block.writeln('<h2>${_escape.convert(heading)}</h2>');
+    var pageIndex = note.pageIndex;
+    String? warning;
+    if (note.kind != AnnotationKind.bookmark) {
+      final image = await resolveImage(note);
+      check();
+      final png = await cropAnnotationImage(note, image);
+      check();
+      pageIndex = image.sourcePageIndex ?? pageIndex;
+      warning = image.warning;
+      if (image.quality == AnnotationImageQuality.displayCache) {
+        warning ??= tr('图片来自导入或渲染缓存');
+      }
+      block.write('<figure><img src="data:image/png;base64,');
+      await writer.writeString(block.toString());
+      block.clear();
+      await _writeBase64(writer, png, check);
+      block.writeln('" alt="${noteExportImageLabel(note)}"></figure>');
+    }
+    if (note.body.isNotEmpty) {
+      block.writeln('<p class="body">${_escape.convert(note.body)}</p>');
+    }
+    if (note.tags.isNotEmpty) {
+      final tagsLabel = tr('标签');
+      block.writeln('<ul class="tags" aria-label="$tagsLabel">');
+      for (final tag in note.tags) {
+        block.writeln('<li>${_escape.convert(tag)}</li>');
+      }
+      block.writeln('</ul>');
+    }
+    final sourceLabel = tr('出处');
+    final pageHeading = tr('页面');
+    final documentIdLabel = tr('文档 ID');
+    final pageIdLabel = tr('页面 ID');
+    final noteIdLabel = tr('笔记 ID');
+    final reviewStatusLabel = tr('整理状态');
+    final reviewStatusValue =
+        note.reviewStatus == AnnotationReviewStatus.organized
+        ? tr('已整理')
+        : tr('待整理');
+    final updatedAtLabel = tr('更新时间');
+    final backToSourceLabel = tr('回到原作');
+    block.writeln('<dl>');
+    block.writeln('<dt>$sourceLabel</dt><dd>${_escape.convert(source)}</dd>');
+    if (note.spread case final spread?) {
+      block.writeln(
+        '<dt>$pageHeading</dt><dd>${capturedSpreadLabel(spread)}</dd>',
+      );
+    } else if (pageIndex != null) {
+      final pageLabel = trf('第 {page} 页', {'page': pageIndex + 1});
+      block.writeln('<dt>$pageHeading</dt><dd>$pageLabel</dd>');
+    }
+    if (note.point case final point?) {
+      final pointLabel = tr('点批注（页面归一化坐标）');
+      block.writeln(
+        '<dt>$pointLabel</dt><dd>${notePointCoordinates(point)}</dd>',
+      );
+    }
+    block.writeln(
+      '<dt>$documentIdLabel</dt><dd>${_escape.convert(note.documentId.value)}</dd>',
+    );
+    block.writeln(
+      '<dt>$pageIdLabel</dt><dd>${_escape.convert(notePageIds(note))}</dd>',
+    );
+    block.writeln('<dt>$noteIdLabel</dt><dd>$identity</dd>');
+    block.writeln('<dt>$reviewStatusLabel</dt><dd>$reviewStatusValue</dd>');
+    block.writeln(
+      '<dt>$updatedAtLabel</dt><dd><time datetime="${note.updatedAt.toUtc().toIso8601String()}">'
+      '${note.updatedAt.toUtc().toIso8601String()}</time></dd>',
+    );
+    block.writeln('</dl>');
+    block.writeln(
+      '<p><a href="${_escape.convert(NoteSourceLink.fromAnnotation(note).uri.toString())}">$backToSourceLabel</a></p>',
+    );
+    if (warning != null) {
+      block.writeln('<p class="warning">${_escape.convert(warning)}</p>');
+    }
+    block.writeln('</article>');
+    await writer.writeString(block.toString());
+    return warning;
+  }
+
+  // Keep only one encoded chunk in memory and wait for disk writes between
+  // chunks. Every non-final chunk ends on a complete Base64 triplet.
+  static Future<void> _writeBase64(
+    RandomAccessFile writer,
+    Uint8List png,
+    void Function() check,
+  ) async {
+    const chunkSize = 3 * 32 * 1024;
+    for (var offset = 0; offset < png.length; offset += chunkSize) {
+      check();
+      final end = (offset + chunkSize).clamp(0, png.length);
+      await writer.writeString(
+        base64Encode(Uint8List.sublistView(png, offset, end)),
+      );
+    }
   }
 
   static String _kind(Annotation note) => switch (note.kind) {

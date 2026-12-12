@@ -1,6 +1,7 @@
 import 'dart:math' as math;
 
 import 'package:comicnotes_design/comicnotes_design.dart';
+import 'package:comicnotes_l10n/comicnotes_l10n.dart';
 import 'package:flutter/material.dart';
 
 import '../library/library_macos_chrome.dart';
@@ -8,7 +9,6 @@ import '../library/library_window_toolbar.dart'
     show LibraryPageHeading, LibraryPageTools, LibraryPageToolsBuilder;
 import '../privacy/privacy_space_controller.dart';
 import 'reading_statistics_store.dart';
-import 'package:comicnotes_l10n/comicnotes_l10n.dart';
 
 ReadingStatisticsVisibility _statisticsVisibility(
   PrivacySpaceController? privacy,
@@ -41,11 +41,11 @@ Future<void> _showStatisticsHelp(BuildContext context) => showDialog<void>(
     title: Text(tr('统计说明')),
     content: Text(
       tr(
-        '仅统计前台阅读时间；切到后台、菜单或编辑界面时暂停。连续 5 分钟无操作后暂停，翻页或操作后继续。'
+        '仅统计前台阅读时间。切到后台、菜单或编辑界面时暂停。连续 5 分钟无操作后暂停，翻页或操作后继续。'
         '\n\n按本机日期统计，每周从周一开始。已有阅读进度不会换算成阅读时间。'
-        '\n\n日视图展示当天实际记录的系列或卷册时长；可打开当天卷册明细。'
-        '\n\n年度活动可横向滚动；点击日期查看系列与卷册明细。颜色越深，当天阅读越久。'
-        '\n\n系列列表按阅读时间显示前 50 项；也可从作品详情打开完整系列统计。',
+        '\n\n点击图表中的年份、月份和日期，可逐级查看当天的系列与卷册。点击下方的时长摘要可直接回到对应的当前时段。'
+        '\n\n年度活动按所选年份统计。阅读日平均时长只计算有阅读记录的日子。点击阅读最久的一天或热力图中的日期可查看明细。'
+        '\n\n系列列表按阅读时间显示前 50 项。也可从作品详情打开完整系列统计。',
       ),
     ),
     actions: [
@@ -102,15 +102,49 @@ class ReadingStatisticsPage extends StatefulWidget {
 }
 
 class _ReadingStatisticsPageState extends State<ReadingStatisticsPage> {
+  final _scroll = ScrollController();
   late ReadingStatisticsPeriod _period = widget.initialPeriod;
   late DateTime _anchor = widget.initialAnchor ?? widget.now ?? DateTime.now();
   late int _activityYear = _anchor.year;
 
+  @override
+  void dispose() {
+    _scroll.dispose();
+    super.dispose();
+  }
+
   String get _title => widget.seriesId == null
-      ? '阅读统计'
+      ? tr('阅读统计')
       : trf('{seriesTitle} · 阅读统计', {
-          'seriesTitle': widget.seriesTitle ?? '系列',
+          'seriesTitle': widget.seriesTitle ?? tr('系列'),
         });
+
+  void _selectPeriod(ReadingStatisticsPeriod period, DateTime anchor) {
+    final now = widget.now ?? DateTime.now();
+    // A metric may be tapped with the chart entirely above the viewport.
+    if (_scroll.hasClients && _scroll.offset > 0) _scroll.jumpTo(0);
+    setState(() {
+      _period = period;
+      // Advancing to the current week from a later weekday must not leave
+      // the day tab on a future date.
+      _anchor = anchor.isAfter(now) ? now : anchor;
+      _activityYear = _anchor.year;
+    });
+  }
+
+  void _openBucket(DateTime date) {
+    final period = switch (_period) {
+      ReadingStatisticsPeriod.all => ReadingStatisticsPeriod.year,
+      ReadingStatisticsPeriod.year => ReadingStatisticsPeriod.month,
+      _ => null,
+    };
+    if (period == null) {
+      _showDay(date);
+    } else {
+      final now = widget.now ?? DateTime.now();
+      _selectPeriod(period, period.range(now).start == date ? now : date);
+    }
+  }
 
   void _showDay(DateTime day) => Navigator.of(context).push(
     MaterialPageRoute<void>(
@@ -190,6 +224,7 @@ class _ReadingStatisticsPageState extends State<ReadingStatisticsPage> {
           child: ConstrainedBox(
             constraints: const BoxConstraints(maxWidth: 1000),
             child: ListView(
+              controller: _scroll,
               padding: const EdgeInsets.fromLTRB(20, 16, 20, 28),
               children: [
                 if (widget.store.checkpointStatus.message
@@ -231,7 +266,7 @@ class _ReadingStatisticsPageState extends State<ReadingStatisticsPage> {
                 ],
                 _StatisticsPeriodTabs(
                   period: _period,
-                  onChanged: (period) => setState(() => _period = period),
+                  onChanged: (period) => _selectPeriod(period, _anchor),
                 ),
                 const SizedBox(height: 16),
                 CNSurfaceCard(
@@ -246,8 +281,9 @@ class _ReadingStatisticsPageState extends State<ReadingStatisticsPage> {
                               tooltip: trf('上一{_periodUnit}', {
                                 '_periodUnit': _periodUnit,
                               }),
-                              onPressed: () => setState(
-                                () => _anchor = _period.move(_anchor, -1),
+                              onPressed: () => _selectPeriod(
+                                _period,
+                                _period.move(_anchor, -1),
                               ),
                               icon: const CNSystemSymbol(
                                 'chevron.left',
@@ -279,8 +315,9 @@ class _ReadingStatisticsPageState extends State<ReadingStatisticsPage> {
                                 '_periodUnit': _periodUnit,
                               }),
                               onPressed: canAdvance
-                                  ? () => setState(
-                                      () => _anchor = _period.move(_anchor, 1),
+                                  ? () => _selectPeriod(
+                                      _period,
+                                      _period.move(_anchor, 1),
                                     )
                                   : null,
                               icon: const CNSystemSymbol(
@@ -337,7 +374,7 @@ class _ReadingStatisticsPageState extends State<ReadingStatisticsPage> {
                         _TimeBars(
                           buckets: buckets,
                           period: _period,
-                          onDaySelected: _showDay,
+                          onSelected: _openBucket,
                           today: now,
                         ),
                     ],
@@ -345,12 +382,13 @@ class _ReadingStatisticsPageState extends State<ReadingStatisticsPage> {
                 ),
                 const SizedBox(height: 16),
                 _MetricsStrip(
+                  onSelected: (period) => _selectPeriod(period, now),
                   items: [
-                    (tr('今日'), summary.today),
-                    (tr('本周'), summary.week),
-                    (tr('本月'), summary.month),
-                    (tr('本年'), summary.year),
-                    (tr('累计'), summary.total),
+                    (ReadingStatisticsPeriod.day, tr('今日'), summary.today),
+                    (ReadingStatisticsPeriod.week, tr('本周'), summary.week),
+                    (ReadingStatisticsPeriod.month, tr('本月'), summary.month),
+                    (ReadingStatisticsPeriod.year, tr('本年'), summary.year),
+                    (ReadingStatisticsPeriod.all, tr('累计'), summary.total),
                   ],
                 ),
                 if (_period != ReadingStatisticsPeriod.day &&
@@ -387,33 +425,10 @@ class _ReadingStatisticsPageState extends State<ReadingStatisticsPage> {
                               child: Column(
                                 crossAxisAlignment: CrossAxisAlignment.stretch,
                                 children: [
-                                  Row(
-                                    children: [
-                                      Expanded(
-                                        child: Text(
-                                          item.title,
-                                          maxLines: 2,
-                                          overflow: TextOverflow.ellipsis,
-                                          style: CNTypography.body.copyWith(
-                                            color: palette.textPrimary,
-                                          ),
-                                        ),
-                                      ),
-                                      const SizedBox(width: 12),
-                                      Text(
-                                        formatReadingTime(item.milliseconds),
-                                        style: CNTypography.bodySecondary
-                                            .copyWith(
-                                              color: palette.textSecondary,
-                                            ),
-                                      ),
-                                      const SizedBox(width: 6),
-                                      Icon(
-                                        CupertinoIcons.chevron_right,
-                                        size: 12,
-                                        color: palette.textTertiary,
-                                      ),
-                                    ],
+                                  _ReadingDurationRow(
+                                    title: item.title,
+                                    milliseconds: item.milliseconds,
+                                    showChevron: true,
                                   ),
                                   const SizedBox(height: 7),
                                   ExcludeSemantics(
@@ -513,6 +528,8 @@ class _ReadingStatisticsPageState extends State<ReadingStatisticsPage> {
 
   String _rangeLabel(({DateTime? start, DateTime? end}) range) {
     final first = range.start!;
+    final end = range.end!;
+    final last = DateTime(end.year, end.month, end.day - 1);
     return switch (_period) {
       ReadingStatisticsPeriod.day => trf('{year} 年 {month} 月 {day} 日', {
         'year': first.year,
@@ -520,7 +537,7 @@ class _ReadingStatisticsPageState extends State<ReadingStatisticsPage> {
         'day': first.day,
       }),
       ReadingStatisticsPeriod.week =>
-        '${first.year}/${first.month}/${first.day}—${range.end!.subtract(const Duration(days: 1)).month}/${range.end!.subtract(const Duration(days: 1)).day}',
+        '${first.year}/${first.month}/${first.day}—${last.month}/${last.day}',
       ReadingStatisticsPeriod.month => trf('{year} 年 {month} 月', {
         'year': first.year,
         'month': first.month,
@@ -532,33 +549,48 @@ class _ReadingStatisticsPageState extends State<ReadingStatisticsPage> {
 }
 
 class _MetricsStrip extends StatelessWidget {
-  const _MetricsStrip({required this.items});
+  const _MetricsStrip({required this.items, required this.onSelected});
 
-  final List<(String, int)> items;
+  final List<(ReadingStatisticsPeriod, String, int)> items;
+  final ValueChanged<ReadingStatisticsPeriod> onSelected;
 
   @override
   Widget build(BuildContext context) {
     final palette = CNPalette.of(context);
-    Widget cell(String label, int milliseconds) => Padding(
-      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          Text(
-            label,
-            style: CNTypography.caption.copyWith(color: palette.textSecondary),
+    Widget cell((ReadingStatisticsPeriod, String, int) item) {
+      final (period, label, milliseconds) = item;
+      return Semantics(
+        button: true,
+        child: InkWell(
+          key: ValueKey('reading-metric-${period.name}'),
+          borderRadius: CNRadius.card,
+          onTap: () => onSelected(period),
+          child: Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Text(
+                  label,
+                  style: CNTypography.caption.copyWith(
+                    color: palette.textSecondary,
+                  ),
+                ),
+                const SizedBox(height: 5),
+                Text(
+                  formatReadingTime(milliseconds),
+                  style: Theme.of(context).textTheme.titleMedium?.copyWith(
+                    fontWeight: FontWeight.w600,
+                  ),
+                ),
+              ],
+            ),
           ),
-          const SizedBox(height: 5),
-          Text(
-            formatReadingTime(milliseconds),
-            style: Theme.of(
-              context,
-            ).textTheme.titleMedium?.copyWith(fontWeight: FontWeight.w600),
-          ),
-        ],
-      ),
-    );
+        ),
+      );
+    }
+
     return CNSurfaceCard(
       key: const ValueKey('reading-metrics-summary'),
       padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 12),
@@ -568,7 +600,7 @@ class _MetricsStrip extends StatelessWidget {
             return IntrinsicHeight(
               child: Row(
                 children: [
-                  for (final (index, (label, value)) in items.indexed) ...[
+                  for (final (index, item) in items.indexed) ...[
                     if (index > 0)
                       VerticalDivider(
                         width: 1,
@@ -577,7 +609,7 @@ class _MetricsStrip extends StatelessWidget {
                         endIndent: 4,
                         color: palette.separator.withValues(alpha: .65),
                       ),
-                    Expanded(child: cell(label, value)),
+                    Expanded(child: cell(item)),
                   ],
                 ],
               ),
@@ -588,8 +620,8 @@ class _MetricsStrip extends StatelessWidget {
           return Wrap(
             runSpacing: 10,
             children: [
-              for (final (label, value) in items)
-                SizedBox(width: cellWidth, child: cell(label, value)),
+              for (final item in items)
+                SizedBox(width: cellWidth, child: cell(item)),
             ],
           );
         },
@@ -685,6 +717,70 @@ class _StatisticsPeriodTabs extends StatelessWidget {
 /// Daily history stores actual active time per volume and local calendar day.
 /// Display those totals directly; cumulative checkpoints cannot reconstruct
 /// which hours contained pauses, so an hourly chart would be misleading.
+class _ReadingDurationRow extends StatelessWidget {
+  const _ReadingDurationRow({
+    required this.title,
+    required this.milliseconds,
+    required this.showChevron,
+  });
+
+  final String title;
+  final int milliseconds;
+  final bool showChevron;
+
+  @override
+  Widget build(BuildContext context) {
+    final palette = CNPalette.of(context);
+    final name = Text(
+      title,
+      maxLines: 2,
+      overflow: TextOverflow.ellipsis,
+      style: CNTypography.body.copyWith(color: palette.textPrimary),
+    );
+    final duration = Text(
+      formatReadingTime(milliseconds),
+      style: CNTypography.bodySecondary.copyWith(color: palette.textSecondary),
+    );
+    return Row(
+      spacing: 6,
+      children: [
+        Expanded(
+          child: LayoutBuilder(
+            builder: (context, constraints) {
+              if (constraints.maxWidth <
+                  MediaQuery.textScalerOf(context).scale(14) * 18) {
+                return Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  spacing: 4,
+                  children: [name, duration],
+                );
+              }
+              return Row(
+                spacing: 12,
+                children: [
+                  Expanded(child: name),
+                  ConstrainedBox(
+                    constraints: BoxConstraints(
+                      maxWidth: constraints.maxWidth * .55,
+                    ),
+                    child: duration,
+                  ),
+                ],
+              );
+            },
+          ),
+        ),
+        if (showChevron)
+          Icon(
+            CupertinoIcons.chevron_right,
+            size: 12,
+            color: palette.textTertiary,
+          ),
+      ],
+    );
+  }
+}
+
 class _DayReadingBars extends StatelessWidget {
   const _DayReadingBars({
     required this.series,
@@ -726,23 +822,10 @@ class _DayReadingBars extends StatelessWidget {
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
-                  Row(
-                    children: [
-                      Expanded(
-                        child: Text(
-                          row.title,
-                          maxLines: 2,
-                          overflow: TextOverflow.ellipsis,
-                        ),
-                      ),
-                      const SizedBox(width: 12),
-                      Text(
-                        formatReadingTime(row.milliseconds),
-                        style: Theme.of(context).textTheme.bodySmall?.copyWith(
-                          color: palette.textSecondary,
-                        ),
-                      ),
-                    ],
+                  _ReadingDurationRow(
+                    title: row.title,
+                    milliseconds: row.milliseconds,
+                    showChevron: row.onTap != null,
                   ),
                   const SizedBox(height: 8),
                   ExcludeSemantics(
@@ -777,28 +860,56 @@ class _TimeBars extends StatelessWidget {
     required this.buckets,
     required this.period,
     required this.today,
-    required this.onDaySelected,
+    required this.onSelected,
   });
   final List<ReadingTimeBucket> buckets;
   final ReadingStatisticsPeriod period;
   final DateTime today;
-  final ValueChanged<DateTime> onDaySelected;
+  final ValueChanged<DateTime> onSelected;
 
   @override
   Widget build(BuildContext context) {
     final palette = CNPalette.of(context);
+    final todayKey = readingLocalDay(today);
+    VoidCallback? open(ReadingTimeBucket bucket) {
+      if (bucket.key.compareTo(todayKey) > 0) return null;
+      final date = DateTime.parse(switch (period) {
+        ReadingStatisticsPeriod.all => '${bucket.key}-01-01',
+        ReadingStatisticsPeriod.year => '${bucket.key}-01',
+        _ => bucket.key,
+      });
+      return () => onSelected(date);
+    }
+
     final maximum = buckets.fold(
       1,
       (value, bucket) => math.max(value, bucket.milliseconds),
     );
     return LayoutBuilder(
       builder: (context, constraints) {
-        final width = math.max(constraints.maxWidth, buckets.length * 32.0);
+        final labelStyle = Theme.of(
+          context,
+        ).textTheme.labelSmall?.copyWith(color: palette.textSecondary);
+        // Measure once per chart. A fixed grid clips even two digits at
+        // large accessibility sizes, especially in a narrow week view.
+        final measure = TextPainter(
+          text: TextSpan(
+            text: period == ReadingStatisticsPeriod.all ? '0000' : '00',
+            style: labelStyle,
+          ),
+          textScaler: MediaQuery.textScalerOf(context),
+          textDirection: Directionality.of(context),
+        )..layout();
+        final minWidth = math.max(32.0, measure.width.ceilToDouble() + 10);
+        final chartHeight = 160 + measure.height.ceilToDouble();
+        measure.dispose();
+        final width = math.max(constraints.maxWidth, buckets.length * minWidth);
         return SingleChildScrollView(
+          key: ValueKey('reading-chart-${period.name}'),
           scrollDirection: Axis.horizontal,
           child: SizedBox(
             width: width,
-            height: 180,
+            height: chartHeight,
             child: Row(
               crossAxisAlignment: CrossAxisAlignment.end,
               children: [
@@ -817,14 +928,7 @@ class _TimeBars extends StatelessWidget {
                         child: InkWell(
                           key: ValueKey('statistics-bar-${bucket.key}'),
                           borderRadius: CNRadius.card,
-                          onTap:
-                              bucket.key.length == 10 &&
-                                  bucket.key.compareTo(
-                                        readingLocalDay(today),
-                                      ) <=
-                                      0
-                              ? () => onDaySelected(DateTime.parse(bucket.key))
-                              : null,
+                          onTap: open(bucket),
                           child: Column(
                             mainAxisAlignment: MainAxisAlignment.end,
                             children: [
@@ -850,8 +954,8 @@ class _TimeBars extends StatelessWidget {
                                     : bucket.key.substring(
                                         bucket.key.length - 2,
                                       ),
-                                style: Theme.of(context).textTheme.labelSmall
-                                    ?.copyWith(color: palette.textSecondary),
+                                maxLines: 1,
+                                style: labelStyle,
                               ),
                             ],
                           ),
@@ -897,10 +1001,8 @@ class _YearActivity extends StatelessWidget {
       seriesId: seriesId,
       visibility: visibility,
     );
-    final maximum = days.fold(
-      1,
-      (value, day) => math.max(value, day.milliseconds),
-    );
+    final highlights = readingYearHighlights(days, today);
+    final maximum = highlights.peak?.milliseconds ?? 1;
     final offset = DateTime(year).weekday - 1;
     final columns = (days.length + offset + 6) ~/ 7;
     final todayKey = readingLocalDay(today);
@@ -909,7 +1011,10 @@ class _YearActivity extends StatelessWidget {
         : palette.accent.withValues(
             alpha: (value / maximum * 4).ceil().clamp(1, 4) / 4,
           );
-    const step = 22.0;
+    final step = math.max(
+      22.0,
+      MediaQuery.textScalerOf(context).scale(12) * 2.2,
+    );
     return CNSurfaceCard(
       padding: const EdgeInsets.all(16),
       child: Column(
@@ -963,6 +1068,7 @@ class _YearActivity extends StatelessWidget {
               ),
             ],
           ),
+          _YearSummary(highlights: highlights, onDaySelected: onDaySelected),
           const SizedBox(height: 6),
           SingleChildScrollView(
             key: const ValueKey('reading-activity-scroll'),
@@ -972,10 +1078,10 @@ class _YearActivity extends StatelessWidget {
               children: [
                 Column(
                   children: [
-                    const SizedBox(width: 28, height: step),
-                    for (final weekday in ['一', '二', '三', '四', '五', '六', '日'])
+                    SizedBox(width: step + 6, height: step),
+                    for (final weekday in tr('一二三四五六日').split(''))
                       SizedBox(
-                        width: 28,
+                        width: step + 6,
                         height: step,
                         child: Text(
                           weekday,
@@ -1000,7 +1106,7 @@ class _YearActivity extends StatelessWidget {
                       for (var row = 0; row < 7; row++)
                         if (column * 7 + row - offset < 0 ||
                             column * 7 + row - offset >= days.length)
-                          const SizedBox(width: step, height: step)
+                          SizedBox(width: step, height: step)
                         else
                           Builder(
                             builder: (context) {
@@ -1113,6 +1219,49 @@ class _YearActivity extends StatelessWidget {
       if (date.day == 1) return '${date.month}';
     }
     return '';
+  }
+}
+
+class _YearSummary extends StatelessWidget {
+  const _YearSummary({required this.highlights, required this.onDaySelected});
+
+  final ReadingYearHighlights highlights;
+  final ValueChanged<DateTime> onDaySelected;
+
+  @override
+  Widget build(BuildContext context) {
+    final peak = highlights.peak;
+    final style = CNTypography.bodySecondary.copyWith(
+      color: CNPalette.of(context).textSecondary,
+    );
+    if (peak == null) return Text(tr('这一年暂无阅读记录。'), style: style);
+    return DefaultTextStyle(
+      style: style,
+      child: Wrap(
+        spacing: CNSpace.md,
+        runSpacing: CNSpace.xs,
+        crossAxisAlignment: WrapCrossAlignment.center,
+        children: [
+          Text(trf('共阅读 {days} 天', {'days': highlights.activeDays})),
+          Text(trf('最长连续阅读 {days} 天', {'days': highlights.longestStreak})),
+          Text(
+            trf('阅读日平均 {duration}', {
+              'duration': formatReadingTime(highlights.averageMilliseconds),
+            }),
+          ),
+          TextButton(
+            key: const ValueKey('reading-year-peak'),
+            onPressed: () => onDaySelected(DateTime.parse(peak.key)),
+            child: Text(
+              trf('阅读最久的一天 · {date} · {duration}', {
+                'date': peak.key,
+                'duration': formatReadingTime(peak.milliseconds),
+              }),
+            ),
+          ),
+        ],
+      ),
+    );
   }
 }
 

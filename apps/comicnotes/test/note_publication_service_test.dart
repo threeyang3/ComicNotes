@@ -45,8 +45,9 @@ void main() {
     sourceTitles: {'doc-1': '漫画 · 第一卷'},
   );
 
-  setUp(() {
-    temp = Directory.systemTemp.createTempSync('manjian-publication-');
+  setUp(() async {
+    temp = await Directory.systemTemp.createTemp('manjian-publication-');
+    addTearDown(() => temp.delete(recursive: true));
     directory = Directory(p.join(temp.path, '中文 随记'))..createSync();
     support = Directory(p.join(temp.path, 'support'))..createSync();
     file = File(p.join(directory.path, '作品 随记.md'));
@@ -57,7 +58,42 @@ void main() {
     );
     imageReads = 0;
   });
-  tearDown(() => temp.deleteSync(recursive: true));
+
+  test(
+    'preview freezes the selected notes and titles before reading',
+    () async {
+      final selected = [_note(1)];
+      final titles = {'doc-1': 'First edition'};
+      final previewing = service.preview(
+        scopeKey: scope,
+        path: file.path,
+        directory: directory.path,
+        create: true,
+        annotations: selected,
+        sourceTitles: titles,
+      );
+      selected[0] = _note(2);
+      titles['doc-1'] = 'Second edition';
+      final plan = await previewing;
+      expect(plan.items.single.note.id.value, 'note-1');
+      await service.publish(plan);
+      expect(await file.readAsString(), contains('First edition'));
+    },
+  );
+
+  test('a valid PNG header cannot hide a corrupt saved crop', () async {
+    final data = latin1.decode(png).indexOf('IDAT');
+    expect(data, isPositive);
+    png[data + 4] ^= 1;
+    expect(image.PngDecoder().startDecode(png), isNotNull);
+    final plan = await preview([_note(1)], create: true);
+    await expectLater(
+      service.publish(plan),
+      throwsA(_error('imageUnavailable')),
+    );
+    expect(await directory.list().isEmpty, isTrue);
+    expect(store.targetForScope(scope), isNull);
+  });
 
   test(
     'publishes three notes while preserving original bytes and repeat mtimes',

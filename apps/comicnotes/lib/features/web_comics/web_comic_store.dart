@@ -22,7 +22,10 @@ class WebHistoryEntry {
       title = row['title'],
       chapter = row['chapter'],
       page = row['page'],
-      chapterUrl = Uri.tryParse(row['chapter_url'] as String? ?? '');
+      chapterUrl = switch (row['chapter_url']) {
+        String url when url.isNotEmpty => Uri.tryParse(url),
+        _ => null,
+      };
   final int id, seen, page;
   final String source, comic, episode, title, chapter;
   final Uri? chapterUrl;
@@ -99,9 +102,19 @@ class WebComicStore {
     final row = _db.select('SELECT choices FROM settings WHERE source=?', [
       key,
     ]).firstOrNull;
-    return row == null
-        ? {}
-        : (jsonDecode(row['choices']) as Map).cast<String, String>();
+    final saved = row?['choices'];
+    if (saved is! String) return {};
+    try {
+      final choices = jsonDecode(saved);
+      if (choices is! Map<String, dynamic>) return {};
+      return {
+        for (final entry in choices.entries)
+          if (entry.value case String value) entry.key: value,
+      };
+    } on FormatException {
+      // Leave the original record untouched until the user explicitly saves.
+      return {};
+    }
   }
 
   void saveSettings(String key, Map<String, String> choices) => _db.execute(
@@ -116,7 +129,7 @@ class WebComicStore {
   }
 
   List<Row> recent(String source) => _recent[source] ??= _db.select(
-    'SELECT * FROM history WHERE source=? ORDER BY seen DESC LIMIT 8',
+    'SELECT * FROM history WHERE source=? ORDER BY seen DESC,rowid DESC LIMIT 8',
     [source],
   );
   List<WebHistoryEntry> history({
@@ -164,7 +177,7 @@ class WebComicStore {
   }
 
   Row? lastRead(String source, String comic) => _db.select(
-    'SELECT episode,chapter,page,chapter_url,version,seen FROM history WHERE source=? AND comic=? ORDER BY seen DESC LIMIT 1',
+    'SELECT episode,chapter,page,chapter_url,version,seen FROM history WHERE source=? AND comic=? ORDER BY seen DESC,rowid DESC LIMIT 1',
     [source, comic],
   ).firstOrNull;
 

@@ -117,6 +117,42 @@ class ReadingTimeBucket {
   final int milliseconds;
 }
 
+/// Compute highlights from the same visible, consecutive local days used by
+/// the heatmap. No elapsed-hour arithmetic across daylight-saving boundaries.
+typedef ReadingYearHighlights = ({
+  int activeDays,
+  int longestStreak,
+  int averageMilliseconds,
+  ReadingTimeBucket? peak,
+});
+
+ReadingYearHighlights readingYearHighlights(
+  List<ReadingTimeBucket> days,
+  DateTime today,
+) {
+  final end = readingLocalDay(today);
+  var active = 0, streak = 0, longest = 0, total = 0;
+  ReadingTimeBucket? peak;
+  for (final day in days) {
+    if (day.key.compareTo(end) > 0) break;
+    if (day.milliseconds <= 0) {
+      streak = 0;
+      continue;
+    }
+    active++;
+    total += day.milliseconds;
+    streak++;
+    if (streak > longest) longest = streak;
+    if (peak == null || day.milliseconds > peak.milliseconds) peak = day;
+  }
+  return (
+    activeDays: active,
+    longestStreak: longest,
+    averageMilliseconds: active == 0 ? 0 : total ~/ active,
+    peak: peak,
+  );
+}
+
 class ReadingSeriesTime {
   const ReadingSeriesTime(this.seriesId, this.title, this.milliseconds);
   final String seriesId, title;

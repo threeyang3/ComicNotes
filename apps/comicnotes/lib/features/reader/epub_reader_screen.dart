@@ -46,6 +46,7 @@ class EpubReaderScreen extends StatefulWidget {
     this.publicationId,
     this.initialTextAnchor,
     this.initialSpineIndex = 0,
+    this.initialProgressUpdatedAt,
     this.resumeSavedLocation = true,
     this.lookupOnly = false,
     this.onProgress,
@@ -80,6 +81,7 @@ class EpubReaderScreen extends StatefulWidget {
   final PublicationId? publicationId;
   final LightNovelTextAnchor? initialTextAnchor;
   final int initialSpineIndex;
+  final DateTime? initialProgressUpdatedAt;
   final bool resumeSavedLocation, lookupOnly;
   final ValueChanged<EpubReaderLocation>? onProgress;
   final VoidCallback? onReady, onContinueReading;
@@ -162,8 +164,15 @@ class _EpubReaderScreenState extends State<EpubReaderScreen>
     final target = widget.initialTextAnchor;
     final validTarget =
         target != null && target.matches(widget.document.id, _fingerprint);
+    final updatedAt = widget.initialProgressUpdatedAt;
     final saved = widget.resumeSavedLocation && target == null
-        ? _store.locationFor(_documentId, _fingerprint)
+        ? _store.locationFor(
+            _documentId,
+            _fingerprint,
+            catalogPosition: updatedAt == null
+                ? null
+                : (spineIndex: widget.initialSpineIndex, updatedAt: updatedAt),
+          )
         : null;
     _location = saved;
     _initialLocation = validTarget

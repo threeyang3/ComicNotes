@@ -27,6 +27,7 @@ class NativeSettingsController with WidgetsBindingObserver {
     this.onAiTranslationSettings,
     this.onOpdsConnections,
     this.onKindle,
+    this.onManjianAccount,
     this.onICloudDriveSync,
     this.onBaiduUpload,
     this.onNutstoreSync,
@@ -69,6 +70,7 @@ class NativeSettingsController with WidgetsBindingObserver {
       onPrivacySpace;
   final bool Function()? canOpenPrivacySpace;
   final NativeSettingsAction? onFileAssociations,
+      onManjianAccount,
       onICloudDriveSync,
       onLibraryFolders;
   final NativeSettingsAction? onDeepLSettings,
@@ -101,6 +103,7 @@ class NativeSettingsController with WidgetsBindingObserver {
     'thirdPartyLicenses': onThirdPartyLicenses,
     'userGuide': onUserGuide,
     'guideWebsite': onGuideWebsite,
+    'manjianAccount': onManjianAccount,
     'icloudDriveSync': onICloudDriveSync,
     'baiduUpload': onBaiduUpload,
     'nutstoreSync': onNutstoreSync,

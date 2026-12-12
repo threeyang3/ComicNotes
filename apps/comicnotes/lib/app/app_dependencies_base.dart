@@ -12,6 +12,7 @@ import '../features/discovery/series_metadata.dart';
 import '../features/discovery/wikipedia_publication_service.dart';
 import '../features/sources/remote_preparation_controller.dart';
 import '../features/accounts/cloud_accounts.dart';
+import '../features/manjian_cloud/cloud_account.dart';
 import '../features/sync/reading_progress_sync.dart';
 import '../features/sync/notes_sync_data.dart';
 import '../features/sync/personal_data_sync_data.dart';
@@ -84,6 +85,7 @@ class AppDependencies {
     required this.downloadQueue,
     required this.preparations,
     required this.readingProgressSync,
+    this.manjianAccount,
     required this.baiduImportUpload,
     required this.nutstoreSync,
     this.icloudDriveSync,
@@ -115,6 +117,7 @@ class AppDependencies {
   final AccountController accounts;
   final SourcesController sources;
   final ReadingProgressSyncController readingProgressSync;
+  final CloudAccount? manjianAccount;
   final BaiduImportUploadController baiduImportUpload;
   final NutstoreSyncController nutstoreSync;
   final ICloudDriveSyncController? icloudDriveSync;
@@ -273,6 +276,10 @@ Future<AppDependencies> openAppDependencies({
     enabled: !isolated && Platform.isMacOS,
     onLibraryMerged: baiduImportUpload.reconcile,
   );
+  // A temporary library must never restore a real device session.
+  final manjianAccount = isolated
+      ? null
+      : CloudAccount.configured(catalog: catalog, privacy: privateLibrary);
   final noteAttachments = NoteAttachments(
     p.join(directory.path, 'note-attachments'),
   );
@@ -372,6 +379,7 @@ Future<AppDependencies> openAppDependencies({
   catalog.onLocalProgressChanged = () {
     progressChanged?.call();
     scheduleSync(readingOnly: true);
+    manjianAccount?.localProgressChanged();
   };
   catalog.onLocalLibraryChanged = () {
     libraryChanged?.call();
@@ -601,6 +609,7 @@ Future<AppDependencies> openAppDependencies({
   unawaited(accounts.restore());
   if (!isolated) unawaited(bangumiAccount.restore());
   unawaited(readingProgressSync.restore());
+  unawaited(manjianAccount?.restore());
   final agentLinks = StreamController<Uri>.broadcast();
   final readerPreferences = ReaderPreferencesStore(
     file: File(p.join(directory.path, 'reader-preferences.json')),
@@ -708,6 +717,7 @@ Future<AppDependencies> openAppDependencies({
     database: database,
     openDocument: opener,
     readingProgressSync: readingProgressSync,
+    manjianAccount: manjianAccount,
     baiduImportUpload: baiduImportUpload,
     nutstoreSync: nutstoreSync,
     icloudDriveSync: icloudDriveSync,

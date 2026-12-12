@@ -1,5 +1,6 @@
 import 'dart:convert';
 import 'dart:io';
+import 'dart:math';
 import 'dart:typed_data';
 
 import 'package:comicnotes/features/notes/note_export_service.dart';
@@ -13,8 +14,9 @@ import 'package:path/path.dart' as p;
 void main() {
   late Directory root;
   late Annotation note;
-  setUp(() {
-    root = Directory.systemTemp.createTempSync('manjian-html-test-');
+  setUp(() async {
+    root = await Directory.systemTemp.createTemp('manjian-html-test-');
+    addTearDown(() => root.delete(recursive: true));
     note = Annotation(
       id: 'note-1',
       documentId: 'doc-1',
@@ -28,7 +30,6 @@ void main() {
       updatedAt: DateTime.utc(2026, 11, 2),
     );
   });
-  tearDown(() => root.deleteSync(recursive: true));
 
   Future<ResolvedAnnotationImage> image(Annotation _) async =>
       ResolvedAnnotationImage(
@@ -84,6 +85,34 @@ void main() {
       expect(result.warnings, isEmpty);
     },
   );
+
+  test('large embedded PNGs round-trip across Base64 chunks', () async {
+    final pixels = img.Image(width: 257, height: 303);
+    final random = Random(17);
+    for (final pixel in pixels) {
+      pixel.setRgb(
+        random.nextInt(256),
+        random.nextInt(256),
+        random.nextInt(256),
+      );
+    }
+    final saved = ResolvedAnnotationImage(
+      bytes: img.encodePng(pixels),
+      quality: AnnotationImageQuality.original,
+      alreadyCropped: true,
+    );
+    final result = await NoteHtmlExportService(
+      resolveImage: (_) async => saved,
+    ).export(destination: root.path, title: 'Notes', annotations: [note]);
+    final html = await File(result.htmlPath).readAsString();
+    final encoded = RegExp(
+      r'data:image/png;base64,([^"]+)',
+    ).firstMatch(html)![1]!;
+    expect(encoded.length, greaterThan(2 * 128 * 1024));
+    final decoded = img.decodePng(base64Decode(encoded))!;
+    expect(decoded.getBytes(), pixels.getBytes());
+    expect(html, endsWith('</main></body></html>\n'));
+  });
 
   test(
     'independent title and manual review status are escaped and exported',

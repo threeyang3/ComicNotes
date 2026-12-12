@@ -31,6 +31,7 @@ List<({String title, String asset})> get bundledThirdPartyNotices => [
     asset:
         'packages/comicnotes_editorial_native/darwin/Resources/MangaTag-LICENSE.txt',
   ),
+  (title: 'QuickJS', asset: 'assets/licenses/QuickJS-NOTICE.txt'),
   (title: tr('网盘服务图标出处'), asset: 'assets/cloud_providers/README.md'),
   (title: tr('资料站点图标出处'), asset: 'assets/series_links/README.md'),
   (

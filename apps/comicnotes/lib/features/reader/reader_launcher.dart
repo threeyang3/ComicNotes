@@ -1588,6 +1588,7 @@ class ReaderLauncher {
           publicationId: entry.publication.id,
           initialTextAnchor: volume.targetTextAnchor,
           initialSpineIndex: volume.page,
+          initialProgressUpdatedAt: entry.progress?.updatedAt,
           resumeSavedLocation: volume.resumeTextPosition,
           lookupOnly: !_isTemporary && !volume.recordProgress,
           onProgress: (location) {

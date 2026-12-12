@@ -57,6 +57,7 @@ class SettingsPage extends StatefulWidget {
     this.onAiTranslationSettings,
     this.onOpdsConnections,
     this.onKindle,
+    this.onManjianAccount,
     this.onICloudDriveSync,
     this.onBaiduUpload,
     this.onNutstoreSync,
@@ -89,6 +90,7 @@ class SettingsPage extends StatefulWidget {
       onLocalStorage,
       onPrivacySpace;
   final VoidCallback? onFileAssociations, onICloudDriveSync, onLibraryFolders;
+  final VoidCallback? onManjianAccount;
   final VoidCallback? onDeepLSettings,
       onAiTranslationSettings,
       onOpdsConnections;
@@ -117,6 +119,7 @@ class _SettingsPageState extends State<SettingsPage>
     'aiTranslationSettings': widget.onAiTranslationSettings,
     'opdsConnections': widget.onOpdsConnections,
     'kindle': widget.onKindle,
+    'manjianAccount': widget.onManjianAccount,
     'icloudDriveSync': widget.onICloudDriveSync,
     'baiduUpload': widget.onBaiduUpload,
     'nutstoreSync': widget.onNutstoreSync,
@@ -1279,6 +1282,7 @@ class _SettingsPageState extends State<SettingsPage>
     SettingsCategory.help => CupertinoIcons.question_circle,
   };
   IconData _symbol(String symbol) => switch (symbol) {
+    'person.crop.circle' => CupertinoIcons.person_crop_circle,
     'cloud' || 'icloud' => CupertinoIcons.cloud,
     'icloud.and.arrow.up' => CupertinoIcons.cloud_upload,
     'externaldrive' => CupertinoIcons.archivebox,

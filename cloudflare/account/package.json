@@ -1,0 +1,14 @@
+{
+  "name": "manjian-account",
+  "private": true,
+  "type": "module",
+  "engines": { "node": ">=22.13" },
+  "scripts": {
+    "test": "node --test test/*.test.mjs",
+    "check": "wrangler deploy --dry-run"
+  },
+  "devDependencies": {
+    "miniflare": "5.20261201.0-beta",
+    "wrangler": "4.171.0"
+  }
+}

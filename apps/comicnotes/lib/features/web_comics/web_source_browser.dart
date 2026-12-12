@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:convert';
 import 'package:comicnotes_design/comicnotes_design.dart';
 import 'package:comicnotes_reader/comicnotes_reader.dart';
 import 'package:comicnotes_documents/comicnotes_documents.dart'
@@ -10,10 +11,11 @@ import '../reader/reader_preferences_store.dart';
 import '../settings/app_preferences.dart';
 import 'official_comic_reader.dart';
 import 'official_comic_site.dart';
-import 'venera_session.dart';
+import 'web_source_session.dart';
 import 'web_comic_document.dart';
 import 'web_comic_download.dart';
 import 'web_comic_download_dialog.dart';
+import 'web_comic_http.dart';
 import 'web_comic_reader_route.dart';
 import 'web_comic_store.dart';
 import 'web_comic_ui.dart';
@@ -31,8 +33,7 @@ class WebSourceEntry extends StatefulWidget {
   const WebSourceEntry({
     super.key,
     required this.title,
-    required this.loadScript,
-    required this.persistScript,
+    required this.openSession,
     required this.browseCatalog,
     required this.store,
     required this.preferences,
@@ -41,8 +42,8 @@ class WebSourceEntry extends StatefulWidget {
     this.favorite,
   });
   final String title;
-  final Future<String> Function() loadScript;
-  final bool persistScript, browseCatalog;
+  final Future<WebSourceSession> Function() openSession;
+  final bool browseCatalog;
   final WebComicStore store;
   final ReaderPreferencesStore preferences;
   final AppPreferences appPreferences;
@@ -53,7 +54,7 @@ class WebSourceEntry extends StatefulWidget {
 }
 
 class _WebSourceEntryState extends State<WebSourceEntry> {
-  VeneraSession? _session;
+  WebSourceSession? _session;
   bool _ready = false;
   String? _error;
   @override
@@ -64,9 +65,7 @@ class _WebSourceEntryState extends State<WebSourceEntry> {
 
   Future<void> _start() async {
     try {
-      final script = await widget.loadScript();
-      if (!mounted) return;
-      final session = await VeneraSession.open(script);
+      final session = await widget.openSession();
       if (!mounted) {
         session.close();
         return;
@@ -75,9 +74,9 @@ class _WebSourceEntryState extends State<WebSourceEntry> {
       await session.call('settings', [
         widget.store.settings(session.metadata['key']),
       ]);
+      if (!mounted) return;
       await session.call('init');
       if (!mounted) return;
-      if (widget.persistScript) widget.store.save(session.metadata, script);
       setState(() => _ready = true);
     } catch (e) {
       _session?.close();
@@ -89,6 +88,7 @@ class _WebSourceEntryState extends State<WebSourceEntry> {
   @override
   void dispose() {
     _session?.close();
+    _session = null;
     super.dispose();
   }
 
@@ -155,17 +155,21 @@ class _SourceBook {
   final String? note;
   final _SourceChapter? resume;
 
-  factory _SourceBook.fromSearch(Map row) {
-    final raw = row['cover'] as String?;
-    final uri = raw == null ? null : Uri.tryParse(raw);
+  factory _SourceBook.fromSearch(Object? row) {
+    if (row is! Map) throw FormatException(tr('书源返回的数据格式无效。'));
+    final id = row['id'], title = row['title'];
+    if (id is! String ||
+        id.trim().isEmpty ||
+        title is! String ||
+        title.trim().isEmpty) {
+      throw FormatException(tr('书源返回的数据格式无效。'));
+    }
     return _SourceBook(
-      row['id'],
-      row['title'],
-      row['subtitle'],
-      note: row['catalogNote'] as String?,
-      cover: uri != null && uri.scheme == 'https' && uri.host.isNotEmpty
-          ? uri
-          : null,
+      id,
+      title,
+      row['subtitle'] is String ? row['subtitle'] : '',
+      note: row['catalogNote'] is String ? row['catalogNote'] : null,
+      cover: parseWebSourceUri(row['cover']),
     );
   }
 
@@ -192,7 +196,7 @@ class WebSourceBrowser extends StatefulWidget {
     required this.preferences,
     required this.appPreferences,
   });
-  final VeneraSession session;
+  final WebSourceSession session;
   final bool browseCatalog;
   final WebComicStore store;
   final ReaderPreferencesStore preferences;
@@ -204,6 +208,8 @@ class WebSourceBrowser extends StatefulWidget {
 class _WebSourceBrowserState extends State<WebSourceBrowser> {
   final _search = TextEditingController();
   final _results = <_SourceBook>[];
+  final _resultIds = <String>{};
+  final _cursors = <String>{};
   bool _busy = false, _searched = false, _more = false;
   bool _gallery = false;
   int _page = 0;
@@ -229,6 +235,16 @@ class _WebSourceBrowserState extends State<WebSourceBrowser> {
   Future<void> _settings() async {
     final choices = widget.store.settings(_source);
     final fields = widget.session.metadata['settings'] as List;
+    for (final field in fields) {
+      final key = field['key'] as String;
+      final options = field['options'] as List;
+      bool supports(String? value) => options.any((o) => o['value'] == value);
+      if (supports(choices[key])) continue;
+      choices.remove(key);
+      if (field['defaultValue'] case String value when supports(value)) {
+        choices[key] = value;
+      }
+    }
     final saved = await showDialog<bool>(
       context: context,
       builder: (context) => CNDialog(
@@ -244,14 +260,7 @@ class _WebSourceBrowserState extends State<WebSourceBrowser> {
                     padding: const EdgeInsets.only(bottom: 12),
                     child: CNDropdownButtonFormField<String>(
                       decoration: InputDecoration(labelText: field['title']),
-                      initialValue: (field['options'] as List)
-                          .where(
-                            (o) =>
-                                o['value'] ==
-                                (choices[field['key']] ??
-                                    field['defaultValue']),
-                          )
-                          .firstOrNull?['value'],
+                      initialValue: choices[field['key']],
                       isExpanded: true,
                       items: [
                         for (final o in field['options'])
@@ -285,44 +294,73 @@ class _WebSourceBrowserState extends State<WebSourceBrowser> {
       ),
     );
     if (saved != true || !mounted) return;
+    setState(() => _busy = true);
     try {
       await widget.session.call('settings', [choices]);
       if (!mounted) return;
       widget.store.saveSettings(_source, choices);
-      if (_searched) await _find();
     } catch (e) {
-      if (mounted) setState(() => _error = webComicError(e));
+      if (mounted) {
+        setState(() {
+          _error = webComicError(e);
+          _more = false;
+        });
+      }
+      return;
+    } finally {
+      if (mounted) setState(() => _busy = false);
     }
+    if (_searched) await _find(refreshQuery: _query);
   }
 
-  Future<void> _find({bool next = false}) async {
-    if (_busy) return;
+  Future<void> _find({bool next = false, String? refreshQuery}) async {
+    if (_busy || (next && !_more)) return;
     final page = next ? _page + 1 : 1;
-    final query = next ? _query : _search.text.trim();
+    final query = next ? _query : refreshQuery ?? _search.text.trim();
     if (query.isEmpty && !widget.browseCatalog) return;
     setState(() {
       _busy = true;
       _error = null;
-    });
-    try {
-      final r =
-          await widget.session.call('search', [
-                query,
-                page,
-                next ? _cursor : null,
-              ])
-              as Map;
-      if (!mounted) return;
-      setState(() {
-        _page = page;
+      if (!next) {
         _query = query;
         _searched = true;
-        _more = r['more'] == true;
-        _cursor = r['next'];
-        if (!next) _results.clear();
-        _results.addAll(
-          (r['comics'] as List).cast<Map>().map(_SourceBook.fromSearch),
-        );
+        _more = false;
+        _cursor = null;
+        _results.clear();
+        _resultIds.clear();
+        _cursors.clear();
+      }
+    });
+    try {
+      final r = await widget.session.call('search', [query, page, _cursor]);
+      if (!mounted) return;
+      if (r is! Map || r['comics'] is! List || r['more'] is! bool?) {
+        throw FormatException(tr('书源返回的数据格式无效。'));
+      }
+      // Validate the entire page before advancing the cursor. On failure,
+      // retry must use exactly the same page number and cursor.
+      final additions = <String, _SourceBook>{};
+      for (final row in r['comics'] as List) {
+        final book = _SourceBook.fromSearch(row);
+        if (!_resultIds.contains(book.id)) {
+          additions.putIfAbsent(book.id, () => book);
+        }
+      }
+      final cursor = r['next'];
+      // Imported sources can return JSON objects. Their identities change
+      // on each round trip through the worker.
+      final cursorKey = cursor == null ? null : jsonEncode(cursor);
+      final more = r['more'] as bool? ?? cursor != null;
+      setState(() {
+        _page = page;
+        _cursor = cursor;
+        _more =
+            more &&
+            (cursorKey == null
+                ? additions.isNotEmpty
+                : _cursors.add(cursorKey));
+        _resultIds.addAll(additions.keys);
+        _results.addAll(additions.values);
       });
     } catch (e) {
       if (mounted) setState(() => _error = webComicError(e));
@@ -459,7 +497,9 @@ class _WebSourceBrowserState extends State<WebSourceBrowser> {
                   ),
                 ),
               Expanded(
-                child: !_searched && books.isEmpty
+                child: books.isEmpty && (_busy || _error != null)
+                    ? const SizedBox.shrink()
+                    : !_searched && books.isEmpty
                     ? (widget.browseCatalog
                           ? const SizedBox.shrink()
                           : CNEmptyState(title: tr('输入作品名称搜索此网站')))

@@ -5,6 +5,7 @@ import 'package:comicnotes/app/comicnotes_app.dart';
 import 'package:comicnotes/features/automation/agent_settings.dart';
 import 'package:comicnotes/features/backup/backup_sheet.dart';
 import 'package:comicnotes/features/library/library_screen.dart';
+import 'package:comicnotes/features/manjian_cloud/cloud_account.dart';
 import 'package:comicnotes/features/reader/reader_preferences_store.dart';
 import 'package:comicnotes/features/settings/app_preferences.dart';
 import 'package:comicnotes/features/settings/app_shortcuts.dart';
@@ -109,6 +110,7 @@ void main() {
       final messenger = tester.binding.defaultBinaryMessenger;
       final calls = <MethodCall>[];
       final sync = _ICloudPanelModel();
+      final account = _ManjianAccount();
       final preferences = AppPreferencesStore();
       final directory = Directory.systemTemp.createTempSync(
         'settings-ownership-',
@@ -141,6 +143,7 @@ void main() {
           documentsDirectory: '${directory.path}/documents',
           localStorage: _StoragePanelFixture(preferences),
           icloudDriveSync: sync,
+          manjianAccount: account,
           agentSettings: agent,
         ),
       );
@@ -155,6 +158,7 @@ void main() {
       expect((snapshot['actions'] as Map).containsKey('readingSync'), isFalse);
 
       for (final (id, title) in [
+        ('manjianAccount', '漫笺账号'),
         ('icloudDriveSync', 'iCloud Drive 同步'),
         ('localStorage', '本机存储'),
         ('backup', '备份与恢复'),
@@ -440,6 +444,7 @@ void main() {
       expect(accountOpens, 1);
 
       await _tab(tester, '数据');
+      expect(find.text('漫笺账号'), findsNothing);
       final backup = find.widgetWithText(ListTile, '完整资料库');
       await tester.ensureVisible(backup);
       await tester.tap(backup);
@@ -463,6 +468,44 @@ void main() {
   );
 
   testWidgets(
+    'account status updates without exposing credentials or service errors',
+    (tester) async {
+      _viewport(tester, const Size(1200, 900));
+      final account = _ManjianAccount();
+      await tester.pumpWidget(
+        ComicNotesApp(catalog: MemoryLibraryCatalog(), manjianAccount: account),
+      );
+      await tester.pumpAndSettle();
+      await tester.tap(find.widgetWithText(CNSidebarItem, '设置'));
+      await tester.pumpAndSettle();
+      await _tab(tester, '数据');
+      expect(find.text('漫笺账号'), findsOneWidget);
+      expect(find.text('未登录'), findsOneWidget);
+      expect(find.textContaining('不上传书名'), findsOneWidget);
+      account.update();
+      await tester.pumpAndSettle();
+      expect(find.text('已登录'), findsOneWidget);
+      expect(find.text('手动同步'), findsOneWidget);
+      expect(find.text(account.username), findsNothing);
+      account.update(auto: true);
+      await tester.pumpAndSettle();
+      expect(find.text('自动同步'), findsOneWidget);
+      tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.inactive);
+      tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.hidden);
+      expect(account.paused, isTrue);
+      tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.inactive);
+      tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+      expect(account.paused, isFalse);
+      account.update(error: 'private-diagnostic');
+      await tester.pumpAndSettle();
+      expect(find.text('同步需查看'), findsOneWidget);
+      expect(find.textContaining('private-diagnostic'), findsNothing);
+      await tester.pumpWidget(const SizedBox.shrink());
+      expect(account.closed, isTrue);
+    },
+  );
+
+  testWidgets(
     'data shortcut opens data tools and keeps accounts in their tab',
     (tester) async {
       _viewport(tester, const Size(620, 440));
@@ -477,6 +520,7 @@ void main() {
               appPreferences: app,
               readerPreferences: ReaderPreferencesStore(),
               initialCategory: SettingsCategory.data,
+              onManjianAccount: () => opened.add('manjian'),
               onNutstoreSync: () => opened.add('sync'),
               onNutstoreSyncNow: () => opened.add('syncNow'),
               onICloudDriveSync: () => opened.add('icloud'),
@@ -497,6 +541,10 @@ void main() {
       expect(groups.first.hitTestable(), findsOneWidget);
       expect(find.text('iCloud 旧版同步'), findsNothing);
       expect(find.text('管理网盘账号'), findsNothing);
+      expect(
+        tester.getTopLeft(find.text('漫笺账号')).dy,
+        lessThan(tester.getTopLeft(find.text('iCloud Drive 同步')).dy),
+      );
       for (var index = 1; index < groups.length; index++) {
         expect(
           tester.getTopLeft(groups[index - 1]).dy,
@@ -504,6 +552,7 @@ void main() {
         );
       }
       const dataActions = {
+        '管理漫笺账号…': 'manjian',
         '管理坚果云同步…': 'sync',
         '立刻同步': 'syncNow',
         '管理 iCloud Drive 同步…': 'icloud',
@@ -762,6 +811,52 @@ Future<void> _choose(WidgetTester tester, String id, String value) async {
   await tester.pumpAndSettle();
   await tester.tap(find.text(value).last);
   await tester.pumpAndSettle();
+}
+
+class _ManjianAccount extends ChangeNotifier implements CloudAccount {
+  bool closed = false;
+  bool paused = false;
+  @override
+  Future<void> loadOptions() async {}
+  @override
+  bool get emailEnabled => false;
+  @override
+  bool get inviteRequired => true;
+  @override
+  bool get canRetryRestore => false;
+  @override
+  bool signedIn = false;
+  @override
+  bool autoSync = false;
+  @override
+  String? error;
+  @override
+  bool get busy => false;
+  @override
+  String get username => 'fixture-owner';
+  @override
+  DateTime? get lastSync => null;
+  @override
+  int get revision => 0;
+
+  void update({bool auto = false, String? error}) {
+    signedIn = true;
+    autoSync = auto;
+    this.error = error;
+    notifyListeners();
+  }
+
+  @override
+  void setPollingPaused(bool paused) => this.paused = paused;
+
+  @override
+  void dispose() {
+    closed = true;
+    super.dispose();
+  }
+
+  @override
+  dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
 }
 
 class _ICloudPanelModel extends ChangeNotifier

@@ -1029,6 +1029,52 @@ void main() {
     expect(source.closes, 1);
   });
 
+  testWidgets(
+    'a newer synced EPUB chapter wins over a stale CFI even on immediate close',
+    (tester) async {
+      final document = _TextDocument();
+      final preferences = ReaderPreferencesStore()
+        ..epub.saveLocation(document.id.value, document.fingerprint, _first);
+      addTearDown(preferences.dispose);
+      final synced = DocumentProgress(
+        documentId: document.id,
+        pageId: document.pageAt(1).id,
+        pageIndex: 1,
+        updatedAt: preferences.epub.syncVersions.single.updatedAt.add(
+          const Duration(microseconds: 1),
+        ),
+      );
+      final catalog = _catalog(document)..updateProgress(synced);
+      final launcher = ReaderLauncher(
+        catalog: catalog,
+        annotationStore: MemoryAnnotationStore(),
+        openDocument: (_) async => document,
+        preferences: preferences,
+      );
+      await tester.pumpWidget(const MaterialApp(home: Scaffold()));
+      final route = launcher.open(
+        tester.element(find.byType(Scaffold)),
+        document.id,
+      );
+      await tester.pumpAndSettle();
+      final surface = tester.widget<NativeEpubView>(
+        find.byType(NativeEpubView),
+      );
+      expect(surface.initialLocation, {'href': _second.href, 'spineIndex': 1});
+      surface.onReady!();
+      // No native location event arrived before closing.
+      await tester.pageBack();
+      await tester.pumpAndSettle();
+      await route;
+      expect(catalog.browseDocument(document.id)?.progress, same(synced));
+      expect(
+        preferences.epub.locationFor(document.id.value, document.fingerprint),
+        _first,
+      );
+      expect(document.closes, 1);
+    },
+  );
+
   testWidgets('launcher routes remote text EPUB without decoding image pages', (
     tester,
   ) async {

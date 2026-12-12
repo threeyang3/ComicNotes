@@ -10,7 +10,7 @@ import 'package:crypto/crypto.dart';
 import 'package:image/image.dart' show WebPDecoder;
 
 import 'shared_web_read.dart';
-import 'venera_session.dart';
+import 'web_source_session.dart';
 import 'web_comic_http.dart';
 import 'package:comicnotes_l10n/comicnotes_l10n.dart';
 
@@ -24,7 +24,7 @@ typedef WebPageOrigin = ({
 class WebComicDocument extends ComicDocument
     implements CancellableComicPageReads, ComicPresentation {
   WebComicDocument(
-    VeneraSession session,
+    WebSourceSession session,
     this.comic,
     this.episode,
     this.images, {
@@ -43,7 +43,7 @@ class WebComicDocument extends ComicDocument
        fingerprint = _pageVersion(images);
 
   static Future<WebComicDocument> openSourceChapter(
-    VeneraSession session,
+    WebSourceSession session,
     String comic,
     String? episode, {
     CancellationToken? token,
@@ -183,7 +183,7 @@ class WebComicDocument extends ComicDocument
 
   static String _digest(Object value) =>
       sha256.convert(utf8.encode(jsonEncode(value))).toString();
-  final VeneraSession? session;
+  final WebSourceSession? session;
   final String comic;
   final String? episode;
   final List<String> images;

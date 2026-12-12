@@ -97,6 +97,91 @@ Finder _key(String key) => find.byKey(ValueKey(key));
 
 void main() {
   testWidgets(
+    'search waits for the last edit, while clearing text is immediate',
+    (tester) async {
+      final series = summarizeSeries([
+        _entry('海边'),
+        _entry('海底'),
+        _entry('山间'),
+      ]);
+      final state = MediaLibraryViewState();
+      await tester.pumpWidget(_app(series, viewState: state));
+      final search = _key('media-search');
+      await tester.enterText(search, '海');
+      await tester.pump(const Duration(milliseconds: 80));
+      await tester.enterText(search, '海边');
+      await tester.pump(const Duration(milliseconds: 119));
+      expect(state.filter.query, isEmpty);
+      expect(find.text('3 部作品'), findsOneWidget);
+      await tester.pump(const Duration(milliseconds: 1));
+      expect(state.filter.query, '海边');
+      expect(find.text('1 部作品'), findsOneWidget);
+      expect(_key('media-poster-海边'), findsOneWidget);
+      await tester.enterText(search, '山');
+      await tester.enterText(search, '');
+      await tester.pump();
+      expect(find.text('3 部作品'), findsOneWidget);
+      await tester.pump(const Duration(milliseconds: 150));
+      expect(state.filter.query, isEmpty);
+    },
+  );
+
+  testWidgets(
+    'category changes flush typing and clear filters cancels pending edits',
+    (tester) async {
+      final series = summarizeSeries([
+        _entry('海边'),
+        _entry('海底', readDay: 3),
+        _entry('山间'),
+      ]);
+      final state = MediaLibraryViewState();
+      await tester.pumpWidget(_app(series, viewState: state));
+      final search = _key('media-search');
+      await tester.enterText(search, '海');
+      await tester.tap(_key('media-category-unread'));
+      await tester.pump();
+      expect(state.filter.category, MediaLibraryCategory.unread);
+      expect(state.filter.query, '海');
+      expect(find.text('1 部作品'), findsOneWidget);
+      expect(_key('media-poster-海边'), findsOneWidget);
+      await tester.pump(const Duration(milliseconds: 150));
+      expect(state.filter.category, MediaLibraryCategory.unread);
+      await tester.enterText(search, '山间');
+      await tester.tap(_key('media-clear-filters'));
+      await tester.pump();
+      expect(state.filter.conditionCount, 0);
+      expect(tester.widget<TextField>(search).controller!.text, isEmpty);
+      await tester.pump(const Duration(milliseconds: 150));
+      expect(find.text('3 部作品'), findsOneWidget);
+    },
+  );
+
+  testWidgets(
+    'pending search never updates a replacement view or a disposed screen',
+    (tester) async {
+      final series = summarizeSeries([_entry('海边'), _entry('山间')]);
+      final first = MediaLibraryViewState();
+      final second = MediaLibraryViewState(
+        filter: const MediaLibraryFilter(query: '山'),
+      );
+      final search = _key('media-search');
+      await tester.pumpWidget(_app(series, viewState: first));
+      await tester.enterText(search, '海边');
+      await tester.pumpWidget(_app(series, viewState: second));
+      await tester.pump(const Duration(milliseconds: 150));
+      expect(first.filter.query, isEmpty);
+      expect(second.filter.query, '山');
+      expect(tester.widget<TextField>(search).controller!.text, '山');
+      expect(_key('media-poster-山间'), findsOneWidget);
+      await tester.enterText(search, '海边');
+      await tester.pumpWidget(const SizedBox.shrink());
+      await tester.pump(const Duration(milliseconds: 150));
+      expect(second.filter.query, '山');
+      expect(tester.takeException(), isNull);
+    },
+  );
+
+  testWidgets(
     'Windows media search and status share a row and retain search focus on reflow',
     (tester) async {
       _size(tester, const Size(940, 720));
@@ -552,7 +637,7 @@ void main() {
       expect(_key('media-tag-冒险'), findsNothing);
       expect(_key('media-tag-日常'), findsOneWidget);
       await tester.enterText(_key('media-search'), '自选');
-      await tester.pumpAndSettle();
+      await tester.pump(const Duration(milliseconds: 120));
       expect(find.text('1 部作品'), findsOneWidget);
 
       await mount(CommunityTagVisibility.alwaysHide);
@@ -569,7 +654,7 @@ void main() {
       expect(_key('media-tag-自选'), findsNothing);
       expect(find.text('没有符合条件的作品'), findsOneWidget);
       await tester.enterText(_key('media-search'), '新个人标签');
-      await tester.pumpAndSettle();
+      await tester.pump(const Duration(milliseconds: 120));
       expect(find.text('1 部作品'), findsOneWidget);
       expect(metadataReads, 4);
       expect(personalTagReads, 4);

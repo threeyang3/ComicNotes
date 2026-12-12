@@ -14,6 +14,8 @@ import 'settings_category.dart';
 
 enum SettingsControl { choice, toggle, slider, shortcut, action }
 
+String get manjianAccountDescription => tr('登录后可同步阅读进度，不上传书名、封面或文件。未登录也能离线阅读。');
+
 const libraryVisualSettings = {
   'libraryCoverWidth',
   'homeCoverWidth',
@@ -633,6 +635,14 @@ List<SettingsSection> get settingsSections => <SettingsSection>[
     ),
   ]),
   SettingsSection('sync', SettingsCategory.data, tr('同步与迁移'), [
+    SettingsItem(
+      'manjianAccount',
+      tr('漫笺账号'),
+      'person.crop.circle',
+      SettingsControl.action,
+      detail: manjianAccountDescription,
+      button: tr('管理漫笺账号…'),
+    ),
     SettingsItem(
       'icloudDriveSync',
       tr('iCloud Drive 同步'),

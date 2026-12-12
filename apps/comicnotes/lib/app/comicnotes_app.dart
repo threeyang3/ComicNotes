@@ -30,6 +30,7 @@ import '../features/library/windows_library_window_chrome.dart';
 import '../features/accounts/account_model.dart';
 import '../features/accounts/account_sheet.dart';
 import '../features/accounts/cloud_accounts.dart';
+import '../features/manjian_cloud/cloud_account.dart';
 import '../features/automation/agent_settings.dart';
 import '../features/settings/app_preferences.dart';
 import '../features/settings/local_storage_service.dart';
@@ -74,6 +75,7 @@ class ComicNotesApp extends StatefulWidget {
     this.contentSearch,
     this.privacy,
     this.readingProgressSync,
+    this.manjianAccount,
     this.baiduImportUpload,
     this.nutstoreSync,
     this.icloudDriveSync,
@@ -110,6 +112,7 @@ class ComicNotesApp extends StatefulWidget {
   final ContentSearchStore? contentSearch;
   final PrivacySpaceController? privacy;
   final ReadingProgressSyncController? readingProgressSync;
+  final CloudAccount? manjianAccount;
   final BaiduImportUploadController? baiduImportUpload;
   final NutstoreSyncController? nutstoreSync;
   final ICloudDriveSyncController? icloudDriveSync;
@@ -196,15 +199,16 @@ class _ComicNotesAppState extends State<ComicNotesApp>
 
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
-    if (state == AppLifecycleState.hidden ||
+    final hidden =
+        state == AppLifecycleState.hidden ||
         state == AppLifecycleState.paused ||
-        state == AppLifecycleState.detached) {
+        state == AppLifecycleState.detached;
+    widget.manjianAccount?.setPollingPaused(hidden);
+    if (hidden) {
       unawaited(_readerPreferences.flushBestEffort());
       if (_usesWindowLifecycle) widget.privacy?.lock();
     }
     if (!_usesWindowLifecycle || state == AppLifecycleState.detached) return;
-    final hidden =
-        state == AppLifecycleState.hidden || state == AppLifecycleState.paused;
     if (_windowHidden == hidden) return;
     _windowHidden = hidden;
     widget.preparations?.setWindowHidden(hidden);
@@ -366,6 +370,7 @@ class _ComicNotesAppState extends State<ComicNotesApp>
     if (widget.appPreferences == null) _appPreferences.dispose();
     if (widget.readerPreferences == null) _readerPreferences.dispose();
     widget.agentSettings?.dispose();
+    widget.manjianAccount?.dispose();
     super.dispose();
   }
 
@@ -583,6 +588,7 @@ class _ComicNotesAppState extends State<ComicNotesApp>
                 readingStatistics: widget.readingStatistics,
                 personalReviews: widget.personalReviews,
                 readingProgressSync: widget.readingProgressSync,
+                manjianAccount: widget.manjianAccount,
                 baiduImportUpload: widget.baiduImportUpload,
                 nutstoreSync: widget.nutstoreSync,
                 icloudDriveSync: widget.icloudDriveSync,

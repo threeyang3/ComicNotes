@@ -1,5 +1,6 @@
 import 'package:comicnotes/features/reading_stats/reading_statistics_page.dart';
 import 'package:comicnotes/features/reading_stats/reading_statistics_store.dart';
+import 'package:comicnotes_core/comicnotes_core.dart' show SeriesId;
 import 'package:comicnotes_database/comicnotes_database.dart';
 import 'package:comicnotes_design/comicnotes_design.dart';
 import 'package:flutter/material.dart';
@@ -141,6 +142,164 @@ void main() {
     );
   }
 
+  test(
+    'year highlights use visible days through today, including leap day',
+    () {
+      final db = sqlite3.openInMemory();
+      migrateComicNotesDatabase(db);
+      addTearDown(db.dispose);
+      final store = ReadingStatisticsStore(db)
+        ..save(_session('before', DateTime(2023, 12, 31), 180))
+        ..save(_session('start', DateTime(2024, 2, 28), 10))
+        ..save(_session('leap', DateTime(2024, 2, 29), 20))
+        ..save(
+          _session('same-day', DateTime(2024, 2, 29), 10, target: _volumeB),
+        )
+        ..save(_session('march', DateTime(2024, 3, 1), 30))
+        ..save(_session('excluded', DateTime(2024, 3, 2), 120, target: _other))
+        ..save(_session('today', DateTime(2024, 3, 3), 10))
+        ..save(_session('future', DateTime(2024, 3, 4), 190));
+      addTearDown(store.dispose);
+      final today = DateTime(2024, 3, 3);
+      final days = store.dailyBuckets(
+        2024,
+        visibility: ReadingStatisticsVisibility(
+          excludedSeries: {const SeriesId('series-other')},
+        ),
+      );
+      final highlights = readingYearHighlights(days, today);
+      expect(highlights.activeDays, 4);
+      expect(highlights.longestStreak, 3);
+      expect(highlights.averageMilliseconds, 20 * _minute);
+      expect(highlights.peak?.key, '2024-02-29');
+      final hidden = readingYearHighlights(
+        store.dailyBuckets(
+          2024,
+          visibility: const ReadingStatisticsVisibility(hideAll: true),
+        ),
+        today,
+      );
+      expect(hidden, (
+        activeDays: 0,
+        longestStreak: 0,
+        averageMilliseconds: 0,
+        peak: null,
+      ));
+    },
+  );
+
+  testWidgets(
+    'year, month and day bars drill down and the summary returns to today',
+    (tester) async {
+      tester.view.physicalSize = const Size(390, 740);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+      final store = _ObservedStore()
+        ..save(_session('first', DateTime(2024, 2, 29), 10))
+        ..save(_session('other', DateTime(2024, 2, 29), 25, target: _other))
+        ..save(_session('today', DateTime(2026, 9, 3), 5));
+      addTearDown(store.dispose);
+      await tester.pumpWidget(
+        MaterialApp(
+          home: ReadingStatisticsPage(
+            store: store,
+            initialPeriod: ReadingStatisticsPeriod.all,
+            now: DateTime(2026, 9, 3),
+            seriesId: 'series-a',
+            seriesTitle: '系列甲',
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      Future<void> tap(String key) async {
+        final target = find.byKey(ValueKey(key));
+        await tester.ensureVisible(target);
+        await tester.pumpAndSettle();
+        await tester.tap(target);
+        await tester.pumpAndSettle();
+      }
+
+      await tap('statistics-bar-2024');
+      expect(find.text('2024 年'), findsWidgets);
+      await tap('statistics-bar-2024-02');
+      expect(find.text('2024 年 2 月'), findsOneWidget);
+      expect(store.dayQueries, 0);
+      await tap('statistics-bar-2024-02-29');
+      expect(find.text('当天阅读 10 分钟 · 1 卷'), findsOneWidget);
+      expect(find.text('系列乙'), findsNothing);
+      await tester.pageBack();
+      await tester.pumpAndSettle();
+      await tap('reading-metric-day');
+      expect(find.text('2026 年 9 月 3 日'), findsOneWidget);
+      expect(find.text('第一卷'), findsOneWidget);
+      expect(tester.takeException(), isNull);
+    },
+  );
+
+  testWidgets('annual highlights and peak detail stay in the selected year', (
+    tester,
+  ) async {
+    final store = _ObservedStore()
+      ..save(_session('first', DateTime(2024, 2, 28), 10))
+      ..save(_session('leap', DateTime(2024, 2, 29), 20))
+      ..save(_session('other', DateTime(2024, 3, 1), 25, target: _other));
+    addTearDown(store.dispose);
+    await tester.pumpWidget(
+      MaterialApp(
+        home: ReadingStatisticsPage(
+          store: store,
+          now: DateTime(2025, 1, 2),
+          seriesId: 'series-a',
+          seriesTitle: '系列甲',
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    await _openActivity(tester);
+    expect(find.text('这一年暂无阅读记录。'), findsOneWidget);
+    final previous = find.byTooltip('上一活动年');
+    await tester.ensureVisible(previous);
+    await tester.tap(previous);
+    await tester.pumpAndSettle();
+    expect(find.text('共阅读 2 天'), findsOneWidget);
+    expect(find.text('最长连续阅读 2 天'), findsOneWidget);
+    expect(find.text('阅读日平均 15 分钟'), findsOneWidget);
+    expect(store.dayQueries, 0);
+    final peak = find.byKey(const ValueKey('reading-year-peak'));
+    await tester.ensureVisible(peak);
+    await tester.pumpAndSettle();
+    await tester.tap(peak);
+    await tester.pumpAndSettle();
+    expect(find.text('2024-02-29 · 阅读明细'), findsOneWidget);
+    expect(find.text('当天阅读 20 分钟 · 1 卷'), findsOneWidget);
+    expect(store.dayQueries, 1);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('moving to the current week cannot select a future day', (
+    tester,
+  ) async {
+    final store = ReadingStatisticsStore();
+    addTearDown(store.dispose);
+    await tester.pumpWidget(
+      MaterialApp(
+        home: ReadingStatisticsPage(
+          store: store,
+          initialAnchor: DateTime(2026, 11, 8),
+          now: DateTime(2026, 11, 9),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    await tester.tap(find.byTooltip('下一周'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('日').first);
+    await tester.pumpAndSettle();
+    expect(find.text('2026 年 11 月 9 日'), findsOneWidget);
+    expect(tester.takeException(), isNull);
+  });
+
   testWidgets(
     'heatmap dates open lazy daily detail, combine editions, and handle empty days',
     (tester) async {
@@ -204,7 +363,9 @@ void main() {
     addTearDown(tester.view.resetPhysicalSize);
     addTearDown(tester.view.resetDevicePixelRatio);
     addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
-    final store = ReadingStatisticsStore();
+    final store = ReadingStatisticsStore()
+      ..save(_session('long', DateTime(2026, 11, 9), 226))
+      ..save(_session('older', DateTime(2025, 11, 9), 20));
     addTearDown(store.dispose);
     await tester.pumpWidget(
       MaterialApp(
@@ -220,6 +381,7 @@ void main() {
     await tester.tap(previous);
     await tester.pumpAndSettle();
     expect(find.text('2025 年'), findsOneWidget);
+    expect(find.text('阅读最久的一天 · 2025-11-09 · 20 分钟'), findsOneWidget);
     expect(tester.takeException(), isNull);
   });
 

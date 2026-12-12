@@ -6,7 +6,7 @@ import '../reader/reader_preferences_store.dart';
 import '../settings/app_preferences.dart';
 import 'official_comic_reader.dart';
 import 'official_comic_site.dart';
-import 'venera_session.dart';
+import 'imported_web_source.dart';
 import 'web_comic_http.dart';
 import 'web_comic_store.dart';
 import 'web_comic_ui.dart';
@@ -20,8 +20,6 @@ import 'package:comicnotes_l10n/comicnotes_l10n.dart';
 export 'official_comic_reader.dart'
     show OfficialComicReader, OfficialWebViewPolicy;
 export 'official_comic_site.dart' show OfficialComicSite;
-export 'web_source_catalog.dart'
-    show comicEssayAsset, mangaDexSourceUrl, twi4Asset;
 
 class WebComicScreen extends StatefulWidget {
   const WebComicScreen({
@@ -126,14 +124,14 @@ class _WebComicScreenState extends State<WebComicScreen> {
       _busy = true;
       _error = null;
     });
-    VeneraSession? session;
+    ImportedWebSource? session;
     try {
       late String script;
       if (choice == 'file') {
         final file = await openFile(
           acceptedTypeGroups: [
             XTypeGroup(
-              label: tr('Venera 书源'),
+              label: tr('JavaScript 书源'),
               extensions: ['js'],
               uniformTypeIdentifiers: [
                 'com.netscape.javascript-source',
@@ -152,16 +150,28 @@ class _WebComicScreenState extends State<WebComicScreen> {
         script = await downloadSourceScript(_downloads, choice);
       }
       if (!mounted) return;
-      session = await VeneraSession.open(script);
+      if (replacementForScript(sourceScriptDigest(script)) != null) {
+        throw FormatException(tr('MangaDex 已内置，请直接从在线漫画打开。'));
+      }
+      session = await ImportedWebSource.open(script);
       final meta = session.metadata;
       if (!mounted) return;
-      if (widget.store.sources.any((r) => r['id'] == meta['key'])) {
+      final preset = BuiltInWebSource.forId(meta['key'] as String);
+      final previous = widget.store.sources
+          .where((r) => r['id'] == meta['key'])
+          .firstOrNull;
+      if (preset != null || previous != null) {
         final replace = await cnConfirm(
           context,
-          title: tr('更新同名书源？'),
-          message: trf('将替换「{metaName}」的脚本并保留阅读记录。', {
-            'metaName': meta['name'],
-          }),
+          title: preset != null ? tr('使用本地脚本替代内置书源？') : tr('更新同名书源？'),
+          message: preset != null
+              ? trf('导入后将优先使用「{script}」访问「{source}」。移除脚本可恢复内置书源，阅读记录会保留。', {
+                  'script': meta['name'],
+                  'source': preset.title,
+                })
+              : trf('将替换「{metaName}」的脚本并保留阅读记录。', {
+                  'metaName': previous!['name'],
+                }),
           confirm: tr('替换'),
         );
         if (!mounted || !replace) return;
@@ -189,10 +199,10 @@ class _WebComicScreenState extends State<WebComicScreen> {
       webComicEntryRoute<void>(
         (_) => WebSourceEntry(
           title: title,
-          loadScript: () async => installed
-              ? widget.store.script(id)
-              : await preset!.loadScript(_downloads),
-          persistScript: !installed && preset?.needsDownload == true,
+          openSession: () => openWebSource(
+            id,
+            script: installed ? widget.store.script(id) : null,
+          ),
           browseCatalog: preset?.browseCatalog == true,
           store: widget.store,
           preferences: widget.preferences,
@@ -206,10 +216,10 @@ class _WebComicScreenState extends State<WebComicScreen> {
   }
 
   Map<String, String> get _sourceNames => {
-    for (final site in OfficialComicSite.values) site.sourceKey: site.title,
     for (final preset in BuiltInWebSource.values) preset.id: preset.title,
     for (final row in widget.store.sources)
       row['id'] as String: row['name'] as String,
+    for (final site in OfficialComicSite.values) site.sourceKey: site.title,
   };
 
   Future<void> _openWork(
@@ -417,9 +427,11 @@ class _WebComicScreenState extends State<WebComicScreen> {
                   final title = source?['name'] as String? ?? preset!.title;
                   return _sourceTile(
                     title: title,
-                    subtitle:
-                        preset?.description ??
-                        trf('版本 {version}', {'version': source!['version']}),
+                    subtitle: source == null
+                        ? preset!.description
+                        : preset == null
+                        ? trf('版本 {version}', {'version': source['version']})
+                        : trf('已保存「{source}」的本地脚本', {'source': preset.title}),
                     open: () =>
                         _open(id, title: title, installed: source != null),
                     action: source == null
@@ -465,7 +477,7 @@ class _SourceImportDialogState extends State<_SourceImportDialog> {
 
   @override
   Widget build(BuildContext context) => CNDialog(
-    title: Text(tr('导入 Venera 书源')),
+    title: Text(tr('导入 JavaScript 书源')),
     content: SizedBox(
       width: 420,
       child: SingleChildScrollView(
@@ -494,7 +506,7 @@ class _SourceImportDialogState extends State<_SourceImportDialog> {
         child: Text(tr('取消')),
       ),
       FilledButton(
-        onPressed: Uri.tryParse(_url.text.trim())?.scheme == 'https'
+        onPressed: parseWebSourceUri(_url.text.trim()) != null
             ? () => Navigator.pop(context, _url.text.trim())
             : null,
         child: Text(tr('导入')),

@@ -4,7 +4,10 @@ void _offlineFavoriteChecks() {
   testWidgets(
     'favorites open a saved local chapter and resume the same page online after restarting',
     (tester) async {
-      addTearDown(() => rootBundle.evict('assets/web_comics/venera_host.js'));
+      addTearDown(() {
+        rootBundle.evict('assets/web_comics/source_runtime.js');
+        rootBundle.evict('assets/web_comics/legacy_source.js');
+      });
       final dir = (await tester.runAsync(
         () => Directory.systemTemp.createTemp('manjian-offline-favorite-'),
       ))!;

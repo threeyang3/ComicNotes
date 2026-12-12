@@ -14,14 +14,14 @@ use the repository root README. ComicNotes' distribution terms are pending.
 See the [release acceptance record](../../docs/release/ACCEPTANCE.md) for the
 code, dependency, and asset provenance checks required before distribution.
 
-## Historical implementation notes
+## Source provenance
 
-ComicNotes is the start of a standalone comic library, reader, and annotation
-application. This app tree does not import VeneraNext code. The existing
-VeneraNext checkout remains a reference for product experiments and migration
-research.
+The app builds from the ComicNotes workspace. Its built-in online catalogs
+use native Dart clients. Only user-provided scripts run in QuickJS.
+See the [source and distribution review](../../docs/architecture/code-provenance.md)
+and [script interface](../../docs/architecture/web-sources.md).
 
-## Run
+## Run (historical F3D/F4A instructions)
 
 ```sh
 cd apps/comicnotes

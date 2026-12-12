@@ -290,11 +290,11 @@ macOS 可从图片卡片右上角、右键菜单或详情工具栏直接「复�
 
 Eagle 的「来源」字段及注释保留 `manjian://` 链接，点击可打开漫笺并定位原作页面和选区，支持应用运行中及冷启动。外部查阅默认不覆盖正常阅读进度；明确点击「继续阅读」后才从当前页恢复记录。来源不在当前漫笺资料库、文件或页面失联时会明确提示，不跳到其他漫画；Eagle 中的摘录图片仍保留。需要使用包含新协议处理的漫笺版本。真实沙盒导入、重复导入和系统回源验收见 [Eagle 接入记录](validation/notes-eagle.md)。
 
-### 图文导出与旧分支继承
+### 图文导出与兼容性
 
-导出复用旧 VeneraNext `annotation_export_service.dart` 的 staging 发布、文件名处理、隔离线程裁剪、图片 SHA-256 与 manifest 规则，适配独立漫笺的 Document/Page ID。每次在所选文件夹内创建新目录，含 Markdown、assets/*.png 与 manifest.json；不覆盖上次导出。不可读取的图片会令本次导出失败并清理暂存目录，不冒充完整图文导出；支持取消。单页上限 256 MiB 输入、四千万像素，不支持动画截图导出。
+漫笺将 Markdown、`assets/*.png` 与 `manifest.json` 写入目标文件夹内的临时目录，写完并检查后再发布。导出不会覆盖已有快照。取消或图像处理失败时清理临时目录。PNG 处理保留单页 256 MiB 输入、四千万像素的上限，不支持动画截图。
 
-原图按笔记归一化坐标裁剪，不使用图库小图。PDF 由文档层提供渲染页。旧 VeneraNext 的返回链接、annotations.db 备份及 manifest 恢复协议没有直接沿用；当前 manifest 为 manjian-notes-export v2，不提供旧备份自动迁移或外部 Markdown 回写。
+选区按笔记的归一化坐标从来源页面裁剪，PDF 使用文档层提供的渲染页。清单格式为 `manjian-notes-export` v2，回源使用 `manjian://`。不提供早期原型备份的自动迁移或外部 Markdown 回写。历史实现与本次改写见[代码来源核查](architecture/code-provenance.md)。
 
 ### 应用内完整资料库备份与恢复
 

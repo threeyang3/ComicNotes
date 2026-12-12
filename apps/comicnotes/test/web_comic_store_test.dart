@@ -7,6 +7,49 @@ import 'package:sqlite3/sqlite3.dart';
 
 void main() {
   test(
+    'bad settings leave usable options and the stored record intact',
+    () async {
+      final dir = await Directory.systemTemp.createTemp('manjian-settings-');
+      addTearDown(() => dir.delete(recursive: true));
+      final path = p.join(dir.path, 'web.sqlite');
+      final store = WebComicStore(path);
+      addTearDown(store.close);
+      final db = sqlite3.open(path);
+      addTearDown(db.dispose);
+      for (final saved in ['{broken', 'null', '[]', '{"lang":["zh"]}']) {
+        db.execute('INSERT OR REPLACE INTO settings VALUES(?,?)', [
+          'id',
+          saved,
+        ]);
+        final choices = store.settings('id');
+        expect(choices, isEmpty);
+        choices['lang'] = 'en';
+        expect(
+          db.select('SELECT choices FROM settings').single['choices'],
+          saved,
+        );
+      }
+      db.execute('UPDATE settings SET choices=?', [
+        '{"bad":null, "lang":"zh"}',
+      ]);
+      expect(store.settings('id'), {'lang': 'zh'});
+    },
+  );
+
+  test('recent and resume agree with history on simultaneous updates', () {
+    final store = WebComicStore(null);
+    addTearDown(store.close);
+    final time = DateTime.utc(2026);
+    for (final id in ['1', '2']) {
+      store.remember('s', 'work', id, 'book', 'part', 'v', 1, seenAt: time);
+    }
+    expect(store.history().first.episode, '2');
+    expect(store.recent('s').first['episode'], '2');
+    expect(store.lastRead('s', 'work')!['episode'], '2');
+    expect(store.history().first.chapterUrl, isNull);
+  });
+
+  test(
     'favorites survive reopen and source removal, scoped to the saved work',
     () async {
       final dir = await Directory.systemTemp.createTemp('manjian-favorite-');
