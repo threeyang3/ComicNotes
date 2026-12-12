@@ -41,6 +41,7 @@ class LocalReplacementTests(unittest.TestCase):
         entitlements.write_bytes(plistlib.dumps({'sandbox': True}))
         self.commands = []
         self.indexed = b''
+        self.legacy_id = b''
         self.pgrep = 1
         for override in (patch.object(local, 'REPO', self.root), patch.object(local, 'TARGET', self.target),
                          patch.object(Path, 'home', return_value=self.root),
@@ -52,7 +53,9 @@ class LocalReplacementTests(unittest.TestCase):
     def run_command(self, argv, **kwargs):
         self.commands.append(argv)
         executable = Path(argv[0]).name
-        self.assertIn(executable, ['pgrep', 'openssl', 'mdfind', 'codesign'])
+        self.assertIn(executable, ['pgrep', 'openssl', 'mdfind', 'codesign', 'plutil'])
+        if executable == 'plutil':
+            return subprocess.CompletedProcess(argv, 0 if self.legacy_id else 1, self.legacy_id, b'')
         output = {'openssl': b'SHA1 Fingerprint=' + b'F1:' * 19 + b'F1',
                   'mdfind': self.indexed}.get(executable, b'')
         code = self.pgrep if executable == 'pgrep' else 0
@@ -149,6 +152,38 @@ class LocalReplacementTests(unittest.TestCase):
             self.install()
         self.assertTrue(duplicate.is_dir())
         self.assert_only(b'old')
+
+    def test_unrelated_broken_xml_does_not_hide_a_damaged_duplicate(self):
+        other = self.root / 'Applications/launcher.app'
+        contents = other / 'Contents'
+        contents.mkdir(parents=True)
+        path = contents / 'Info.plist'
+        broken = b'<?xml version="1.0"?><plist><dict>&</dict></plist>'
+        path.write_bytes(broken)
+        local.check_destinations(self.target, self.policy, self.temp)
+        self.assertEqual(path.read_bytes(), broken)
+        self.indexed = os.fsencode(other)
+        with self.assertRaisesRegex(local.ReleaseError, 'Another Manjian'):
+            local.check_destinations(self.target, self.policy, self.temp)
+        self.indexed = b''
+        path.write_bytes(broken + self.policy['bundle_id'].encode())
+        with self.assertRaisesRegex(local.ReleaseError, 'Another Manjian'):
+            local.check_destinations(self.target, self.policy, self.temp)
+        path.unlink()
+        (contents / 'MacOS').mkdir()
+        (contents / 'MacOS/comicnotes').touch()
+        with self.assertRaisesRegex(local.ReleaseError, 'Another Manjian'):
+            local.check_destinations(self.target, self.policy, self.temp)
+
+    def test_native_legacy_bundle_identifier_is_honored(self):
+        other = self.root / 'Applications/legacy.app/Contents'
+        other.mkdir(parents=True)
+        (other / 'Info.plist').write_bytes(b'{CFBundleIdentifier = legacy;}')
+        self.legacy_id = b'legacy\n'
+        local.check_destinations(self.target, self.policy, self.temp)
+        self.legacy_id = self.policy['bundle_id'].encode() + b'\n'
+        with self.assertRaisesRegex(local.ReleaseError, 'Another Manjian'):
+            local.check_destinations(self.target, self.policy, self.temp)
 
     def test_never_reuses_an_existing_staging_directory(self):
         stage = self.target.parent / local.STAGING

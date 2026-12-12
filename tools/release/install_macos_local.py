@@ -12,6 +12,7 @@ import shutil
 import signal
 import sys
 import tempfile
+from xml.parsers.expat import ExpatError
 
 from build_macos_beta import (
     ReleaseError, build_release, check_payload, is_inside, run, sha256,
@@ -82,7 +83,8 @@ def check_destinations(target: Path, policy: dict, temp: Path) -> None:
         raise ReleaseError('Quit Manjian before replacing it. Could not confirm that it is closed.')
     identifier = policy['bundle_id']
     results = run(['/usr/bin/mdfind', '-0', f'kMDItemCFBundleIdentifier == "{identifier}"'])
-    candidates = {Path(os.fsdecode(name)) for name in results.stdout.split(b'\0') if name}
+    indexed = {Path(os.fsdecode(name)) for name in results.stdout.split(b'\0') if name}
+    candidates = indexed.copy()
     # Include non-indexed common destinations and locally built bundles.
     for root in (target.parent, Path.home() / 'Applications', Path.home() / '.Trash'):
         candidates.update(root.glob('*.app'))
@@ -91,12 +93,32 @@ def check_destinations(target: Path, policy: dict, temp: Path) -> None:
     for item in candidates:
         if not item.is_dir() or is_inside(item, temp) or item.samefile(target):
             continue
-        try:
-            info = plistlib.loads((item / 'Contents/Info.plist').read_bytes())
-        except (FileNotFoundError, plistlib.InvalidFileException):
-            continue
-        if info.get('CFBundleIdentifier') == identifier:
+        if possible_duplicate(item, identifier, policy['executable'], item in indexed):
             raise ReleaseError(f'Another Manjian bundle exists. Nothing was removed: {item}')
+
+
+def possible_duplicate(item: Path, identifier: str, executable: str, indexed: bool) -> bool:
+    """Only relax parsing for unrelated bundles found while scanning destinations."""
+    path = item / 'Contents/Info.plist'
+    try:
+        data = path.read_bytes()
+    except FileNotFoundError:
+        data = b''
+    if data:
+        try:
+            info = plistlib.loads(data)
+        except (plistlib.InvalidFileException, ExpatError, ValueError, OverflowError):
+            # Some launchers still ship OpenStep plists or malformed XML.
+            # Ask macOS to read legacy formats before using the remaining clues.
+            result = run(['/usr/bin/plutil', '-extract', 'CFBundleIdentifier',
+                          'raw', '-o', '-', str(path)], check=False)
+            if result.returncode == 0 and result.stdout.strip():
+                return result.stdout.strip() == identifier.encode()
+        else:
+            if isinstance(info, dict) and info.get('CFBundleIdentifier'):
+                return info['CFBundleIdentifier'] == identifier
+    return (indexed or identifier.encode() in data or
+            (item / 'Contents/MacOS' / executable).is_file())
 
 
 def verify_signer(path: Path, identifier: str, identity: str) -> None:
