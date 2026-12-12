@@ -72,6 +72,48 @@ void main() {
   );
 
   test(
+    'a cancelled preview still draining leaves a slot for visible pages',
+    () async {
+      final reads = <int>[];
+      final draining = Completer<Uint8List>();
+      late CancellationToken token;
+      final cache = ReaderPageCache(
+        pageCount: 10,
+        maxConcurrentReads: 2,
+        readPage: (_) => throw StateError('expected the cancellable API'),
+        readPageCancellable: (page, cancellation) {
+          reads.add(page);
+          if (page == 1) {
+            token = cancellation;
+            // A ZIP worker can only observe cancellation after it exits.
+            return draining.future;
+          }
+          return Future.value(Uint8List.fromList([page]));
+        },
+      );
+      addTearDown(() {
+        cache.dispose();
+        if (!draining.isCompleted) draining.complete(Uint8List(0));
+      });
+      final old = cache.request(1, priority: ReaderPagePriority.preview);
+      old.dispose();
+      expect(token.isCancelled, isTrue);
+      final latest = cache.request(2, priority: ReaderPagePriority.preview);
+      final visible = cache.request(3);
+      expect(reads, [1, 3]);
+      expect(await visible.future, [3]);
+      expect(reads, [1, 3]);
+
+      draining.complete(Uint8List.fromList([1]));
+      expect(await latest.future, [2]);
+      expect(reads, [1, 3, 2]);
+      expect(cache.cachedPage(1), isNull);
+      latest.dispose();
+      visible.dispose();
+    },
+  );
+
+  test(
     'a quick back-turn keeps the next nearby transfer for the return turn',
     () async {
       final reads = <int>[];
@@ -131,6 +173,77 @@ void main() {
     expect(tokens.keys, [0, 1, 30, 31]);
     expect(cache.cachedPages, 3);
   });
+
+  test('equidistant eviction favors the page touched more recently', () async {
+    final cache = ReaderPageCache(
+      pageCount: 10,
+      maxPages: 3,
+      ahead: 0,
+      behind: 0,
+      readPage: (page) async => Uint8List.fromList([page]),
+    );
+    addTearDown(cache.dispose);
+    await cache.get(2);
+    await cache.get(5);
+    await cache.get(2);
+    cache.focus([4, 3]);
+    await flush();
+    expect(cache.cachedPage(2), [2]);
+    expect(cache.cachedPage(5), isNull);
+  });
+
+  testWidgets(
+    'a long forward and reverse spread run releases every offscreen buffer',
+    (tester) async {
+      // Track actual allocations and evictions independently of cache counters.
+      // Vary density in runs so both the byte and page limits take effect.
+      const pages = 1024;
+      final resident = <Uint8List>{};
+      var peakPages = 0, peakBytes = 0;
+      final cache = ReaderPageCache(
+        pageCount: pages,
+        maxBytes: 128,
+        maxPages: 8,
+        readPage: (page) async {
+          final bytes = Uint8List((page ~/ 32).isEven ? 12 : 32);
+          ByteData.sublistView(bytes).setUint16(0, page);
+          resident.add(bytes);
+          return bytes;
+        },
+        onEvicted: resident.remove,
+      );
+      addTearDown(cache.dispose);
+      for (var turn = 0; turn < pages; turn++) {
+        final reverse = turn >= pages ~/ 2;
+        final first = (reverse ? pages - 1 - turn : turn) * 2;
+        final spread = [first + 1, first];
+        cache.focus(spread, backwards: reverse);
+        await tester.idle();
+        if (turn % 73 == 0) {
+          cache.trimMemory();
+          expect(resident, hasLength(2));
+        }
+        for (final page in spread) {
+          final bytes = cache.cachedPage(page)!;
+          expect(ByteData.sublistView(bytes).getUint16(0), page);
+          expect(resident, contains(bytes));
+        }
+        final size = resident.fold<int>(
+          0,
+          (size, bytes) => size + bytes.length,
+        );
+        expect(cache.cachedPages, resident.length);
+        expect(cache.cachedBytes, size);
+        if (resident.length > peakPages) peakPages = resident.length;
+        if (size > peakBytes) peakBytes = size;
+      }
+      expect(peakPages, cache.maxPages);
+      expect(peakBytes, cache.maxBytes);
+      cache.dispose();
+      expect(resident, isEmpty);
+      expect(cache.cachedBytes, 0);
+    },
+  );
 
   test(
     'memory pressure keeps the visible spread and stops read-ahead',

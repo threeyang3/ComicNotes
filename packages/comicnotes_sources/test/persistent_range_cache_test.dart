@@ -66,6 +66,73 @@ void main() {
     expect(second.persistentHitBytes, 4);
   });
 
+  for (final cancel in [false, true]) {
+    test(
+      'a shared disk hit returns before an earlier miss ${cancel ? "is cancelled" : "fails"}',
+      () async {
+        final first = open(_Source());
+        await first.read(4, 4);
+        await first.close();
+
+        final started = Completer<void>();
+        final gate = Completer<void>();
+        final source = _Source()
+          ..beforeRead = () async {
+            started.complete();
+            await gate.future;
+            if (!cancel) throw StateError('neighbor unavailable');
+          };
+        final cache = open(source);
+        addTearDown(() {
+          if (!gate.isCompleted) gate.complete();
+        });
+        await cache.length();
+        final owner = CancellationController();
+        final mixed = expectLater(
+          cache.readCancellable(
+            0,
+            8,
+            cancellation: cancel ? owner.token : null,
+          ),
+          cancel
+              ? throwsA(
+                  isA<SourceException>().having(
+                    (error) => error.kind,
+                    'kind',
+                    SourceErrorKind.cancelled,
+                  ),
+                )
+              : throwsStateError,
+        );
+        // Exercise a reader joining during disk lookup and one arriving while
+        // the transport is already waiting for an unrelated block.
+        if (cancel) await started.future;
+        var hitReady = false;
+        final diskOnly = expectLater(
+          cache.read(4, 4).then((bytes) {
+            hitReady = true;
+            return bytes;
+          }),
+          completion([4, 5, 6, 7]),
+        );
+        await started.future;
+        await Future<void>.delayed(Duration.zero);
+        final independent = hitReady;
+        if (cancel) owner.cancel();
+        gate.complete();
+        await Future.wait([mixed, diskOnly]);
+        expect(independent, isTrue);
+        expect(cache.upstreamReadBytes, 0);
+        expect(cache.persistentHitBlocks, 1);
+        expect(source.requests, [(0, 4)]);
+        source.beforeRead = null;
+        expect(await cache.read(0, 8), List.generate(8, (i) => i));
+        expect(source.requests, [(0, 4), (0, 4)]);
+        expect(cache.persistentHitBlocks, 1);
+      },
+    );
+  }
+
   test(
     'revision, identity, length and block layout isolate cached data',
     () async {
@@ -334,6 +401,7 @@ final class _Source implements InitialSourceRevision {
   final requests = <(int, int)>[];
   int revisionCalls = 0, closes = 0;
   Completer<String?>? revisionGate;
+  Future<void> Function()? beforeRead;
   @override
   String get identifier => 'stable-file-not-signed-url';
   @override
@@ -349,6 +417,7 @@ final class _Source implements InitialSourceRevision {
   @override
   Future<Uint8List> read(int offset, int length) async {
     requests.add((offset, length));
+    await beforeRead?.call();
     return Uint8List.fromList(
       List.generate(math.min(length, size - offset), (i) => seed + offset + i),
     );

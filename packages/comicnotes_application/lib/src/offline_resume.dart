@@ -1,8 +1,18 @@
 import 'dart:convert';
-import 'dart:typed_data';
 
 import 'package:comicnotes_sources/comicnotes_sources.dart';
 import 'package:crypto/crypto.dart';
+
+/// A chunked SHA-256 conversion emits exactly one digest on close.
+final class OfflineDigestSink implements Sink<Digest> {
+  late final Digest value;
+
+  @override
+  void add(Digest digest) => value = digest;
+
+  @override
+  void close() {}
+}
 
 /// Disposable metadata for a flushed prefix of an owned staging file.
 /// Source/account/locator values enter only the binding digest, never this file.
@@ -122,10 +132,13 @@ final class OfflineResumeCheckpoint {
   }
 
   static String _nextChain(String previous, List<int> bytes) {
-    final prefix = utf8.encode(previous);
-    final input = Uint8List(prefix.length + bytes.length)
-      ..setRange(0, prefix.length, prefix)
-      ..setRange(prefix.length, prefix.length + bytes.length, bytes);
-    return sha256.convert(input).toString();
+    // Preserve the v1 digest of UTF-8(previous) followed by the exact block,
+    // without allocating a second copy of every downloaded or resumed block.
+    final result = OfflineDigestSink();
+    sha256.startChunkedConversion(result)
+      ..add(utf8.encode(previous))
+      ..add(bytes)
+      ..close();
+    return result.value.toString();
   }
 }

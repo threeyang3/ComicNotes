@@ -149,14 +149,21 @@ class ComicDiscovery extends ChangeNotifier {
 
   Future<void> scan(ComicRoot root) async {
     if (busy) return;
-    final report = store.beginScan(root.id);
+    final ScanReport report;
+    try {
+      report = store.beginScan(root.id);
+    } catch (e) {
+      error = sourceMessage(e);
+      changed();
+      return;
+    }
     final op = _operation = CancellationController();
     error = null;
-    changed();
-    final seen = <String>{};
-    final visited = <String>{};
-    final prior = {for (final item in items(root.id)) item.locator: item};
     try {
+      changed();
+      final seen = <String>{};
+      final visited = <String>{};
+      final prior = {for (final item in items(root.id)) item.locator: item};
       final binding = SourceBinding(
         registry,
         registry.require(SourceId(root.sourceId)),
@@ -250,9 +257,17 @@ class ComicDiscovery extends ChangeNotifier {
       }
       store.saveScanBatch(root.id, report, missing);
 
-      final pending = items(
-        root.id,
-      ).where((i) => i.pending && seen.contains(i.locator)).toList();
+      final pending = <ScanItem>[];
+      final byNumber = <int, List<ScanItem>>{};
+      for (final item in items(root.id)) {
+        if (!item.pending) continue;
+        // Only observed files may be imported. On a partial scan an unseen
+        // candidate can still conflict with one targeting the same volume.
+        if (seen.contains(item.locator)) pending.add(item);
+        if (item.number case final number?) {
+          (byNumber[number] ??= []).add(item);
+        }
+      }
       _markVolumeConflicts(root, pending);
       for (final item in pending) {
         await _yield(op.token);
@@ -273,7 +288,7 @@ class ComicDiscovery extends ChangeNotifier {
             : library.browseEntries.where((e) => e.series.id.value == target);
         if (existing.isEmpty) continue;
         item.data['target'] = target;
-        if (_conflict(root, item, target, existing)) {
+        if (_conflict(root, item, target, existing, byNumber[item.number]!)) {
           item.data['state'] = 'conflict';
           item.data['message'] = tr('同卷号存在其他文件，请确认版本或分组。');
           store.saveItem(root.id, item.data);
@@ -497,8 +512,8 @@ class ComicDiscovery extends ChangeNotifier {
     ScanItem item,
     String target,
     Iterable<LibraryEntry> existing,
+    List<ScanItem> sameNumber,
   ) {
-    if (item.number == null) return false;
     final edition = item._scanEdition;
     if (existing.any(
       (e) =>
@@ -512,11 +527,12 @@ class ComicDiscovery extends ChangeNotifier {
     )) {
       return true;
     }
-    return items(root.id).any(
+    // Entries share the objects mutated by _register. Recheck state and
+    // resolve rules here, after the yield, rather than caching either.
+    return sameNumber.any(
       (other) =>
           other.locator != item.locator &&
           other.pending &&
-          other.number == item.number &&
           _sameEdition(other._scanEdition, edition) &&
           (other.target ?? store.rule(root.id, other.ruleKey)) == target,
     );
@@ -754,10 +770,15 @@ class ComicDiscovery extends ChangeNotifier {
         }
       }
       // Split groups with a shared rule must never overwrite each other's mapping.
-      for (final key in group.map((i) => i.ruleKey).toSet()) {
-        final siblings = items(
-          root.id,
-        ).where((i) => i.ruleKey == key && i.state != 'excluded').toList();
+      final byRule = {for (final item in group) item.ruleKey: <ScanItem>[]};
+      if (byRule.isNotEmpty) {
+        // Imports can yield. Read the saved siblings once after all writes,
+        // including files outside this selection that share a rule.
+        for (final item in items(root.id)) {
+          if (item.state != 'excluded') byRule[item.ruleKey]?.add(item);
+        }
+      }
+      for (final MapEntry(key: key, value: siblings) in byRule.entries) {
         final targets = siblings.map((i) => i.target).toSet();
         if (siblings.every((i) => i.state == 'imported') &&
             targets.length == 1 &&

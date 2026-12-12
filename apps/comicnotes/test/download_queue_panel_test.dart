@@ -1,7 +1,10 @@
+import 'dart:async';
+
 import 'package:comicnotes/features/offline/download_queue.dart';
 import 'package:comicnotes/features/offline/download_queue_panel.dart';
 import 'package:comicnotes/features/offline/download_queue_store.dart';
 import 'package:comicnotes/features/offline/download_queue_ui.dart';
+import 'package:comicnotes/features/offline/offline_actions.dart';
 import 'package:comicnotes_application/comicnotes_application.dart';
 import 'package:comicnotes_core/comicnotes_core.dart';
 import 'package:comicnotes_design/comicnotes_design.dart';
@@ -10,7 +13,8 @@ import 'package:comicnotes_sources/comicnotes_sources.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 
-import 'offline_replica_test.dart' show OfflineFixture, queueForFixture;
+import 'offline_replica_test.dart'
+    show OfflineFixture, queueForFixture, queuedState;
 import 'remote_fixture.dart' show checkImage;
 
 void main() {
@@ -28,6 +32,146 @@ void main() {
   tearDown(() async {
     queue.dispose();
     await fixture.close();
+  });
+
+  testWidgets('only active controls rebuild as verification advances', (
+    tester,
+  ) async {
+    final id = fixture.entry.document.id;
+    queue.dispose();
+    late _Pause hash, pages, source;
+    late Future<void> finished;
+    await tester.runAsync(() async {
+      hash = _Pause();
+      pages = _Pause();
+      source = _Pause();
+      fixture.files.beforeRead = hash.wait;
+      fixture.coordinator = OfflineCoordinator(
+        store: fixture.store,
+        documents: fixture.documents,
+        replicas: fixture.documents,
+        registry: fixture.registry,
+        files: fixture.files,
+        usage: fixture.usage,
+        blockSize: 65536,
+        validateImage: (bytes) async {
+          await checkImage(bytes);
+          await pages.wait();
+        },
+      );
+      fixture.remote.beforeStat = () async {
+        if (fixture.coordinator.verificationProgress?.stage ==
+            OfflineVerificationStage.source) {
+          await source.wait();
+        }
+      };
+      queue = queueForFixture(fixture)..enqueue(id);
+      finished = queuedState(queue, id, DownloadQueueState.completed);
+      queue.start();
+    });
+    try {
+      await tester.runAsync(() => hash.entered);
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: CNTheme.light(),
+          home: Scaffold(
+            body: Column(
+              children: [
+                Expanded(
+                  child: DownloadQueuePanel(queue: queue, catalog: catalog),
+                ),
+                OfflineActions(
+                  coordinator: fixture.coordinator,
+                  queue: queue,
+                  documentId: id,
+                ),
+                OfflineActions(
+                  coordinator: fixture.coordinator,
+                  queue: queue,
+                  documentId: id,
+                  compact: true,
+                  iconOnly: true,
+                ),
+              ],
+            ),
+          ),
+        ),
+      );
+      expect(find.textContaining('校验文件 · 0 B / '), findsNWidgets(3));
+      final indicators = find.byType(LinearProgressIndicator);
+      Iterable<double?> fractions() => tester
+          .widgetList<LinearProgressIndicator>(indicators)
+          .map((widget) => widget.value);
+      expect(fractions(), [0, 0]);
+      expect(catalog.documentQueries, isNotEmpty);
+      catalog.documentQueries.clear();
+      final initialReads = fixture.store.summaryReads;
+      var queueNotifications = 0;
+      queue.addListener(() => queueNotifications++);
+      await tester.runAsync(() {
+        hash.release();
+        return pages.entered;
+      });
+      await tester.pump();
+      expect(find.textContaining('已检查 0 / 3 页'), findsNWidgets(3));
+      expect(find.byTooltip('取消当前下载 · 已检查 0 / 3 页'), findsOneWidget);
+      expect(fractions(), [0, 0]);
+      await tester.runAsync(() {
+        pages.release();
+        return source.entered;
+      });
+      await tester.pump();
+      expect(find.textContaining('正在核对来源版本…'), findsNWidgets(3));
+      expect(fractions(), [null, null]);
+      expect(queueNotifications, 0);
+      expect(catalog.documentQueries, isEmpty);
+      expect(fixture.store.summaryReads, initialReads);
+    } finally {
+      await tester.runAsync(() {
+        hash.release();
+        pages.release();
+        source.release();
+        return finished.timeout(const Duration(seconds: 8));
+      });
+    }
+    await tester.pumpAndSettle();
+    expect(find.byType(LinearProgressIndicator), findsNothing);
+    expect(find.textContaining('已下载 · 离线可读'), findsOneWidget);
+    expect(tester.takeException(), isNull);
+    await tester.pumpWidget(const SizedBox());
+  });
+
+  test('verification labels and bars use only the current stage counts', () {
+    final status = OfflineStatus(
+      id: 'trial',
+      documentId: fixture.entry.document.id,
+      phase: OfflinePhase.verifying,
+      size: 8192,
+      written: 8192,
+      ownsFinal: false,
+    );
+    for (final (stage, done, total, label, value) in [
+      (
+        OfflineVerificationStage.file,
+        2048,
+        8192,
+        '校验文件 · 2.0 KiB / 8.0 KiB',
+        .25,
+      ),
+      (OfflineVerificationStage.file, 123, 0, '已校验 123 B', null),
+      (OfflineVerificationStage.pages, 0, null, '正在确认页数…', null),
+      (OfflineVerificationStage.pages, 1, null, '已检查 1 页', null),
+      (OfflineVerificationStage.pages, 1, 4, '已检查 1 / 4 页', .25),
+    ]) {
+      final progress = OfflineVerificationProgress(
+        operationId: status.id,
+        stage: stage,
+        completed: done,
+        total: total,
+      );
+      expect(activeDownloadLabel(status, progress), label);
+      expect(downloadFraction(status, progress), value);
+    }
   });
 
   testWidgets('empty hidden download tab performs no library queries', (
@@ -215,6 +359,23 @@ void main() {
     expect(tester.takeException(), isNull);
     await tester.pumpWidget(const SizedBox());
   });
+}
+
+class _Pause {
+  final _entered = Completer<void>();
+  final _released = Completer<void>();
+
+  Future<void> get entered =>
+      _entered.future.timeout(const Duration(seconds: 8));
+
+  Future<void> wait() {
+    if (!_entered.isCompleted) _entered.complete();
+    return _released.future;
+  }
+
+  void release() {
+    if (!_released.isCompleted) _released.complete();
+  }
 }
 
 Widget _app(

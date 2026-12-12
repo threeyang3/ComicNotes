@@ -4,6 +4,7 @@ import 'package:comicnotes_design/comicnotes_design.dart';
 import 'package:flutter/material.dart';
 
 import '../settings/sync_settings_status.dart';
+import 'drive_conflict_dialog.dart';
 import 'icloud_drive_sync.dart';
 import 'personal_data_conflict_dialog.dart';
 import 'reading_data_conflict_dialog.dart';
@@ -42,8 +43,13 @@ List<String> _statusLines(ICloudDriveSyncController model) => [
   if (model.folderName case final folder?)
     if (model.enabled) trf('同步文件夹 {folder}', {'folder': folder}),
   if (model.blockedByNutstore) tr('请先在「管理坚果云同步」中停用坚果云同步。'),
-  if (model.syncing) tr('正在同步…') else if (model.enabled) '已启用' else tr('尚未启用'),
-  lastSyncSuccessText(model.lastSuccessfulSyncAt),
+  if (model.syncing)
+    tr('正在同步…')
+  else if (model.enabled)
+    tr('已启用')
+  else
+    tr('尚未启用'),
+  ...iCloudDriveSyncSettingsStatus(model).details,
   ?model.message,
 ];
 
@@ -79,6 +85,20 @@ Future<void> showICloudDriveSyncPanel(
           'label': tr('检查 EPUB 书签与文字笔记冲突…'),
           'enabled': !model.busy,
         },
+      if (model.conflictResolver?.noteConflicts.isNotEmpty == true)
+        {
+          'type': 'button',
+          'id': 'noteConflicts',
+          'label': tr('检查笔记冲突…'),
+          'enabled': !model.busy,
+        },
+      if (model.conflictResolver?.organizationConflicts.isNotEmpty == true)
+        {
+          'type': 'button',
+          'id': 'organizationConflicts',
+          'label': tr('检查书库整理冲突…'),
+          'enabled': !model.busy,
+        },
       for (final action in _actions(model))
         {
           'type': 'button',
@@ -94,7 +114,12 @@ Future<void> showICloudDriveSyncPanel(
         items: contents(),
         parentSettings: parentSettings,
         onAction: (id, _) async {
-          if (id == 'personalDataConflicts' || id == 'readingDataConflicts') {
+          if (const {
+            'personalDataConflicts',
+            'readingDataConflicts',
+            'noteConflicts',
+            'organizationConflicts',
+          }.contains(id)) {
             if (!model.busy) await panel.close(id);
             return;
           }
@@ -113,7 +138,15 @@ Future<void> showICloudDriveSyncPanel(
         model.removeListener(refresh);
       }
       if (!context.mounted) return;
-      if (result == 'personalDataConflicts') {
+      if (result == 'noteConflicts' || result == 'organizationConflicts') {
+        final resolver = model.conflictResolver;
+        if (resolver != null && !model.busy) {
+          final review = result == 'noteConflicts'
+              ? reviewDriveNoteConflicts
+              : reviewDriveOrganizationConflicts;
+          await review(context, resolver, parentSettings: parentSettings);
+        }
+      } else if (result == 'personalDataConflicts') {
         final data = model.personalData;
         if (data != null) {
           await showPersonalDataConflicts(
@@ -197,6 +230,30 @@ Future<void> showICloudDriveSyncPanel(
                           ),
                     child: Text(tr('检查 EPUB 书签与文字笔记冲突…')),
                   ),
+                if (model.conflictResolver case final resolver?) ...[
+                  if (resolver.noteConflicts.isNotEmpty)
+                    TextButton(
+                      onPressed: model.busy
+                          ? null
+                          : () => reviewDriveNoteConflicts(
+                              context,
+                              resolver,
+                              parentSettings: false,
+                            ),
+                      child: Text(tr('检查笔记冲突…')),
+                    ),
+                  if (resolver.organizationConflicts.isNotEmpty)
+                    TextButton(
+                      onPressed: model.busy
+                          ? null
+                          : () => reviewDriveOrganizationConflicts(
+                              context,
+                              resolver,
+                              parentSettings: false,
+                            ),
+                      child: Text(tr('检查书库整理冲突…')),
+                    ),
+                ],
                 const Divider(height: 28),
                 Wrap(
                   spacing: 8,

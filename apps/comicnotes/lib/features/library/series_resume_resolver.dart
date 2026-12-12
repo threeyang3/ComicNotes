@@ -17,7 +17,11 @@ class SeriesResume {
   DateTime? get updatedAt => previous.progress?.updatedAt;
   bool get canContinue => state != SeriesResumeState.finished;
   bool get startsAtBeginning => state != SeriesResumeState.inProgress;
-  String get actionLabel => canContinue ? tr('继续阅读') : tr('重新阅读');
+  String get actionLabel => switch (state) {
+    SeriesResumeState.inProgress => tr('继续阅读'),
+    SeriesResumeState.nextVolume => tr('阅读下一卷'),
+    SeriesResumeState.finished => tr('重新阅读'),
+  };
 
   String? get nextVolumeLabel {
     if (state != SeriesResumeState.nextVolume) return null;

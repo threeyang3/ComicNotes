@@ -5,6 +5,7 @@ import 'package:comicnotes/app/comicnotes_app.dart';
 import 'package:comicnotes/features/covers/comic_cover.dart';
 import 'package:comicnotes/features/library/library_home.dart';
 import 'package:comicnotes/features/library/library_home_feature.dart';
+import 'package:comicnotes/features/library/library_series_views.dart';
 import 'package:comicnotes/features/library/library_sort.dart';
 import 'package:comicnotes/features/library/series_detail_screen.dart';
 import 'package:comicnotes/features/privacy/privacy_space_controller.dart';
@@ -13,6 +14,7 @@ import 'package:comicnotes/features/settings/app_preferences.dart';
 import 'package:comicnotes_core/comicnotes_core.dart';
 import 'package:comicnotes_database/comicnotes_database.dart';
 import 'package:comicnotes_design/comicnotes_design.dart';
+import 'package:comicnotes_l10n/comicnotes_l10n.dart';
 import 'package:comicnotes_library/comicnotes_library.dart';
 import 'package:flutter/gestures.dart' show kSecondaryMouseButton;
 import 'package:flutter/material.dart';
@@ -20,6 +22,8 @@ import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:sqlite3/sqlite3.dart';
+
+import 'fixtures/library_navigation.dart';
 
 LibraryEntry _entry(
   String seriesId,
@@ -75,6 +79,8 @@ class _CountingHomeCatalog extends SqliteLibraryCatalog {
 
 Widget _app(
   List<SeriesSummary> series, {
+  bool phone = false,
+  SeriesSummary? Function(SeriesSummary)? selectedReadingScope,
   Set<SeriesId> wanted = const {},
   ValueChanged<LibraryEntry>? onRead,
   ValueChanged<LibraryEntry>? onReadFromBeginning,
@@ -99,7 +105,9 @@ Widget _app(
     body: MediaQuery(
       data: MediaQueryData(textScaler: TextScaler.linear(textScale)),
       child: LibraryHome(
+        phone: phone,
         series: series,
+        selectedReadingScope: selectedReadingScope,
         wantToRead: wanted,
         onRead: onRead ?? (_) {},
         onReadFromBeginning: onReadFromBeginning,
@@ -187,6 +195,57 @@ void main() {
       final home = tester.widget<LibraryHome>(find.byType(LibraryHome));
       expect(home.series.map((item) => item.series.title), contains('second'));
       expect(catalog.browseReads, firstReads + 1);
+      await tester.pumpWidget(const SizedBox.shrink());
+    },
+    variant: TargetPlatformVariant.only(TargetPlatform.macOS),
+  );
+
+  testWidgets(
+    'management sorts and resizes reuse committed rows until a library change',
+    (tester) async {
+      tester.view.physicalSize = const Size(1280, 900);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+      final db = sqlite3.openInMemory();
+      final catalog = _CountingHomeCatalog(db);
+      addTearDown(catalog.close);
+      catalog.add(_entry('Zebra', 'file-1', addedDay: 2));
+      catalog.add(_entry('Albatross', 'file-2'));
+      await tester.pumpWidget(ComicNotesApp(catalog: catalog));
+      await tester.pumpAndSettle();
+      await tapLibraryManagement(tester);
+      await tester.pumpAndSettle();
+      Iterable<String> titles() => tester
+          .widget<LibrarySeriesGrid>(find.byType(LibrarySeriesGrid))
+          .series
+          .map((s) => s.series.title);
+      final initial = catalog.browseReads;
+      for (final label in ['书名', '最近添加']) {
+        await tester.tap(find.byTooltip('书库选项'));
+        await tester.pumpAndSettle();
+        await tester.tap(find.text(label).last);
+        await tester.pumpAndSettle();
+        expect(catalog.browseReads, initial);
+        expect(
+          titles(),
+          label == '书名' ? ['Albatross', 'Zebra'] : ['Zebra', 'Albatross'],
+        );
+      }
+      db.execute('BEGIN');
+      db.execute("UPDATE series SET title='Temporary' WHERE id='Zebra'");
+      tester.view.physicalSize = const Size(1300, 900);
+      await tester.pumpAndSettle();
+      expect(titles(), ['Zebra', 'Albatross']);
+      expect(catalog.browseReads, initial);
+      db.execute('ROLLBACK');
+      await tester.pumpAndSettle();
+      expect(titles(), ['Zebra', 'Albatross']);
+      final afterRollback = catalog.browseReads;
+      db.execute("UPDATE series SET title='New title' WHERE id='Zebra'");
+      await tester.pumpAndSettle();
+      expect(titles(), ['New title', 'Albatross']);
+      expect(catalog.browseReads, afterRollback + 1);
       await tester.pumpWidget(const SizedBox.shrink());
     },
     variant: TargetPlatformVariant.only(TargetPlatform.macOS),
@@ -298,6 +357,10 @@ void main() {
       find.descendant(of: card, matching: find.text('下一卷 · 第 2 卷')),
       findsOneWidget,
     );
+    expect(
+      find.descendant(of: card, matching: find.byType(CNProgressBar)),
+      findsNothing,
+    );
     await tester.tap(_key('home-reading-open:A'));
     expect(opened, same(next));
 
@@ -305,6 +368,101 @@ void main() {
     await tester.pumpWidget(_app(summarizeSeries([first, finished])));
     expect(card, findsNothing);
   });
+
+  testWidgets(
+    'recent shelf counts unread publications in the selected reading scope',
+    (tester) async {
+      final reading = [
+        _entry('A', 'read', number: 1, readDay: 1, completed: true),
+        _entry('A', 'current', number: 2, readDay: 2, pageIndex: 8),
+        _entry('A', 'new', number: 3, publicationId: 'third'),
+        _entry('A', 'copy', number: 3, publicationId: 'third'),
+      ];
+      final series = summarizeSeries([
+        ...reading,
+        _entry('A', 'extra', type: PublicationType.special),
+        _entry('A', 'other-edition', number: 4, edition: '日版'),
+        _entry('B', 'art', type: PublicationType.artbook),
+        _entry('C', 'done', completed: true, readDay: 3),
+      ]);
+      await tester.pumpWidget(
+        _app(
+          series,
+          wanted: {const SeriesId('B')},
+          selectedReadingScope: (item) => item.series.id.value == 'A'
+              ? summarizeSeries(reading).single
+              : null,
+        ),
+      );
+      Finder inside(String id, String text) => find.descendant(
+        of: _key('home-recent-added:$id'),
+        matching: find.text(text),
+      );
+      expect(inside('A', '未读 1 卷'), findsOneWidget);
+      expect(inside('B', '未读'), findsOneWidget);
+      expect(inside('B', '1 册'), findsOneWidget);
+      expect(inside('C', '未读 1 卷'), findsNothing);
+      expect(
+        tester.getTopLeft(_key('home-show-recent-added')).dy,
+        lessThan(tester.getTopLeft(_key('home-show-want-to-read')).dy),
+      );
+    },
+    variant: TargetPlatformVariant.only(TargetPlatform.macOS),
+  );
+
+  for (final brightness in Brightness.values) {
+    testWidgets(
+      'phone focus keeps all reading reachable and recent visible in Japanese ($brightness)',
+      (tester) async {
+        tester.view.physicalSize = const Size(320, 720);
+        tester.view.devicePixelRatio = 1;
+        addTearDown(tester.view.resetPhysicalSize);
+        addTearDown(tester.view.resetDevicePixelRatio);
+        final language = AppLocale.current;
+        addTearDown(() => AppLocale.current = language);
+        AppLocale.current = AppLanguage.ja;
+        final entries = [
+          _entry('A', 'first', number: 1, readDay: 14, completed: true),
+          _entry('A', 'next', number: 2, addedDay: 15),
+          for (var i = 1; i <= 10; i++)
+            _entry('Story $i', 'book-$i', readDay: i),
+        ];
+        var expanded = false;
+        LibraryEntry? opened;
+        await tester.pumpWidget(
+          _app(
+            summarizeSeries(entries),
+            phone: true,
+            brightness: brightness,
+            layout: HomeLayout.readingFocus,
+            textScale: 1.8,
+            coverWidth: 124,
+            onReading: () => expanded = true,
+            onReadFromBeginning: (entry) => opened = entry,
+          ),
+        );
+        final heading = _key('home-show-reading');
+        expect(
+          find.descendant(of: heading, matching: find.text('11')),
+          findsOneWidget,
+        );
+        expect(_key('home-reading:Story 9'), findsOneWidget);
+        expect(_key('home-reading:Story 8'), findsNothing);
+        await tester.tap(heading);
+        expect(expanded, isTrue);
+        final next = find.widgetWithText(FilledButton, '次の巻を読む');
+        await tester.ensureVisible(next);
+        await tester.tap(next);
+        expect(opened, same(entries[1]));
+        final unread = find.text('未読 1 巻');
+        await tester.ensureVisible(unread);
+        await tester.pumpAndSettle();
+        expect(unread.hitTestable(), findsOneWidget);
+        expect(tester.takeException(), isNull);
+      },
+      variant: TargetPlatformVariant.only(TargetPlatform.iOS),
+    );
+  }
 
   testWidgets(
     'expanded reading keeps the shelf order and starts only new volumes from page one',

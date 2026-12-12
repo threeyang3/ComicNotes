@@ -14,9 +14,21 @@ import 'package:comicnotes/features/settings/local_storage_service.dart';
 import 'package:comicnotes/features/settings/settings_category.dart';
 import 'package:comicnotes/features/settings/settings_page.dart';
 import 'package:comicnotes/features/settings/settings_status.dart';
+import 'package:comicnotes/features/settings/sync_settings_status.dart';
+import 'package:comicnotes/features/sources/sources_controller.dart';
+import 'package:comicnotes/features/sync/drive_sync_report.dart';
 import 'package:comicnotes/features/sync/icloud_drive_sync.dart';
+import 'package:comicnotes/features/sync/icloud_drive_sync_panel.dart';
 import 'package:comicnotes/features/sync/epub_study_sync_data.dart';
+import 'package:comicnotes/features/sync/notes_sync_data.dart';
+import 'package:comicnotes/features/sync/nutstore_sync.dart';
 import 'package:comicnotes/features/sync/personal_data_sync_data.dart';
+import 'package:comicnotes_annotations/comicnotes_annotations.dart';
+import 'package:comicnotes_application/comicnotes_application.dart'
+    show AddRemotePublication, SourceRegistry;
+import 'package:comicnotes_core/comicnotes_core.dart';
+import 'package:comicnotes_database/comicnotes_database.dart'
+    show AnnotationSyncState, OrganizationConflict;
 import 'package:comicnotes_design/comicnotes_design.dart';
 import 'package:comicnotes_library/comicnotes_library.dart';
 import 'package:comicnotes_reader/comicnotes_reader.dart';
@@ -110,6 +122,7 @@ void main() {
       final messenger = tester.binding.defaultBinaryMessenger;
       final calls = <MethodCall>[];
       final sync = _ICloudPanelModel();
+      final nutstore = _NutstoreModel();
       final account = _ManjianAccount();
       final preferences = AppPreferencesStore();
       final directory = Directory.systemTemp.createTempSync(
@@ -123,6 +136,7 @@ void main() {
         saveToken: (_) async {},
       );
       addTearDown(sync.dispose);
+      addTearDown(nutstore.dispose);
       addTearDown(preferences.dispose);
       messenger.setMockMethodCallHandler(settings, (call) async {
         calls.add(call);
@@ -143,6 +157,7 @@ void main() {
           documentsDirectory: '${directory.path}/documents',
           localStorage: _StoragePanelFixture(preferences),
           icloudDriveSync: sync,
+          nutstoreSync: nutstore,
           manjianAccount: account,
           agentSettings: agent,
         ),
@@ -156,6 +171,20 @@ void main() {
           calls.singleWhere((call) => call.method == 'show').arguments as Map;
       final actions = snapshot['actions'] as Map;
       expect((snapshot['actions'] as Map).containsKey('readingSync'), isFalse);
+      expect(actions['nutstoreSyncNow'], isFalse);
+      for (final (target, busy, available) in [
+        (true, false, true),
+        (true, true, false),
+        (true, false, true),
+        (false, false, false),
+      ]) {
+        nutstore.update(configured: target, busy: busy);
+        await tester.pumpAndSettle();
+        final update = calls.lastWhere((call) => call.method == 'update');
+        final values = update.arguments as Map;
+        expect((values['actions'] as Map)['nutstoreSyncNow'], available);
+        expect(values.toString(), isNot(contains('private-folder')));
+      }
 
       for (final (id, title) in [
         ('manjianAccount', '漫笺账号'),
@@ -471,7 +500,12 @@ void main() {
     'account status updates without exposing credentials or service errors',
     (tester) async {
       _viewport(tester, const Size(1200, 900));
-      final account = _ManjianAccount();
+      final account = _ManjianAccount()
+        ..syncReport = const CloudSyncReport(
+          phase: CloudSyncPhase.complete,
+          sent: 7,
+          merged: 2,
+        );
       await tester.pumpWidget(
         ComicNotesApp(catalog: MemoryLibraryCatalog(), manjianAccount: account),
       );
@@ -481,11 +515,13 @@ void main() {
       await _tab(tester, '数据');
       expect(find.text('漫笺账号'), findsOneWidget);
       expect(find.text('未登录'), findsOneWidget);
+      expect(find.textContaining('上次同步发送'), findsNothing);
       expect(find.textContaining('不上传书名'), findsOneWidget);
       account.update();
       await tester.pumpAndSettle();
       expect(find.text('已登录'), findsOneWidget);
       expect(find.text('手动同步'), findsOneWidget);
+      expect(find.text('上次同步发送 7 条，本机更新 2 条'), findsOneWidget);
       expect(find.text(account.username), findsNothing);
       account.update(auto: true);
       await tester.pumpAndSettle();
@@ -496,6 +532,17 @@ void main() {
       tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.inactive);
       tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
       expect(account.paused, isFalse);
+      account.syncReport = const CloudSyncReport(
+        phase: CloudSyncPhase.failed,
+        total: 11,
+        sent: 4,
+      );
+      account.update();
+      await tester.pumpAndSettle();
+      expect(find.text('同步需查看'), findsOneWidget);
+      expect(find.text('上次同步有 7 条进度未确认'), findsOneWidget);
+      expect(find.textContaining('上次同步发送'), findsNothing);
+      account.syncReport = null;
       account.update(error: 'private-diagnostic');
       await tester.pumpAndSettle();
       expect(find.text('同步需查看'), findsOneWidget);
@@ -504,6 +551,180 @@ void main() {
       expect(account.closed, isTrue);
     },
   );
+
+  testWidgets(
+    'Windows settings follow the active Nutstore target and busy state',
+    (tester) async {
+      debugDefaultTargetPlatformOverride = TargetPlatform.windows;
+      try {
+        _viewport(tester, const Size(1280, 920));
+        tester.platformDispatcher.textScaleFactorTestValue = 1.3;
+        addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+        final app = AppPreferencesStore()..setTheme(ThemeMode.dark);
+        final model = _NutstoreModel();
+        final catalog = MemoryLibraryCatalog();
+        final sources = SourcesController(
+          registry: SourceRegistry([]),
+          catalog: catalog,
+          importer: AddRemotePublication(
+            catalog: catalog,
+            validateFirstPage: (_) async {},
+          ),
+          describeSources: () => const [],
+        );
+        addTearDown(sources.dispose);
+        addTearDown(model.dispose);
+        addTearDown(app.dispose);
+        await tester.pumpWidget(
+          ComicNotesApp(
+            catalog: catalog,
+            sources: sources,
+            appPreferences: app,
+            nutstoreSync: model,
+          ),
+        );
+        await tester.pumpAndSettle();
+        await tester.tap(find.widgetWithText(CNSidebarItem, '设置'));
+        await tester.pumpAndSettle();
+        await _tab(tester, '数据');
+        final syncNow = find.text('立即同步坚果云');
+        expect(syncNow, findsNothing);
+        model.update(configured: true);
+        await tester.pumpAndSettle();
+        await tester.ensureVisible(syncNow);
+        await tester.tap(syncNow);
+        await tester.pumpAndSettle();
+        expect(model.requests, 1);
+        expect(syncNow, findsNothing);
+        model.update(configured: true);
+        await tester.pumpAndSettle();
+        expect(syncNow, findsOneWidget);
+        model.connected = false;
+        model.update(configured: true);
+        await tester.pumpAndSettle();
+        expect(syncNow, findsNothing);
+        expect(find.text('等待连接'), findsWidgets);
+        model.connected = true;
+        model.update(configured: false);
+        await tester.pumpAndSettle();
+        expect(syncNow, findsNothing);
+        expect(model.requests, 1);
+        expect(tester.takeException(), isNull);
+        await tester.pumpWidget(const SizedBox.shrink());
+      } finally {
+        debugDefaultTargetPlatformOverride = null;
+      }
+    },
+  );
+
+  for (final platform in [TargetPlatform.android, TargetPlatform.iOS]) {
+    testWidgets(
+      '${platform.name} phone settings surface partial drive sync results',
+      (tester) async {
+        _viewport(tester, const Size(360, 780));
+        tester.platformDispatcher.textScaleFactorTestValue = 1.35;
+        addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+        final app = AppPreferencesStore();
+        final reader = ReaderPreferencesStore();
+        addTearDown(app.dispose);
+        addTearDown(reader.dispose);
+        const partial = DriveSyncReport(
+          updatedNotes: 12,
+          pendingAssets: 3,
+          conflicts: 1,
+        );
+        final nutstore = _NutstoreModel()
+          ..update(configured: true)
+          ..lastReport = partial
+          ..message = 'private-diagnostic';
+        final iCloud = _ICloudPanelModel()
+          ..enabled = true
+          ..message = 'private-diagnostic'
+          ..lastReport = partial
+          ..lastSuccessfulSyncAt = DateTime(2026, 11, 8, 9, 41)
+          ..conflictResolver = _NoteConflicts();
+        addTearDown(nutstore.dispose);
+        addTearDown(iCloud.dispose);
+        final apple = platform == TargetPlatform.iOS;
+        await tester.pumpWidget(
+          MaterialApp(
+            theme: CNTheme.dark().copyWith(platform: platform),
+            home: Scaffold(
+              body: Builder(
+                builder: (context) => SettingsPage(
+                  phone: true,
+                  appPreferences: app,
+                  readerPreferences: reader,
+                  initialCategory: SettingsCategory.data,
+                  onNutstoreSync: apple ? null : () {},
+                  onICloudDriveSync: apple
+                      ? () => showICloudDriveSyncPanel(context, iCloud)
+                      : null,
+                  statusChanges: apple ? iCloud : nutstore,
+                  readStatuses: () => {
+                    if (apple)
+                      'icloudDriveSync': [iCloudDriveSyncSettingsStatus(iCloud)]
+                    else
+                      'nutstoreSync': [nutstoreSettingsStatus(nutstore)],
+                  },
+                ),
+              ),
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+        for (final label in [
+          '同步需查看',
+          '上次核对发现 1 项冲突',
+          '上次核对有 3 项图片或封面待同步',
+          '上次同步更新了 12 则笔记',
+          apple ? '上次成功：2026-11-08 09:41' : '上次成功：暂无记录',
+        ]) {
+          final detail = find.text(label);
+          await tester.ensureVisible(detail);
+          expect(detail.hitTestable(), findsOneWidget);
+        }
+        expect(find.textContaining('private-folder'), findsNothing);
+        expect(find.textContaining('private-diagnostic'), findsNothing);
+        expect(find.text('立即同步坚果云'), findsNothing);
+        if (apple) {
+          final entry = find.text('iCloud Drive 同步');
+          await tester.ensureVisible(entry);
+          await tester.tap(entry);
+          await tester.pumpAndSettle();
+          final review = find.widgetWithText(TextButton, '检查笔记冲突…');
+          await tester.ensureVisible(review);
+          expect(review.hitTestable(), findsOneWidget);
+          iCloud.setSyncing(true);
+          await tester.pump();
+          expect(tester.widget<TextButton>(review).onPressed, isNull);
+          iCloud.setSyncing(false);
+          await tester.pump();
+          await tester.tap(review);
+          await tester.pumpAndSettle();
+          expect(find.text('笔记同步冲突'), findsOneWidget);
+          expect(find.text('示例笔记'), findsOneWidget);
+          await tester.tap(find.text('完成').last);
+          await tester.pumpAndSettle();
+          expect(find.text('笔记同步冲突'), findsNothing);
+          expect(review, findsOneWidget);
+        } else {
+          nutstore.update(configured: true, busy: true);
+          await tester.pump();
+          expect(find.text('同步中'), findsOneWidget);
+          nutstore
+            ..message = null
+            ..lastReport = null
+            ..update(configured: false);
+          await tester.pump();
+          expect(find.text('已暂停'), findsOneWidget);
+          expect(find.textContaining('上次核对'), findsNothing);
+        }
+        expect(tester.takeException(), isNull);
+        await tester.pumpWidget(const SizedBox.shrink());
+      },
+    );
+  }
 
   testWidgets(
     'data shortcut opens data tools and keeps accounts in their tab',
@@ -554,7 +775,7 @@ void main() {
       const dataActions = {
         '管理漫笺账号…': 'manjian',
         '管理坚果云同步…': 'sync',
-        '立刻同步': 'syncNow',
+        '立即同步坚果云': 'syncNow',
         '管理 iCloud Drive 同步…': 'icloud',
         '管理上传…': 'upload',
         '管理存储…': 'storage',
@@ -814,6 +1035,8 @@ Future<void> _choose(WidgetTester tester, String id, String value) async {
 }
 
 class _ManjianAccount extends ChangeNotifier implements CloudAccount {
+  @override
+  CloudSyncReport? syncReport;
   bool closed = false;
   bool paused = false;
   @override
@@ -859,8 +1082,98 @@ class _ManjianAccount extends ChangeNotifier implements CloudAccount {
   dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
 }
 
+class _NutstoreModel extends ChangeNotifier implements NutstoreSyncController {
+  @override
+  NutstoreSyncTarget? target;
+  @override
+  int libraryRevision = 0;
+  @override
+  int notesRevision = 0;
+  @override
+  String? message;
+  @override
+  DriveSyncReport? lastReport;
+  @override
+  bool busy = false;
+  @override
+  bool get syncing => busy;
+  @override
+  bool wasConfigured = false;
+  @override
+  bool canChooseFolder(SourceId id) => connected && target?.sourceId == id;
+  bool connected = true;
+  @override
+  DateTime? get lastSuccessfulSyncAt => null;
+  int requests = 0;
+
+  void update({required bool configured, bool busy = false}) {
+    wasConfigured |= configured;
+    target = configured
+        ? NutstoreSyncTarget(
+            const SourceId('fake'),
+            SourceLocator('private-folder'),
+            'device',
+          )
+        : null;
+    this.busy = busy;
+    notifyListeners();
+  }
+
+  @override
+  Future<void> syncNow() async {
+    requests++;
+    update(configured: true, busy: true);
+  }
+
+  @override
+  dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
+}
+
+class _NoteConflicts extends Fake implements DriveConflictResolver {
+  @override
+  List<OrganizationConflict> get organizationConflicts => const [];
+
+  @override
+  late final List<NotesSyncConflict> noteConflicts = [_conflict()];
+
+  NotesSyncConflict _conflict() {
+    final choices = [
+      for (final body in ['本机正文', '远端正文'])
+        NotesSyncRecord(
+          AnnotationSyncState(
+            Annotation(
+              id: 'note',
+              documentId: 'book',
+              pageId: 'page',
+              title: '示例笔记',
+              body: body,
+              kind: AnnotationKind.pageNote,
+              createdAt: DateTime.utc(2026),
+              updatedAt: DateTime.utc(2026),
+            ),
+          ),
+          null,
+        ),
+    ];
+    return NotesSyncConflict(
+      id: choices.first.note.id,
+      local: choices.first.note,
+      versions: choices,
+      contentVersions: choices,
+      trashVersions: const [],
+      anchorConflict: false,
+      contentConflict: true,
+      trashConflict: false,
+    );
+  }
+}
+
 class _ICloudPanelModel extends ChangeNotifier
     implements ICloudDriveSyncController {
+  @override
+  DriveSyncReport? lastReport;
+  @override
+  DriveConflictResolver? conflictResolver;
   @override
   EpubStudySyncData? get readingData => null;
   @override
@@ -870,21 +1183,28 @@ class _ICloudPanelModel extends ChangeNotifier
   @override
   int get notesRevision => 0;
   @override
-  bool get syncing => false;
+  bool syncing = false;
   @override
-  bool get busy => false;
+  bool get busy => syncing;
   @override
-  bool get enabled => false;
+  bool enabled = false;
   @override
   bool get blockedByNutstore => false;
   @override
-  bool get canChooseFolder => true;
+  bool get canChooseFolder => !enabled && !busy;
   @override
-  String? get folderName => null;
+  bool get canSyncNow => enabled && !busy;
   @override
-  String? get message => null;
+  String? get folderName => enabled ? 'private-folder' : null;
   @override
-  DateTime? get lastSuccessfulSyncAt => null;
+  String? message;
+  @override
+  DateTime? lastSuccessfulSyncAt;
+
+  void setSyncing(bool value) {
+    syncing = value;
+    notifyListeners();
+  }
 
   @override
   dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);

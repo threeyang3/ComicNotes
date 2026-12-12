@@ -135,7 +135,8 @@ def build_ipa(repo, output):
         subprocess.run(
             [flutter, 'build', 'ios', '--release', '--no-codesign', '--no-pub',
              '--target', 'lib/main.dart', f'--build-name={version}', f'--build-number={build}',
-             '--dart-define=MANJIAN_IPAD_PRIVATE_TEST=true'],
+             f'--dart-define=MANJIAN_REVISION={commit}', f'--dart-define=MANJIAN_VERSION={version}',
+             f'--dart-define=MANJIAN_BUILD={build}', '--dart-define=MANJIAN_IPAD_PRIVATE_TEST=true'],
             cwd=app_root, env=env, check=True,
         )
     if clean_head(repo) != commit:

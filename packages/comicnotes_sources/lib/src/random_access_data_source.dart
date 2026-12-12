@@ -1,3 +1,4 @@
+import 'dart:math' as math;
 import 'dart:typed_data';
 
 import 'cancellation.dart';
@@ -44,12 +45,29 @@ extension RandomAccessDataSourceExactRead on RandomAccessDataSource {
     int length, {
     CancellationToken? cancellation,
   }) async {
+    final blocks = await readExactBlocks(
+      offset,
+      length,
+      blockSize: math.max(1, length),
+      cancellation: cancellation,
+    );
+    return blocks.isEmpty ? Uint8List(0) : blocks.single;
+  }
+
+  /// Requests a contiguous range but fills independently owned blocks. This
+  /// lets a bounded cache evict individual blocks without first allocating a
+  /// second range-sized buffer or retaining the transport's backing store.
+  Future<List<Uint8List>> readExactBlocks(
+    int offset,
+    int length, {
+    required int blockSize,
+    CancellationToken? cancellation,
+  }) async {
     if (offset < 0 || length < 0) {
       throw RangeError('Negative read range: offset=$offset length=$length');
     }
-    if (length == 0) return Uint8List(0);
-
-    final output = Uint8List(length);
+    if (blockSize <= 0) throw ArgumentError.value(blockSize, 'blockSize');
+    final blocks = <Uint8List>[];
     var written = 0;
     while (written < length) {
       cancellation?.throwIfCancelled();
@@ -77,10 +95,20 @@ extension RandomAccessDataSourceExactRead on RandomAccessDataSource {
           retryable: false,
         );
       }
-      output.setRange(written, written + chunk.length, chunk);
-      written += chunk.length;
+      var consumed = 0;
+      while (consumed < chunk.length) {
+        final inside = written % blockSize;
+        if (inside == 0) {
+          blocks.add(Uint8List(math.min(blockSize, length - written)));
+        }
+        final block = blocks.last;
+        final take = math.min(block.length - inside, chunk.length - consumed);
+        block.setRange(inside, inside + take, chunk, consumed);
+        consumed += take;
+        written += take;
+      }
     }
-    return output;
+    return blocks;
   }
 }
 

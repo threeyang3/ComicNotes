@@ -952,7 +952,10 @@ class SeriesDetailScreen extends StatelessWidget {
           readingContext:
               _lastRead(context, readingSummary, editionLabel: editionLabel) ??
               const SizedBox.shrink(),
-          progressFraction: current == null ? 0 : current.progressFraction,
+          progressFraction:
+              resume?.state == SeriesResumeState.inProgress && pageCount > 0
+              ? current?.progressFraction
+              : null,
           overallProgress: totalPages == 0 ? 0 : pagesRead / totalPages,
           readVolumes: volumes.where((entry) => entry.isRead).length,
           totalVolumes: volumes.length,

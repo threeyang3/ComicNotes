@@ -580,12 +580,31 @@ void main() {
       expect(synopsis, findsNothing);
       preferences.setSeriesDescriptionPosition(SeriesInfoPosition.aboveVolumes);
       await tester.pumpAndSettle();
+      final resume = find.widgetWithText(FilledButton, '继续阅读');
+      final progress = find.descendant(
+        of: find.byType(SeriesDetailHeader),
+        matching: find.byType(CNProgressBar),
+      );
+      expect(resume.hitTestable(), findsOneWidget);
+      expect(
+        tester.widget<CNProgressBar>(progress).value,
+        closeTo(8 / 20, .001),
+      );
+      expect(
+        tester.getBottomLeft(resume).dy,
+        lessThan(tester.getTopLeft(progress).dy),
+      );
       expect(synopsis.hitTestable(), findsOneWidget);
       expect(
+        tester.getBottomLeft(progress).dy,
+        lessThan(tester.getTopLeft(synopsis).dy),
+        reason:
+            'Keep the reading action and its progress together above the synopsis',
+      );
+      expect(
         tester.getBottomLeft(synopsis).dy,
-        lessThan(
-          tester.getTopLeft(find.widgetWithText(FilledButton, '继续阅读')).dy,
-        ),
+        lessThan(tester.getTopLeft(find.byType(SeriesVolumeRail)).dy),
+        reason: 'The selected synopsis position is above the volumes',
       );
       expect(
         find.byKey(const ValueKey('series-resource-overview')),

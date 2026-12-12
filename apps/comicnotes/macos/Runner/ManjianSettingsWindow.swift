@@ -384,7 +384,7 @@ final class ManjianSettingsWindow: NSObject, NSToolbarDelegate, NSWindowDelegate
       let items = (section["items"] as? [[String: Any]] ?? []).filter { item in
         let id = item["id"] as? String ?? ""
         if item["kind"] as? String == "action" && actions[id] != true &&
-           !["accounts", "backup", "notes", "nutstoreSyncNow"].contains(id) { return false }
+           !["accounts", "backup", "notes"].contains(id) { return false }
         let choices = (item["options"] as? [[String: String]] ?? []).compactMap { $0["label"] }.joined(separator: " ")
         let haystack = [title, description, item["title"] as? String ?? "", item["detail"] as? String ?? "", choices].joined(separator: " ")
         return query.isEmpty || haystack.lowercased().contains(query)

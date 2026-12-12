@@ -42,7 +42,8 @@ final class CachedRandomAccessDataSource
   final PersistentRangeCache? persistentCache;
   final String? persistentIdentity;
   final LinkedHashMap<int, Uint8List> _blocks = LinkedHashMap();
-  final Map<int, Future<Uint8List>> _inFlight = {};
+  final Map<int, _PendingRange> _inFlight = {};
+  final _draining = <_PendingRange>{};
   final _lifetime = CancellationController();
   late final void Function()? _stopOnOwnerCancel;
   int _cachedBytes = 0;
@@ -156,9 +157,7 @@ final class CachedRandomAccessDataSource
     if (offset < 0 || maxLength < 0) {
       throw RangeError('Negative read range: offset=$offset length=$maxLength');
     }
-    // A page request may be superseded while another page still needs the
-    // same length validation or range. Stop only this wait; shared work keeps
-    // its owner lifetime and remains available to the surviving reader.
+    // The handle's version and length validation are shared across all pages.
     final pendingLength = length();
     final sourceLength =
         await (cancellation?.wait(pendingLength) ?? pendingLength);
@@ -173,48 +172,94 @@ final class CachedRandomAccessDataSource
 
     final targetLength = math.min(maxLength, sourceLength - offset);
     final output = Uint8List(targetLength);
-    var written = 0;
+    var firstBlock = offset ~/ blockSize;
     final lastBlock = (offset + targetLength - 1) ~/ blockSize;
     final batchBlocks = math.min(
       maxBlocksPerBatch,
       maxCachedBytes ~/ blockSize,
     );
-    while (written < targetLength) {
-      _ensureOpen();
-      cancellation?.throwIfCancelled();
-      final firstBlock = (offset + written) ~/ blockSize;
-      final endBlock = math.min(lastBlock, firstBlock + batchBlocks - 1);
-      final pendingBlocks = _batch(firstBlock, endBlock, sourceLength);
-      final blocks = await (cancellation?.wait(pendingBlocks) ?? pendingBlocks);
-      _ensureOpen();
-      cancellation?.throwIfCancelled();
-      for (var i = 0; i < blocks.length; i++) {
-        final inside = offset + written - (firstBlock + i) * blockSize;
-        final take = math.min(
-          blocks[i].length - inside,
-          targetLength - written,
-        );
-        output.setRange(written, written + take, blocks[i], inside);
-        written += take;
+    void copyBlock(int index, Uint8List bytes) {
+      final start = index * blockSize - offset;
+      output.setRange(
+        math.max(0, start),
+        math.min(targetLength, start + bytes.length),
+        bytes,
+        math.max(0, -start),
+      );
+    }
+
+    // Cached headers should not consume any of the next network batch. A
+    // fully cached read also avoids creating a future per block.
+    while (firstBlock <= lastBlock) {
+      final hit = _cachedBlock(firstBlock);
+      if (hit == null) break;
+      copyBlock(firstBlock++, hit);
+    }
+    if (firstBlock > lastBlock) return output;
+
+    // A first batch of misses can evict later hits before we reach them.
+    // Copy these into the caller's output now, without pinning extra blocks.
+    final hits = <int>[];
+    final later = firstBlock + batchBlocks;
+    if (later <= lastBlock) {
+      for (final index in _blocks.keys) {
+        if (index >= later && index <= lastBlock) hits.add(index);
       }
+      hits.sort();
+      for (final index in hits) {
+        copyBlock(index, _cachedBlock(index)!);
+      }
+    }
+    hits.add(lastBlock + 1);
+    for (final stop in hits) {
+      while (firstBlock < stop) {
+        _ensureOpen();
+        cancellation?.throwIfCancelled();
+        final endBlock = math.min(stop - 1, firstBlock + batchBlocks - 1);
+        final blocks = await _batch(
+          firstBlock,
+          endBlock,
+          sourceLength,
+          cancellation,
+        );
+        _ensureOpen();
+        cancellation?.throwIfCancelled();
+        for (final bytes in blocks) {
+          copyBlock(firstBlock++, bytes);
+        }
+      }
+      firstBlock = stop + 1;
     }
     return output;
   }
 
-  Future<List<Uint8List>> _batch(int first, int last, int sourceLength) {
+  Uint8List? _cachedBlock(int index) {
+    final bytes = _blocks.remove(index);
+    if (bytes != null) _blocks[index] = bytes;
+    return bytes;
+  }
+
+  Future<List<Uint8List>> _batch(
+    int first,
+    int last,
+    int sourceLength,
+    CancellationToken? cancellation,
+  ) async {
     final pending = <Future<Uint8List>>[];
+    final interests = <_PendingRange>{};
+    final starts = <_PendingRange>[];
     var index = first;
     while (index <= last) {
-      final cached = _blocks.remove(index);
+      final cached = _cachedBlock(index);
       if (cached != null) {
-        _blocks[index] = cached;
         pending.add(Future.value(cached));
         index++;
         continue;
       }
       final existing = _inFlight[index];
       if (existing != null) {
-        pending.add(existing);
+        interests.add(existing);
+        pending.add(existing.blocks[index]!.future);
         index++;
         continue;
       }
@@ -224,29 +269,62 @@ final class CachedRandomAccessDataSource
           !_inFlight.containsKey(index)) {
         index++;
       }
-      final loads = <int, Completer<Uint8List>>{
-        for (var block = begin; block < index; block++)
-          block: Completer<Uint8List>(),
-      };
+      final range = _PendingRange(begin, index);
+      interests.add(range);
       // Register the entire range before any upstream operation can complete.
-      for (final entry in loads.entries) {
-        _inFlight[entry.key] = entry.value.future;
+      for (final entry in range.blocks.entries) {
+        _inFlight[entry.key] = range;
         pending.add(entry.value.future);
       }
-      unawaited(_loadRange(loads, sourceLength));
+      _draining.add(range);
+      starts.add(range);
     }
-    return Future.wait(pending);
+    for (final range in interests) {
+      range.readers++;
+    }
+    void release() {
+      for (final range in interests) {
+        if (--range.readers == 0 && !range.done.isCompleted) {
+          // Allow a new reader to retry before a cancelled transport drains.
+          _forget(range);
+          range.controller.cancel();
+        }
+      }
+      interests.clear();
+    }
+
+    // Attach every waiter before dispatch. An adapter may revoke its session
+    // synchronously, even while opening the first of several missing runs.
+    final result = Future.wait(pending, eagerError: true);
+    final waiting = cancellation?.wait(result) ?? result;
+    final unregister = cancellation?.onCancel(release);
+    try {
+      for (final range in starts) {
+        unawaited(_loadRange(range, sourceLength));
+      }
+      return await waiting;
+    } finally {
+      unregister?.call();
+      release();
+    }
   }
 
-  Future<void> _loadRange(
-    Map<int, Completer<Uint8List>> loads,
-    int sourceLength,
-  ) async {
+  void _forget(_PendingRange range) {
+    for (final index in range.blocks.keys) {
+      if (identical(_inFlight[index], range)) _inFlight.remove(index);
+    }
+  }
+
+  Future<void> _loadRange(_PendingRange range, int sourceLength) async {
+    final loads = range.blocks;
+    final unregister = _lifetime.token.onCancel(range.controller.cancel);
+    final cancellation = range.controller.token;
     final first = loads.keys.first;
     try {
+      cancellation.throwIfCancelled();
       final disk = _disk;
       final cached = disk == null
-          ? List<Uint8List?>.filled(loads.length, null)
+          ? null
           : await Future.wait([
               for (final index in loads.keys)
                 disk.read(
@@ -255,38 +333,43 @@ final class CachedRandomAccessDataSource
                 ),
             ]);
       _ensureOpen();
+      cancellation.throwIfCancelled();
+      // An overlapping reader may need only the hits. Release them before any
+      // missing neighbor can stall, fail or be cancelled by the original page.
+      if (cached != null) {
+        for (var i = 0; i < cached.length; i++) {
+          final hit = cached[i];
+          if (hit == null) continue;
+          _insert(first + i, hit);
+          loads[first + i]!.complete(hit);
+        }
+      }
+      final end = first + loads.length;
       var index = first;
-      while (index <= loads.keys.last) {
-        final hit = cached[index - first];
-        if (hit != null) {
-          _insert(index, hit);
-          loads[index]!.complete(hit);
+      while (index < end) {
+        if (cached?[index - first] != null) {
           index++;
           continue;
         }
         // Keep neighboring disk misses coalesced, just like memory misses.
-        final beginBlock = index;
-        while (index <= loads.keys.last && cached[index - first] == null) {
+        final beginBlock = index++;
+        while (index < end && cached?[index - first] == null) {
           index++;
         }
         final start = beginBlock * blockSize;
         final count = math.min(index * blockSize, sourceLength) - start;
         _ensureOpen();
-        final bytes = await _upstream.readExact(
+        final blocks = await _upstream.readExactBlocks(
           start,
           count,
-          cancellation: _lifetime.token,
+          blockSize: blockSize,
+          cancellation: cancellation,
         );
+        cancellation.throwIfCancelled();
         upstreamReadRequests++;
-        upstreamReadBytes += bytes.length;
-        final singleBlock = index == beginBlock + 1;
+        upstreamReadBytes += count;
         for (var block = beginBlock; block < index; block++) {
-          final begin = (block - beginBlock) * blockSize;
-          // readExact returns an owned buffer. Split larger reads so each
-          // cached block can be evicted without retaining the other blocks.
-          final bytesForBlock = singleBlock
-              ? bytes
-              : bytes.sublist(begin, math.min(begin + blockSize, bytes.length));
+          final bytesForBlock = blocks[block - beginBlock];
           _insert(block, bytesForBlock);
           if (!_closed) disk?.write(block, bytesForBlock);
           loads[block]!.complete(bytesForBlock);
@@ -303,10 +386,10 @@ final class CachedRandomAccessDataSource
         if (!completion.isCompleted) completion.completeError(failure, stack);
       }
     } finally {
-      for (final entry in loads.entries) {
-        if (identical(_inFlight[entry.key], entry.value.future))
-          _inFlight.remove(entry.key);
-      }
+      unregister();
+      _forget(range);
+      _draining.remove(range);
+      range.done.complete();
     }
   }
 
@@ -344,8 +427,7 @@ final class CachedRandomAccessDataSource
       await Future.wait([
         if (length != null)
           length.then<void>((_) {}, onError: (Object _, StackTrace __) {}),
-        for (final read in _inFlight.values.toList(growable: false))
-          read.then<void>((_) {}, onError: (Object _, StackTrace __) {}),
+        for (final range in _draining) range.done.future,
       ]);
       _blocks.clear();
       _cachedBytes = 0;
@@ -377,4 +459,15 @@ final class CachedRandomAccessDataSource
     if (_closed) throw StateError('Data source is closed');
     _lifetime.token.throwIfCancelled();
   }
+}
+
+/// Adjacent blocks share one range transfer, including its cancellation.
+final class _PendingRange {
+  _PendingRange(int first, int end)
+    : blocks = {for (var i = first; i < end; i++) i: Completer<Uint8List>()};
+
+  final Map<int, Completer<Uint8List>> blocks;
+  final controller = CancellationController();
+  final done = Completer<void>();
+  int readers = 0;
 }

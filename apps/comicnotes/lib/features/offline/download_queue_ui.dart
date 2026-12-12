@@ -1,3 +1,4 @@
+import 'package:comicnotes_application/comicnotes_application.dart';
 import 'package:comicnotes_core/comicnotes_core.dart';
 import 'package:comicnotes_design/comicnotes_design.dart';
 import 'package:comicnotes_library/comicnotes_library.dart';
@@ -228,14 +229,39 @@ CNNotice _downloadNotice(
 
 OfflineStatus? activeDownloadStatus(
   DownloadQueue queue,
-  DownloadQueueItem item,
-) {
+  DownloadQueueItem item, {
+  OfflineStatus? knownStatus,
+}) {
   if (queue.offline.active != item.documentId) return null;
-  final status = queue.offline.status(item.documentId);
+  final status = knownStatus ?? queue.offline.status(item.documentId);
   return status?.id == item.operationId ? status : null;
 }
 
-String activeDownloadLabel(OfflineStatus? status) => switch (status?.phase) {
+/// Keep the queue and catalog out of the high-frequency progress rebuilds.
+/// A control mounted mid-verification gets the last sample immediately.
+Widget buildDownloadProgress({
+  required OfflineCoordinator coordinator,
+  required OfflineStatus? status,
+  required Widget Function(OfflineVerificationProgress?) builder,
+}) {
+  if (status == null || status.phase != OfflinePhase.verifying) {
+    return builder(null);
+  }
+  return StreamBuilder<OfflineVerificationProgress>(
+    key: ValueKey(status.id),
+    stream: coordinator.verificationChanges,
+    initialData: coordinator.verificationProgress,
+    builder: (_, snapshot) {
+      final progress = snapshot.data;
+      return builder(progress?.operationId == status.id ? progress : null);
+    },
+  );
+}
+
+String activeDownloadLabel(
+  OfflineStatus? status, [
+  OfflineVerificationProgress? progress,
+]) => switch (status?.phase) {
   OfflinePhase.preparing => tr('正在准备下载'),
   OfflinePhase.transferring when status!.size > 0 => trf(
     '下载中 · {written} / {size}',
@@ -245,10 +271,33 @@ String activeDownloadLabel(OfflineStatus? status) => switch (status?.phase) {
     },
   ),
   OfflinePhase.transferring => tr('下载中 · 大小待确认'),
-  OfflinePhase.verifying => tr('校验中'),
+  OfflinePhase.verifying => _verificationLabel(progress),
   OfflinePhase.publishing => tr('保存中'),
   _ => tr('检查文件'),
 };
+
+String _verificationLabel(OfflineVerificationProgress? progress) {
+  if (progress == null) return tr('校验中');
+  final done = progress.completed;
+  final total = progress.total;
+  final known = total != null && total > 0;
+  return switch (progress.stage) {
+    OfflineVerificationStage.file when known => trf('校验文件 · {done} / {total}', {
+      'done': _formatBytes(done),
+      'total': _formatBytes(total),
+    }),
+    OfflineVerificationStage.file => trf('已校验 {done}', {
+      'done': _formatBytes(done),
+    }),
+    OfflineVerificationStage.pages when known => trf('已检查 {done} / {total} 页', {
+      'done': done,
+      'total': total,
+    }),
+    OfflineVerificationStage.pages when done == 0 => tr('正在确认页数…'),
+    OfflineVerificationStage.pages => trf('已检查 {done} 页', {'done': done}),
+    OfflineVerificationStage.source => tr('正在核对来源版本…'),
+  };
+}
 
 String _formatBytes(int bytes) {
   if (bytes >= 1024 * 1024) {
@@ -264,7 +313,16 @@ String downloadSpeedLabel(double bytesPerSecond) =>
 String retainedDownloadLabel(int bytes) =>
     trf('保留 {bytes} · 重试时核对来源后续传', {'bytes': _formatBytes(bytes)});
 
-double? downloadFraction(OfflineStatus? status) =>
-    status?.phase == OfflinePhase.transferring && status!.size > 0
-    ? (status.written / status.size).clamp(0.0, 1.0)
-    : null;
+bool showsDownloadProgress(OfflineStatus? status) =>
+    status?.phase == OfflinePhase.transferring ||
+    status?.phase == OfflinePhase.verifying;
+
+double? downloadFraction(
+  OfflineStatus? status, [
+  OfflineVerificationProgress? progress,
+]) => switch (status?.phase) {
+  OfflinePhase.transferring when status!.size > 0 =>
+    (status.written / status.size).clamp(0.0, 1.0),
+  OfflinePhase.verifying => progress?.fraction,
+  _ => null,
+};

@@ -895,6 +895,39 @@ void main() {
     await tester.pumpWidget(const SizedBox.shrink());
   });
 
+  testWidgets(
+    'failed turn reveals retry immediately and releases the old image',
+    (tester) async {
+      final document = _SlowTurnDocument();
+      await _mount(
+        tester,
+        document,
+        preferences: const ReaderPreferences(turnEffect: 'curl'),
+      );
+      for (var i = 0; i < 2; i++) {
+        await tester.sendKeyEvent(LogicalKeyboardKey.arrowRight);
+        await tester.pumpAndSettle();
+      }
+      await tester.sendKeyEvent(LogicalKeyboardKey.arrowRight);
+      await tester.pump();
+      final frame = tester
+          .widget<ReaderPageCurl>(find.byType(ReaderPageCurl))
+          .outgoing;
+      document.ready.completeError(StateError('page unavailable'));
+      // Pump just the response and follow-up paint, without waiting 500 ms.
+      await tester.pump();
+      await tester.pump();
+      await tester.pump();
+      expect(
+        find.widgetWithText(TextButton, '重试').hitTestable(),
+        findsOneWidget,
+      );
+      expect(frame.isDisposed, isTrue);
+      expect(find.byType(ReaderPageCurl), findsNothing);
+      await tester.pumpWidget(const SizedBox.shrink());
+    },
+  );
+
   testWidgets('memory pressure releases curl and preserves the reading page', (
     tester,
   ) async {

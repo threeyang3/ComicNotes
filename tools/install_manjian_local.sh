@@ -1,10 +1,18 @@
 #!/bin/bash
-# Personal Mac only. With Manjian closed, install an existing Debug build or
-# use the opt-in flags to build and install one with local cloud features.
+# Personal Mac only. --release replaces the existing installation in place.
+# The legacy Debug path is reserved for machines without the daily app.
 # Reuse the immutable credential helper: re-signing/rebuilding it changes its
 # Keychain identity and requires another explicit user consent.
 set -euo pipefail
 repo_dir="$(cd "$(dirname "$0")/.." && pwd)"
+if [[ "${1:-}" == --release ]]; then
+  shift
+  exec python3 -B "$repo_dir/tools/release/install_macos_local.py" "$@"
+fi
+if [[ -e /Applications/漫笺.app || -L /Applications/漫笺.app ]]; then
+  echo 'A daily app exists. Use --release to replace it or --release --check to validate only.' >&2
+  exit 1
+fi
 signing_dir="$HOME/Library/Application Support/ManjianSigning"
 cert="$signing_dir/local-signing-cert.pem"
 helper="$signing_dir/ManjianCredentials"

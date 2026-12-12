@@ -224,6 +224,8 @@ void main() {
         await b.syncNow();
         await a.syncNow();
         expect(a.personalData!.conflicts, hasLength(1));
+        expect(a.lastReport?.conflicts, 1);
+        expect(a.lastReport?.details, contains('上次核对发现 1 项冲突'));
         final candidates = a.personalData!.conflicts.single;
         expect(candidates.map((row) => row.value!['comment']).toSet(), {
           '设备甲的修改',

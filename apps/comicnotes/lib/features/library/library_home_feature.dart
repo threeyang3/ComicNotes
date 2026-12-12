@@ -16,19 +16,22 @@ class HomeResumeCard extends StatelessWidget {
     required this.glowArtwork,
     required this.title,
     required this.subtitle,
+    required this.actionLabel,
     required this.progress,
     required this.onResume,
     required this.onDetails,
     required this.onMenu,
+    this.compactArtwork = false,
     this.positionTooltip,
   });
 
   final Widget artwork, glowArtwork;
-  final String title, subtitle;
+  final String title, subtitle, actionLabel;
   final double? progress;
   final VoidCallback? onResume;
   final VoidCallback onDetails;
   final ValueChanged<Offset> onMenu;
+  final bool compactArtwork;
   final String? positionTooltip;
 
   static final _darkTint = _coverTint(gain: .49, bias: 7, alpha: .62);
@@ -60,7 +63,8 @@ class HomeResumeCard extends StatelessWidget {
         const subtitleLineHeight = 1.25;
         const subtitleSize = 13.0;
         final titleSize = bounds.maxWidth < 320 ? 18.0 : 20.0;
-        final coverWidth = (bounds.maxWidth * .32).clamp(72.0, 124.0);
+        final coverWidth = (bounds.maxWidth * (compactArtwork ? .28 : .32))
+            .clamp(72.0, 124.0);
         final coverSize = Size(
           coverWidth,
           coverWidth / CNLayout.posterAspectRatio,
@@ -324,7 +328,7 @@ class HomeResumeCard extends StatelessWidget {
           _action(
             palette,
             touch: touch,
-            tooltip: tr('继续阅读'),
+            tooltip: actionLabel,
             icon: const CNSystemSymbol(
               'play.fill',
               fallback: CupertinoIcons.play_fill,
@@ -375,6 +379,7 @@ class HomeReadingFeature extends StatelessWidget {
     required this.title,
     required this.volume,
     required this.position,
+    required this.actionLabel,
     required this.progress,
     required this.percentageOnly,
     required this.onContinue,
@@ -384,7 +389,7 @@ class HomeReadingFeature extends StatelessWidget {
 
   final Widget cover;
   final bool phone;
-  final String title, volume, position;
+  final String title, volume, position, actionLabel;
   final double? progress;
   final bool percentageOnly;
   final VoidCallback? onContinue;
@@ -440,11 +445,15 @@ class HomeReadingFeature extends StatelessWidget {
               );
               final actions = _actions(palette);
               final text = _readingDetails(palette, wide: wide);
+              final actionsBesideCover =
+                  phone &&
+                  constraints.maxWidth - coverWidth - 3 * CNSpace.md >=
+                      MediaQuery.textScalerOf(context).scale(160);
               return Padding(
                 padding: EdgeInsets.all(
                   wide ? CNSpace.xl : (phone ? CNSpace.md : CNSpace.sm),
                 ),
-                child: phone
+                child: actionsBesideCover
                     ? Row(
                         spacing: CNSpace.md,
                         children: [
@@ -589,7 +598,7 @@ class HomeReadingFeature extends StatelessWidget {
         FilledButton(
           style: style,
           onPressed: onContinue,
-          child: Text(tr('继续阅读')),
+          child: Text(actionLabel),
         ),
         TextButton(
           style: style.copyWith(

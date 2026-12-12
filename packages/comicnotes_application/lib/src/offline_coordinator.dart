@@ -11,17 +11,7 @@ import 'source_registry.dart';
 import 'remote_library.dart';
 import 'replica_usage.dart';
 import 'offline_resume.dart';
-
-class _DigestSink implements Sink<Digest> {
-  Digest? value;
-  @override
-  void add(Digest value) {
-    this.value = value;
-  }
-
-  @override
-  void close() {}
-}
+import 'offline_verification.dart';
 
 class OfflineRecoveryProgress {
   const OfflineRecoveryProgress({
@@ -86,6 +76,15 @@ class OfflineCoordinator {
   final DateTime Function() _now;
   final _changes = StreamController<void>.broadcast(sync: true);
   Stream<void> get changes => _changes.stream;
+  // Only active download controls subscribe. A verification tick must not
+  // invalidate the library or cause a queue/database write.
+  final _verificationChanges =
+      StreamController<OfflineVerificationProgress>.broadcast(sync: true);
+  Stream<OfflineVerificationProgress> get verificationChanges =>
+      _verificationChanges.stream;
+  OfflineVerificationProgress? _verificationProgress;
+  OfflineVerificationProgress? get verificationProgress =>
+      _verificationProgress;
   Future<OfflineOperation>? _running;
   DocumentId? _active;
   CancellationController? _cancellation;
@@ -137,6 +136,7 @@ class OfflineCoordinator {
         );
       }
     } finally {
+      _verificationProgress = null;
       cancellation.cancel();
     }
   }
@@ -179,6 +179,7 @@ class OfflineCoordinator {
         _active = null;
         _cancellation = null;
         _currentOperation = null;
+        _verificationProgress = null;
         _notify();
       }
     }();
@@ -339,7 +340,7 @@ class OfflineCoordinator {
         throw const OfflineException('versionChanged');
       }
       update(operation!.change(size: before.size!, revision: before.revision));
-      var digestResult = _DigestSink();
+      var digestResult = OfflineDigestSink();
       var hash = sha256.startChunkedConversion(digestResult);
       OfflineResumeCheckpoint? checkpoint;
       final Stream<List<int>> chunks;
@@ -404,7 +405,7 @@ class OfflineCoordinator {
             writer = await files.resume(operation!.staging, saved.written);
           } else {
             hash.close();
-            digestResult = _DigestSink();
+            digestResult = OfflineDigestSink();
             hash = sha256.startChunkedConversion(digestResult);
             await _discardPartial(operation!);
             durableCheckpoint = null;
@@ -517,10 +518,25 @@ class OfflineCoordinator {
           digest: digestResult.value.toString(),
         ),
       );
-      if (await files.length(operation!.staging) != operation!.size)
+      final clock = Stopwatch()..start();
+      final verification = OfflineVerificationReporter(
+        operationId: operation!.id,
+        elapsedMilliseconds: () => clock.elapsedMilliseconds,
+        publish: (progress) {
+          cancel.token.throwIfCancelled();
+          _verificationProgress = progress;
+          _verificationChanges.add(progress);
+          // A synchronous observer may have cancelled from this notification.
+          cancel.token.throwIfCancelled();
+        },
+      );
+      final fileSize = operation!.size;
+      var hashed = 0;
+      verification.report(OfflineVerificationStage.file, 0, fileSize);
+      if (await files.length(operation!.staging) != fileSize)
         throw const OfflineException('invalidLength');
       check();
-      final diskResult = _DigestSink();
+      final diskResult = OfflineDigestSink();
       final diskHash = sha256.startChunkedConversion(diskResult);
       await for (final chunk in files.read(
         operation!.staging,
@@ -528,11 +544,17 @@ class OfflineCoordinator {
       )) {
         check();
         diskHash.add(chunk);
+        hashed += chunk.length;
+        if (hashed < fileSize) {
+          verification.report(OfflineVerificationStage.file, hashed, fileSize);
+        }
       }
       diskHash.close();
       check();
       if (diskResult.value.toString() != operation!.digest)
         throw const OfflineException('digestMismatch');
+      verification.report(OfflineVerificationStage.file, hashed, fileSize);
+      verification.report(OfflineVerificationStage.pages, 0);
       final local = await LocalFileDataSource.open(
         await files.path(operation!.staging),
       );
@@ -569,7 +591,9 @@ class OfflineCoordinator {
             operation!.pageMap) {
           throw const OfflineException('pageMapMismatch');
         }
-        for (var i = 0; i < checked.pageCount; i++) {
+        final pageCount = checked.pageCount;
+        verification.report(OfflineVerificationStage.pages, 0, pageCount);
+        for (var i = 0; i < pageCount; i++) {
           check();
           final publication = checked.epubPublication;
           if (publication == null) {
@@ -581,6 +605,7 @@ class OfflineCoordinator {
           }
           await Future<void>.delayed(Duration.zero);
           check();
+          verification.report(OfflineVerificationStage.pages, i + 1, pageCount);
         }
       } catch (_) {
         try {
@@ -590,6 +615,7 @@ class OfflineCoordinator {
       }
       await checked.close();
       check();
+      verification.report(OfflineVerificationStage.source, 0);
       final after = await binding.source.stat(
         replica.locator,
         cancellation: cancel.token,
@@ -605,6 +631,7 @@ class OfflineCoordinator {
         durableCheckpoint = null;
         check();
       }
+      _verificationProgress = null;
       update(operation!.change(phase: OfflinePhase.publishing));
       check();
       final movesStaging = files.movesStagingOnPublish(operation!.target);
@@ -638,6 +665,7 @@ class OfflineCoordinator {
       _notify();
       return operation!;
     } catch (error) {
+      _verificationProgress = null;
       stopTransferSampling();
       if (raw != null) {
         try {

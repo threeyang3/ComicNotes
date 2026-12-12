@@ -346,15 +346,35 @@ class _DiscoveryScreenState extends State<DiscoveryScreen> {
   );
 
   Widget _results(ComicRoot root) {
-    final items = model.items(root.id);
-    final files = widget.privacy?.unavailable == true
-        ? const <ScanItem>[]
-        : items.where((item) => _visibleSeries(item.target)).toList();
-    // Scan diagnostics keep original filenames without a series identity.
-    final report =
-        widget.privacy?.unavailable == true || files.length < items.length
-        ? null
-        : model.store.scanReport(root.id);
+    final List<ScanItem> files;
+    final ScanReport? report;
+    try {
+      final hidden = widget.privacy?.unavailable == true;
+      final items = hidden ? const <ScanItem>[] : model.items(root.id);
+      files = items.where((item) => _visibleSeries(item.target)).toList();
+      // Scan diagnostics keep original filenames without a series identity.
+      report = hidden || files.length < items.length
+          ? null
+          : model.store.scanReport(root.id);
+    } catch (_) {
+      // An unreadable snapshot cannot establish which filenames are public.
+      // Retry just the local read without starting a scan or changing history.
+      return ListView(
+        padding: const EdgeInsets.all(20),
+        children: [
+          Text(root.name, style: Theme.of(context).textTheme.headlineSmall),
+          const SizedBox(height: 12),
+          Text(tr('操作未完成，请重试；资料未被自动删除。')),
+          Align(
+            alignment: AlignmentDirectional.centerStart,
+            child: TextButton(
+              onPressed: () => setState(() {}),
+              child: Text(tr('重试')),
+            ),
+          ),
+        ],
+      );
+    }
     final candidates = <String, List<ScanItem>>{};
     final conflicts = <String, List<ScanItem>>{};
     final changed = <ScanItem>[];
@@ -391,9 +411,10 @@ class _DiscoveryScreenState extends State<DiscoveryScreen> {
       }
     }
     final seriesTitles = {
-      for (final summary in model.catalog.seriesSummaries)
-        if (_visibleSeries(summary.series.id.value))
-          summary.series.id.value: summary.series.title,
+      if (files.any((item) => item.target != null))
+        for (final summary in model.catalog.seriesSummaries)
+          if (_visibleSeries(summary.series.id.value))
+            summary.series.id.value: summary.series.title,
     };
     final hasResults =
         candidates.isNotEmpty ||

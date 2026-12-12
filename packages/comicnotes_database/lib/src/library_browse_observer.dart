@@ -62,6 +62,9 @@ class LibraryBrowseObserver {
     'reading_progress',
     'document_read_overrides',
     'library_synced_documents',
+    // Matching a peer to a hidden book can change annotation visibility
+    // without adding or updating any of the book's own rows.
+    'library_synced_aliases',
     'library_baidu_uploads',
     'library_import_locations',
   };

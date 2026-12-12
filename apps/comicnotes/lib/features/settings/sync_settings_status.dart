@@ -14,7 +14,10 @@ SettingsStatus manjianAccountStatus(CloudAccount model) {
     _ when model.busy => (tr('处理中'), SettingsStatusTone.busy),
     false when model.canRetryRestore => (tr('未登录'), SettingsStatusTone.caution),
     false => (tr('未登录'), SettingsStatusTone.neutral),
-    true when model.error != null => (tr('同步需查看'), SettingsStatusTone.caution),
+    true
+        when model.error != null ||
+            model.syncReport?.phase == CloudSyncPhase.failed =>
+      (tr('同步需查看'), SettingsStatusTone.caution),
     true => (model.autoSync ? tr('自动同步') : tr('手动同步'), SettingsStatusTone.good),
   };
   return SettingsStatus(
@@ -23,7 +26,10 @@ SettingsStatus manjianAccountStatus(CloudAccount model) {
     tone: tone,
     details: [
       manjianAccountDescription,
-      if (model.signedIn) lastSyncSuccessText(model.lastSync),
+      if (model.signedIn) ...[
+        ?model.syncReport?.summary,
+        lastSyncSuccessText(model.lastSync),
+      ],
     ],
   );
 }
@@ -55,7 +61,10 @@ SettingsStatus nutstoreSettingsStatus(NutstoreSyncController model) {
         : tr('未启用'),
     text: text,
     tone: tone,
-    details: [lastSyncSuccessText(model.lastSuccessfulSyncAt)],
+    details: [
+      ...?model.lastReport?.details,
+      lastSyncSuccessText(model.lastSuccessfulSyncAt),
+    ],
   );
 }
 
@@ -79,7 +88,10 @@ SettingsStatus iCloudDriveSyncSettingsStatus(ICloudDriveSyncController model) {
     label: model.enabled ? tr('已启用') : tr('未启用'),
     text: text,
     tone: tone,
-    details: [lastSyncSuccessText(model.lastSuccessfulSyncAt)],
+    details: [
+      ...?model.lastReport?.details,
+      lastSyncSuccessText(model.lastSuccessfulSyncAt),
+    ],
   );
 }
 

@@ -108,12 +108,24 @@ class _ScanCatalog extends SqliteLibraryCatalog {
   }
 }
 
+class _ScanStore extends DiscoveryStore {
+  _ScanStore(super.db);
+
+  int itemReads = 0;
+
+  @override
+  List<Map<String, dynamic>> items(String root) {
+    itemReads++;
+    return super.items(root);
+  }
+}
+
 void main() {
   late Database db;
   late _ScanCatalog catalog;
   late RemoteFixture remote;
   late SourceRegistry registry;
-  late DiscoveryStore store;
+  late _ScanStore store;
   late ComicDiscovery model;
   late MetadataFixture metadata;
   late ComicRoot root;
@@ -124,7 +136,7 @@ void main() {
   void openDatabase(Database database) {
     db = database;
     catalog = _ScanCatalog(db);
-    store = DiscoveryStore(db);
+    store = _ScanStore(db);
     model = ComicDiscovery(
       store: store,
       registry: registry,
@@ -819,6 +831,182 @@ void main() {
     );
     expect(catalog.targets, [target, target]);
     expect(catalog.wholeLibraryReads, 0);
+  });
+
+  test('invalid scan history releases the operation and preserves the last '
+      'complete scan for a retry', () async {
+    await model.scan(root);
+    final lastComplete = report().lastCompleteAt;
+    final original = item('one').data;
+    final lists = remote.lists;
+    db.execute(
+      'UPDATE comic_scan_items SET data=? WHERE root_id=? AND locator=?',
+      ['{broken', root.id, 'one'],
+    );
+    await model.scan(root);
+    expect(model.busy, isFalse);
+    expect(model.progress, isEmpty);
+    expect(model.error, isNotNull);
+    expect(report().outcome, ScanOutcome.failed);
+    expect(report().finishedAt, isNotNull);
+    expect(report().lastCompleteAt, lastComplete);
+    expect(report().missing, isEmpty);
+    expect(remote.lists, lists);
+    expect(
+      db.select(
+        'SELECT data FROM comic_scan_items WHERE root_id=? AND locator=?',
+        [root.id, 'one'],
+      ).single['data'],
+      '{broken',
+    );
+
+    store.saveItem(root.id, original);
+    await model.scan(root);
+    expect(report().outcome, ScanOutcome.complete);
+    expect(report().baseline, isFalse);
+    expect(model.error, isNull);
+    expect(model.busy, isFalse);
+  });
+
+  test('a failed scan start preserves the completed report and permits a '
+      'retry', () async {
+    await model.scan(root);
+    final completed = report().toJson();
+    final previous = store.roots.single.status;
+    db.execute(
+      '''CREATE TRIGGER fail_scan_start BEFORE UPDATE OF status ON comic_roots
+      BEGIN SELECT RAISE(ABORT, 'test scan start failure'); END''',
+    );
+    await model.scan(root);
+    expect(model.busy, isFalse);
+    expect(model.error, isNotNull);
+    expect(report().toJson(), completed);
+    expect(store.roots.single.status, previous);
+    db.execute('DROP TRIGGER fail_scan_start');
+    await model.scan(root);
+    expect(model.error, isNull);
+    expect(report().outcome, ScanOutcome.complete);
+  });
+
+  testWidgets('a directory with unreadable history offers a local retry '
+      'without displaying partial results or contacting the source', (
+    tester,
+  ) async {
+    await tester.runAsync(() => model.scan(root));
+    final original = item('one').data;
+    final lists = remote.lists;
+    db.execute(
+      'UPDATE comic_scan_items SET data=? WHERE root_id=? AND locator=?',
+      ['{broken', root.id, 'one'],
+    );
+    await tester.pumpWidget(
+      MaterialApp(
+        home: DiscoveryScreen(controller: model, initialRoot: root.id),
+      ),
+    );
+    expect(tester.takeException(), isNull);
+    expect(find.text('Series_02.pdf'), findsNothing);
+    expect(find.text('暂无待处理内容。'), findsNothing);
+    store.saveItem(root.id, original);
+    await tester.tap(find.text('重试'));
+    await tester.pumpAndSettle();
+    expect(tester.takeException(), isNull);
+    expect(find.text('最近扫描结果'), findsOneWidget);
+    expect(find.text('重试'), findsNothing);
+    expect(remote.lists, lists);
+    expect(catalog.wholeLibraryReads, 0);
+    await tester.pumpWidget(const SizedBox());
+  });
+
+  test('automatic registration reads scan history a constant number of '
+      'times across many candidates and saved items', () async {
+    await model.scan(root);
+    await model.confirm(root, 'Series');
+    final template = item('one').data;
+    for (var i = 0; i < 1000; i++) {
+      store.saveItem(root.id, {
+        ...template,
+        'locator': 'old-$i',
+        'state': 'excluded',
+        'missingAt': '2026-01-01T00:00:00Z',
+      });
+    }
+    final additions = [
+      for (var n = 3; n <= 50; n++)
+        file('new-$n', 'Series_${n.toString().padLeft(2, '0')}.cbz'),
+    ];
+    remote.directories[SourceLocator('folder')]!.addAll(additions);
+    store.itemReads = 0;
+    await model.scan(root);
+    expect(report().autoAdded, {for (final e in additions) e.locator.value});
+    expect(store.itemReads, lessThanOrEqualTo(2));
+    expect(catalog.wholeLibraryReads, 0);
+  });
+
+  test('confirming several source folders refreshes their rules from one '
+      'post-import snapshot', () async {
+    final folders = [for (var i = 1; i <= 24; i++) SourceLocator('folder-$i')];
+    remote.directories[SourceLocator('root')] = [
+      for (final folder in folders)
+        SourceEntry(
+          locator: folder,
+          name: 'Series',
+          kind: SourceEntryKind.directory,
+        ),
+    ];
+    for (final (index, folder) in folders.indexed) {
+      remote.directories[folder] = [
+        file('file-$index', 'Series_${index + 1}.cbz'),
+      ];
+    }
+    await model.scan(root);
+    final rules = model.items(root.id).map((i) => i.ruleKey).toSet();
+    expect(rules, hasLength(folders.length));
+    store.itemReads = 0;
+    await model.confirm(root, 'Series');
+    expect(store.itemReads, lessThanOrEqualTo(2));
+    final target = catalog.seriesSummaries.single;
+    expect(target.documentCount, folders.length);
+    for (final rule in rules) {
+      expect(store.rule(root.id, rule), target.series.id.value);
+    }
+  });
+
+  test('a pending same-volume candidate in a failed folder still blocks '
+      'automatic registration until absence is confirmed', () async {
+    final folder = SourceLocator('unavailable');
+    remote.directories[SourceLocator('root')]!.add(
+      SourceEntry(
+        locator: folder,
+        name: 'Other',
+        kind: SourceEntryKind.directory,
+      ),
+    );
+    remote.directories[folder] = [file('other', 'Other_03.cbz')];
+    await model.scan(root);
+    await model.confirm(root, 'Series');
+    final target = catalog.entries.first.series.id;
+    final other = item('other');
+    store.saveRule(root.id, other.ruleKey, target.value);
+    remote.directories[SourceLocator('folder')]!.add(
+      file('new', 'Series_03.cbz'),
+    );
+    remote.listOverride = (location) async {
+      if (location == folder) throw StateError('unavailable');
+      return remote.directories[location] ?? [];
+    };
+    await model.scan(root);
+    expect(report().outcome, ScanOutcome.partial);
+    expect(report().autoAdded, isEmpty);
+    expect(item('new').state, 'conflict');
+    expect(item('other').pending, isTrue);
+
+    remote.listOverride = null;
+    remote.directories[folder] = [];
+    await model.scan(root);
+    expect(report().outcome, ScanOutcome.complete);
+    expect(report().missing, {'other'});
+    expect(report().autoAdded, {'new'});
   });
   test('conflicting volume and new series require confirmation', () async {
     await model.scan(root);

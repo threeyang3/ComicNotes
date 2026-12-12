@@ -12,4 +12,6 @@ export 'src/remote_library.dart';
 export 'src/replica_usage.dart';
 export 'src/session_document.dart';
 export 'src/offline_coordinator.dart';
+export 'src/offline_verification.dart'
+    show OfflineVerificationProgress, OfflineVerificationStage;
 export 'src/note_service.dart';

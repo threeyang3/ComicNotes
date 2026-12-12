@@ -138,40 +138,52 @@ Future<ShelfGlyph?> chooseLibraryShelfIcon(
   );
 }
 
-Future<void> renameLibraryShelf(
-  BuildContext context,
-  LibraryCatalog catalog,
-  Shelf shelf,
-) async {
-  String? title;
+Future<String?> requestShelfTitle(
+  BuildContext context, {
+  String? initialTitle,
+}) async {
+  final creating = initialTitle == null;
+  final title = creating ? tr('新建书架') : tr('重命名书架');
+  final submit = creating ? tr('创建') : tr('保存');
+  final hint = creating ? tr('例如：想读的漫画') : null;
   if (CNNativeForms.available) {
     final values = await CNNativeForms.show(
-      title: tr('重命名书架'),
+      title: title,
+      submit: submit,
       inlineTitle: true,
       fields: [
         {
           'id': 'title',
           'label': tr('书架名称'),
-          'value': shelf.title,
+          'value': ?initialTitle,
+          'placeholder': ?hint,
           'required': true,
         },
       ],
     );
-    title = values?['title'] as String?;
-  } else {
-    var value = shelf.title;
-    final form = GlobalKey<FormState>();
-    title = await showDialog<String>(
-      context: context,
-      builder: (context) => CNDialog(
-        title: Text(tr('重命名书架')),
+    final value = (values?['title'] as String?)?.trim();
+    return value == null || value.isEmpty ? null : value;
+  }
+
+  var value = initialTitle ?? '';
+  final form = GlobalKey<FormState>();
+  return showDialog<String>(
+    context: context,
+    builder: (context) {
+      void save() {
+        if (form.currentState!.validate()) Navigator.pop(context, value.trim());
+      }
+
+      return CNDialog(
+        title: Text(title),
         content: Form(
           key: form,
           child: TextFormField(
-            initialValue: shelf.title,
+            initialValue: initialTitle,
             autofocus: true,
-            decoration: InputDecoration(labelText: tr('书架名称')),
+            decoration: InputDecoration(labelText: tr('书架名称'), hintText: hint),
             onChanged: (v) => value = v,
+            onFieldSubmitted: (_) => save(),
             validator: (v) =>
                 v == null || v.trim().isEmpty ? tr('请输入书架名称') : null,
           ),
@@ -181,19 +193,20 @@ Future<void> renameLibraryShelf(
             onPressed: () => Navigator.pop(context),
             child: Text(tr('取消')),
           ),
-          FilledButton(
-            onPressed: () {
-              if (form.currentState!.validate()) Navigator.pop(context, value);
-            },
-            child: Text(tr('保存')),
-          ),
+          FilledButton(onPressed: save, child: Text(submit)),
         ],
-      ),
-    );
-  }
-  if (title != null && title.trim().isNotEmpty) {
-    catalog.renameShelf(shelf, title);
-  }
+      );
+    },
+  );
+}
+
+Future<void> renameLibraryShelf(
+  BuildContext context,
+  LibraryCatalog catalog,
+  Shelf shelf,
+) async {
+  final title = await requestShelfTitle(context, initialTitle: shelf.title);
+  if (context.mounted && title != null) catalog.renameShelf(shelf, title);
 }
 
 class ShelfBatchScreen extends StatefulWidget {

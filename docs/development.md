@@ -18,6 +18,27 @@ flutter run -d macos
 
 本地阅读不依赖网盘配置。不要把维护者机器中已存储的账号与签名环境当作新用户都具备的前置条件。原有 `tools/install_manjian_local.sh` 是已配置固定签名身份的本机安装流程，并非普通用户的通用安装器。
 
+### 识别同版本的不同构建
+
+在「设置 → 通用 → 关于」查看当前版本，点「复制信息」可一并取得系统版本。macOS 发布工具、本机 Release 检查和 iPad 预览打包工具会写入 `MANJIAN_VERSION`、`MANJIAN_BUILD` 和 `MANJIAN_REVISION`。界面最多显示 10 位 Git 提交号。维护者本机构建若包含未提交的应用源码、包或依赖清单改动，还会显示「本地修改」。该标记不能区分同一提交上不同的未提交内容。
+
+直接使用 Flutter 时，可在干净的工作区加上 `--dart-define=MANJIAN_REVISION="$(git rev-parse HEAD)"`。自定义 `--build-name` 或 `--build-number` 时，也要把相同的值传给 `--dart-define=MANJIAN_VERSION=…` 和 `--dart-define=MANJIAN_BUILD=…`。未提供提交号时仅显示版本和构建号，不读取运行设备上的 Git 仓库。
+
+### 维护者 Mac 的原位替换
+
+已有固定签名的 `/Applications/漫笺.app` 时，在仓库根目录执行。只验证构建用第一条命令。确实要替换时先退出漫笺，再执行第二条，第二条会重新构建。
+
+```sh
+bash tools/install_manjian_local.sh --release --check
+bash tools/install_manjian_local.sh --release
+```
+
+脚本把工作区中受 Git 跟踪和未忽略的应用、包源码及依赖清单复制到临时目录，用锁定版本和已缓存的 Dart 依赖构建通用 Release。未提交的源码也会进入构建。`--check` 只检验临时产物的正式入口、版本、双架构、签名和权限，完成后删除产物，不接触个人签名文件、安装包或书库。
+
+实际替换会核对现有安装、[固定签名与凭据组件](../tools/keychain_helper/README.md)，并在 Spotlight、常见应用目录、可访问的废纸篓和仓库构建目录检查相同应用标识。发现其他副本、版本倒退、授权模式不一致或应用仍在运行时停止，保留原文件。检查覆盖范围受索引和访问权限限制。
+
+脚本通过系统原子交换替换整个应用包。校验通过后清理旧包，不另存副本，也不启动应用。校验失败时自动换回原包。如果回滚本身失败，保留 `/Applications/.manjian-replace/` 中的原包并报告路径。再次安装前先核对恢复目录，切勿直接删除。日常包存在时，旧 Debug 安装入口会停止，避免再生成 `Manjian-Test.app`。
+
 ### iPhone 预览
 
 iPhone 和 iPad 共用 iOS Runner。iPhone 使用底部的「在读」「书库」「网盘」「笔记」「设置」标签，阅读与网盘来源沿用现有资料模型。系统版本下限为 iOS 15，连接真机时需配置签名。
@@ -40,10 +61,10 @@ cd apps/comicnotes
 flutter devices
 flutter run -d <android-device-id>
 flutter test integration_test/android_document_smoke_test.dart -d <android-device-id>
-flutter build apk --release --target-platform android-arm64 --split-per-abi --build-number=36
+flutter build apk --release --target-platform android-arm64 --split-per-abi --build-number=36 --dart-define=MANJIAN_BUILD=36
 ```
 
-示例命令使用 Android 预览 2 的构建号。通过 `--build-number` 设置 Android 的构建号，沿用共享版本名 `0.1.0`。正式发布需要单独配置签名。测试用 APK 可用本机开发密钥签名，升级安装须继续使用同一签名。Android Runner 位于 `apps/comicnotes/android`，文档桥接位于 `packages/comicnotes_editorial_native/android`。模拟器的测试资料使用一次性路径，完成后移除测试样本和临时包。[Android 预览指南](guide/android-tablet-testing.md)
+示例命令使用 Android 预览 2 的构建号。通过 `--build-number` 设置 Android 的构建号，沿用应用清单中的共享版本名。正式发布需要单独配置签名。测试用 APK 可用本机开发密钥签名，升级安装须继续使用同一签名。Android Runner 位于 `apps/comicnotes/android`，文档桥接位于 `packages/comicnotes_editorial_native/android`。模拟器的测试资料使用一次性路径，完成后移除测试样本和临时包。[Android 预览指南](guide/android-tablet-testing.md)
 
 发布构建保留默认的依赖解析步骤，以便 Flutter 重新生成适用于发布模式的插件注册代码。产物位于 `apps/comicnotes/build/app/outputs/flutter-apk/app-arm64-v8a-release.apk`。仓库的常规质量检查覆盖 Dart 与桥接资源，Android 原生构建和设备验收使用上面的本地命令。
 

@@ -170,11 +170,15 @@ class _OfflineActionsState extends State<OfflineActions> {
   Widget _contents(DownloadQueue? queue) {
     final status = model.status(widget.documentId);
     final item = queue?.itemFor(widget.documentId);
-    final active = item?.state == DownloadQueueState.active;
-    final waiting = item?.state == DownloadQueueState.waiting;
-    final retryable = item?.canRetry ?? false;
-    final transfer = active ? activeDownloadStatus(queue!, item!) : null;
-    final fraction = downloadFraction(transfer);
+    final transfer = switch (item?.state) {
+      DownloadQueueState.active when status != null => activeDownloadStatus(
+        queue!,
+        item!,
+        knownStatus: status,
+      ),
+      null when queue == null && model.active == widget.documentId => status,
+      _ => null,
+    };
     final local = model.replicas
         .replicasForDocument(widget.documentId)
         .any(
@@ -199,18 +203,46 @@ class _OfflineActionsState extends State<OfflineActions> {
         child: Text(tr('已在此设备 · 离线可读')),
       );
     }
+    return buildDownloadProgress(
+      coordinator: model,
+      status: transfer,
+      builder: (progress) => _controls(
+        item: item,
+        local: local,
+        status: status,
+        transfer: transfer,
+        progress: progress,
+      ),
+    );
+  }
+
+  Widget _controls({
+    required DownloadQueueItem? item,
+    required bool local,
+    required OfflineStatus? status,
+    required OfflineStatus? transfer,
+    required OfflineVerificationProgress? progress,
+  }) {
+    final queue = widget.queue;
+    final active = item?.state == DownloadQueueState.active;
+    final waiting = item?.state == DownloadQueueState.waiting;
+    final retryable = item?.canRetry ?? false;
     final phase = status?.phase;
     final label = switch (item?.state) {
-      DownloadQueueState.active => activeDownloadLabel(transfer),
+      DownloadQueueState.active => activeDownloadLabel(transfer, progress),
+      null when showsDownloadProgress(transfer) => activeDownloadLabel(
+        transfer,
+        progress,
+      ),
       DownloadQueueState.waiting =>
         item?.reason == null ? tr('已加入队列') : downloadQueueReason(item!.reason),
-      DownloadQueueState.cancelled => '已取消',
+      DownloadQueueState.cancelled => tr('已取消'),
       DownloadQueueState.needsAttention => trf('待处理 · {reason}', {
         'reason': downloadQueueReason(item!.reason),
       }),
       _ => switch (phase) {
         OfflinePhase.completed when local => tr('已下载 · 离线可读'),
-        OfflinePhase.cancelled => '已取消',
+        OfflinePhase.cancelled => tr('已取消'),
         OfflinePhase.failed => trf('下载失败 · {error}', {
           'error': downloadQueueReason(status!.error),
         }),
@@ -240,12 +272,12 @@ class _OfflineActionsState extends State<OfflineActions> {
         queue!.cancelCurrent,
       ),
       (_, true, _, _) => (
-        '移除下载',
+        tr('移除下载'),
         CupertinoIcons.trash,
         widget.showRemoveAction ? remove : null,
       ),
       (_, _, true, true) => (
-        item!.reason == 'chooseSource' ? tr('选择下载来源') : '重试',
+        item!.reason == 'chooseSource' ? tr('选择下载来源') : tr('重试'),
         CupertinoIcons.arrow_clockwise,
         () => retry(item),
       ),
@@ -315,8 +347,10 @@ class _OfflineActionsState extends State<OfflineActions> {
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           Text(message ?? label),
-          if (transfer?.phase == OfflinePhase.transferring)
-            LinearProgressIndicator(value: fraction),
+          if (showsDownloadProgress(transfer))
+            LinearProgressIndicator(
+              value: downloadFraction(transfer, progress),
+            ),
           if (action != null)
             TextButton(onPressed: action, child: Text(actionLabel)),
         ],

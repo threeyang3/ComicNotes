@@ -61,6 +61,7 @@ Future<void> _showNative(_AccountForm form, bool parentSettings) async {
         'value': model.autoSync,
         'enabled': !model.busy,
       },
+      if (model.syncReport case final report?) {'label': report.summary},
       {'label': lastSyncSuccessText(model.lastSync)},
     ],
     if (form.step == _Step.security && model.email != null)
@@ -272,7 +273,17 @@ class _AccountDialogState extends State<_AccountDialog> {
                   contentPadding: EdgeInsets.zero,
                   value: model.autoSync,
                   title: Text(_automatic),
-                  subtitle: Text(lastSyncSuccessText(model.lastSync)),
+                  subtitle: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      if (model.syncReport case final report?)
+                        Semantics(
+                          liveRegion: true,
+                          child: Text(report.summary),
+                        ),
+                      Text(lastSyncSuccessText(model.lastSync)),
+                    ],
+                  ),
                   onChanged: busy
                       ? null
                       : (value) => form.handle('auto', value),
@@ -311,7 +322,12 @@ class _AccountDialogState extends State<_AccountDialog> {
                   ),
               ],
               if (busy)
-                LinearProgressIndicator(semanticsLabel: tr('正在处理…'))
+                LinearProgressIndicator(
+                  semanticsLabel: tr('正在处理…'),
+                  value: model.syncReport?.phase == CloudSyncPhase.sending
+                      ? model.syncReport?.fraction
+                      : null,
+                )
               else if (form.error ?? form.notice case final message?)
                 Semantics(
                   key: _statusKey,

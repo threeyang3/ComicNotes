@@ -15,6 +15,16 @@ const _publicSeries = SeriesId('public-series');
 const _privateDocument = DocumentId('private-document');
 const _privatePublication = PublicationId('private-publication');
 
+PrivateLibraryStore _privacyStore() {
+  final store = PrivateLibraryStore()
+    ..saveCredentials(
+      pinVerifier: 'pbkdf2-sha256-v1:${'0' * 32}:${'1' * 64}',
+      recoveryVerifier: 'pbkdf2-sha256-v1:${'2' * 32}:${'3' * 64}',
+    );
+  addTearDown(store.dispose);
+  return store;
+}
+
 Annotation _note(
   String id, {
   required int minute,
@@ -159,13 +169,7 @@ void main() {
       final db = sqlite3.openInMemory();
       final catalog = SqliteLibraryCatalog(db);
       addTearDown(catalog.close);
-      final store = PrivateLibraryStore()
-        ..saveCredentials(
-          pinVerifier: 'pbkdf2-sha256-v1:${'0' * 32}:${'1' * 64}',
-          recoveryVerifier: 'pbkdf2-sha256-v1:${'2' * 32}:${'3' * 64}',
-        )
-        ..setHidden(_privateSeries, true);
-      addTearDown(store.dispose);
+      final store = _privacyStore()..setHidden(_privateSeries, true);
       final privacy = PrivacySpaceController(store: store);
       addTearDown(privacy.dispose);
       final search = GlobalSearchController()..field.text = '相同搜索词';
@@ -208,15 +212,87 @@ void main() {
     },
   );
 
+  testWidgets(
+    'an alias-only sync hides a peer note in open search only after commit',
+    (tester) async {
+      LibraryEntry book(
+        SeriesId series,
+        PublicationId volume,
+        DocumentId doc,
+      ) => LibraryEntry(
+        series: Series(id: series, title: '作品'),
+        publication: Publication(id: volume, seriesId: series, title: '第一卷'),
+        document: Document(
+          id: doc,
+          format: DocumentFormat.cbz,
+          pageCount: 1,
+          fingerprint: 'a' * 64,
+        ),
+      );
+      final db = sqlite3.openInMemory();
+      final catalog = SqliteLibraryCatalog(db)
+        ..add(book(_privateSeries, _privatePublication, _privateDocument));
+      addTearDown(catalog.close);
+      final peer = book(
+        const SeriesId('peer-series'),
+        const PublicationId('peer-publication'),
+        const DocumentId('peer-document'),
+      );
+      final store = _privacyStore()..setHidden(_privateSeries, true);
+      final privacy = PrivacySpaceController(store: store);
+      addTearDown(privacy.dispose);
+      final search = GlobalSearchController()..field.text = '相同搜索词';
+      addTearDown(search.dispose);
+      final notes = MemoryAnnotationStore([
+        _note(
+          'peer',
+          minute: 2,
+          document: peer.document.id,
+          publication: peer.publication.id,
+          sourceSeries: peer.series.id,
+        ),
+        _note('public', minute: 1, sourceSeries: _publicSeries),
+      ]);
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Scaffold(
+            body: GlobalSearchPage(
+              catalog: catalog,
+              controller: search,
+              store: notes,
+              privacy: privacy,
+              onOpenBook: (_) async {},
+              onOpenNote: (_) async {},
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      final peerNote = find.byKey(const ValueKey('search-note-peer'));
+      expect(peerNote, findsOneWidget);
+      // A verified match adds only the alias. No new work or volume is added.
+      for (final commit in [false, true]) {
+        db.execute('BEGIN');
+        expect(catalog.mergeLibraryEntries([peer]), 1);
+        expect(catalog.lookupDocumentAlias(peer.document.id), _privateDocument);
+        await tester.pumpAndSettle();
+        expect(peerNote, findsOneWidget);
+        db.execute(commit ? 'COMMIT' : 'ROLLBACK');
+        await tester.pumpAndSettle();
+        expect(peerNote, commit ? findsNothing : findsOneWidget);
+        expect(
+          find.byKey(const ValueKey('search-note-public')),
+          findsOneWidget,
+        );
+      }
+      await tester.pumpWidget(const SizedBox.shrink());
+    },
+  );
+
   testWidgets('hiding a work removes open search rows and detached notes', (
     tester,
   ) async {
-    final store = PrivateLibraryStore()
-      ..saveCredentials(
-        pinVerifier: 'pbkdf2-sha256-v1:${'0' * 32}:${'1' * 64}',
-        recoveryVerifier: 'pbkdf2-sha256-v1:${'2' * 32}:${'3' * 64}',
-      );
-    addTearDown(store.dispose);
+    final store = _privacyStore();
     final privacy = PrivacySpaceController(store: store);
     addTearDown(privacy.dispose);
     final search = GlobalSearchController()..field.text = '相同搜索词';

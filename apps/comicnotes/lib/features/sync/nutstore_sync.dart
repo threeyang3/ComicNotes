@@ -10,6 +10,7 @@ import 'package:comicnotes_sources/comicnotes_sources.dart';
 import 'package:flutter/foundation.dart';
 
 import '../privacy/private_library_store.dart';
+import 'drive_sync_report.dart';
 import 'library_sync_codec.dart';
 import 'epub_study_sync_data.dart';
 import 'notes_sync_data.dart';
@@ -46,7 +47,8 @@ class NutstoreSyncTarget {
   }
 }
 
-class NutstoreSyncController extends ChangeNotifier {
+class NutstoreSyncController extends ChangeNotifier
+    implements DriveConflictResolver {
   static const _forbiddenRetryDelay = Duration(hours: 6);
   static final _forbiddenMessage = tr(
     '坚果云拒绝同步（HTTP 403）。请检查账户流量额度和目录权限。'
@@ -90,11 +92,19 @@ class NutstoreSyncController extends ChangeNotifier {
     maxPendingBytes: WebDavSyncStorage.maximumManifestBytes + 32,
   );
 
+  DriveSyncReport? _lastReport;
+  DriveSyncReport? get lastReport => _lastReport;
+
+  @override
+  List<NotesSyncConflict> get noteConflicts => notes.conflicts;
+
+  @override
   List<OrganizationConflict> get organizationConflicts => [
     ...catalog.organization.conflicts,
     ...catalog.remarkOrganization.conflicts,
   ];
 
+  @override
   void resolveOrganizationConflict(OrganizationConflict conflict, int choice) {
     final current = target;
     if (busy || current == null) throw StateError(tr('请先启用同步'));
@@ -121,6 +131,7 @@ class NutstoreSyncController extends ChangeNotifier {
     schedule();
   }
 
+  @override
   Future<void> resolveNoteConflict(
     AnnotationId id, {
     String? contentSelection,
@@ -404,6 +415,7 @@ class NutstoreSyncController extends ChangeNotifier {
       _lastSuccessfulSyncAt = lastSuccess;
       _automaticRetryAfter = null;
       lastSyncedAt = null;
+      _lastReport = null;
       lastPublishedSnapshotAt = null;
       message = null;
       _startPolling();
@@ -436,6 +448,7 @@ class NutstoreSyncController extends ChangeNotifier {
       _automaticRetryAfter = null;
       message = null;
       lastSyncedAt = null;
+      _lastReport = null;
       lastPublishedSnapshotAt = null;
     } on FileSystemException {
       message = trf('无法停用{_service}同步，请检查本机资料库权限。', {'_service': _service});
@@ -556,6 +569,7 @@ class NutstoreSyncController extends ChangeNotifier {
     );
     message = null;
     final oldPublishedAt = lastPublishedSnapshotAt;
+    final oldReport = _lastReport;
     notifyListeners();
     try {
       final previous = _syncStorage;
@@ -619,6 +633,7 @@ class NutstoreSyncController extends ChangeNotifier {
     } finally {
       if (migrate && identical(target, current)) {
         lastPublishedSnapshotAt = oldPublishedAt;
+        _lastReport = oldReport;
         message = trf('迁移未完成，仍使用兼容同步。\n{message}', {
           'message': message ?? '',
         }).trimRight();
@@ -1011,9 +1026,11 @@ class NutstoreSyncController extends ChangeNotifier {
     }
     final allRemoteAssetsAvailable =
         noteChanges.pendingAttachments + missingCovers == 0;
-    if (noteChanges.conflicts > 0 || notes.conflicts.isNotEmpty) {
+    final unresolvedNotes = noteConflicts.length;
+    final unresolvedLibrary = catalog.organization.conflicts.length;
+    if (noteChanges.conflicts > 0 || unresolvedNotes > 0) {
       message = tr('检测到笔记编辑冲突，可在同步设置中选择版本。');
-    } else if (organizationConflicts.isNotEmpty) {
+    } else if (unresolvedLibrary > 0) {
       message = tr('检测到书库整理冲突，可在同步设置中选择版本。');
     } else if (!allRemoteAssetsAvailable || missingLocalAttachments > 0) {
       message = tr('部分笔记图片或封面暂不可用，稍后会再次检查。');
@@ -1167,10 +1184,13 @@ class NutstoreSyncController extends ChangeNotifier {
       if (_isForbidden(error)) rethrow;
       token.throwIfCancelled();
     }
+    final unresolvedRemarks = remarkSyncComplete
+        ? catalog.remarkOrganization.conflicts.length
+        : 0;
     if (!remarkSyncComplete) {
       final warning = tr('部分卷册或系列备注未能同步，已保留原有内容。可稍后点「立即同步」重试。');
       message = message == null ? warning : '$message\n$warning';
-    } else if (catalog.remarkOrganization.conflicts.isNotEmpty) {
+    } else if (unresolvedRemarks > 0) {
       final warning = tr('检测到备注编辑冲突，可在同步设置的「检查书库整理冲突」中选择版本。');
       message = message == null ? warning : '$message\n$warning';
     }
@@ -1187,10 +1207,13 @@ class NutstoreSyncController extends ChangeNotifier {
       if (_isForbidden(error)) rethrow;
       token.throwIfCancelled();
     }
+    final unresolvedReading = readingDataComplete
+        ? _readingData?.conflicts.length ?? 0
+        : 0;
     if (!readingDataComplete) {
       final warning = tr('部分 EPUB 阅读位置、书签或文字笔记未能同步，已保留原资料。可稍后重试。');
       message = message == null ? warning : '$message\n$warning';
-    } else if (_readingData?.conflicts.isNotEmpty == true) {
+    } else if (unresolvedReading > 0) {
       final warning = tr('检测到 EPUB 书签或文字笔记冲突，可在同步设置中检查保留的版本。');
       message = message == null ? warning : '$message\n$warning';
     }
@@ -1214,11 +1237,30 @@ class NutstoreSyncController extends ChangeNotifier {
       token.throwIfCancelled();
       personalDataWarning = PersonalDataExchangeIssue.incomplete.message;
     }
+    final unresolvedPersonal = personalDataWarning == null
+        ? _personalData?.conflicts.length ?? 0
+        : 0;
     if (personalDataWarning case final warning?) {
       message = message == null ? warning : '$message\n$warning';
-    } else if (_personalData?.conflicts.isNotEmpty == true) {
+    } else if (unresolvedPersonal > 0) {
       final warning = tr('检测到个人资料编辑冲突，可在同步设置的「检查个人资料冲突」中核对保留的版本。');
       message = message == null ? warning : '$message\n$warning';
+    }
+    if (publish) {
+      token.throwIfCancelled();
+      _lastReport = DriveSyncReport(
+        updatedNotes: noteChanges.changed,
+        pendingAssets:
+            noteChanges.pendingAttachments +
+            missingCovers +
+            missingLocalAttachments,
+        conflicts:
+            unresolvedNotes +
+            unresolvedLibrary +
+            unresolvedRemarks +
+            unresolvedReading +
+            unresolvedPersonal,
+      );
     }
     return allRemoteAssetsAvailable &&
         personalDataWarning == null &&
@@ -2064,5 +2106,14 @@ class _NutstoreSnapshot {
       );
     }
     throw const FormatException('Unknown Nutstore sync snapshot');
+  }
+}
+
+/// Use the same readiness test when presenting a shortcut and invoking it.
+/// An existing target can remain configured after its account disconnects.
+extension NutstoreSyncActions on NutstoreSyncController {
+  bool get canSyncNow {
+    final current = target;
+    return !busy && current != null && canChooseFolder(current.sourceId);
   }
 }
