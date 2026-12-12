@@ -412,7 +412,7 @@ final class _DiskBlock {
   DateTime touched;
 }
 
-/// Per-reader diagnostics. Source ranges count calls to readExact, which may
+/// Per-reader diagnostics. Source ranges count coalesced reads, which may
 /// involve several HTTP requests or retries. Metadata/link calls are excluded.
 final class RangeCacheReadSummary {
   const RangeCacheReadSummary({

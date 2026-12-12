@@ -1,4 +1,6 @@
 import 'package:comicnotes_core/comicnotes_core.dart';
+import 'package:comicnotes_database/comicnotes_database.dart';
+import 'package:comicnotes_library/comicnotes_library.dart';
 import 'package:comicnotes_design/comicnotes_design.dart';
 import 'package:comicnotes_l10n/comicnotes_l10n.dart';
 import 'package:flutter/material.dart';
@@ -17,6 +19,93 @@ class PublicationDraft {
   final String author;
   final int pageCount;
   final DocumentFormat format;
+}
+
+Future<PublicationDraft?> requestPublicationDraft(BuildContext context) async {
+  if (CNNativeForms.available) {
+    final data = await CNNativeForms.show(
+      title: tr('添加条目'),
+      submit: tr('添加到书库'),
+      message: tr('建立书目信息；阅读漫画请使用“导入漫画”。'),
+      fields: [
+        {'id': 'series', 'label': tr('系列名称'), 'required': true},
+        {'id': 'title', 'label': tr('卷册名称'), 'required': true},
+        {'id': 'author', 'label': tr('作者（可选）')},
+        {
+          'id': 'pages',
+          'label': tr('页数'),
+          'value': '1',
+          'positiveInteger': true,
+        },
+        {
+          'id': 'format',
+          'label': tr('格式'),
+          'value': 'cbz',
+          'options': [
+            for (final format in DocumentFormat.values)
+              {'value': format.name, 'label': format.name.toUpperCase()},
+          ],
+        },
+      ],
+    );
+    if (data == null) return null;
+    return PublicationDraft(
+      series: data['series'] as String,
+      title: data['title'] as String,
+      author: data['author'] as String,
+      pageCount: int.parse(data['pages'] as String),
+      format: DocumentFormat.values.byName(data['format'] as String),
+    );
+  }
+  return showDialog<PublicationDraft>(
+    context: context,
+    builder: (_) => const AddPublicationDialog(),
+  );
+}
+
+/// Resolve public titles from series metadata. A hidden series with the same
+/// title must never absorb an entry added from the public library.
+void addLibraryPublication(
+  LibraryCatalog catalog,
+  PublicationDraft values, {
+  required bool Function(SeriesId) isPublic,
+  PublicationType? publicationType,
+}) {
+  final now = DateTime.now().toUtc();
+  final candidates = catalog is SqliteLibraryCatalog
+      ? catalog.importableSeries()
+      : catalog.browseEntries.map((entry) => entry.series);
+  final key = values.series.toLowerCase();
+  final series =
+      candidates
+          .where((s) => s.title.toLowerCase() == key && isPublic(s.id))
+          .firstOrNull ??
+      Series(
+        id: SeriesId('series-${now.microsecondsSinceEpoch}'),
+        title: values.series,
+        author: values.author.isEmpty ? null : values.author,
+      );
+  final publicationId = PublicationId(
+    'publication-${now.microsecondsSinceEpoch}',
+  );
+  catalog.add(
+    LibraryEntry(
+      series: series,
+      publication: Publication(
+        id: publicationId,
+        seriesId: series.id,
+        title: values.title,
+        type: publicationType ?? PublicationType.volume,
+      ),
+      document: Document(
+        id: DocumentId('document-${now.microsecondsSinceEpoch}'),
+        format: values.format,
+        title: values.title,
+        pageCount: values.pageCount,
+        createdAt: now,
+      ),
+    ),
+  );
 }
 
 class AddPublicationDialog extends StatefulWidget {

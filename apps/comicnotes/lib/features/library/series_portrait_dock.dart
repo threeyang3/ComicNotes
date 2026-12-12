@@ -169,7 +169,8 @@ class SeriesPortraitDock extends StatelessWidget {
       const spacing = 6.0;
       final width = constraints.maxWidth;
       final actionHeight = SeriesDetailHeader.actionHeight(context);
-      final diameter = ((width * .60 - spacing * 5) / 5).clamp(28.0, 32.0);
+      const diameter = 32.0;
+      final secondary = _secondaryActions(context, diameter);
       final label = TextPainter(
         text: TextSpan(text: primaryLabel, style: _primaryTextStyle),
         textDirection: Directionality.of(context),
@@ -178,11 +179,13 @@ class SeriesPortraitDock extends StatelessWidget {
       )..layout();
       final minimumPrimaryWidth = label.width + _primaryPadding.horizontal;
       label.dispose();
-      final primaryWidth = width - (diameter + spacing) * 5;
-      final buttonWidth = primaryWidth.clamp(0.0, 160.0);
+      final primaryWidth = width - (diameter + spacing) * secondary.length;
+      final buttonWidth = primaryWidth.clamp(0.0, 180.0);
       final showIcon =
           buttonWidth >= minimumPrimaryWidth + _primaryIconSize + CNSpace.xxs;
-      final secondary = _secondaryActions(context, diameter);
+      if (secondary.isEmpty) {
+        return _primaryAction(context, actionHeight, showIcon: true);
+      }
       if (buttonWidth >= minimumPrimaryWidth) {
         return Row(
           mainAxisAlignment: MainAxisAlignment.spaceBetween,
@@ -298,46 +301,46 @@ class SeriesPortraitDock extends StatelessWidget {
     }
 
     return [
-      action(
-        tooltip: wantToRead ? tr('移出欲读清单') : tr('加入欲读清单'),
-        symbol: wantToRead ? 'bookmark.fill' : 'bookmark',
-        fallback: wantToRead
-            ? CupertinoIcons.bookmark_fill
-            : CupertinoIcons.bookmark,
-        active: wantToRead,
-        onPressed: onToggleWantToRead,
-      ),
-      action(
-        tooltip: inShelf ? tr('已收藏到书架（点击管理）') : tr('收藏到书架'),
-        symbol: inShelf ? 'books.vertical.fill' : 'books.vertical',
-        fallback: inShelf
-            ? CupertinoIcons.collections_solid
-            : CupertinoIcons.collections,
-        active: inShelf,
-        menu: buildShelves,
-      ),
-      action(
-        tooltip: tr('写感受或记笔记'),
-        symbol: 'square.and.pencil',
-        fallback: CupertinoIcons.square_pencil,
-        onPressed: onNotes,
-      ),
-      action(
-        tooltip: tr('切换封面或背景'),
-        symbol: 'photo',
-        fallback: CupertinoIcons.photo,
-        onPressed: onArtwork,
-        menu: buildArtworkMenu,
-      ),
-      action(
-        tooltip: tr('标记与批处理'),
-        symbol: selectingVolumes ? 'checkmark.circle.fill' : 'checkmark.circle',
-        fallback: selectingVolumes
-            ? CupertinoIcons.checkmark_circle_fill
-            : CupertinoIcons.checkmark_circle,
-        active: selectingVolumes,
-        menu: buildReadingMenu,
-      ),
+      if (onToggleWantToRead != null)
+        action(
+          tooltip: wantToRead ? tr('移出欲读清单') : tr('加入欲读清单'),
+          symbol: wantToRead ? 'bookmark.fill' : 'bookmark',
+          fallback: wantToRead
+              ? CupertinoIcons.bookmark_fill
+              : CupertinoIcons.bookmark,
+          active: wantToRead,
+          onPressed: onToggleWantToRead,
+        ),
+      if (buildShelves != null)
+        action(
+          tooltip: inShelf ? tr('已收藏到书架（点击管理）') : tr('收藏到书架'),
+          symbol: inShelf ? 'books.vertical.fill' : 'books.vertical',
+          fallback: inShelf
+              ? CupertinoIcons.collections_solid
+              : CupertinoIcons.collections,
+          active: inShelf,
+          menu: buildShelves,
+        ),
+      if (onArtwork != null || buildArtworkMenu != null)
+        action(
+          tooltip: tr('切换封面或背景'),
+          symbol: 'photo',
+          fallback: CupertinoIcons.photo,
+          onPressed: onArtwork,
+          menu: buildArtworkMenu,
+        ),
+      if (buildReadingMenu != null)
+        action(
+          tooltip: tr('标记与批处理'),
+          symbol: selectingVolumes
+              ? 'checkmark.circle.fill'
+              : 'checkmark.circle',
+          fallback: selectingVolumes
+              ? CupertinoIcons.checkmark_circle_fill
+              : CupertinoIcons.checkmark_circle,
+          active: selectingVolumes,
+          menu: buildReadingMenu,
+        ),
     ];
   }
 }
@@ -362,7 +365,7 @@ class _DockStat extends StatelessWidget {
             value,
             textAlign: TextAlign.center,
             style: CNTypography.bodySecondary.copyWith(
-              color: palette.textPrimary,
+              color: onPressed == null ? palette.textPrimary : palette.accent,
               fontWeight: FontWeight.w600,
             ),
           ),
@@ -375,12 +378,15 @@ class _DockStat extends StatelessWidget {
       ),
     );
     if (onPressed == null) return stat;
-    return Semantics(
-      button: true,
-      child: InkWell(
-        borderRadius: CNRadius.control,
-        onTap: onPressed,
-        child: stat,
+    return Tooltip(
+      message: tr('写感受或记笔记'),
+      child: Semantics(
+        button: true,
+        child: InkWell(
+          borderRadius: CNRadius.control,
+          onTap: onPressed,
+          child: stat,
+        ),
       ),
     );
   }

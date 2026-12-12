@@ -1,3 +1,4 @@
+import 'package:comicnotes_l10n/comicnotes_l10n.dart';
 import 'package:flutter/foundation.dart' show defaultTargetPlatform;
 import 'package:flutter/services.dart';
 import 'package:flutter/widgets.dart';
@@ -72,7 +73,7 @@ String describeReaderShortcut(SingleActivator binding) {
       LogicalKeyboardKey.arrowRight => '→',
       LogicalKeyboardKey.arrowUp => '↑',
       LogicalKeyboardKey.arrowDown => '↓',
-      LogicalKeyboardKey.space => '空格',
+      LogicalKeyboardKey.space => tr('空格'),
       LogicalKeyboardKey.enter => windows ? 'Enter' : 'Return',
       LogicalKeyboardKey.backspace => windows ? 'Backspace' : '⌫',
       LogicalKeyboardKey.delete => windows ? 'Delete' : '⌦',

@@ -1953,6 +1953,57 @@ void main() {
     variant: TargetPlatformVariant.only(TargetPlatform.android),
   );
 
+  testWidgets(
+    'desktop shortcut help follows direction and active bindings',
+    (tester) async {
+      await _setViewport(tester);
+      final changed = <int>[];
+      await tester.pumpWidget(
+        MaterialApp(
+          home: ComicReaderScreen(
+            document: _TestDocument(4),
+            preferences: const ReaderPreferences(direction: 'rightToLeft'),
+            keyboardShortcuts: const {
+              ReaderShortcut.nextPage: SingleActivator(LogicalKeyboardKey.keyJ),
+              ReaderShortcut.navigator: null,
+            },
+            onPageChanged: changed.add,
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      await tester.tap(find.byTooltip('阅读'));
+      await tester.pumpAndSettle();
+      final toggle = find.byKey(const ValueKey('reader-toggle-shortcuts'));
+      await tester.tap(toggle);
+      await tester.pumpAndSettle();
+      expect(find.text('阅读快捷键'), findsOneWidget);
+      expect(find.text('J'), findsOneWidget);
+      expect(find.text('→'), findsOneWidget);
+      expect(find.text('←'), findsNothing);
+      expect(find.text('未设定'), findsOneWidget);
+      await tester.tap(toggle);
+      await tester.pumpAndSettle();
+      expect(find.text('阅读预设'), findsOneWidget);
+      await tester.tap(find.text('完成'));
+      await tester.pumpAndSettle();
+      await tester.sendKeyEvent(LogicalKeyboardKey.keyG);
+      await tester.sendKeyEvent(LogicalKeyboardKey.arrowLeft);
+      await tester.pumpAndSettle();
+      expect(changed, isEmpty);
+      await tester.sendKeyEvent(LogicalKeyboardKey.keyJ);
+      await tester.pumpAndSettle();
+      await tester.sendKeyEvent(LogicalKeyboardKey.arrowRight);
+      await tester.pumpAndSettle();
+      expect(changed, [1, 0]);
+      await tester.pumpWidget(const SizedBox.shrink());
+    },
+    variant: TargetPlatformVariant({
+      TargetPlatform.macOS,
+      TargetPlatform.windows,
+    }),
+  );
+
   testWidgets('note menu hints follow changed and disabled shortcuts', (
     tester,
   ) async {
@@ -2816,6 +2867,74 @@ void main() {
     expect(find.text('3 / 4'), findsOneWidget);
     expect(note.body, '构图记录');
   });
+
+  testWidgets(
+    'zoom feedback changes without rebuilding the reader or covering the next page',
+    (tester) async {
+      await _setViewport(tester);
+      final document = _CountingMetadataDocument(4);
+      final changed = <int>[];
+      await tester.pumpWidget(
+        MaterialApp(
+          home: ComicReaderScreen(
+            document: document,
+            onPageChanged: changed.add,
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      final feedback = find.byKey(const ValueKey('reader-zoom-feedback'));
+      expect(feedback, findsNothing);
+      await tester.sendKeyEvent(LogicalKeyboardKey.equal);
+      await tester.pumpAndSettle();
+      expect(find.text('125%'), findsOneWidget);
+      final badge = tester.widget<Semantics>(feedback).properties;
+      expect(badge.liveRegion, isTrue);
+      expect(badge.value, '125%');
+      final lookups = document.pageLookups;
+      for (var i = 0; i < 3; i++) {
+        await tester.sendKeyEvent(LogicalKeyboardKey.equal);
+        await tester.pump();
+      }
+      expect(document.pageLookups, lookups);
+      expect(find.text('244%'), findsOneWidget);
+      expect(changed, isEmpty);
+      await tester.pump(const Duration(milliseconds: 1200));
+      expect(feedback, findsNothing);
+      await tester.sendKeyEvent(LogicalKeyboardKey.minus);
+      await tester.pump();
+      expect(feedback, findsOneWidget);
+      await tester.sendKeyEvent(LogicalKeyboardKey.arrowRight);
+      await tester.pump();
+      expect(feedback, findsNothing);
+      expect(changed, [1]);
+      await tester.pumpWidget(const SizedBox.shrink());
+    },
+  );
+
+  testWidgets(
+    'accessible navigation keeps temporary controls until explicit dismissal',
+    (tester) async {
+      await _setViewport(tester);
+      await tester.pumpWidget(
+        MaterialApp(
+          builder: (context, child) => MediaQuery(
+            data: MediaQuery.of(context).copyWith(accessibleNavigation: true),
+            child: child!,
+          ),
+          home: ComicReaderScreen(document: _TestDocument(4)),
+        ),
+      );
+      await tester.pumpAndSettle();
+      await tester.pump(const Duration(seconds: 10));
+      expect(find.byTooltip('阅读'), findsOneWidget);
+      await tester.sendKeyEvent(LogicalKeyboardKey.keyF);
+      await tester.pumpAndSettle();
+      expect(find.byTooltip('阅读'), findsNothing);
+      await tester.pumpWidget(const SizedBox.shrink());
+    },
+    variant: TargetPlatformVariant.only(TargetPlatform.macOS),
+  );
 
   testWidgets(
     'zoom, dimming and focus preserve progress; next page resets zoom',

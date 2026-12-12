@@ -155,6 +155,10 @@ class SeriesDetailHeader extends StatelessWidget {
         ? tr('节')
         : tr('页');
     final pageIndex = current?.progress?.pageIndex;
+    // A next-volume or reread target starts at the beginning, even if the
+    // file still has an old cursor after a manual change to its read status.
+    final showProgress =
+        readingPositionLabel == null && pageIndex != null && pageCount > 0;
     final volume = current == null ? null : volumeDisplayName(current);
     final pageRange = pageIndex == null
         ? null
@@ -231,10 +235,6 @@ class SeriesDetailHeader extends StatelessWidget {
                 crossAxisAlignment: WrapCrossAlignment.center,
                 children: actionButtons,
               ),
-            if (additionalAction case final action?) ...[
-              const SizedBox(height: CNSpace.xs),
-              action,
-            ],
             if (readingAction != null || readingContext != null) ...[
               const SizedBox(height: CNSpace.xs),
               Wrap(
@@ -245,12 +245,28 @@ class SeriesDetailHeader extends StatelessWidget {
                   if (readingAction != null)
                     positionLabel(
                       CNTypography.caption.copyWith(
-                        color: palette.textSecondary,
+                        color: palette.textPrimary,
+                        fontWeight: FontWeight.w600,
                       ),
                     ),
                   ?readingContext,
                 ],
               ),
+              if (showProgress) ...[
+                const SizedBox(height: CNSpace.xxs),
+                ConstrainedBox(
+                  constraints: const BoxConstraints(maxWidth: 320),
+                  child: CNProgressBar(
+                    value: current!.progressFraction,
+                    height: 3,
+                    semanticLabel: tr('当前卷阅读进度'),
+                  ),
+                ),
+              ],
+            ],
+            if (additionalAction case final action?) ...[
+              const SizedBox(height: CNSpace.xs),
+              action,
             ],
           ],
         );
@@ -334,7 +350,7 @@ class SeriesDetailHeader extends StatelessWidget {
             ? Tooltip(message: originalTitle, child: titleBlock)
             : titleBlock;
         if (horizontal) {
-          final progress = pageRange == null
+          final progress = pageRange == null && readingPositionLabel == null
               ? null
               : Column(
                   crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -349,6 +365,7 @@ class SeriesDetailHeader extends StatelessWidget {
                         positionLabel(
                           CNTypography.bodySecondary.copyWith(
                             color: palette.textPrimary,
+                            fontWeight: FontWeight.w600,
                           ),
                         ),
                         if (readingEditionLabel case final edition?)
@@ -360,7 +377,7 @@ class SeriesDetailHeader extends StatelessWidget {
                           ),
                       ],
                     ),
-                    if (pageCount > 0)
+                    if (showProgress)
                       CNProgressBar(
                         value: current!.progressFraction,
                         height: 4,
@@ -403,11 +420,11 @@ class SeriesDetailHeader extends StatelessWidget {
               metadata,
               const SizedBox(height: 10),
             ],
-            if (synopsis case final description?) ...[
-              description,
-              const SizedBox(height: 14),
-            ],
             readingControls,
+            if (synopsis case final description?) ...[
+              const SizedBox(height: CNSpace.sm),
+              description,
+            ],
           ],
         );
       },

@@ -32,6 +32,7 @@ class NativeSettingsController with WidgetsBindingObserver {
     this.onBaiduUpload,
     this.onNutstoreSync,
     this.onNutstoreSyncNow,
+    this.canSyncNutstore,
     this.onAgentSettings,
     this.onLocalStorage,
     this.onPrivacySpace,
@@ -78,6 +79,7 @@ class NativeSettingsController with WidgetsBindingObserver {
       onOpdsConnections;
   final NativeSettingsAction? onLightNovelModule;
   final NativeSettingsAction? onThirdPartyLicenses, onUserGuide, onGuideWebsite;
+  final bool Function()? canSyncNutstore;
   final ReadSettingsStatuses? readStatuses;
   final Listenable? statusChanges;
   late final _settings = SettingsMutations(appPreferences, readerPreferences);
@@ -107,7 +109,9 @@ class NativeSettingsController with WidgetsBindingObserver {
     'icloudDriveSync': onICloudDriveSync,
     'baiduUpload': onBaiduUpload,
     'nutstoreSync': onNutstoreSync,
-    'nutstoreSyncNow': onNutstoreSyncNow,
+    'nutstoreSyncNow': canSyncNutstore?.call() == false
+        ? null
+        : onNutstoreSyncNow,
     'agentSettings': onAgentSettings,
     'localStorage': onLocalStorage,
     'privacySpace': canOpenPrivacySpace?.call() == true ? onPrivacySpace : null,

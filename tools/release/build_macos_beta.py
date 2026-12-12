@@ -119,11 +119,7 @@ def check_payload(app: Path, policy: dict, version: str, build: str, *,
     return info
 
 
-def verify_native(app: Path, required_arches: set[str]) -> dict:
-    run(['/usr/bin/codesign', '--verify', '--deep', '--strict', '--all-architectures', str(app)])
-    details = run(['/usr/bin/codesign', '-d', '--verbose=4', str(app)])
-    if b'Signature=adhoc' not in details.stderr + details.stdout:
-        raise ReleaseError('Candidate is not ad-hoc signed; do not reuse the personal signing path.')
+def signed_entitlements(app: Path) -> dict:
     entitlement_result = run(['/usr/bin/codesign', '-d', '--entitlements', ':-', str(app)])
     payload = entitlement_result.stdout
     start = payload.find(b'<?xml')
@@ -132,7 +128,15 @@ def verify_native(app: Path, required_arches: set[str]) -> dict:
     end = payload.find(b'</plist>')
     if start < 0 or end < start:
         raise ReleaseError('Could not inspect signed entitlements.')
-    entitlements = plistlib.loads(payload[start:end + len(b'</plist>')])
+    return plistlib.loads(payload[start:end + len(b'</plist>')])
+
+
+def verify_native(app: Path, required_arches: set[str]) -> dict:
+    run(['/usr/bin/codesign', '--verify', '--deep', '--strict', '--all-architectures', str(app)])
+    details = run(['/usr/bin/codesign', '-d', '--verbose=4', str(app)])
+    if b'Signature=adhoc' not in details.stderr + details.stdout:
+        raise ReleaseError('Candidate is not ad-hoc signed; do not reuse the personal signing path.')
+    entitlements = signed_entitlements(app)
     required = {
         'com.apple.security.app-sandbox',
         'com.apple.security.network.client',
@@ -177,6 +181,44 @@ def cleanup_workspace(temp: Path, source: Path, repo: Path, registered: bool,
     shutil.rmtree(temp)
 
 
+def build_release(source: Path, temp: Path, flutter: str, version: str, build: str,
+                  required_arches: set[str], *, revision: str, cloud_quick_auth: bool = False,
+                  offline: bool = False) -> Path:
+    """Compile only the production entrypoint in the caller's isolated source tree."""
+    if not re.fullmatch(r'[0-9a-f]{40}(?:-dirty)?', revision):
+        raise ReleaseError('Expected a Git commit for the Release build.')
+    xcconfig = temp / 'Release.xcconfig'
+    xcconfig.write_text(
+        'CODE_SIGN_IDENTITY = -\nCODE_SIGN_STYLE = Manual\nDEVELOPMENT_TEAM =\n'
+        'CODE_SIGNING_ALLOWED = YES\nCODE_SIGNING_REQUIRED = YES\n'
+        'CODE_SIGN_INJECT_BASE_ENTITLEMENTS = NO\n'
+        'PROVISIONING_PROFILE_SPECIFIER =\nONLY_ACTIVE_ARCH = NO\n'
+        f'ARCHS = {" ".join(sorted(required_arches))}\n'
+        'MANJIAN_CLOUD_AUTH_LOCAL_INSTALL = NO\nMANJIAN_QUARK_LOCAL_INSTALL = NO\n'
+        f'MANJIAN_CLOUD_AUTH_BETA = {"YES" if cloud_quick_auth else "NO"}\n'
+    )
+    env = os.environ.copy()
+    for variable in ('DART_DEFINES', 'FLUTTER_TARGET', 'FLUTTER_BUILD_NAME', 'FLUTTER_BUILD_NUMBER'):
+        env.pop(variable, None)
+    env['XCODE_XCCONFIG_FILE'] = str(xcconfig)
+    app_root = source / 'apps/comicnotes'
+    if offline:
+        run([flutter, 'pub', 'get', '--offline', '--enforce-lockfile'], cwd=source, env=env)
+    else:
+        run([flutter, 'pub', 'get'], cwd=source, env=env)
+        run(['git', 'diff', '--exit-code', '--', 'pubspec.lock'], cwd=source)
+    pub_options = ['--no-pub'] if offline else []
+    run([flutter, 'build', 'macos', '--release', *pub_options, '--target', 'lib/main.dart',
+         '--no-tree-shake-icons', f'--build-name={version}', f'--build-number={build}',
+         f'--dart-define=MANJIAN_REVISION={revision}', f'--dart-define=MANJIAN_VERSION={version}',
+         f'--dart-define=MANJIAN_BUILD={build}',
+         '--dart-define=MANJIAN_CLOUD_AUTH_LOCAL_INSTALL=false',
+         '--dart-define=MANJIAN_CLOUD_AUTH_PREVIEW=false',
+         '--dart-define=MANJIAN_QUARK_LOCAL_INSTALL=false',
+         '--dart-define=MANJIAN_QUARK_EXPERIMENT=false'], cwd=app_root, env=env)
+    return app_root / 'build/macos/Build/Products/Release/comicnotes.app'
+
+
 def build_candidate(repo: Path, version: str, build: str, arch: str, *,
                     cloud_quick_auth: bool = False,
                     channel: str = 'beta') -> Path:
@@ -213,30 +255,8 @@ def build_candidate(repo: Path, version: str, build: str, arch: str, *,
     try:
         run(['git', 'worktree', 'add', '--detach', str(source), commit], cwd=repo)
         registered = True
-        xcconfig = temp / 'Release.xcconfig'
-        xcconfig.write_text(
-            'CODE_SIGN_IDENTITY = -\nCODE_SIGN_STYLE = Manual\nDEVELOPMENT_TEAM =\n'
-            'CODE_SIGNING_ALLOWED = YES\nCODE_SIGNING_REQUIRED = YES\n'
-            'CODE_SIGN_INJECT_BASE_ENTITLEMENTS = NO\n'
-            'PROVISIONING_PROFILE_SPECIFIER =\nONLY_ACTIVE_ARCH = NO\n'
-            f'ARCHS = {" ".join(sorted(required_arches))}\n'
-            'MANJIAN_CLOUD_AUTH_LOCAL_INSTALL = NO\nMANJIAN_QUARK_LOCAL_INSTALL = NO\n'
-            f'MANJIAN_CLOUD_AUTH_BETA = {"YES" if cloud_quick_auth else "NO"}\n'
-        )
-        env = os.environ.copy()
-        for variable in ('DART_DEFINES', 'FLUTTER_TARGET', 'FLUTTER_BUILD_NAME', 'FLUTTER_BUILD_NUMBER'):
-            env.pop(variable, None)
-        env['XCODE_XCCONFIG_FILE'] = str(xcconfig)
-        app_root = source / 'apps/comicnotes'
-        run([flutter, 'pub', 'get'], cwd=source, env=env)
-        run(['git', 'diff', '--exit-code', '--', 'pubspec.lock'], cwd=source)
-        run([flutter, 'build', 'macos', '--release', '--target', 'lib/main.dart',
-             '--no-tree-shake-icons', f'--build-name={version}', f'--build-number={build}',
-             '--dart-define=MANJIAN_CLOUD_AUTH_LOCAL_INSTALL=false',
-             '--dart-define=MANJIAN_CLOUD_AUTH_PREVIEW=false',
-             '--dart-define=MANJIAN_QUARK_LOCAL_INSTALL=false',
-             '--dart-define=MANJIAN_QUARK_EXPERIMENT=false'], cwd=app_root, env=env)
-        original = app_root / 'build/macos/Build/Products/Release/comicnotes.app'
+        original = build_release(source, temp, flutter, version, build, required_arches,
+                                 revision=commit, cloud_quick_auth=cloud_quick_auth)
         check_payload(original, policy, version, build, cloud_quick_auth=cloud_quick_auth)
         payload = temp / 'payload'
         payload.mkdir()

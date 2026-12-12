@@ -1,5 +1,11 @@
 # Personal-Mac credential helper
 
+For the existing `/Applications/漫笺.app`, follow the
+[Release replacement instructions](../../docs/development.md#维护者-mac-的原位替换).
+The installer reuses the signed helper byte for byte and verifies it against
+the current copy. Use `--release --check` for a build-only check.
+
+The following Debug workflow is for Macs without the daily app.
 Build the production entrypoint with
 `flutter build macos --debug --target lib/main.dart` from `apps/comicnotes`.
 Quit the installed app, then run `tools/install_manjian_local.sh` from the

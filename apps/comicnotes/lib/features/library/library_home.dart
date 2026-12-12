@@ -106,6 +106,7 @@ class LibraryHome extends StatelessWidget {
             builder: (context, constraints) => _home(
               context,
               width: constraints.maxWidth,
+              height: constraints.maxHeight,
               inset: constraints.maxWidth < 500 ? 20 : 32,
               refreshedShelves: refreshedShelves,
             ),
@@ -118,6 +119,7 @@ class LibraryHome extends StatelessWidget {
   Widget _home(
     BuildContext context, {
     required double width,
+    required double height,
     required double inset,
     required bool refreshedShelves,
   }) {
@@ -147,7 +149,7 @@ class LibraryHome extends StatelessWidget {
           : a.series.series.id.value.compareTo(b.series.series.id.value);
     });
     // A series can continue at a new volume even when no individual file
-    // has a resume position. Expand the resolved shelf before taking eight.
+    // has a resume position. Expand the resolved shelf before trimming it.
     if (onCloseReading case final close?) {
       return _allReading(context, reading, close, width, inset);
     }
@@ -164,7 +166,11 @@ class LibraryHome extends StatelessWidget {
     final feature = layout == HomeLayout.readingFocus
         ? reading.firstOrNull
         : null;
-    final displayedReading = reading.take(8).toList();
+    // The focus layout stacks rows vertically on a phone. Keep the full
+    // queue one tap away without burying new arrivals below seven rows.
+    final displayedReading = reading
+        .take(phone && feature != null ? 3 : 8)
+        .toList();
     final readingIds = {
       for (final item in displayedReading) item.series.series.id,
     };
@@ -173,6 +179,11 @@ class LibraryHome extends StatelessWidget {
         : wanted;
     final desktopShelves =
         refreshedShelves && CNTheme.usesDesktopControls(context);
+    // Keep both lower shelves in view on short desktops, preserving the
+    // relative size chosen in settings. Larger text can still grow vertically.
+    final shelfWidth = desktopShelves
+        ? coverWidth * (height / 1000).clamp(.75, 1.0)
+        : coverWidth;
 
     Widget poster(
       SeriesSummary summary,
@@ -213,17 +224,30 @@ class LibraryHome extends StatelessWidget {
       onToggleWantToRead: () => onToggleWantToRead(summary),
     );
 
+    final recentShelf = _HomeSection(
+      id: 'recent-added',
+      inset: compact ? 0 : inset,
+      coverWidth: shelfWidth,
+      title: tr('最近加入'),
+      onShowAll: onShowRecentAdded,
+      compact: compact,
+      tighterSpacing: refreshedShelves || phone,
+      children: [
+        for (final summary in recent.take(8)) poster(summary, 'recent-added'),
+      ],
+    );
     final sections = [
       _HomeSection(
         id: 'reading',
         inset: compact ? 0 : inset,
         coverWidth: coverWidth,
         title: tr('继续阅读'),
+        count: reading.length,
         onShowAll: reading.isEmpty ? null : onShowReading,
         large: feature == null,
         highlighted: layout == HomeLayout.coverShelves && !refreshedShelves,
         resumeShelf: refreshedShelves,
-        tighterSpacing: refreshedShelves,
+        tighterSpacing: refreshedShelves || phone,
         compact: compact,
         feature: feature == null ? null : _readingFeature(context, feature),
         empty: _SectionHint(
@@ -250,15 +274,17 @@ class LibraryHome extends StatelessWidget {
               ),
         ],
       ),
+      if (!compact) recentShelf,
       if (!phone || wanted.isNotEmpty)
         _HomeSection(
           id: 'want-to-read',
           inset: compact ? 0 : inset,
-          coverWidth: coverWidth,
+          coverWidth: shelfWidth,
           title: tr('欲读清单'),
+          count: wanted.length,
           onShowAll: wanted.isEmpty ? null : onShowWantToRead,
           compact: compact,
-          tighterSpacing: refreshedShelves,
+          tighterSpacing: refreshedShelves || phone,
           trailing: refreshedShelves && displayedWanted.length <= 4
               ? activitySummary
               : null,
@@ -272,18 +298,7 @@ class LibraryHome extends StatelessWidget {
               poster(summary, 'want-to-read'),
           ],
         ),
-      _HomeSection(
-        id: 'recent-added',
-        inset: compact ? 0 : inset,
-        coverWidth: coverWidth,
-        title: tr('最近加入'),
-        onShowAll: onShowRecentAdded,
-        compact: compact,
-        tighterSpacing: refreshedShelves,
-        children: [
-          for (final summary in recent.take(8)) poster(summary, 'recent-added'),
-        ],
-      ),
+      if (compact) recentShelf,
     ];
 
     final heading = Padding(
@@ -444,6 +459,7 @@ class LibraryHome extends StatelessWidget {
       key: ValueKey('home-reading:$id'),
       child: HomeResumeCard(
         key: ValueKey('home-reading-open:$id'),
+        compactArtwork: !touch && onCloseReading == null,
         artwork: ComicCover(
           document: entry.document,
           title: title,
@@ -463,6 +479,7 @@ class LibraryHome extends StatelessWidget {
           alignment: Alignment.topCenter,
         ),
         title: title,
+        actionLabel: target.actionLabel,
         subtitle:
             nextVolume ??
             [
@@ -539,6 +556,7 @@ class LibraryHome extends StatelessWidget {
         contain: true,
       ),
       title: summary.series.title,
+      actionLabel: feature.resume.actionLabel,
       volume: nextVolume == null
           ? _currentVolume(entry, summary.series.title)
           : '',
@@ -889,6 +907,7 @@ class _HomeSection extends StatefulWidget {
     required this.id,
     required this.title,
     required this.children,
+    this.count = 0,
     this.onShowAll,
     this.empty,
     this.feature,
@@ -902,6 +921,7 @@ class _HomeSection extends StatefulWidget {
     required this.inset,
   });
   final String id, title;
+  final int count;
   final List<Widget> children;
   final VoidCallback? onShowAll;
   final Widget? empty, feature, trailing;
@@ -931,7 +951,11 @@ class _HomeSectionState extends State<_HomeSection> {
       widget.title,
       maxLines: 1,
       overflow: TextOverflow.ellipsis,
-      style: _text(palette.textPrimary, 20, FontWeight.w600),
+      style: _text(
+        palette.textPrimary,
+        widget.compact || widget.id != 'reading' ? 18 : 21,
+        FontWeight.w600,
+      ),
     );
     final onShowAll = widget.onShowAll;
     final content = Material(
@@ -951,9 +975,9 @@ class _HomeSectionState extends State<_HomeSection> {
       child: Padding(
         padding: EdgeInsets.fromLTRB(
           innerInset,
-          widget.tighterSpacing ? 9 : 15,
+          widget.tighterSpacing ? 6 : 15,
           innerInset,
-          widget.tighterSpacing ? 8 : 16,
+          widget.tighterSpacing ? 4 : 16,
         ),
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
@@ -980,6 +1004,20 @@ class _HomeSectionState extends State<_HomeSection> {
                           mainAxisSize: MainAxisSize.min,
                           children: [
                             Flexible(child: title),
+                            if (widget.count > 0) ...[
+                              const SizedBox(width: 8),
+                              Text(
+                                '${widget.count}',
+                                semanticsLabel: trf('{count} 部作品', {
+                                  'count': widget.count,
+                                }),
+                                style: _text(
+                                  palette.textSecondary,
+                                  14,
+                                  FontWeight.w500,
+                                ),
+                              ),
+                            ],
                             const SizedBox(width: 5),
                             Icon(
                               CupertinoIcons.chevron_right,
@@ -991,7 +1029,7 @@ class _HomeSectionState extends State<_HomeSection> {
                       ),
                     ),
             ),
-            SizedBox(height: widget.tighterSpacing ? 8 : 12),
+            SizedBox(height: widget.tighterSpacing ? 6 : 12),
             if (widget.feature case final feature?)
               _featuredReading(feature, palette.separator)
             else if (widget.children.isEmpty && widget.trailing == null)
@@ -1116,6 +1154,12 @@ class _HomeSectionState extends State<_HomeSection> {
   }
 }
 
+typedef _HomeCollection = ({
+  String total,
+  String? unread,
+  LibraryEntry? lastRead,
+});
+
 class _HomePoster extends StatelessWidget {
   const _HomePoster({
     super.key,
@@ -1149,10 +1193,48 @@ class _HomePoster extends StatelessWidget {
   final SeriesVolumeCountMode volumeCountMode;
   final VoidCallback onRead, onShowSeries, onToggleWantToRead;
 
-  @override
-  Widget build(BuildContext context) => LibraryCardHover(builder: _buildCard);
+  _HomeCollection _collection() {
+    final scope = readingScope ?? primarySeriesReadingScope(summary);
+    // Count unread publications in the chosen reading scope, not files.
+    // Artwork and extras are counted as books only in their own collections.
+    final unread = scope.unreadCount;
+    final unreadLabel = switch (unread) {
+      0 => null,
+      _ when unread == scope.publicationCount => tr('未读'),
+      // Counts across different editions cannot be compared with the length
+      // of a single edition when no preferred edition was selected.
+      _
+          when readingScope == null &&
+              volumeCountMode == SeriesVolumeCountMode.largestEdition =>
+        tr('有未读'),
+      _ when scope.publications.any(PublicationSection.main.includes) => trf(
+        '未读 {count} 卷',
+        {'count': unread},
+      ),
+      _ => trf('未读 {count} 册', {'count': unread}),
+    };
+    return (
+      total: seriesCollectionCountLabel(summary, volumeCountMode),
+      unread: unreadLabel,
+      lastRead: unread == scope.publicationCount ? null : scope.lastRead,
+    );
+  }
 
-  Widget _buildCard(BuildContext context, bool showDetails) {
+  @override
+  Widget build(BuildContext context) {
+    // Hover and keyboard focus change controls, not the edition or counts.
+    final collection = readingEntry == null ? _collection() : null;
+    return LibraryCardHover(
+      builder: (context, showDetails) =>
+          _buildCard(context, showDetails, collection),
+    );
+  }
+
+  Widget _buildCard(
+    BuildContext context,
+    bool showDetails,
+    _HomeCollection? collection,
+  ) {
     final palette = CNPalette.of(context);
     final entry = readingEntry ?? _coverEntry(summary);
     final reading = readingEntry != null;
@@ -1163,9 +1245,7 @@ class _HomePoster extends StatelessWidget {
         : '';
 
     final percentageMode = progressStyle == HomeProgressStyle.percentage;
-    final progressEntry =
-        readingEntry ??
-        (readingScope ?? primarySeriesReadingScope(summary)).lastRead;
+    final progressEntry = readingEntry ?? collection?.lastRead;
     final progressVolume = progressEntry == null
         ? null
         : volumeDisplayName(progressEntry, includeVolumeTitle: true);
@@ -1192,14 +1272,13 @@ class _HomePoster extends StatelessWidget {
         !showComicTitle && value == title ? null : value;
     final subtitle =
         nextVolumeLabel ??
-        (reading
-            ? captionVolume(volume)
-            : seriesCollectionCountLabel(summary, volumeCountMode));
+        (reading ? captionVolume(volume) : collection!.total);
     final caption = nextVolumeLabel == null
         ? [?captionVolume(shortProgressVolume), ?compactPosition]
         : [nextVolumeLabel!];
     final shelfProgress =
         !cleanShelf ||
+            nextVolumeLabel != null ||
             (percentageMode && CNTheme.usesTouchLayout(context)) ||
             progressEntry == null ||
             !progressEntry.hasResumePosition ||
@@ -1249,10 +1328,8 @@ class _HomePoster extends StatelessWidget {
                       nextVolumeLabel ??
                       (reading
                           ? _currentVolume(entry, title)
-                          : seriesCollectionCountLabel(
-                              summary,
-                              volumeCountMode,
-                            )),
+                          : collection!.total),
+                  unreadLabel: collection?.unread,
                   position: nextVolumeLabel != null
                       ? null
                       : percentageMode
@@ -1362,7 +1439,22 @@ class _HomePoster extends StatelessWidget {
                       ),
                       const SizedBox(height: 4),
                     ],
-                    if (cleanShelf)
+                    if (nextVolumeLabel case final next?)
+                      Text(
+                        next,
+                        style: _text(palette.textPrimary, 12, FontWeight.w600),
+                      )
+                    else if (collection?.unread case final label?)
+                      _HomeUnreadCaption(
+                        label: label,
+                        detail:
+                            progressEntry?.isReading == true &&
+                                caption.isNotEmpty &&
+                                (cleanShelf || percentageMode)
+                            ? caption.join(' · ')
+                            : collection!.total,
+                      )
+                    else if (cleanShelf)
                       Text(
                         caption.isEmpty
                             ? (subtitle ?? '')
@@ -1403,18 +1495,62 @@ class _HomePoster extends StatelessWidget {
   }
 }
 
+class _HomeUnreadCaption extends StatelessWidget {
+  const _HomeUnreadCaption({required this.label, required this.detail});
+
+  final String label, detail;
+
+  @override
+  Widget build(BuildContext context) {
+    final palette = CNPalette.of(context);
+    return Wrap(
+      crossAxisAlignment: WrapCrossAlignment.center,
+      spacing: CNSpace.xs,
+      runSpacing: CNSpace.xxs,
+      children: [
+        Row(
+          mainAxisSize: MainAxisSize.min,
+          spacing: CNSpace.xxs,
+          children: [
+            DecoratedBox(
+              decoration: BoxDecoration(
+                color: palette.accent,
+                shape: BoxShape.circle,
+              ),
+              child: const SizedBox.square(dimension: 6),
+            ),
+            Flexible(
+              child: Text(
+                label,
+                style: _text(palette.textPrimary, 12, FontWeight.w500),
+              ),
+            ),
+          ],
+        ),
+        Text(
+          detail,
+          maxLines: 1,
+          overflow: TextOverflow.ellipsis,
+          style: _text(palette.textSecondary, 12),
+        ),
+      ],
+    );
+  }
+}
+
 class _CompactHomeRow extends StatelessWidget {
   const _CompactHomeRow({
     required this.artwork,
     required this.title,
     required this.subtitle,
+    this.unreadLabel,
     required this.position,
     required this.progress,
   });
 
   final Widget artwork;
   final String title, subtitle;
-  final String? position;
+  final String? position, unreadLabel;
   final double? progress;
 
   @override
@@ -1447,7 +1583,9 @@ class _CompactHomeRow extends StatelessWidget {
                   overflow: TextOverflow.ellipsis,
                   style: _text(palette.textPrimary, 13, FontWeight.w600),
                 ),
-                if (subtitle.isNotEmpty)
+                if (unreadLabel case final label?)
+                  _HomeUnreadCaption(label: label, detail: subtitle)
+                else if (subtitle.isNotEmpty)
                   Text(
                     subtitle,
                     maxLines: 1,

@@ -9,6 +9,7 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 
 import '../privacy/private_library_store.dart';
+import 'drive_sync_report.dart';
 import 'notes_sync_data.dart';
 import 'personal_data_sync_data.dart';
 import 'epub_study_sync_data.dart';
@@ -81,6 +82,9 @@ class ICloudDriveSyncController extends ChangeNotifier {
   bool get canChooseFolder =>
       !busy && !blockedByNutstore && (!enabled || folderName == null);
   bool get canSyncNow => enabled && !busy && !blockedByNutstore;
+  DriveSyncReport? get lastReport => _engine.lastReport;
+  DriveConflictResolver? get conflictResolver =>
+      enabled && !blockedByNutstore ? _engine : null;
   DateTime? get lastSuccessfulSyncAt => _engine.lastSuccessfulSyncAt;
   int get libraryRevision => _engine.libraryRevision;
   int get notesRevision => _engine.notesRevision;

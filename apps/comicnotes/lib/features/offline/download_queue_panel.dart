@@ -57,6 +57,7 @@ class DownloadQueuePanel extends StatelessWidget {
     final recoverable = complete ? queue.recoverableCount : 0;
     final active = items.where((item) => item == queue.active).firstOrNull;
     final running = complete ? queue.running : active != null;
+    final status = active != null ? activeDownloadStatus(queue, active) : null;
     final stateText = switch ((
       running,
       active != null,
@@ -66,9 +67,7 @@ class DownloadQueuePanel extends StatelessWidget {
       (false, true, _, _) => tr('当前任务完成后停止'),
       (false, false, _, _) => tr('队列已停止'),
       (true, false, true, true) => tr('阅读优先，退出阅读后继续队列'),
-      (true, true, _, _) => activeDownloadLabel(
-        activeDownloadStatus(queue, active!),
-      ),
+      (true, true, _, _) => null,
       (true, false, true, _) when complete && queue.blockedByAccounts => tr(
         '等待来源账号恢复',
       ),
@@ -115,14 +114,19 @@ class DownloadQueuePanel extends StatelessWidget {
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
               if (showTitle) ...[
-                Text('下载队列', style: Theme.of(context).textTheme.titleLarge),
+                Text(tr('下载队列'), style: Theme.of(context).textTheme.titleLarge),
                 const SizedBox(height: 4),
               ],
-              Text(
-                trf('{stateText} · {waitingLength} 个文件等待', {
-                  'stateText': stateText,
-                  'waitingLength': waiting.length,
-                }),
+              buildDownloadProgress(
+                coordinator: queue.offline,
+                status: running ? status : null,
+                builder: (progress) => Text(
+                  trf('{stateText} · {waitingLength} 个文件等待', {
+                    'stateText':
+                        stateText ?? activeDownloadLabel(status, progress),
+                    'waitingLength': waiting.length,
+                  }),
+                ),
               ),
               if ((complete ? queue.problem : null) case final reason?)
                 Text(
@@ -155,6 +159,7 @@ class DownloadQueuePanel extends StatelessWidget {
                       key: ValueKey('download-item-${item.documentId.value}'),
                       queue: queue,
                       item: item,
+                      status: item == active ? status : null,
                       entry: catalog.browseDocument(item.documentId),
                       canMoveUp: complete && waitingIndex > 0,
                       canMoveDown:
@@ -175,6 +180,7 @@ class _DownloadQueueRow extends StatelessWidget {
     super.key,
     required this.queue,
     required this.item,
+    required this.status,
     required this.entry,
     required this.canMoveUp,
     required this.canMoveDown,
@@ -182,6 +188,7 @@ class _DownloadQueueRow extends StatelessWidget {
 
   final DownloadQueue queue;
   final DownloadQueueItem item;
+  final OfflineStatus? status;
   final LibraryEntry? entry;
   final bool canMoveUp, canMoveDown;
 
@@ -205,9 +212,6 @@ class _DownloadQueueRow extends StatelessWidget {
         ? const <String>[]
         : editionLabelsForEntry(book);
     final sourceId = item.sourceId;
-    final status = item.state == DownloadQueueState.active
-        ? activeDownloadStatus(queue, item)
-        : null;
     final speed = status?.phase == OfflinePhase.transferring
         ? queue.offline.transferBytesPerSecond
         : null;
@@ -217,7 +221,7 @@ class _DownloadQueueRow extends StatelessWidget {
     final label = switch (item.state) {
       DownloadQueueState.waiting =>
         item.reason == null ? tr('等待下载') : downloadQueueReason(item.reason),
-      DownloadQueueState.active => activeDownloadLabel(status),
+      DownloadQueueState.active => null,
       DownloadQueueState.needsAttention => trf('待处理 · {reason}', {
         'reason': downloadQueueReason(item.reason),
       }),
@@ -225,7 +229,7 @@ class _DownloadQueueRow extends StatelessWidget {
         item.reason == 'alreadyLocal'
             ? downloadQueueReason(item.reason)
             : tr('下载完成'),
-      DownloadQueueState.cancelled => '已取消',
+      DownloadQueueState.cancelled => tr('已取消'),
     };
     final removing = queue.isRemoving(itemId);
     final retryable = item.canRetry && !removing;
@@ -246,21 +250,32 @@ class _DownloadQueueRow extends StatelessWidget {
               padding: const EdgeInsets.symmetric(vertical: 4),
               child: EditionTags.labels(editions),
             ),
-          Text(
-            [
-              if (book != null && editions.isEmpty) tr('未指定版本'),
-              if (sourceId != null) downloadSourceLabel(queue, sourceId),
-              label,
-              if (speed != null) downloadSpeedLabel(speed),
-              if (retained > 0) retainedDownloadLabel(retained),
-            ].join(' · '),
-            style: TextStyle(color: CNPalette.of(context).textSecondary),
-          ),
-          if (status?.phase == OfflinePhase.transferring)
-            Padding(
-              padding: const EdgeInsets.only(top: 6),
-              child: LinearProgressIndicator(value: downloadFraction(status)),
+          buildDownloadProgress(
+            coordinator: queue.offline,
+            status: status,
+            builder: (progress) => Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  [
+                    if (book != null && editions.isEmpty) tr('未指定版本'),
+                    if (sourceId != null) downloadSourceLabel(queue, sourceId),
+                    label ?? activeDownloadLabel(status, progress),
+                    if (speed != null) downloadSpeedLabel(speed),
+                    if (retained > 0) retainedDownloadLabel(retained),
+                  ].join(' · '),
+                  style: TextStyle(color: CNPalette.of(context).textSecondary),
+                ),
+                if (showsDownloadProgress(status))
+                  Padding(
+                    padding: const EdgeInsets.only(top: 6),
+                    child: LinearProgressIndicator(
+                      value: downloadFraction(status, progress),
+                    ),
+                  ),
+              ],
             ),
+          ),
           if (removing) Text(tr('正在移出队列…')),
           if (removable || retryable)
             Wrap(
@@ -285,7 +300,7 @@ class _DownloadQueueRow extends StatelessWidget {
                   TextButton(
                     onPressed: () => _retry(context),
                     child: Text(
-                      item.reason == 'chooseSource' ? tr('选择下载来源') : '重试',
+                      item.reason == 'chooseSource' ? tr('选择下载来源') : tr('重试'),
                     ),
                   ),
                 if (removable)

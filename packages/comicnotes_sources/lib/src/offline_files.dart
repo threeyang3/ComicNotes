@@ -176,15 +176,24 @@ class OfflineFiles {
       var offset = 0;
       while (offset < length) {
         final count = length - offset < chunkSize ? length - offset : chunkSize;
-        final block = Uint8List(count);
-        var read = 0;
+        final first = await handle.read(count);
+        if (first.length == count) {
+          offset += count;
+          yield first;
+          continue;
+        }
+        // Checkpoint hashes use exact block boundaries, including short reads.
+        if (first.isEmpty) {
+          throw const FormatException('Offline prefix is incomplete');
+        }
+        final block = Uint8List(count)..setRange(0, first.length, first);
+        var read = first.length;
         while (read < count) {
-          final bytes = await handle.read(count - read);
-          if (bytes.isEmpty) {
+          final received = await handle.readInto(block, read);
+          if (received == 0) {
             throw const FormatException('Offline prefix is incomplete');
           }
-          block.setRange(read, read + bytes.length, bytes);
-          read += bytes.length;
+          read += received;
         }
         offset += count;
         yield block;

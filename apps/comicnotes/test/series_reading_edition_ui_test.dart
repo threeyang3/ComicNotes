@@ -78,6 +78,42 @@ void main() {
 
   for (final style in SeriesDetailStyle.values) {
     testWidgets(
+      'next volume explains gaps and opens the right edition at page one ($style)',
+      (tester) async {
+        final opened = <DocumentId>[];
+        await _open(
+          tester,
+          MemoryLibraryCatalog([
+            _entry('tw-1', 1, edition: '台版', page: 19, completed: true),
+            _entry('jp-2', 2, edition: '日版'),
+            _entry('tw-3', 3, edition: '台版'),
+          ]),
+          opened,
+          style: style,
+        );
+        final header = find.byType(SeriesDetailHeader);
+        expect(
+          find.descendant(
+            of: header,
+            matching: find.text('下一卷 · 第 3 卷 · 缺第 2 卷'),
+          ),
+          findsOneWidget,
+        );
+        expect(
+          find.descendant(of: header, matching: find.byType(CNProgressBar)),
+          findsNothing,
+        );
+        await _tap(tester, find.widgetWithText(FilledButton, '阅读下一卷'));
+        expect(opened, [const DocumentId('tw-3')]);
+        final reader = tester.widget<ComicReaderScreen>(
+          find.byType(ComicReaderScreen),
+        );
+        expect(reader.initialPage, 0);
+        await _unmount(tester);
+      },
+    );
+
+    testWidgets(
       'publication sections retain their own titles and files ($style)',
       (tester) async {
         final entries = [
@@ -766,6 +802,7 @@ LibraryEntry _entry(
   int? number, {
   required String edition,
   int? page,
+  bool completed = false,
   int day = 18,
   PublicationType? type,
   String? title,
@@ -808,6 +845,7 @@ LibraryEntry _entry(
             documentId: documentId,
             pageId: PageId('$id-$page'),
             pageIndex: page,
+            completed: completed,
             updatedAt: DateTime.utc(2026, 11, day),
           ),
   );

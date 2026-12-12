@@ -10,6 +10,9 @@ import '../../platform/keychain_credential_store.dart';
 import '../privacy/private_library_store.dart';
 import 'cloud_api.dart';
 import 'cloud_progress.dart';
+import 'cloud_sync_report.dart';
+
+export 'cloud_sync_report.dart';
 
 export 'cloud_api.dart' show CloudDevice, validCloudEmail;
 
@@ -61,6 +64,8 @@ class CloudAccount extends ChangeNotifier {
   bool _disposed = false, _busy = false, _paused = false, _auto = false;
   String? _error;
   DateTime? _lastSync;
+  CloudSyncReport? _syncReport;
+  CloudSyncReport? get syncReport => _syncReport;
   int _revision = 0;
   Timer? _wake;
   String? _retryRestoreToken;
@@ -227,6 +232,7 @@ class CloudAccount extends ChangeNotifier {
     _security = (email: email?.trim().toLowerCase(), devices: const []);
     _auto = false;
     _lastSync = null;
+    _syncReport = null;
     try {
       await _save(current.token, false);
     } catch (_) {
@@ -309,6 +315,7 @@ class CloudAccount extends ChangeNotifier {
     _restorePending = false;
     _auto = false;
     _lastSync = null;
+    _syncReport = null;
     _cancelAutomaticWork();
     try {
       await _credentials.delete(_reference);
@@ -436,12 +443,25 @@ class CloudAccount extends ChangeNotifier {
     _dirty = _due = _limited = false;
     final previous = _retrySeconds;
     _retrySeconds = 0;
+    _syncReport = const CloudSyncReport(phase: CloudSyncPhase.checking);
+    notifyListeners();
     try {
       await _transfer(session, automatic: automatic);
     } on CloudApiException catch (error) {
       if (automatic && error.code == 'paused') return;
       if (!_disposed && _auto) _backOff(error, previous: previous);
+      _syncReport = _syncReport?.finish(CloudSyncPhase.failed);
       rethrow;
+    } catch (_) {
+      _syncReport = _syncReport?.finish(CloudSyncPhase.failed);
+      rethrow;
+    } finally {
+      // A paused foreground transfer can exit before the first request or
+      // between batches. Do not advance the timestamp for an incomplete run.
+      if (_syncReport?.phase == CloudSyncPhase.checking ||
+          _syncReport?.phase == CloudSyncPhase.sending) {
+        _syncReport = _syncReport?.finish(CloudSyncPhase.paused);
+      }
     }
   }
 
@@ -449,6 +469,7 @@ class CloudAccount extends ChangeNotifier {
     CloudSession session, {
     required bool automatic,
   }) async {
+    if (_disposed || (automatic && _paused)) return;
     final rows = await _api.readProgress(
       session.token,
       shouldPause: automatic ? () => _paused || _disposed : null,
@@ -456,36 +477,49 @@ class CloudAccount extends ChangeNotifier {
     if (_disposed || (automatic && _paused)) return;
     // Validate the full download before touching the catalog. Never derive
     // outgoing records from the remote payload, only the current local view.
-    if (_progress.mergeRows(session.accountId, rows) > 0) _revision++;
+    final merged = _progress.mergeRows(session.accountId, rows);
+    if (merged > 0) _revision++;
     final remote = {for (final row in rows) row['id']: row};
     final local = _progress.exportRows(session.accountId);
     // Edits up to this snapshot are included. Edits during an upload
     // schedule a fresh exchange, even if the reader closed while busy.
     _dirty = _due = false;
-    final newRecords = local.where((row) => !remote.containsKey(row['id']));
-    if (remote.length + newRecords.length > 20000) {
-      throw const CloudApiException('capacity');
+    final pending = <Map<String, Object>>[];
+    var count = remote.length;
+    for (final row in local) {
+      final peer = remote[row['id']];
+      if (peer == null) count++;
+      if (!mapEquals(row, peer)) pending.add(row);
     }
-    final pending = [
-      for (final row in local)
-        if (!mapEquals(row, remote[row['id']])) row,
-    ];
+    CloudSyncReport progress(int sent) => CloudSyncReport(
+      phase: CloudSyncPhase.sending,
+      merged: merged,
+      total: pending.length,
+      sent: sent,
+    );
+    _syncReport = progress(0);
+    if (count > 20000) throw const CloudApiException('capacity');
     var privacyChanged = false;
     void changed() => privacyChanged = true;
     _progress.privacy.addListener(changed);
     try {
       for (var i = 0; i < pending.length; i += 500) {
+        notifyListeners();
         if (_disposed || (automatic && _paused)) return;
         if (privacyChanged) throw const CloudApiException('privacy');
-        await _api.writeProgress(
-          session.token,
-          pending.sublist(i, (i + 500).clamp(0, pending.length)),
-        );
+        final end = (i + 500).clamp(0, pending.length);
+        await _api.writeProgress(session.token, pending.sublist(i, end));
+        if (_disposed) return;
+        _syncReport = progress(end);
+        if (privacyChanged) throw const CloudApiException('privacy');
       }
     } finally {
       _progress.privacy.removeListener(changed);
     }
-    if (!_disposed) _lastSync = DateTime.now();
+    if (!_disposed) {
+      _syncReport = _syncReport?.finish(CloudSyncPhase.complete);
+      _lastSync = DateTime.now();
+    }
   }
 
   Future<void> _run(Future<void> Function() action) async {
@@ -528,6 +562,7 @@ class CloudAccount extends ChangeNotifier {
   @override
   void dispose() {
     _disposed = true;
+    _syncReport = null;
     _cancelAutomaticWork();
     _session = null;
     _security = null;

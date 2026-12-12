@@ -434,7 +434,7 @@ List<SettingsSection> get settingsSections => <SettingsSection>[
       tr('当前版本'),
       'info.circle',
       SettingsControl.action,
-      detail: trf('漫笺 {version}', {'version': manjianVersionDisplay}),
+      detail: trf('漫笺 {version}', {'version': manjianVersionInfo()}),
       button: tr('复制信息'),
     ),
     SettingsItem(
@@ -661,7 +661,7 @@ List<SettingsSection> get settingsSections => <SettingsSection>[
     ),
     SettingsItem(
       'nutstoreSyncNow',
-      tr('立刻同步'),
+      tr('立即同步坚果云'),
       'arrow.clockwise',
       SettingsControl.action,
       detail: tr('立即合并本机与远端的书库、进度、笔记和来源配置。'),

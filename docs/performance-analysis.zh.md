@@ -1,5 +1,59 @@
 # ComicNotes 性能分析
 
+## 2026-12-13 界面交互和隔离回归
+
+自动测试以读取次数、通知次数与界面状态作为断言。下面的数字来自内存数据库、模拟接口或合成文件。
+
+| 操作 | 回归要求 | 测试 |
+| --- | --- | --- |
+| 1,000 部、10,000 卷连续读取书架快照 100 次 | 首次读取后新增 SQL 书目查询 0 次，释放后重进只查 1 次。事务中的变动在提交前不可见 | [规模测试](../apps/comicnotes/test/library_scale_test.dart)、[书库分区](../apps/comicnotes/test/library_sections_test.dart) |
+| 同一校验阶段每秒上报 10 万次 | 只发送起点和 4 次更新，完成与阶段切换立即显示。进度本身不触发队列、书库或离线状态重查 | [节流测试](../packages/comicnotes_application/test/offline_verification_test.dart)、[下载队列](../apps/comicnotes/test/download_queue_panel_test.dart) |
+| 阅读器连续收到 500 次边缘事件、连续缩放、双页加载失败 | 显隐计时保持稳定，缩放不重复读取页面，失败后下一帧可以重试 | [交互规则](../packages/comicnotes_reader/test/reader_interaction_policy_test.dart)、[翻页过渡](../packages/comicnotes_reader/test/reader_turn_effects_test.dart)、[阅读器](../packages/comicnotes_reader/test/comic_reader_screen_test.dart) |
+| 漫笺账号待发送 501 条，第二批失败 | 第一批 500 条已确认，显示 1 条待确认。重试先核对云端，只补发缺少的 1 条。无法读取时显示未知状态，保留上次成功时间 | [账号测试](../apps/comicnotes/test/cloud_account_test.dart) |
+
+书架缓存只复用已提交的书目行，每次仍按当前隐私权限、书架归属和筛选条件生成视图。手动添加书目只查系列资料。同步页使用最近一次核对产生的计数，退出账号或更换目标后清除对应摘要。待发送量只针对当次交换，附件与封面计数来自同步核对，均不代表实时的完整离线队列。
+
+[设置](../apps/comicnotes/test/settings_page_test.dart)、[首页](../apps/comicnotes/test/library_home_test.dart)和[阅读器](../packages/comicnotes_reader/test/comic_reader_screen_test.dart)使用无界面的 Flutter 测试器覆盖手机、平板、桌面、放大字体及深浅主题。AppKit 通道由测试替身接收。真机触控、屏幕阅读器、持续帧率与在线网盘耗时仍需单独验收。
+
+## 2026-12-13 目录、万卷书库与远程阅读
+
+### 目录与书库
+
+[目录回归](../apps/comicnotes/test/comic_discovery_test.dart)统计扫描模型读取指定目录全部历史记录的次数，不含界面重建和单卷复核。
+
+| 操作 | 改进前 | 本轮 |
+| --- | ---: | ---: |
+| 1,002 条历史记录，按规则自动加入 48 卷 | 50 | 2 |
+| 一组 24 个来源目录，批量确认规则 | 25 | 2 |
+
+部分扫描仍须考虑本次未见的同卷候选，防止误入库。损坏记录保留原样，重试只读本地结果。[启动回归](../apps/comicnotes/test/scan_report_store_test.dart)验证其他目录可以独立恢复。
+
+[万卷基准](../apps/comicnotes/test/library_scale_test.dart)在内存 SQLite 中建立 1,000 部、每部 10 卷的合成书库。每项单独预热一次，取后续五次的中位数。下表是一次本机 Flutter 测试运行的样本。除首行外都已加载条目，搜索前已建立可见文档映射。耗时不含磁盘、封面、笔记与正文查询、界面绘制。测试按结果、顺序和读取次数判断通过。
+
+| 操作 | 中位耗时 | 检查点 |
+| --- | ---: | --- |
+| 读取 10,000 卷摘要 | 118.55 ms | 生成完整条目列表 |
+| 自定义书架筛选 | 3.09 ms | 保留单卷加入和排除，不额外读取全库 |
+| 标签与在读筛选 | 0.42 ms | 命中 100 卷 |
+| 按书名、最近添加、最近阅读排序并聚合 | 11.06 / 9.65 / 10.43 ms | 每种方式均保留 1,000 部作品 |
+| 连续输入 `Atlas 4`、`Atlas 42`、`Atlas 427` | 10.95 / 0.59 / 0.06 ms | 命中 1,000、100、10 卷，内存标签查找 9,000、900、90 次 |
+| 同词更改大小写或首尾空格，连续 100 次 | 共 0.009 ms | 复用上一次结果，标签查找 0 次 |
+
+[管理视图组件测试](../apps/comicnotes/test/library_home_test.dart)实际切换排序并调整窗口，断言无需再读整库，事务提交后显示新书名。[搜索测试](../apps/comicnotes/test/search_library_snapshot_test.dart)覆盖范围切换、退格、命中字段变化、标签独立存库和回滚。[隐私回归](../apps/comicnotes/test/privacy_surfaces_test.dart)确认只同步文档别名也会刷新可见笔记。
+
+### 阅读器与网盘
+
+- [首次打开](../packages/comicnotes_reader/test/reader_loading_lifecycle_test.dart)失败后允许重试。画面就绪才记录进度，已翻走的页面不补记。
+- [双页缓存](../packages/comicnotes_reader/test/reader_page_cache_test.dart)在 1,024 次前进和后退中周期性触发内存回收，逐次检查页数与字节预算、当前双页和销毁后的释放。双并发下，被取消但尚未结束的预览仍计入后台用量。
+- [模拟范围读取](../packages/comicnotes_sources/test/cached_range_coalescing_test.dart)使用 256 KiB 块和 1 MiB 内存缓存，先读 30 字节文件头再读完 1.25 MiB 文件。上游请求从 3 次降到 2 次，合计读取 1.25 MiB。[持久缓存](../packages/comicnotes_sources/test/persistent_range_cache_test.dart)命中的块先返回，相邻网盘请求失败或取消不影响它。
+- [断点续传](../packages/comicnotes_application/test/offline_resume_test.dart)分段计算原格式摘要，逐块核对末尾短块及已有断点。以上通过内存、临时文件和模拟来源验证，未测真实网盘延迟、整机峰值内存或设备帧率。
+
+### 回归范围
+
+应用全量测试通过 2,667 项，其中包含用锁定版本的本地 QuickJS 动态库执行的 10 项脚本回归。另有 5 项需要授权开关的测试，单独启用后均通过，使用模拟回调。受影响的 9 个基础包共通过 1,177 项测试，应用和这 9 个包的静态分析通过。
+
+[本机替换流程](development.md#维护者-mac-的原位替换)完成 macOS 通用 Release 构建校验。安装及发布工具共通过 50 项测试，其中原位交换使用临时应用包和真实 macOS 目录交换，个人签名及凭据使用模拟数据。验证未执行日常安装。
+
 ## 2026-12-12 书库、搜索和阅读
 
 在本机用合成书库、临时压缩包和回环 HTTP 服务验证。表中时间只覆盖书架数据库操作，未计入界面重绘或磁盘同步，读取字节数只计算打开文档时的数据源请求。

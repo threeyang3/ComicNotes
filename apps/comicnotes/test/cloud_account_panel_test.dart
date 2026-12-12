@@ -30,6 +30,8 @@ const _other = (
 
 class _Account extends ChangeNotifier implements CloudAccount {
   @override
+  CloudSyncReport? syncReport;
+  @override
   String? username;
   @override
   bool get signedIn => username != null;
@@ -193,6 +195,12 @@ class _Account extends ChangeNotifier implements CloudAccount {
   @override
   Future<void> syncNow() async {
     lastSync = DateTime(2026, 12, 12, 17, 42);
+    syncReport = const CloudSyncReport(
+      phase: CloudSyncPhase.complete,
+      total: 2,
+      sent: 2,
+      merged: 1,
+    );
     notifyListeners();
   }
 
@@ -315,6 +323,7 @@ void main() {
       await tap('自动同步阅读进度');
       expect(account.autoSync, isTrue);
       await tap('立即同步');
+      expect(find.text('上次同步发送 2 条，本机更新 1 条'), findsOneWidget);
       expect(find.text('上次成功：2026-12-12 17:42'), findsOneWidget);
       await tap('退出本机登录');
       expect(account.signedIn, isFalse);

@@ -138,7 +138,7 @@ class _ControlledData implements RandomAccessDataSource {
 class FaultFiles extends OfflineFiles {
   FaultFiles(super.root, {super.resolveLocation});
   String fault = '';
-  Future<void> Function()? afterMove, beforeWrite;
+  Future<void> Function()? afterMove, beforeWrite, beforeRead;
   @override
   Future<OfflineWriter> create(String relative) async {
     final writer = await super.create(relative);
@@ -162,6 +162,7 @@ class FaultFiles extends OfflineFiles {
     String relative, {
     int chunkSize = 1024 * 1024,
   }) async* {
+    await beforeRead?.call();
     if (fault == 'digest') {
       final file = File(await path(relative));
       final handle = await file.open(mode: FileMode.append);
@@ -221,8 +222,15 @@ class _FaultWriter extends OfflineWriter {
 class FaultStore extends SqliteOfflineStore {
   FaultStore(super.db);
   bool failPublish = false, failDelete = false;
+  int summaryReads = 0;
   final transferCheckpoints = <int>[];
   void Function()? committed;
+
+  @override
+  OfflineStatus? summary(DocumentId id) {
+    summaryReads++;
+    return super.summary(id);
+  }
 
   @override
   void save(OfflineOperation o) {
@@ -880,11 +888,104 @@ void main() {
       },
     );
   }
+  test(
+    'verification reports actual counts without library invalidations',
+    () async {
+      final progress = <OfflineVerificationProgress>[];
+      final model = f.coordinator;
+      final id = f.entry.document.id;
+      var verifyingChanges = 0;
+      final lifecycle = model.changes.listen((_) {
+        if (model.status(id)?.phase == OfflinePhase.verifying) {
+          verifyingChanges++;
+        }
+      });
+      addTearDown(lifecycle.cancel);
+      final samples = model.verificationChanges.listen((event) {
+        expect(model.verificationProgress, same(event));
+        progress.add(event);
+      });
+      addTearDown(samples.cancel);
+      final result = await f.download();
+      expect(result.phase, OfflinePhase.completed);
+      expect(verifyingChanges, 1);
+      expect(
+        progress.map((event) => event.operationId),
+        everyElement(result.id),
+      );
+      final file = progress.where(
+        (e) => e.stage == OfflineVerificationStage.file,
+      );
+      expect(file.first.completed, 0);
+      expect(file.last.completed, f.remote.bytes.length);
+      expect(file.last.total, f.remote.bytes.length);
+      final pages = progress.where(
+        (e) => e.stage == OfflineVerificationStage.pages,
+      );
+      expect(pages.first.total, isNull);
+      expect(pages.where((e) => e.total != null).first.completed, 0);
+      expect(pages.last.completed, f.entry.document.pageCount);
+      expect(pages.last.total, f.entry.document.pageCount);
+      expect(progress.last.stage, OfflineVerificationStage.source);
+      expect(model.verificationProgress, isNull);
+    },
+  );
+  test(
+    'cancellation from a page sample prevents publication and resets on retry',
+    () async {
+      final model = f.coordinator;
+      final id = f.entry.document.id;
+      final samples = model.verificationChanges.listen((event) {
+        if (event.stage == OfflineVerificationStage.pages &&
+            event.total != null) {
+          model.cancel(id);
+        }
+      });
+      final cancelled = await f.download();
+      await samples.cancel();
+      expect(cancelled.phase, OfflinePhase.cancelled);
+      expect(model.verificationProgress, isNull);
+      expect(await f.files.length(cancelled.staging), isNull);
+      expect(await f.files.length(cancelled.target), isNull);
+      final firstRetry = model.verificationChanges.first;
+      final retry = await f.download();
+      expect(retry.phase, OfflinePhase.completed);
+      expect(retry.id, isNot(cancelled.id));
+      expect((await firstRetry).operationId, retry.id);
+      expect((await firstRetry).completed, 0);
+    },
+  );
+  test(
+    'a new revision after checking the last page prevents publication',
+    () async {
+      final changes = f.coordinator.verificationChanges.listen((sample) {
+        if (sample.stage == OfflineVerificationStage.source) {
+          f.remote.revision = 'changed';
+        }
+      });
+      addTearDown(changes.cancel);
+      final result = await f.download();
+      expect(result.phase, OfflinePhase.failed);
+      expect(result.error, 'versionChanged');
+      expect(f.coordinator.verificationProgress, isNull);
+      expect(await f.files.length(result.target), isNull);
+    },
+  );
   test('O05 SHA readback detects changed disk bytes', () async {
     f.files.fault = 'digest';
+    final samples = <OfflineVerificationProgress>[];
+    final changes = f.coordinator.verificationChanges.listen(samples.add);
+    addTearDown(changes.cancel);
     final result = await f.download();
     expect(result.phase, OfflinePhase.failed);
     expect(result.error, 'digestMismatch');
+    expect(samples, isNotEmpty);
+    expect(
+      samples.every((e) => e.stage == OfflineVerificationStage.file),
+      isTrue,
+    );
+    expect(samples.last.fraction, lessThan(1));
+    expect(f.coordinator.verificationProgress, isNull);
     expect(f.documents.replicasForDocument(f.entry.document.id), hasLength(1));
   });
   for (final change in ['pageCount', 'fingerprint', 'pageMap']) {

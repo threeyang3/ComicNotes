@@ -57,6 +57,31 @@ void main() {
     expect(store.roots.single.status, partial.status);
   });
 
+  test('a malformed report does not prevent recovery of other directories', () {
+    final db = sqlite3.openInMemory();
+    addTearDown(db.dispose);
+    migrateComicNotesDatabase(db);
+    final store = DiscoveryStore(db);
+    final damaged = store.add('source', 'damaged', 'Damaged');
+    final valid = store.add('source', 'valid', 'Valid');
+    store.beginScan(damaged.id);
+    store.beginScan(valid.id);
+    db.execute('UPDATE comic_scan_reports SET data=? WHERE root_id=?', [
+      '{broken',
+      damaged.id,
+    ]);
+
+    final reopened = DiscoveryStore(db);
+    expect(reopened.scanReport(valid.id)!.outcome, ScanOutcome.interrupted);
+    expect(() => reopened.beginScan(damaged.id), throwsFormatException);
+    expect(
+      db.select('SELECT data FROM comic_scan_reports WHERE root_id=?', [
+        damaged.id,
+      ]).single['data'],
+      '{broken',
+    );
+  });
+
   test(
     'reopen recovers interrupted work and preserves complete scan time',
     () async {

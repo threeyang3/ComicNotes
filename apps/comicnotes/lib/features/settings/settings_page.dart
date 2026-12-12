@@ -62,6 +62,7 @@ class SettingsPage extends StatefulWidget {
     this.onBaiduUpload,
     this.onNutstoreSync,
     this.onNutstoreSyncNow,
+    this.canSyncNutstore,
     this.onAgentSettings,
     this.onLocalStorage,
     this.onPrivacySpace,
@@ -96,6 +97,7 @@ class SettingsPage extends StatefulWidget {
       onOpdsConnections;
   final VoidCallback? onLightNovelModule, onKindle;
   final VoidCallback? onThirdPartyLicenses, onUserGuide, onGuideWebsite;
+  final bool Function()? canSyncNutstore;
   final ReadSettingsStatuses? readStatuses;
   final Listenable? statusChanges;
   final SettingsCategory? initialCategory;
@@ -112,30 +114,32 @@ class _SettingsPageState extends State<SettingsPage>
   double? _brightnessDraft;
   SettingsMutations get settings =>
       SettingsMutations(widget.appPreferences, widget.readerPreferences);
-  Map<String, VoidCallback?> get actions => {
-    'accounts': widget.onAccounts,
-    'bangumi': widget.onBangumi,
-    'deeplSettings': widget.onDeepLSettings,
-    'aiTranslationSettings': widget.onAiTranslationSettings,
-    'opdsConnections': widget.onOpdsConnections,
-    'kindle': widget.onKindle,
-    'manjianAccount': widget.onManjianAccount,
-    'icloudDriveSync': widget.onICloudDriveSync,
-    'baiduUpload': widget.onBaiduUpload,
-    'nutstoreSync': widget.onNutstoreSync,
-    'nutstoreSyncNow': widget.onNutstoreSyncNow,
-    'agentSettings': widget.onAgentSettings,
-    'localStorage': widget.onLocalStorage,
-    'privacySpace': widget.onPrivacySpace,
-    'libraryFolders': widget.onLibraryFolders,
-    'lightNovelModule': widget.onLightNovelModule,
-    'fileAssociations': widget.onFileAssociations,
-    'backup': widget.onBackup,
-    'notes': widget.onNotes,
-    'appVersion': _copyVersionInfo,
-    'thirdPartyLicenses': widget.onThirdPartyLicenses,
-    'userGuide': widget.onUserGuide,
-    'guideWebsite': widget.onGuideWebsite,
+  VoidCallback? _actionFor(String id) => switch (id) {
+    'accounts' => widget.onAccounts,
+    'bangumi' => widget.onBangumi,
+    'deeplSettings' => widget.onDeepLSettings,
+    'aiTranslationSettings' => widget.onAiTranslationSettings,
+    'opdsConnections' => widget.onOpdsConnections,
+    'kindle' => widget.onKindle,
+    'manjianAccount' => widget.onManjianAccount,
+    'icloudDriveSync' => widget.onICloudDriveSync,
+    'baiduUpload' => widget.onBaiduUpload,
+    'nutstoreSync' => widget.onNutstoreSync,
+    'nutstoreSyncNow' =>
+      widget.canSyncNutstore?.call() == false ? null : widget.onNutstoreSyncNow,
+    'agentSettings' => widget.onAgentSettings,
+    'localStorage' => widget.onLocalStorage,
+    'privacySpace' => widget.onPrivacySpace,
+    'libraryFolders' => widget.onLibraryFolders,
+    'lightNovelModule' => widget.onLightNovelModule,
+    'fileAssociations' => widget.onFileAssociations,
+    'backup' => widget.onBackup,
+    'notes' => widget.onNotes,
+    'appVersion' => _copyVersionInfo,
+    'thirdPartyLicenses' => widget.onThirdPartyLicenses,
+    'userGuide' => widget.onUserGuide,
+    'guideWebsite' => widget.onGuideWebsite,
+    _ => null,
   };
 
   Future<void> _copyVersionInfo() async {
@@ -237,13 +241,8 @@ class _SettingsPageState extends State<SettingsPage>
               return false;
             }
             if (item.control == SettingsControl.action &&
-                actions[item.id] == null &&
-                !const {
-                  'accounts',
-                  'backup',
-                  'notes',
-                  'nutstoreSyncNow',
-                }.contains(item.id)) {
+                _actionFor(item.id) == null &&
+                !const {'accounts', 'backup', 'notes'}.contains(item.id)) {
               return false;
             }
             return query.isEmpty ||
@@ -853,7 +852,7 @@ class _SettingsPageState extends State<SettingsPage>
     final touch = CNTheme.usesTouchLayout(context);
     final palette = CNPalette.of(context);
     if (item.control == SettingsControl.action) {
-      final callback = actions[item.id];
+      final callback = _actionFor(item.id);
       final inline =
           statuses?.length == 1 &&
               statuses!.single.label == null &&

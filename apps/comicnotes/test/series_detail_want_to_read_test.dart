@@ -1,6 +1,9 @@
+import 'package:comicnotes/features/library/series_backdrop.dart';
 import 'package:comicnotes/features/library/series_detail_header.dart';
+import 'package:comicnotes/features/library/series_portrait_dock.dart';
 import 'package:comicnotes_core/comicnotes_core.dart';
 import 'package:comicnotes_design/comicnotes_design.dart';
+import 'package:comicnotes_l10n/comicnotes_l10n.dart';
 import 'package:comicnotes_library/comicnotes_library.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -8,6 +11,85 @@ import 'package:flutter_test/flutter_test.dart';
 import 'fixtures/library_navigation.dart';
 
 void main() {
+  testWidgets('banner shows a next volume even without a page cursor', (
+    tester,
+  ) async {
+    _viewport(tester, 960);
+    final summary = _summary();
+    final book = summary.documents.single;
+    final next = LibraryEntry(
+      series: book.series,
+      publication: book.publication,
+      document: book.document,
+    );
+    var reads = 0;
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: CNTheme.dark(),
+        home: Scaffold(
+          body: SeriesDetailHeader(
+            summary: summary,
+            layout: SeriesReadingLayout.horizontal,
+            readingActionLabel: '阅读下一卷',
+            readingPositionLabel: '下一卷 · 第 3 卷 · 缺第 2 卷',
+            readingTarget: next,
+            onContinue: () => reads++,
+          ),
+        ),
+      ),
+    );
+    final position = find.text('下一卷 · 第 3 卷 · 缺第 2 卷');
+    expect(position.hitTestable(), findsOneWidget);
+    expect(find.byType(CNProgressBar), findsNothing);
+    await tester.tap(position);
+    expect(reads, 1);
+  });
+
+  testWidgets(
+    'narrow Japanese poster dock uses a single actionable note count at 2x',
+    (tester) async {
+      _viewport(tester, 320);
+      final language = AppLocale.current;
+      addTearDown(() => AppLocale.current = language);
+      AppLocale.current = AppLanguage.ja;
+      var reads = 0, notes = 0;
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: CNTheme.dark(),
+          home: Scaffold(
+            body: MediaQuery(
+              data: const MediaQueryData(textScaler: TextScaler.linear(2)),
+              child: SeriesPortraitDock(
+                primaryLabel: tr('阅读下一卷'),
+                onPrimary: () => reads++,
+                onNotes: () => notes++,
+                onToggleWantToRead: () {},
+                buildShelves: (_) => [],
+                buildReadingMenu: (_) => [],
+                buildArtworkMenu: (_) => [],
+                noteCount: 12,
+              ),
+            ),
+          ),
+        ),
+      );
+      final note = find.byTooltip(tr('写感受或记笔记'));
+      expect(note, findsOneWidget);
+      expect(
+        find.descendant(
+          of: note,
+          matching: find.text(trf('{count} 条', {'count': 12})),
+        ),
+        findsOneWidget,
+      );
+      await tester.tap(find.widgetWithText(FilledButton, '次の巻を読む'));
+      await tester.tap(note);
+      expect((reads, notes), (1, 1));
+      expect(tester.takeException(), isNull);
+    },
+    variant: TargetPlatformVariant.only(TargetPlatform.macOS),
+  );
+
   for (final dark in [false, true]) {
     for (final narrow in [false, true]) {
       testWidgets(

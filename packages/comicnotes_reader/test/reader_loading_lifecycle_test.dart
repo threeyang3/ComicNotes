@@ -85,6 +85,8 @@ void main() {
       late StateSetter update;
       var revision = 0;
       final frames = <int>[];
+      final progress = <(int, bool)>[];
+      final positions = <(int, bool, int?)>[];
       await tester.pumpWidget(
         MaterialApp(
           home: StatefulBuilder(
@@ -94,6 +96,11 @@ void main() {
                 document: book,
                 title: 'Reader $revision',
                 preferences: ReaderPreferences(layout: layout),
+                showOpeningIndicator: true,
+                onCancelOpening: () {},
+                onProgressChanged: (page, done) => progress.add((page, done)),
+                onReadingPositionChanged: (page, done, half) =>
+                    positions.add((page, done, half)),
                 onPageFrameReady: (sample) => frames.add(sample.page),
               );
             },
@@ -103,6 +110,9 @@ void main() {
       await tester.pumpAndSettle();
       expect(book.attempts, 1);
       expect(frames, isEmpty);
+      expect(find.byType(ReaderOpeningIndicator), findsNothing);
+      expect(progress, isEmpty);
+      expect(positions, isEmpty);
       expect(find.widgetWithText(TextButton, '重试'), findsOneWidget);
       for (var change = 0; change < 3; change++) {
         update(() => revision++);
@@ -116,6 +126,8 @@ void main() {
       await tester.pumpAndSettle();
       expect(book.attempts, 2);
       expect(frames, isEmpty);
+      expect(progress, isEmpty);
+      expect(positions, isEmpty);
       expect(find.text('网站图片加载超时，请重试。'), findsOneWidget);
       expect(find.widgetWithText(TextButton, '重试'), findsOneWidget);
       expect(tester.takeException(), isNull);
@@ -125,14 +137,49 @@ void main() {
       await tester.pump();
       await _decodeImages(tester);
       await tester.pumpAndSettle();
+      update(() => revision++);
+      await tester.pumpAndSettle();
       expect(book.attempts, 3);
       expect(frames, [0]);
+      expect(progress, [(0, true)]);
+      expect(positions, [(0, true, null)]);
       expect(find.widgetWithText(TextButton, '重试'), findsNothing);
       expect(tester.takeException(), isNull);
       await tester.pumpWidget(const SizedBox.shrink());
       await tester.pumpAndSettle();
     });
   }
+
+  testWidgets('leaving a failed opening only records the destination once', (
+    tester,
+  ) async {
+    tester.view.physicalSize = const Size(1280, 900);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    final positions = <(int, bool)>[];
+    await tester.pumpWidget(
+      MaterialApp(
+        home: ComicReaderScreen(
+          document: _FlakyDocument(pageCount: 2),
+          preferences: const ReaderPreferences(turnEffect: 'none'),
+          showOpeningIndicator: true,
+          onCancelOpening: () {},
+          onReadingPositionChanged: (page, done, _) =>
+              positions.add((page, done)),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(find.widgetWithText(TextButton, '重试'), findsOneWidget);
+    expect(positions, isEmpty);
+    await tester.tap(find.byTooltip('下一页'));
+    await tester.pumpAndSettle();
+    await _decodeImages(tester);
+    await tester.pumpAndSettle();
+    expect(positions, [(1, true)]);
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
 
   testWidgets(
     'cancelable continuous opening mounts only its first page until ready',
@@ -415,13 +462,15 @@ class _DelayedDocument implements ComicDocument {
 }
 
 class _FlakyDocument extends _DelayedDocument {
+  _FlakyDocument({this.pageCount = 1});
   var attempts = 0;
 
   @override
-  int get pageCount => 1;
+  final int pageCount;
 
   @override
   Future<Uint8List> readPage(int index) async {
+    if (index != 0) return _bytes;
     if (++attempts == 1) throw StateError('Temporary read failure');
     if (attempts == 2) throw const ComicPageUnavailable('网站图片加载超时，请重试。');
     return _bytes;

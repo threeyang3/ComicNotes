@@ -196,6 +196,7 @@ class PayloadTests(unittest.TestCase):
                 target = source / 'apps/comicnotes/build/macos/Build/Products/Release/comicnotes.app'
                 shutil.copytree(self.app, target)
             elif argv[:3] == ['/fake/flutter', 'build', 'macos']:
+                self.assertIn('--dart-define=MANJIAN_REVISION=' + 'a' * 40, argv)
                 xcconfig = Path(kwargs['env']['XCODE_XCCONFIG_FILE']).read_text()
                 self.assertIn('CODE_SIGN_INJECT_BASE_ENTITLEMENTS = NO\n', xcconfig)
             elif argv[0] == '/usr/bin/ditto':

@@ -84,7 +84,19 @@ class DiscoveryStore {
     for (final row in db.select(
       'SELECT root_id, data FROM comic_scan_reports',
     )) {
-      final report = _decodeReport(row['data'] as String);
+      final ScanReport report;
+      try {
+        report = _decodeReport(row['data'] as String);
+      } catch (error) {
+        // Keep unreadable history intact. Opening that directory reports
+        // the error, while other directories can still recover at startup.
+        if (error is! FormatException &&
+            error is! TypeError &&
+            error is! ArgumentError) {
+          rethrow;
+        }
+        continue;
+      }
       if (report.outcome != ScanOutcome.running && !report.followUpPending) {
         continue;
       }
@@ -152,8 +164,10 @@ class DiscoveryStore {
       baseline: lastCompleteAt == null,
       lastCompleteAt: lastCompleteAt,
     );
-    saveScanReport(root, report);
-    status(root, _scanning);
+    _writeScanBatch(() {
+      saveScanReport(root, report);
+      status(root, _scanning);
+    });
     return report;
   }
 
@@ -166,13 +180,17 @@ class DiscoveryStore {
     String root,
     ScanReport report,
     Iterable<Map<String, dynamic>> items,
-  ) {
+  ) => _writeScanBatch(() {
+    for (final item in items) {
+      saveItem(root, item);
+    }
+    saveScanReport(root, report);
+  });
+
+  void _writeScanBatch(void Function() write) {
     db.execute('SAVEPOINT comic_scan_batch');
     try {
-      for (final item in items) {
-        saveItem(root, item);
-      }
-      saveScanReport(root, report);
+      write();
       db.execute('RELEASE SAVEPOINT comic_scan_batch');
     } catch (_) {
       db.execute('ROLLBACK TO SAVEPOINT comic_scan_batch');

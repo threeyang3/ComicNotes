@@ -503,6 +503,8 @@ void main() {
       api.remote = peer.exportRows(_session.accountId);
       await account.syncNow();
       expect(account.revision, 1);
+      expect(account.syncReport!.merged, 1);
+      expect(account.syncReport!.sent, 1);
       expect(account.lastSync, isNotNull);
       expect(api.writes.single, hasLength(1));
       expect(
@@ -518,6 +520,56 @@ void main() {
       expect(account.error, contains('过期'));
       expect(credentials.entries, isEmpty);
       expect(library.catalog.readDocumentProgress(), hasLength(2));
+    },
+  );
+
+  test(
+    'only acknowledged batches advance progress and retries compare again',
+    () async {
+      final many = _Many();
+      addTearDown(many.privacy.dispose);
+      library = many;
+      final account = model();
+      await account.signIn('reader', 'sample-password');
+      final pending = <int?>[];
+      account.addListener(() {
+        final report = account.syncReport;
+        if (report?.phase == CloudSyncPhase.sending) {
+          pending.add(report!.remaining);
+        }
+      });
+      api.onWrite = () {
+        if (api.writes.length == 2) api.writeError = 'unavailable';
+      };
+      await account.syncNow();
+      expect(pending, [501, 1]);
+      final failure = account.syncReport!;
+      expect(failure.phase, CloudSyncPhase.failed);
+      expect(failure.sent, 500);
+      expect(failure.remaining, 1);
+      expect(failure.fraction, 500 / 501);
+      expect(failure.summary, '上次同步有 1 条进度未确认');
+      expect(account.lastSync, isNull);
+      api.onWrite = null;
+      api.writeError = null;
+      api.remote = api.writes.first;
+      await account.syncNow();
+      final success = account.syncReport!;
+      expect(success.phase, CloudSyncPhase.complete);
+      expect(success.total, 1);
+      expect(success.sent, 1);
+      expect(success.remaining, 0);
+      expect(api.writes.last, hasLength(1));
+      final last = account.lastSync;
+      expect(last, isNotNull);
+      api.readError = 'unavailable';
+      await account.syncNow();
+      expect(account.syncReport!.phase, CloudSyncPhase.failed);
+      expect(account.syncReport!.remaining, isNull);
+      expect(account.lastSync, last);
+      await account.signOut();
+      expect(account.syncReport, isNull);
+      expect(account.lastSync, isNull);
     },
   );
 
@@ -806,6 +858,7 @@ void main() {
       final account = model();
       await account.signIn('reader', 'sample-password');
       if (mode != 'manual') await account.setAutoSync(true);
+      final previousSync = account.lastSync;
       addCloudBook(library, 'one', readAt: DateTime.utc(2024));
       final gate = api.waitForRead = Completer<void>();
       if (mode == 'automatic') {
@@ -821,10 +874,13 @@ void main() {
       expect(account.error, isNull);
       expect(api.writes, hasLength(mode == 'automatic' ? 0 : 1));
       if (mode == 'automatic') {
+        expect(account.syncReport?.phase, CloudSyncPhase.paused);
+        expect(account.lastSync, previousSync);
         account.setPollingPaused(false);
         await tester.pump(Duration.zero);
         expect(api.writes, hasLength(1));
       }
+      expect(account.syncReport?.phase, CloudSyncPhase.complete);
       await account.setAutoSync(false);
     });
   }

@@ -4,36 +4,106 @@ import 'package:comicnotes_library/comicnotes_library.dart';
 import '../library/publication_names.dart';
 
 typedef BookSearchHit = ({LibraryEntry entry, String? detail});
+typedef LibraryMatches = ({
+  List<BookSearchHit> books,
+  Set<DocumentId> noteSources,
+});
+const LibraryMatches _empty = (books: [], noteSources: {});
 
 List<LibraryEntry> searchLibraryEntries(
   Iterable<LibraryEntry> entries,
   String text, {
   Map<String, Set<String>> tagsBySeries = const {},
-}) => matchLibrary(
+}) => _match(
   entries,
-  text,
-  tagsBySeries: tagsBySeries,
+  text.trim().toLowerCase(),
+  tagsBySeries,
   books: true,
   noteSources: false,
 ).books.map((hit) => hit.entry).toList();
 
-/// Search only the caller's visible snapshot. A note inherits matches on the
-/// work and volume titles, never its author's name, tags or file metadata.
-({List<BookSearchHit> books, Set<DocumentId> noteSources}) matchLibrary(
+/// One visible snapshot, with exactly one entry per document. Retain only
+/// the most recent matches, never a history of queries or open documents.
+class LibrarySearch {
+  LibrarySearch(
+    this._entries, {
+    Map<String, Set<String>> tagsBySeries = const {},
+  }) : _tags = tagsBySeries;
+
+  final Map<DocumentId, LibraryEntry> _entries;
+  final Map<String, Set<String>> _tags;
+  String _query = '';
+  LibraryMatches _last = _empty;
+  bool _hasBooks = false, _hasSources = false;
+
+  void clear() {
+    _query = '';
+    _last = _empty;
+    _hasBooks = _hasSources = false;
+  }
+
+  LibraryMatches match(
+    String text, {
+    required bool books,
+    required bool noteSources,
+  }) {
+    final query = text.trim().toLowerCase();
+    if (query.isEmpty) {
+      clear();
+      return _empty;
+    }
+    if (!books && !noteSources) return _empty;
+    if (_query == query &&
+        (!books || _hasBooks) &&
+        (!noteSources || _hasSources)) {
+      return (
+        books: books ? _last.books : const [],
+        noteSources: noteSources ? _last.noteSources : const {},
+      );
+    }
+
+    // A longer literal containing the old one cannot match a previously
+    // excluded field. Recheck the fields to update the displayed excerpt.
+    final narrower = _query.isNotEmpty && query.contains(_query);
+    final useSources = !books && narrower && _hasSources;
+    final useBooks = narrower && _hasBooks;
+    final candidates = useSources
+        ? _last.noteSources.map((id) => _entries[id]!)
+        : useBooks
+        ? _last.books.map((hit) => hit.entry)
+        : _entries.values;
+    final result = _match(
+      candidates,
+      query,
+      _tags,
+      books: books,
+      noteSources: noteSources,
+      ordered: useBooks,
+    );
+    _last = result;
+    _query = query;
+    _hasBooks = books;
+    _hasSources = noteSources;
+    return result;
+  }
+}
+
+/// A note inherits matches on the work and volume titles, never its author's
+/// name, tags or file metadata.
+LibraryMatches _match(
   Iterable<LibraryEntry> entries,
-  String text, {
-  required Map<String, Set<String>> tagsBySeries,
+  String query,
+  Map<String, Set<String>> tagsBySeries, {
   required bool books,
   required bool noteSources,
+  bool ordered = false,
 }) {
-  final query = text.trim().toLowerCase();
-  if (query.isEmpty || (!books && !noteSources)) {
-    return (books: const [], noteSources: const {});
-  }
+  if (query.isEmpty) return _empty;
   bool matches(String? value) => value?.toLowerCase().contains(query) ?? false;
 
   final sources = <DocumentId>{};
   final found = <DocumentId, ({String title, BookSearchHit hit})>{};
+  final hits = <BookSearchHit>[];
   for (final entry in entries) {
     final id = entry.document.id;
     final series = entry.series;
@@ -41,18 +111,23 @@ List<LibraryEntry> searchLibraryEntries(
     final sourceMatch =
         title.contains(query) || matches(entry.publication.title);
     if (noteSources && sourceMatch) sources.add(id);
-    if (!books || found.containsKey(id)) continue;
-    // Retain the matching field when it isn't already visible in the row.
+    if (!books || (!ordered && found.containsKey(id))) continue;
     String? detail;
     if (!sourceMatch && !matches(series.author) && !matches(entry.edition)) {
       detail = _otherMatch(entry, matches, tagsBySeries);
       if (detail == null) continue;
     }
-    found[id] = (title: title, hit: (entry: entry, detail: detail));
+    final hit = (entry: entry, detail: detail);
+    if (ordered) {
+      // These candidates were already deduplicated and sorted.
+      hits.add(hit);
+    } else {
+      found[id] = (title: title, hit: hit);
+    }
   }
-
-  final sorted = found.values.toList()
-    ..sort((a, b) {
+  if (found.isNotEmpty) {
+    final sorted = found.values.toList();
+    sorted.sort((a, b) {
       final series = a.title.compareTo(b.title);
       if (series != 0) return series;
       final left = a.hit.entry.publication, right = b.hit.entry.publication;
@@ -65,7 +140,9 @@ List<LibraryEntry> searchLibraryEntries(
               b.hit.entry.document.id.value,
             );
     });
-  return (books: [for (final match in sorted) match.hit], noteSources: sources);
+    hits.addAll(sorted.map((match) => match.hit));
+  }
+  return (books: hits, noteSources: sources);
 }
 
 String? _otherMatch(
@@ -80,6 +157,11 @@ String? _otherMatch(
   if (matches(entry.document.title)) return entry.document.title;
   final tag = tagsBySeries[entry.series.id.value]?.where(matches).firstOrNull;
   if (tag != null) return tag;
+  // A stored filename is also the default full name, already checked above.
+  if (entry.publication.fullTitle == null &&
+      entry.document.originalFilename?.trim().isNotEmpty == true) {
+    return null;
+  }
   // The fallback can decode multiple paths. Derive it only as a last resort.
   final fullName = publicationFullName(entry);
   return matches(fullName) ? fullName : null;

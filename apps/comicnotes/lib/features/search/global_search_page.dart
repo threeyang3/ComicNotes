@@ -2,7 +2,6 @@ import 'dart:async';
 
 import 'package:comicnotes_annotations/comicnotes_annotations.dart';
 import 'package:comicnotes_core/comicnotes_core.dart';
-import 'package:comicnotes_database/comicnotes_database.dart';
 import 'package:comicnotes_design/comicnotes_design.dart';
 import 'package:comicnotes_l10n/comicnotes_l10n.dart';
 import 'package:comicnotes_library/comicnotes_library.dart';
@@ -13,14 +12,15 @@ import 'package:flutter/services.dart';
 
 import '../covers/comic_cover.dart';
 import '../covers/cover_cache.dart';
+import '../discovery/discovery_store.dart';
 import '../library/edition_tags.dart';
 import '../notes/note_editor.dart' show noteTitle;
 import '../notes/note_sources.dart' show notePageLabel;
-import '../notes/note_workspace_sources.dart' show annotationVisibilityFor;
 import '../privacy/privacy_space_controller.dart';
 import 'content_search_store.dart';
 import 'global_search_controller.dart';
 import 'library_search.dart';
+import 'search_library_snapshot.dart';
 import 'search_result_row.dart';
 
 export 'global_search_controller.dart';
@@ -84,7 +84,7 @@ class GlobalSearchPage extends StatefulWidget {
     this.contentSearch,
     this.onOpenContent,
     this.covers,
-    this.tagsBySeries = const {},
+    this.metadata,
     this.embedded = false,
     this.pageTools,
     this.privacy,
@@ -94,7 +94,7 @@ class GlobalSearchPage extends StatefulWidget {
   final AnnotationStore store;
   final GlobalSearchController controller;
   final CoverCache? covers;
-  final Map<String, Set<String>> tagsBySeries;
+  final DiscoveryStore? metadata;
   final Future<void> Function(LibraryEntry) onOpenBook;
   final Future<void> Function(Annotation) onOpenNote;
   final ContentSearchStore? contentSearch;
@@ -127,12 +127,9 @@ class _GlobalSearchPageState extends State<GlobalSearchPage> {
   final _noteHeading = GlobalKey();
   final _contentHeading = GlobalKey();
   Timer? _debounce;
-  Map<DocumentId, LibraryEntry> _entries = {};
-  AnnotationVisibility _noteVisibility = const AnnotationVisibility(
-    hideAll: true,
-  );
-  LibraryBrowseObserver? _catalogObserver;
-  int? _entriesRevision;
+  late SearchLibrarySnapshot _snapshot;
+  Map<DocumentId, LibraryEntry> get _entries => _snapshot.entries;
+  AnnotationVisibility get _noteVisibility => _snapshot.visibility;
   Map<String, String> _validDocuments = const {};
   bool _identitiesDirty = true;
   bool _routeCurrent = true, _reloadOnReturn = false;
@@ -181,29 +178,26 @@ class _GlobalSearchPageState extends State<GlobalSearchPage> {
       oldWidget.privacy?.removeListener(_privacyChanged);
       widget.privacy?.addListener(_privacyChanged);
     }
-    if (oldWidget.catalog != widget.catalog) _observeCatalog();
     if (oldWidget.catalog != widget.catalog ||
         oldWidget.store != widget.store ||
+        oldWidget.metadata != widget.metadata ||
         oldWidget.privacy != widget.privacy ||
         oldWidget.contentSearch != widget.contentSearch) {
+      _snapshot.dispose();
+      _observeCatalog();
       _clearSnapshot();
     }
     _reload();
   }
 
   void _observeCatalog() {
-    _catalogObserver?.dispose();
-    final catalog = widget.catalog;
-    _catalogObserver = catalog is SqliteLibraryCatalog
-        ? catalog.observeBrowseChanges(_catalogChanged)
-        : null;
-  }
-
-  void _catalogChanged() {
-    if (!mounted || _entriesRevision == _catalogObserver?.entriesRevision) {
-      return;
-    }
-    _reload();
+    _snapshot = SearchLibrarySnapshot(
+      catalog: widget.catalog,
+      store: widget.store,
+      privacy: widget.privacy,
+      metadata: widget.metadata,
+      onChanged: _reload,
+    );
   }
 
   void _privacyChanged() {
@@ -212,11 +206,9 @@ class _GlobalSearchPageState extends State<GlobalSearchPage> {
   }
 
   void _clearSnapshot() {
-    _entriesRevision = null;
     // Drop cached rows immediately, including when a reader covers this page.
-    _entries = {};
+    _snapshot.clear();
     _validDocuments = const {};
-    _noteVisibility = const AnnotationVisibility(hideAll: true);
     _identitiesDirty = true;
     _books = [];
     _notes = [];
@@ -224,32 +216,6 @@ class _GlobalSearchPageState extends State<GlobalSearchPage> {
     _contentResults = const ContentSearchResults(0, []);
     _coverage = null;
     _contentError = null;
-  }
-
-  void _refreshEntries() {
-    final observer = _catalogObserver;
-    if (observer?.transactionActive == true) {
-      // An open transaction may be rolled back. Keep the last committed view.
-      observer!.requestNotificationAfterTransaction();
-      return;
-    }
-    if (observer != null && _entriesRevision == observer.entriesRevision) {
-      return;
-    }
-    final entries = widget.catalog.browseEntries;
-    _entries = {
-      for (final entry in entries)
-        if (widget.privacy?.isPrivate(entry.series.id) != true)
-          entry.document.id: entry,
-    };
-    _noteVisibility = annotationVisibilityFor(
-      widget.privacy,
-      widget.catalog,
-      widget.store,
-      entries: entries,
-    );
-    _entriesRevision = observer?.entriesRevision;
-    _identitiesDirty = true;
   }
 
   Map<String, String> _contentIdentities() {
@@ -308,10 +274,10 @@ class _GlobalSearchPageState extends State<GlobalSearchPage> {
     final scope = widget.controller.scope;
     final onlyContent = scope == GlobalSearchScope.content;
     final index = widget.contentSearch;
-    final searchBooks =
-        turned == null &&
+    final showBooks =
         query.isNotEmpty &&
         (scope == GlobalSearchScope.all || scope == GlobalSearchScope.library);
+    final searchBooks = turned == null && showBooks;
     final searchNotes =
         (turned == null || turned == GlobalSearchScope.notes) &&
         query.isNotEmpty &&
@@ -321,11 +287,13 @@ class _GlobalSearchPageState extends State<GlobalSearchPage> {
         index != null &&
         (onlyContent || (scope == GlobalSearchScope.all && query.isNotEmpty));
     try {
-      if (searchBooks || searchNotes || searchContent) _refreshEntries();
-      final matches = matchLibrary(
-        _entries.values,
+      if (searchBooks || searchNotes || searchContent) {
+        final previous = _entries;
+        _snapshot.refresh(withTags: showBooks);
+        if (!identical(previous, _entries)) _identitiesDirty = true;
+      }
+      final matches = _snapshot.search.match(
         query,
-        tagsBySeries: widget.tagsBySeries,
         books: searchBooks,
         noteSources: searchNotes,
       );
@@ -417,7 +385,7 @@ class _GlobalSearchPageState extends State<GlobalSearchPage> {
     widget.controller.removeListener(_changed);
     widget.contentSearch?.removeListener(_contentChanged);
     widget.privacy?.removeListener(_privacyChanged);
-    _catalogObserver?.dispose();
+    _snapshot.dispose();
     _scroll
       ..removeListener(_rememberPosition)
       ..dispose();

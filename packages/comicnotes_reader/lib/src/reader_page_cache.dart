@@ -60,12 +60,14 @@ class ReaderPageCache {
   final void Function()? onCached;
   final LinkedHashMap<int, Uint8List> _ready = LinkedHashMap();
   final Map<int, _PageRead> _pending = {};
+  // Cancellation stops sharing a request immediately. Its source slot stays
+  // occupied until the read actually exits, even if the page is retried.
+  final _activeReads = <_PageRead>{};
   List<int> _queue = [];
   List<int> _visible = [];
   List<ReaderPageRequest> _focusRequests = [];
   int _bytes = 0;
   int _generation = 0;
-  int _activeReads = 0;
   _PageRead? _speculation;
   bool _readAheadPaused = false;
   bool _closed = false;
@@ -141,9 +143,10 @@ class ReaderPageCache {
 
   void _dropUnused(_PageRead read) {
     if (read.hasDemand || read.result.isCompleted) return;
-    if (read.started && read.cancellation == null) return;
+    final started = _activeReads.contains(read);
+    if (started && read.cancellation == null) return;
     if (identical(_pending[read.page], read)) _pending.remove(read.page);
-    if (read.started) {
+    if (started) {
       read.cancellation!.cancel();
     } else {
       read.result.completeError(StateError('Reader page request released'));
@@ -178,7 +181,7 @@ class ReaderPageCache {
   _PageRead? _nextDemand({bool preview = false}) {
     _PageRead? next;
     for (final request in _pending.values) {
-      if (request.started ||
+      if (_activeReads.contains(request) ||
           (preview ? request.previewViewers == 0 : !request.foreground)) {
         continue;
       }
@@ -194,14 +197,14 @@ class ReaderPageCache {
 
   void _pump() {
     if (_closed) return;
-    while (_activeReads < maxConcurrentReads) {
+    while (_activeReads.length < maxConcurrentReads) {
       var request = _nextDemand();
       if (request == null) {
         // A slow scrubber and read-ahead must not occupy every source slot.
         // Count active shared reads by their current consumers: adopting a
         // preview as the viewport promotes it without issuing a second read.
-        final background = _pending.values
-            .where((read) => read.started && !read.foreground)
+        final background = _activeReads
+            .where((read) => !read.foreground)
             .length;
         final limit = maxConcurrentReads > 1 ? maxConcurrentReads - 1 : 1;
         if (background >= limit) return;
@@ -219,8 +222,7 @@ class ReaderPageCache {
         }
       }
       if (request == null) return;
-      request.started = true;
-      _activeReads++;
+      _activeReads.add(request);
       unawaited(_load(request));
     }
   }
@@ -244,16 +246,7 @@ class ReaderPageCache {
         _ready[page] = bytes;
         _bytes += bytes.length;
         while (_bytes > maxBytes || _ready.length > maxPages) {
-          var victim = _ready.keys.first;
-          if (_visible.isNotEmpty) {
-            int distance(int page) => _visible
-                .map((v) => (page - v).abs())
-                .reduce((a, b) => a < b ? a : b);
-            for (final candidate in _ready.keys) {
-              if (distance(candidate) > distance(victim)) victim = candidate;
-            }
-          }
-          final removed = _ready.remove(victim)!;
+          final removed = _ready.remove(_evictionCandidate())!;
           _bytes -= removed.length;
           onEvicted?.call(removed);
         }
@@ -272,9 +265,29 @@ class ReaderPageCache {
     } finally {
       if (identical(_pending[page], request)) _pending.remove(page);
       if (identical(_speculation, request)) _speculation = null;
-      _activeReads--;
+      _activeReads.remove(request);
       _pump();
     }
+  }
+
+  // Scan each page once. Iteration starts at the least recently used entry,
+  // which also breaks ties when two pages are equally far from the spread.
+  int _evictionCandidate() {
+    var victim = _ready.keys.first;
+    if (_visible.isEmpty) return victim;
+    var farthest = -1;
+    for (final page in _ready.keys) {
+      var distance = (page - _visible.first).abs();
+      for (var i = 1; i < _visible.length; i++) {
+        final gap = (page - _visible[i]).abs();
+        if (gap < distance) distance = gap;
+      }
+      if (distance > farthest) {
+        farthest = distance;
+        victim = page;
+      }
+    }
+    return victim;
   }
 
   /// Call only for committed reading positions, never for slider hover.
@@ -362,7 +375,7 @@ class ReaderPageCache {
     }
     _focusRequests = [];
     for (final request in _pending.values.toList()) {
-      if (!request.started) {
+      if (!_activeReads.contains(request)) {
         request.result.completeError(StateError('Reader cache is closed'));
       } else {
         request.speculative = false;
@@ -397,5 +410,4 @@ class _PageRead {
   bool speculative = false;
   bool get foreground => persistent || viewers > 0;
   bool get hasDemand => foreground || previewViewers > 0 || speculative;
-  bool started = false;
 }
