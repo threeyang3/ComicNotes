@@ -10,6 +10,26 @@ typedef PublicationTypeChange = ({
   PublicationType expectedType,
 });
 
+/// Membership of one file, without disclosing the other linked publications.
+/// Exclusions take precedence over both explicit and inherited membership.
+final class DocumentShelfMembership {
+  DocumentShelfMembership({
+    required Iterable<ShelfId> direct,
+    required Iterable<ShelfId> inherited,
+  }) : direct = Set.unmodifiable(direct),
+       inherited = Set.unmodifiable(inherited),
+       available = true;
+
+  const DocumentShelfMembership.unavailable()
+    : direct = const {},
+      inherited = const {},
+      available = false;
+
+  final Set<ShelfId> direct;
+  final Set<ShelfId> inherited;
+  final bool available;
+}
+
 abstract interface class LibraryCatalog {
   List<LibraryEntry> get entries;
   LibraryEntry? findRemote(SourceId sourceId, SourceLocator locator);
@@ -67,6 +87,12 @@ abstract interface class LibraryCatalog {
   /// Shelves that contain the whole series, regardless of file exceptions.
   Set<ShelfId> shelfIdsForSeries(SeriesId seriesId);
 
+  /// A missing document and a document with only hidden links are equivalent.
+  DocumentShelfMembership shelfMembershipForDocument(
+    DocumentId documentId, {
+    Set<SeriesId> excludedSeries = const {},
+  });
+
   void setDocumentOnShelf(
     ShelfId shelfId,
     DocumentId documentId,
@@ -87,7 +113,11 @@ abstract interface class LibraryCatalog {
 
   /// Saves the single-file editor atomically across all shelves. Non-excluded
   /// whole-series memberships remain inherited and are not changed here.
-  void setDocumentShelves(DocumentId documentId, Set<ShelfId> selected);
+  void setDocumentShelves(
+    DocumentId documentId,
+    Set<ShelfId> selected, {
+    Set<SeriesId> excludedSeries = const {},
+  });
 
   /// Saves series membership atomically across all shelves. Changed memberships
   /// clear document exceptions; unchanged shelves keep their file selections.
@@ -193,17 +223,26 @@ mixin ShelfBatchOperations implements LibraryCatalog {
   }
 
   @override
-  void setDocumentShelves(DocumentId documentId, Set<ShelfId> selected) {
-    final seriesId = browseDocument(documentId)!.series.id;
-    final editable = shelves
+  void setDocumentShelves(
+    DocumentId documentId,
+    Set<ShelfId> selected, {
+    Set<SeriesId> excludedSeries = const {},
+  }) {
+    final membership = shelfMembershipForDocument(
+      documentId,
+      excludedSeries: excludedSeries,
+    );
+    if (!membership.available) throw StateError(tr('所选文件已不在书库中'));
+    final changed = shelves
         .where(
           (shelf) =>
-              !seriesOnShelf(shelf.id).any((s) => s.id == seriesId) ||
-              excludedFromShelf(shelf.id).contains(documentId),
+              !membership.inherited.contains(shelf.id) &&
+              membership.direct.contains(shelf.id) !=
+                  selected.contains(shelf.id),
         )
         .toList();
-    commitShelfChanges(editable.map((s) => s.id), () {
-      for (final shelf in editable) {
+    commitShelfChanges(changed.map((s) => s.id), () {
+      for (final shelf in changed) {
         if (selected.contains(shelf.id)) {
           _updateShelfMembership(
             shelf.id,
@@ -219,11 +258,10 @@ mixin ShelfBatchOperations implements LibraryCatalog {
 
   @override
   void setSeriesShelves(SeriesId seriesId, Set<ShelfId> selected) {
+    final current = shelfIdsForSeries(seriesId);
     final changed = shelves
         .where(
-          (shelf) =>
-              seriesOnShelf(shelf.id).any((s) => s.id == seriesId) !=
-              selected.contains(shelf.id),
+          (shelf) => current.contains(shelf.id) != selected.contains(shelf.id),
         )
         .toList();
     commitShelfChanges(changed.map((s) => s.id), () {
@@ -249,12 +287,7 @@ mixin ShelfBatchOperations implements LibraryCatalog {
       setSeriesOnShelf(shelfId, id, included);
     }
     if (seriesIds.isNotEmpty) {
-      for (final entry in browseEntries.where(
-        (e) => seriesIds.contains(e.series.id),
-      )) {
-        setShelfExclusion(shelfId, entry.document.id, false);
-        if (!included) setDocumentOnShelf(shelfId, entry.document.id, false);
-      }
+      clearSeriesShelfOverrides(shelfId, seriesIds, removeExplicit: !included);
     }
     if (included) {
       for (final id in selectedDocuments) {
@@ -262,18 +295,44 @@ mixin ShelfBatchOperations implements LibraryCatalog {
         setShelfExclusion(shelfId, id, false);
       }
     } else if (selectedDocuments.isNotEmpty) {
-      final remainingSeries = seriesOnShelf(shelfId).map((s) => s.id).toSet();
-      for (final entry in browseEntries.where(
-        (e) => selectedDocuments.contains(e.document.id),
-      )) {
-        setDocumentOnShelf(shelfId, entry.document.id, false);
-        setShelfExclusion(
-          shelfId,
-          entry.document.id,
-          remainingSeries.contains(entry.series.id),
-        );
+      final inherited = shelfDocumentInheritance(shelfId, selectedDocuments);
+      for (final entry in inherited.entries) {
+        setDocumentOnShelf(shelfId, entry.key, false);
+        setShelfExclusion(shelfId, entry.key, entry.value);
       }
     }
+  }
+
+  /// Called within the shelf transaction. Removing a whole series also
+  /// clears explicit file selections, while adding it only clears exclusions.
+  void clearSeriesShelfOverrides(
+    ShelfId shelfId,
+    Set<SeriesId> series, {
+    required bool removeExplicit,
+  }) {
+    for (final entry in browseEntries) {
+      if (!series.contains(entry.series.id)) continue;
+      setShelfExclusion(shelfId, entry.document.id, false);
+      if (removeExplicit) setDocumentOnShelf(shelfId, entry.document.id, false);
+    }
+  }
+
+  /// A file may belong to several publications. It needs an exclusion if
+  /// any of their series remain on the shelf, regardless of browse order.
+  Map<DocumentId, bool> shelfDocumentInheritance(
+    ShelfId shelfId,
+    Set<DocumentId> documents,
+  ) {
+    final series = seriesOnShelf(shelfId).map((s) => s.id).toSet();
+    final inherited = <DocumentId, bool>{};
+    for (final entry in browseEntries) {
+      final id = entry.document.id;
+      if (documents.contains(id)) {
+        inherited[id] =
+            inherited[id] == true || series.contains(entry.series.id);
+      }
+    }
+    return inherited;
   }
 }
 

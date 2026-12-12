@@ -90,12 +90,12 @@ Future<Uint8List> _readZipEntry(
     try {
       cancellation?.throwIfCancelled();
       closing?.throwIfCancelled();
-      final transferred = await _decodeOnWorker(
+      final bytes = await _decodeOnWorker(
         TransferableTypedData.fromList([compressed]),
         entry,
       );
       cancellation?.throwIfCancelled();
-      return transferred.materialize().asUint8List();
+      return bytes;
     } finally {
       finish();
     }
@@ -110,13 +110,13 @@ Future<Uint8List> _readZipEntry(
   }
 }
 
-Future<TransferableTypedData> _decodeOnWorker(
+// Isolate.run transfers the result on exit. Wrapping it in another
+// TransferableTypedData would copy the entire expanded page first.
+Future<Uint8List> _decodeOnWorker(
   TransferableTypedData input,
   _ZipEntry entry,
 ) => Isolate.run(
-  () => TransferableTypedData.fromList([
-    _decodeZipEntry(input.materialize().asUint8List(), entry),
-  ]),
+  () => _decodeZipEntry(input.materialize().asUint8List(), entry),
   debugName: 'ZIP inflate and CRC',
 );
 

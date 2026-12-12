@@ -30,6 +30,7 @@ import 'reader_page_curl.dart';
 import 'reader_page_rotation.dart';
 import 'reader_phone_toolbar.dart';
 import 'reader_page_slide.dart';
+import 'reader_page_viewport.dart';
 import 'reader_preferences.dart';
 import 'reader_preview_cache.dart';
 import 'reader_share_image.dart';
@@ -1208,8 +1209,8 @@ class _ComicReaderScreenState extends State<ComicReaderScreen>
   _spreadLayout;
   late final FocusNode _focusNode = FocusNode(debugLabel: 'comic-reader');
   final _viewportKey = GlobalKey();
-  final _pagedImages = <int, GlobalKey>{};
-  final _continuousImages = <int, GlobalKey>{};
+  final _pagedImages = ReaderViewportImages();
+  final _continuousImages = ReaderViewportImages();
   // Keep the original point across reversible display changes, even when an
   // unzoomed page cannot put that point at the center of the viewport.
   _ReaderAnchor? _heldAnchor, _pendingAnchor, _lastAnchor;
@@ -2151,7 +2152,7 @@ class _ComicReaderScreenState extends State<ComicReaderScreen>
     return box is RenderBox && box.attached && box.hasSize ? box : null;
   }
 
-  Map<int, GlobalKey> get _imageKeys =>
+  ReaderViewportImages get _imageKeys =>
       _layout == ReaderLayout.continuous ? _continuousImages : _pagedImages;
 
   ReaderImageGeometry? _geometryFor(int page) {
@@ -2404,9 +2405,10 @@ class _ComicReaderScreenState extends State<ComicReaderScreen>
     if (_pageDetail != null && _pageDetail!.page != page) {
       setState(_releasePageDetail);
     }
+    if (page == null) return;
     final pageContext = _imageKeys[page]?.currentContext;
-    final geometry = page == null ? null : _geometryFor(page);
-    if (page == null || pageContext == null || geometry == null) return;
+    final geometry = _geometryFor(page);
+    if (pageContext == null || geometry == null) return;
     final image = _paintedPageImage(pageContext);
     final provider = _paintedPageProvider(pageContext);
     if (image == null ||
@@ -2474,7 +2476,7 @@ class _ComicReaderScreenState extends State<ComicReaderScreen>
   int _closestContinuousPage(Offset reference) {
     var closest = _page;
     var distance = double.infinity;
-    for (final page in _continuousImages.keys) {
+    for (final page in _continuousImages.pages) {
       final bounds = _geometryFor(page)?.globalBounds;
       if (bounds == null) continue;
       final gap =
@@ -6032,12 +6034,13 @@ class _ComicReaderScreenState extends State<ComicReaderScreen>
                                     );
                                     return Center(
                                       child: Builder(
-                                        builder: (context) => _ViewportPageBytes(
+                                        builder: (context) => ReaderPageViewport(
                                           // Each viewport owns bytes for its own page(s).
                                           // A late remote response cannot be relabelled as
                                           // the current page by a shared outer snapshot.
                                           key: ValueKey(pages.join(',')),
                                           cache: _pageCache,
+                                          images: _pagedImages,
                                           pages: pages,
                                           // Keep the committed page ready to
                                           // paint if the drag is cancelled.
@@ -6457,7 +6460,7 @@ class _ComicReaderScreenState extends State<ComicReaderScreen>
   Future<void> _showClickedPageMenu(Offset point) async {
     if (!_canOpenPageContextMenu) return;
     final pages = _layout == ReaderLayout.continuous
-        ? _continuousImages.keys
+        ? _continuousImages.pages
         : _pagesFor(_page);
     for (final page in pages) {
       if (_geometryFor(page)?.containsGlobal(point) ?? false) {
@@ -7643,7 +7646,7 @@ class _ComicReaderScreenState extends State<ComicReaderScreen>
     if (split || crop != null) {
       return _tonePage(
         _ProjectedPageImage(
-          imageKey: _imageKeys.putIfAbsent(pageIndex, GlobalKey.new),
+          imageKey: _imageKeys[pageIndex]!,
           imageProvider: _pageImage(bytes, pageIndex, target),
           rotation: rotation,
           wide: _sourceAspectRatios.containsKey(pageIndex)
@@ -7670,7 +7673,7 @@ class _ComicReaderScreenState extends State<ComicReaderScreen>
         quarterTurns: rotation.quarterTurns,
         child: Image(
           image: _pageImage(bytes, pageIndex, target),
-          key: _pagedImages.putIfAbsent(pageIndex, GlobalKey.new),
+          key: _pagedImages[pageIndex]!,
           fit: _fitForRotation(_fit.boxFit, rotation.quarterTurns),
           excludeFromSemantics: true,
           gaplessPlayback: true,
@@ -7830,9 +7833,10 @@ class _ComicReaderScreenState extends State<ComicReaderScreen>
   Widget _continuousItem(
     int index,
     Map<PageId, List<Annotation>> pageAnnotations,
-  ) => _ViewportPageBytes(
+  ) => ReaderPageViewport(
     key: ValueKey(index),
     cache: _pageCache,
+    images: _continuousImages,
     pages: [index],
     builder: (context, snapshot, retry) {
       if (!snapshot.hasData) {
@@ -7908,10 +7912,7 @@ class _ComicReaderScreenState extends State<ComicReaderScreen>
                             quarterTurns: rotation.quarterTurns,
                             child: Image(
                               image: _pageImage(bytes, page, target),
-                              key: _continuousImages.putIfAbsent(
-                                page,
-                                GlobalKey.new,
-                              ),
+                              key: _continuousImages[page]!,
                               fit: _fitForRotation(
                                 BoxFit.fitWidth,
                                 rotation.quarterTurns,
@@ -8015,92 +8016,6 @@ class _ComicReaderScreenState extends State<ComicReaderScreen>
 
   static int _cacheWidth(BuildContext context) =>
       readerPageDecodeWidth(MediaQuery.sizeOf(context).width);
-}
-
-/// The mounted viewport owns its completed load independently of the LRU.
-/// Rebuilding toolbars, annotations or image geometry must not start another
-/// source read, especially for pages too large to fit in the encoded cache.
-/// This state goes away with its lazy page item; it does not retain the book.
-class _ViewportPageBytes extends StatefulWidget {
-  const _ViewportPageBytes({
-    super.key,
-    required this.cache,
-    required this.pages,
-    required this.builder,
-    this.keepAlive = false,
-  });
-
-  final ReaderPageCache cache;
-  final List<int> pages;
-  final bool keepAlive;
-  final Widget Function(
-    BuildContext context,
-    AsyncSnapshot<List<Uint8List>> snapshot,
-    VoidCallback retry,
-  )
-  builder;
-
-  @override
-  State<_ViewportPageBytes> createState() => _ViewportPageBytesState();
-}
-
-class _ViewportPageBytesState extends State<_ViewportPageBytes>
-    with AutomaticKeepAliveClientMixin<_ViewportPageBytes> {
-  List<ReaderPageRequest> _requests = [];
-  late Future<List<Uint8List>> _bytes = _load();
-
-  @override
-  bool get wantKeepAlive => widget.keepAlive;
-
-  Future<List<Uint8List>> _load() {
-    final previous = _requests;
-    // Acquire first so an overlapping spread can adopt the same queued or
-    // in-flight page before the old viewport releases its last interest.
-    _requests = widget.pages.map(widget.cache.request).toList();
-    for (final request in previous) {
-      request.dispose();
-    }
-    final result = Future.wait(_requests.map((request) => request.future));
-    // A retry can fail before the next frame attaches its FutureBuilder, or
-    // be replaced before it is built. Keep the error observable by the view
-    // while also consuming it for detached or not-yet-built attempts.
-    result.ignore();
-    return result;
-  }
-
-  @override
-  void didUpdateWidget(covariant _ViewportPageBytes oldWidget) {
-    super.didUpdateWidget(oldWidget);
-    if (oldWidget.keepAlive != widget.keepAlive) updateKeepAlive();
-    if (!identical(oldWidget.cache, widget.cache) ||
-        !listEquals(oldWidget.pages, widget.pages)) {
-      _bytes = _load();
-    }
-  }
-
-  @override
-  void dispose() {
-    for (final request in _requests) {
-      request.dispose();
-    }
-    super.dispose();
-  }
-
-  void _retry() {
-    setState(() {
-      _bytes = _load();
-    });
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    super.build(context);
-    return FutureBuilder<List<Uint8List>>(
-      key: ObjectKey(_bytes),
-      future: _bytes,
-      builder: (context, snapshot) => widget.builder(context, snapshot, _retry),
-    );
-  }
 }
 
 enum _ReaderPageAction {

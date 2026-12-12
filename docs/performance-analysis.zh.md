@@ -1,5 +1,25 @@
 # ComicNotes 性能分析
 
+## 2026-12-12 书库、搜索和阅读
+
+在本机用合成书库、临时压缩包和回环 HTTP 服务验证。表中时间只覆盖书架数据库操作，未计入界面重绘或磁盘同步，读取字节数只计算打开文档时的数据源请求。
+
+| 场景 | 改进前 | 本轮结果 |
+| --- | ---: | ---: |
+| 读取 1,203 个不同系列的标签 | 1,203 次独立查询 | 3 次查询，每批 500、500、203 个系列 |
+| 内存 SQLite 中将一个系列加入 4 个书架，再从其中一个移除一卷 | 153.4 ms | 0.31 ms |
+| 打开 10,001 页的合成 CBZ | 2 次读取，共 605,613 字节 | 2 次读取，共 540,078 字节 |
+
+书架用例包含 500 个系列，每个系列 10 卷，取预热后 5 次操作的中位数。耗时随设备和数据分布变化。自动测试检查[标签查询批次](../apps/comicnotes/test/discovery_metadata_snapshot_test.dart)和[书架操作的读取范围、共享文件和排除项](../packages/comicnotes_database/test/shelf_membership_test.dart)，不把本机时间设为测试阈值。
+
+目录遍历改用先进先出队列。扫描时先按作品和卷号归组，再在组内比较版别。对已建立入库规则的目录，[扫描测试](../apps/comicnotes/test/comic_discovery_test.dart)用两个已登记文件、一个重复卷和一个新卷验证了 SQLite 的读取范围。扫描读取 4 个文件摘要，分别为两个候选卷查询目标系列，没有读取整库条目或整库摘要。重复卷仍需人工确认，新卷自动加入。候选卷仍会重新核对当前扫描目录的待处理项，超大目录的端到端耗时有待测量。
+
+打开压缩包时复用已经读过的文件尾部，减少了 65,535 字节的重复读取。[ZIP 回归](../packages/comicnotes_documents/test/large_cbz_test.dart)还涵盖长注释导致 ZIP64 记录跨越读取边界的情况。[在线阅读回归](../packages/comicnotes_catalogs/test/remote_pages_document_test.dart)让 2 页传输、6 页排队，取消排队页后立即请求新页，服务端总共收到 3 次请求。真实网盘的延迟及整机内存占用尚未测量。
+
+搜索页在 840、365 和 320 逻辑像素宽度下做了后台渲染检查，样例涵盖明暗主题、中文、日语及放大字号。[分组翻页与关键词定位](../apps/comicnotes/test/global_search_test.dart)、[正文索引错误](../apps/comicnotes/test/content_search_ui_test.dart)和[切换资料库时的笔记可见范围](../apps/comicnotes/test/privacy_surfaces_test.dart)均有自动回归。以上使用 Flutter 组件测试，未在日常安装包或移动设备上验收。
+
+18 个工作区成员静态分析通过。17 个基础包通过 1,321 项测试。一次全量运行中离线恢复和本地模拟的 Bangumi 请求超时，串行复测通过。最终在应用目录以 `flutter test --no-pub --concurrency=3 test` 复核，2,523 项通过。默认跳过的 5 项授权测试用模拟回调单独启用后全部通过。
+
 ## 2026-11-21 iPad 9 翻页响应
 
 iPad 9（iPadOS 18.3.1）横屏，阅读区为 1080 × 810 逻辑点，像素比为 2。两次 Profile 运行使用同一个验收入口，各自从 12 页合成 CBZ 和含 500 条模拟阅读会话的临时 SQLite 书库开始。场景为单页、整页适应和滑动翻页。

@@ -6,19 +6,19 @@
 
 已经装好漫笺时，可在 Mac 或 iPad 的「设置 → 帮助」打开「应用内使用说明」，离线搜索操作步骤。旁边的「说明网站」在默认浏览器打开图文指南，访问私密站点需要有权限的 ChatGPT 账号。
 
-## 获取 1.0.0 正式版
+## 获取正式版
 
-当前最新版本为 **漫笺 1.0.0（`1.0.0+58`）**，可在 [GitHub Releases v1.0.0](https://github.com/threeyang3/ComicNotes/releases/tag/v1.0.0) 直接获取 macOS、Windows 和 Android 安装包。
+从 [GitHub Releases](https://github.com/threeyang3/ComicNotes/releases) 选择提供目标平台安装包的发行版。各平台可能分批发布，下载前请核对版本、文件名和校验和。
 
-| 平台 | 当前安装包与系统要求 |
+| 平台 | 安装包与系统要求 |
 | --- | --- |
-| macOS | `Manjian-1.0.0+58-macOS-universal.dmg`（Apple Silicon + Intel 通用）；最低 macOS 12.0，主要在 Apple Silicon 上验收 |
-| Windows | `Manjian-1.0.0+58-windows-x64-setup.exe`（Windows 10/11 x64 安装程序，沿用原 `AppId` 支持直接覆盖升级）[Windows 指南](windows-desktop-preview.md) |
-| Android | `Manjian-1.0.0+58-android-arm64.apk`（Android 8.0+ ARM64 手机与平板，沿用原包名支持直接覆盖升级）[Android 指南](android-tablet-testing.md) |
+| macOS | `*-macOS-universal.dmg`（Apple Silicon + Intel 通用）；最低 macOS 12.0，主要在 Apple Silicon 上验收 |
+| Windows | `*-windows-x64-setup.exe`（Windows 10/11 x64 安装程序，沿用原 `AppId` 支持直接覆盖升级）[Windows 指南](windows-desktop-preview.md) |
+| Android | `*-android-arm64.apk`（Android 8.0+ ARM64 手机与平板，沿用原包名支持直接覆盖升级）[Android 指南](android-tablet-testing.md) |
 | iPadOS | iPadOS 15 及以上的 arm64 设备；私有测试包需个人开发签名安装，支持 CBZ、PDF、图片 EPUB 和经典图片 MOBI |
 | 登录要求 | 本地阅读和笔记不要求账号；使用网盘、翻译或同步时再按需连接对应服务 |
 
-macOS 安装包使用 Ad Hoc 签名、未经 Apple 公证，首次打开需按下方步骤手动允许。可在应用的「设置 → 关于」查看并一键复制当前版本与系统诊断信息（`1.0.0 (58)`）。
+macOS 安装包使用 Ad Hoc 签名、未经 Apple 公证，首次打开需按下方步骤手动允许。可在应用的「设置 → 关于」查看并一键复制当前版本与系统诊断信息。
 
 ## 在 Mac 安装并首次打开
 
@@ -31,8 +31,8 @@ macOS 安装包使用 Ad Hoc 签名、未经 Apple 公证，首次打开需按�
 
 ## 在 Windows 与 Android 安装和升级
 
-- **Windows**：下载并运行 `Manjian-1.0.0+58-windows-x64-setup.exe`。安装程序沿用原 `AppId`，从旧版预览版直接覆盖安装会保留资料库、阅读进度、笔记和本机配置。
-- **Android**：下载 `Manjian-1.0.0+58-android-arm64.apk` 并在设备上安装（首次侧载需允许安装未知来源应用）。沿用原包名与签名密钥，可从旧版预览直接覆盖升级。
+- **Windows**：下载并运行文件名以 `-windows-x64-setup.exe` 结尾的安装程序。安装程序沿用原 `AppId`，从旧版预览版直接覆盖安装会保留资料库、阅读进度、笔记和本机配置。
+- **Android**：下载文件名以 `-android-arm64.apk` 结尾的安装包并在设备上安装（首次侧载需允许安装未知来源应用）。沿用原包名与签名密钥，可从旧版预览直接覆盖升级。
 
 ## iPadOS 私有测试
 

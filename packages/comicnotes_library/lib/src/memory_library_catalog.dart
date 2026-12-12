@@ -621,6 +621,29 @@ class MemoryLibraryCatalog
     for (final shelf in _shelves)
       if (_shelfMembers[shelf.id]?.contains(seriesId) ?? false) shelf.id,
   };
+
+  @override
+  DocumentShelfMembership shelfMembershipForDocument(
+    DocumentId documentId, {
+    Set<SeriesId> excludedSeries = const {},
+  }) {
+    final series = {
+      for (final entry in _entries)
+        if (entry.document.id == documentId &&
+            !excludedSeries.contains(entry.series.id))
+          entry.series.id,
+    };
+    if (series.isEmpty) return const DocumentShelfMembership.unavailable();
+    final direct = <ShelfId>{};
+    final inherited = <ShelfId>{};
+    for (final shelf in _shelves) {
+      final id = shelf.id;
+      if (_shelfExclusions[id]?.contains(documentId) ?? false) continue;
+      if (_shelfDocuments[id]?.contains(documentId) ?? false) direct.add(id);
+      if (_shelfMembers[id]?.any(series.contains) ?? false) inherited.add(id);
+    }
+    return DocumentShelfMembership(direct: direct, inherited: inherited);
+  }
 }
 
 extension on LibraryEntry {

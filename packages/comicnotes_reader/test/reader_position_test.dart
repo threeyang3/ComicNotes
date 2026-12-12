@@ -4,6 +4,7 @@ import 'package:comicnotes_annotations/comicnotes_annotations.dart';
 import 'package:comicnotes_core/comicnotes_core.dart';
 import 'package:comicnotes_documents/comicnotes_documents.dart';
 import 'package:comicnotes_reader/comicnotes_reader.dart';
+import 'package:comicnotes_reader/src/reader_page_viewport.dart';
 import 'package:flutter/gestures.dart' show kDoubleTapTimeout;
 import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart';
@@ -12,6 +13,52 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:image/image.dart' as img;
 
 void main() {
+  testWidgets('continuous image keys live only as long as their viewport', (
+    tester,
+  ) async {
+    _viewport(tester);
+    final document = _Document(List.filled(20, (100, 100)));
+    await tester.pumpWidget(
+      MaterialApp(
+        home: ComicReaderScreen(
+          document: document,
+          preferences: const ReaderPreferences(layout: 'continuous'),
+        ),
+      ),
+    );
+    await _settleImages(tester);
+    final viewports = find.byType(ReaderPageViewport, skipOffstage: false);
+    final images = tester.widget<ReaderPageViewport>(viewports.first).images;
+    void checkMountedPages() {
+      final mounted = tester
+          .widgetList<ReaderPageViewport>(viewports)
+          .expand((viewport) => viewport.pages);
+      expect(images.pages, unorderedEquals(mounted));
+    }
+
+    checkMountedPages();
+    final first = _imageFor(document.bytes.first);
+    final key = images[0]!;
+    final point = _sourcePointAtCenter(tester, document.bytes.first);
+    final scroll = tester.state<ScrollableState>(find.byType(Scrollable));
+    scroll.position.jumpTo(30);
+    await _settleImages(tester);
+    expect(tester.widget<Image>(first).key, same(key));
+
+    scroll.position.jumpTo(4000);
+    await _settleImages(tester);
+    expect(key.currentContext, isNull);
+    expect(images[0], isNull);
+    checkMountedPages();
+    scroll.position.jumpTo(0);
+    await _settleImages(tester);
+    checkMountedPages();
+    expect(_sourcePointAtCenter(tester, document.bytes.first), point);
+    await tester.pumpWidget(const SizedBox.shrink());
+    expect(images.pages, isEmpty);
+    expect(tester.takeException(), isNull);
+  });
+
   testWidgets('continuous position survives resize and paging round trip', (
     tester,
   ) async {

@@ -1,14 +1,21 @@
-import '../library/document_edition_editor.dart' show fileEdition;
 import 'dart:async';
+import 'dart:collection';
 import 'dart:convert';
-import 'package:flutter/foundation.dart';
-import 'package:comicnotes_core/comicnotes_core.dart';
-import 'package:comicnotes_sources/comicnotes_sources.dart';
+
 import 'package:comicnotes_application/comicnotes_application.dart';
+import 'package:comicnotes_core/comicnotes_core.dart';
+import 'package:comicnotes_database/comicnotes_database.dart'
+    show SqliteLibraryCatalog;
+import 'package:comicnotes_l10n/comicnotes_l10n.dart';
 import 'package:comicnotes_library/comicnotes_library.dart';
+import 'package:comicnotes_sources/comicnotes_sources.dart';
+import 'package:flutter/foundation.dart';
+
+import '../library/document_edition_editor.dart' show fileEdition;
 import '../library/edition_tags.dart';
 import '../library/import_title.dart';
 import '../library/volume_display_name.dart';
+import '../sources/remote_import_titles.dart';
 import '../sources/source_errors.dart';
 import 'bangumi_account.dart';
 import 'discovery_store.dart';
@@ -16,8 +23,6 @@ import 'japanese_metadata_provider.dart';
 import 'scan_report.dart';
 import 'series_metadata.dart';
 import 'wikipedia_publication_service.dart';
-import '../sources/remote_import_titles.dart';
-import 'package:comicnotes_l10n/comicnotes_l10n.dart';
 
 typedef _ScanEdition = ({EditionIdentity identity, String? recorded});
 typedef _ScanFolder = ({String locator, String name, List<String> directories});
@@ -147,7 +152,6 @@ class ComicDiscovery extends ChangeNotifier {
     final report = store.beginScan(root.id);
     final op = _operation = CancellationController();
     error = null;
-    store.status(root.id, tr('正在扫描'));
     changed();
     final seen = <String>{};
     final visited = <String>{};
@@ -157,13 +161,12 @@ class ComicDiscovery extends ChangeNotifier {
         registry,
         registry.require(SourceId(root.sourceId)),
       );
-      final queue = <_ScanFolder>[
-        (locator: root.locator, name: root.name, directories: const []),
-      ];
+      final queue = Queue<_ScanFolder>()
+        ..add((locator: root.locator, name: root.name, directories: const []));
       while (queue.isNotEmpty) {
         await _yield(op.token);
         binding.check(op.token);
-        final folder = queue.removeAt(0);
+        final folder = queue.removeFirst();
         if (!visited.add(folder.locator)) continue;
         progress = trf('已扫描 {visitedLength} 个目录 · 找到 {seenLength} 个文件', {
           'visitedLength': visited.length,
@@ -250,39 +253,27 @@ class ComicDiscovery extends ChangeNotifier {
       final pending = items(
         root.id,
       ).where((i) => i.pending && seen.contains(i.locator)).toList();
-      final editions = {
-        for (final item in pending) item.locator: item._scanEdition,
-      };
-      for (final item in pending) {
-        if (item.number != null &&
-            pending.any(
-              (other) =>
-                  other.locator != item.locator &&
-                  other.series == item.series &&
-                  other.number == item.number &&
-                  _sameEdition(
-                    editions[other.locator]!,
-                    editions[item.locator]!,
-                  ),
-            )) {
-          item.data['state'] = 'conflict';
-          item.data['message'] = tr('同卷号存在其他文件，请确认版本或分组。');
-          store.saveItem(root.id, item.data);
-        }
-      }
+      _markVolumeConflicts(root, pending);
       for (final item in pending) {
         await _yield(op.token);
         binding.check(op.token);
         final target = store.rule(root.id, item.ruleKey);
         if (target == null ||
+            target.isEmpty ||
             item.number == null ||
             item.data['assignmentManual'] == true ||
-            (item.target != null && item.target != target) ||
-            !catalog.seriesSummaries.any((s) => s.series.id.value == target)) {
+            (item.target != null && item.target != target)) {
           continue;
         }
+        // Recheck the target after each yield and each successful import.
+        // A volume check needs neither other series nor individual page maps.
+        final library = catalog;
+        final existing = library is SqliteLibraryCatalog
+            ? library.summariesForSeries(SeriesId(target))
+            : library.browseEntries.where((e) => e.series.id.value == target);
+        if (existing.isEmpty) continue;
         item.data['target'] = target;
-        if (_conflict(root, item, target)) {
+        if (_conflict(root, item, target, existing)) {
           item.data['state'] = 'conflict';
           item.data['message'] = tr('同卷号存在其他文件，请确认版本或分组。');
           store.saveItem(root.id, item.data);
@@ -303,15 +294,10 @@ class ComicDiscovery extends ChangeNotifier {
           store.saveItem(root.id, item.data);
         }
       }
-      store.status(
+      store.finishScan(
         root.id,
-        complete
-            ? trf('扫描完成 · 自动加入 {autoAddedLength} 个文件', {
-                'autoAddedLength': report.autoAdded.length,
-              })
-            : trf('部分目录失败 · 自动加入 {autoAddedLength} 个文件', {
-                'autoAddedLength': report.autoAdded.length,
-              }),
+        complete: complete,
+        added: report.autoAdded.length,
       );
       error = complete ? null : report.issues.join('\n');
       changed();
@@ -339,11 +325,11 @@ class ComicDiscovery extends ChangeNotifier {
             : ScanOutcome.failed;
         store.status(
           root.id,
-          op.token.isCancelled ? tr('已取消 · 可重新扫描') : tr('扫描未完成 · 请重试'),
+          op.token.isCancelled ? '已取消 · 可重新扫描' : '扫描未完成 · 请重试',
         );
       } else {
         report.followUpInterrupted = true;
-        store.status(root.id, tr('目录扫描已结束 · 后续处理未完成'));
+        store.status(root.id, '目录扫描已结束 · 后续处理未完成');
       }
     } finally {
       report.followUpPending = false;
@@ -395,7 +381,11 @@ class ComicDiscovery extends ChangeNotifier {
       directories,
       fallbackSeriesFolder: parent == root.locator ? root.name : null,
     );
-    final existing = catalog.findRemote(SourceId(root.sourceId), file.locator);
+    final library = catalog;
+    final source = SourceId(root.sourceId);
+    final existing = library is SqliteLibraryCatalog
+        ? library.findRemoteSummary(source, file.locator)
+        : library.findRemote(source, file.locator);
     final locator = file.locator.value;
     final excluded = old?.state == 'excluded';
     final oldSize =
@@ -457,6 +447,34 @@ class ComicDiscovery extends ChangeNotifier {
     return data;
   }
 
+  void _markVolumeConflicts(ComicRoot root, List<ScanItem> pending) {
+    final volumes = <(String, int), List<ScanItem>>{};
+    for (final item in pending) {
+      if (item.number case final number?) {
+        (volumes[(item.series, number)] ??= []).add(item);
+      }
+    }
+    // An unknown edition can match multiple editions. Compare within a
+    // volume only, without assuming edition equivalence is transitive.
+    for (final candidates in volumes.values) {
+      if (candidates.length < 2) continue;
+      final editions = {
+        for (final item in candidates) item.locator: item._scanEdition,
+      };
+      for (final item in candidates) {
+        final edition = editions[item.locator]!;
+        final conflict = editions.entries.any(
+          (other) =>
+              other.key != item.locator && _sameEdition(other.value, edition),
+        );
+        if (!conflict) continue;
+        item.data['state'] = 'conflict';
+        item.data['message'] = tr('同卷号存在其他文件，请确认版本或分组。');
+        store.saveItem(root.id, item.data);
+      }
+    }
+  }
+
   bool _sameEdition(_ScanEdition a, _ScanEdition b) {
     if (a.identity.labels.isEmpty ||
         b.identity.labels.isEmpty ||
@@ -474,12 +492,16 @@ class ComicDiscovery extends ChangeNotifier {
             normalizeDocumentEdition(b.recorded);
   }
 
-  bool _conflict(ComicRoot root, ScanItem item, String target) {
+  bool _conflict(
+    ComicRoot root,
+    ScanItem item,
+    String target,
+    Iterable<LibraryEntry> existing,
+  ) {
     if (item.number == null) return false;
     final edition = item._scanEdition;
-    if (catalog.entries.any(
+    if (existing.any(
       (e) =>
-          e.series.id.value == target &&
           volumeNumber(e) == item.number &&
           _sameEdition((
             recorded: fileEdition(e),

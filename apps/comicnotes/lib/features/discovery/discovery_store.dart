@@ -1,16 +1,17 @@
 import 'dart:convert';
-import 'package:sqlite3/sqlite3.dart';
+
 import 'package:comicnotes_application/comicnotes_application.dart'
     show remoteDocumentFormat;
 import 'package:comicnotes_core/comicnotes_core.dart';
 import 'package:comicnotes_database/comicnotes_database.dart'
     show LibraryRemoteReference;
+import 'package:comicnotes_l10n/comicnotes_l10n.dart';
 import 'package:comicnotes_sources/comicnotes_sources.dart';
+import 'package:sqlite3/sqlite3.dart';
 
 import '../library/import_title.dart';
-import 'scan_report.dart';
 import 'publication_status_adoption.dart';
-import 'package:comicnotes_l10n/comicnotes_l10n.dart';
+import 'scan_report.dart';
 
 enum SeriesMetadataField {
   author('作者', 'author', 'author'),
@@ -19,14 +20,12 @@ enum SeriesMetadataField {
   cover('作品封面', 'cover_uri', 'coverLocal'),
   tags('在线标签', null, 'tags');
 
-  const SeriesMetadataField(this._label, this.__column, this.__dataKey);
+  const SeriesMetadataField(this._label, this._column, this._dataKey);
 
   final String _label;
   String get label => tr(_label);
-  final String? __column;
-  String? get _column => __column == null ? null : tr(__column);
-  final String __dataKey;
-  String get _dataKey => tr(__dataKey);
+  final String? _column;
+  final String _dataKey;
 }
 
 class SeriesMetadataFieldPreview {
@@ -41,23 +40,46 @@ class SeriesMetadataFieldPreview {
   final bool locked, selectedByDefault;
 }
 
+const _scanComplete = '扫描完成 · 自动加入 {autoAddedLength} 个文件';
+const _scanPartial = '部分目录失败 · 自动加入 {autoAddedLength} 个文件';
+const _addedPlaceholder = '{autoAddedLength}';
+
 class ComicRoot {
   ComicRoot(
     this.id,
     this.sourceId,
     this.locator,
     this.name,
-    this.status,
+    this._status,
     this.updatedAt,
   );
-  final String id, sourceId, locator, name, status;
+  final String id, sourceId, locator, name;
+  final String _status;
+  // Keep the persisted summary readable by earlier builds. They stored a
+  // formatted label in either language, so recover its count before translating.
+  static final _count = RegExp(r'[0-9]+');
+  String get status {
+    final added = _count.firstMatch(_status)?.group(0);
+    if (added == null) return tr(_status);
+    final template = _status.replaceFirst(added, _addedPlaceholder);
+    for (final summary in const [_scanComplete, _scanPartial]) {
+      if (template == summary ||
+          (template.contains('ファイル') && template == japaneseFor(summary))) {
+        return trf(summary, {'autoAddedLength': added});
+      }
+    }
+    return _status;
+  }
+
   final String? updatedAt;
 }
 
 class DiscoveryStore {
   DiscoveryStore(this.db, {this.onOrganizationChanged}) {
     db.execute(
-      tr("UPDATE comic_roots SET status='扫描中断 · 请重新扫描' WHERE status='正在扫描'"),
+      'UPDATE comic_roots SET status=? WHERE status IN (?,?)',
+      // 1.0.3 also persisted the Japanese label while a scan was running.
+      ['扫描中断 · 请重新扫描', _scanning, 'スキャン中'], // l10n-ignore
     );
     for (final row in db.select(
       'SELECT root_id, data FROM comic_scan_reports',
@@ -77,6 +99,7 @@ class DiscoveryStore {
     }
   }
   final Database db;
+  static const _scanning = '正在扫描';
   final void Function()? onOrganizationChanged;
   List<ComicRoot> get roots => [
     for (final r in db.select('SELECT * FROM comic_roots ORDER BY name'))
@@ -90,10 +113,13 @@ class DiscoveryStore {
       ),
   ];
   ComicRoot add(String source, String locator, String name) {
-    db.execute(
-      tr("INSERT OR IGNORE INTO comic_roots VALUES (?,?,?,?,'尚未扫描',NULL)"),
-      [generateUuidV4(), source, locator, name],
-    );
+    db.execute('INSERT OR IGNORE INTO comic_roots VALUES (?,?,?,?,?,NULL)', [
+      generateUuidV4(),
+      source,
+      locator,
+      name,
+      '尚未扫描',
+    ]);
     return roots.firstWhere(
       (r) => r.sourceId == source && r.locator == locator,
     );
@@ -105,6 +131,11 @@ class DiscoveryStore {
     'UPDATE comic_roots SET status=?, updated_at=? WHERE id=?',
     [status, DateTime.now().toUtc().toIso8601String(), id],
   );
+
+  void finishScan(String root, {required bool complete, required int added}) {
+    final summary = complete ? _scanComplete : _scanPartial;
+    status(root, summary.replaceFirst(_addedPlaceholder, '$added'));
+  }
 
   ScanReport? scanReport(String root) {
     final row = db.select(
@@ -122,6 +153,7 @@ class DiscoveryStore {
       lastCompleteAt: lastCompleteAt,
     );
     saveScanReport(root, report);
+    status(root, _scanning);
     return report;
   }
 
@@ -283,9 +315,26 @@ class DiscoveryStore {
   /// stored JSON is reported to the caller rather than silently discarded.
   Map<String, Map<String, dynamic>> metadataForSeries(
     Iterable<String> seriesIds,
+  ) => _readMetadata(seriesIds, (data) => data);
+
+  /// Project each row while reading its batch. The tag directory, search and
+  /// table never need to retain a library's worth of synopses and cover data.
+  Map<String, Set<String>> tagsForSeries(Iterable<String> seriesIds) =>
+      _readMetadata(seriesIds, (data) {
+        final tags = data['tags'];
+        return {
+          if (tags is List)
+            for (final tag in tags)
+              if (tag is String && tag.trim().isNotEmpty) tag.trim(),
+        };
+      });
+
+  Map<String, T> _readMetadata<T>(
+    Iterable<String> seriesIds,
+    T Function(Map<String, dynamic>) project,
   ) {
     final ids = seriesIds.toSet().toList(growable: false);
-    final result = <String, Map<String, dynamic>>{};
+    final result = <String, T>{};
     // Stay below SQLite's traditional 999-parameter limit on every platform.
     const batchSize = 500;
     for (var start = 0; start < ids.length; start += batchSize) {
@@ -297,8 +346,8 @@ class DiscoveryStore {
         'WHERE series_id IN ($parameters)',
         batch,
       )) {
-        result[row['series_id'] as String] = Map<String, dynamic>.from(
-          jsonDecode(row['data'] as String) as Map,
+        result[row['series_id'] as String] = project(
+          jsonDecode(row['data'] as String) as Map<String, dynamic>,
         );
       }
     }

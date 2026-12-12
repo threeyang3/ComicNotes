@@ -518,20 +518,17 @@ class SingleBookView extends StatelessWidget {
 Future<void> editBookShelves(
   BuildContext context,
   LibraryCatalog catalog,
-  LibraryEntry entry,
-) async {
+  LibraryEntry entry, {
+  Set<SeriesId> excludedSeries = const {},
+}) async {
   final shelves = catalog.shelves;
-  final selected = {
-    for (final shelf in shelves)
-      if (catalog.documentsOnShelf(shelf.id).contains(entry.document.id))
-        shelf.id,
-  };
-  final inherited = {
-    for (final shelf in shelves)
-      if (catalog.seriesOnShelf(shelf.id).any((s) => s.id == entry.series.id) &&
-          !catalog.excludedFromShelf(shelf.id).contains(entry.document.id))
-        shelf.id,
-  };
+  final membership = catalog.shelfMembershipForDocument(
+    entry.document.id,
+    excludedSeries: excludedSeries,
+  );
+  if (!membership.available) return;
+  final selected = membership.direct.toSet();
+  final inherited = membership.inherited;
   final message = tr('仅收藏当前文件。整系列收录的书架会包含所有卷册，请在作品详情中调整整系列归属。');
   if (CNNativeForms.available) {
     final result = await CNNativeForms.show(
@@ -617,7 +614,11 @@ Future<void> editBookShelves(
     if (save != true || !context.mounted) return;
   }
   try {
-    catalog.setDocumentShelves(entry.document.id, selected);
+    catalog.setDocumentShelves(
+      entry.document.id,
+      selected,
+      excludedSeries: excludedSeries,
+    );
   } catch (_) {
     cnShowNotice(
       context,

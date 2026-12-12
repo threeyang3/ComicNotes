@@ -14,55 +14,17 @@ import 'package:flutter/services.dart';
 import '../covers/comic_cover.dart';
 import '../covers/cover_cache.dart';
 import '../library/edition_tags.dart';
-import '../library/publication_names.dart';
 import '../notes/note_editor.dart' show noteTitle;
+import '../notes/note_sources.dart' show notePageLabel;
 import '../notes/note_workspace_sources.dart' show annotationVisibilityFor;
 import '../privacy/privacy_space_controller.dart';
-import 'global_search_controller.dart';
 import 'content_search_store.dart';
+import 'global_search_controller.dart';
+import 'library_search.dart';
+import 'search_result_row.dart';
 
 export 'global_search_controller.dart';
-
-/// Matches library metadata without opening any comic sources.
-List<LibraryEntry> searchLibraryEntries(
-  Iterable<LibraryEntry> entries,
-  String text, {
-  Map<String, Set<String>> tagsBySeries = const {},
-}) {
-  final query = text.trim().toLowerCase();
-  if (query.isEmpty) return const [];
-  final matches = <DocumentId, LibraryEntry>{};
-  for (final entry in entries) {
-    final fields = [
-      entry.series.title,
-      entry.series.originalTitle ?? '',
-      entry.series.author ?? '',
-      entry.publication.title,
-      publicationFullName(entry),
-      entry.document.originalFilename ?? '',
-      entry.document.title ?? '',
-      entry.edition ?? '',
-      ...?tagsBySeries[entry.series.id.value],
-    ];
-    if (fields.any((value) => value.toLowerCase().contains(query))) {
-      matches.putIfAbsent(entry.document.id, () => entry);
-    }
-  }
-  return matches.values.toList()..sort((a, b) {
-    var comparison = a.series.title.toLowerCase().compareTo(
-      b.series.title.toLowerCase(),
-    );
-    if (comparison == 0) {
-      comparison = a.publication.sortOrder.compareTo(b.publication.sortOrder);
-    }
-    if (comparison == 0) {
-      comparison = a.publication.title.compareTo(b.publication.title);
-    }
-    return comparison == 0
-        ? a.document.id.value.compareTo(b.document.id.value)
-        : comparison;
-  });
-}
+export 'library_search.dart' show searchLibraryEntries;
 
 class GlobalSearchField extends StatelessWidget {
   const GlobalSearchField({
@@ -71,14 +33,14 @@ class GlobalSearchField extends StatelessWidget {
     this.autofocus = false,
     this.compact = false,
     this.onTap,
-    this.onClear,
+    this.onExit,
     this.onChanged,
     this.onSubmitted,
   });
 
   final GlobalSearchController controller;
   final bool autofocus, compact;
-  final VoidCallback? onTap, onClear;
+  final VoidCallback? onTap, onExit;
   final ValueChanged<String>? onChanged, onSubmitted;
 
   @override
@@ -100,7 +62,12 @@ class GlobalSearchField extends StatelessWidget {
         hint: tr('搜索书库与笔记'),
         compact: compact,
         clearLabel: value.text.isEmpty ? tr('退出搜索') : tr('清除搜索'),
-        onClear: value.text.isEmpty ? onClear : onClear ?? controller.clear,
+        onClear: value.text.isEmpty
+            ? onExit
+            : () {
+                controller.clear();
+                controller.focusNode.requestFocus();
+              },
       ),
     ),
   );
@@ -140,20 +107,36 @@ class GlobalSearchPage extends StatefulWidget {
   State<GlobalSearchPage> createState() => _GlobalSearchPageState();
 }
 
+// Each list attachment must read the current query's offset. The previous
+// results are detached during debounce, when there is no position to reset.
+class _ResultsScrollController extends ScrollController {
+  _ResultsScrollController(this.offsetForQuery)
+    : super(keepScrollOffset: false);
+  final double Function() offsetForQuery;
+
+  @override
+  double get initialScrollOffset => offsetForQuery();
+}
+
 class _GlobalSearchPageState extends State<GlobalSearchPage> {
   static const _pageSize = 30;
-  late final _scroll = ScrollController(
-    initialScrollOffset: widget.controller.scrollOffset,
+  late final _scroll = _ResultsScrollController(
+    () => widget.controller.scrollOffset,
   );
+  final _bookHeading = GlobalKey();
+  final _noteHeading = GlobalKey();
+  final _contentHeading = GlobalKey();
   Timer? _debounce;
   Map<DocumentId, LibraryEntry> _entries = {};
-  AnnotationVisibility _noteVisibility = const AnnotationVisibility();
+  AnnotationVisibility _noteVisibility = const AnnotationVisibility(
+    hideAll: true,
+  );
   LibraryBrowseObserver? _catalogObserver;
   int? _entriesRevision;
   Map<String, String> _validDocuments = const {};
   bool _identitiesDirty = true;
   bool _routeCurrent = true, _reloadOnReturn = false;
-  List<LibraryEntry> _books = [];
+  List<BookSearchHit> _books = [];
   List<Annotation> _notes = [];
   int _noteCount = 0;
   ContentSearchResults _contentResults = const ContentSearchResults(0, []);
@@ -197,13 +180,13 @@ class _GlobalSearchPageState extends State<GlobalSearchPage> {
     if (oldWidget.privacy != widget.privacy) {
       oldWidget.privacy?.removeListener(_privacyChanged);
       widget.privacy?.addListener(_privacyChanged);
-      _entriesRevision = null;
     }
-    if (oldWidget.catalog != widget.catalog) {
-      _entries = {};
-      _entriesRevision = null;
-      _identitiesDirty = true;
-      _observeCatalog();
+    if (oldWidget.catalog != widget.catalog) _observeCatalog();
+    if (oldWidget.catalog != widget.catalog ||
+        oldWidget.store != widget.store ||
+        oldWidget.privacy != widget.privacy ||
+        oldWidget.contentSearch != widget.contentSearch) {
+      _clearSnapshot();
     }
     _reload();
   }
@@ -224,9 +207,15 @@ class _GlobalSearchPageState extends State<GlobalSearchPage> {
   }
 
   void _privacyChanged() {
+    _clearSnapshot();
+    _reload();
+  }
+
+  void _clearSnapshot() {
     _entriesRevision = null;
     // Drop cached rows immediately, including when a reader covers this page.
     _entries = {};
+    _validDocuments = const {};
     _noteVisibility = const AnnotationVisibility(hideAll: true);
     _identitiesDirty = true;
     _books = [];
@@ -234,7 +223,7 @@ class _GlobalSearchPageState extends State<GlobalSearchPage> {
     _noteCount = 0;
     _contentResults = const ContentSearchResults(0, []);
     _coverage = null;
-    _reload();
+    _contentError = null;
   }
 
   void _refreshEntries() {
@@ -303,16 +292,16 @@ class _GlobalSearchPageState extends State<GlobalSearchPage> {
 
   void _changed() {
     _debounce?.cancel();
-    if (_loadedQuery == widget.controller.query ||
-        widget.controller.query.isEmpty) {
-      _load();
+    final controller = widget.controller;
+    if (_loadedQuery == controller.query || controller.query.isEmpty) {
+      _load(turned: _error == null ? controller.changedPage : null);
       return;
     }
     setState(() => _searching = true);
     _debounce = Timer(const Duration(milliseconds: 160), _load);
   }
 
-  void _load() {
+  void _load({GlobalSearchScope? turned}) {
     _debounce?.cancel();
     _reloadOnReturn = false;
     final query = widget.controller.query;
@@ -320,39 +309,33 @@ class _GlobalSearchPageState extends State<GlobalSearchPage> {
     final onlyContent = scope == GlobalSearchScope.content;
     final index = widget.contentSearch;
     final searchBooks =
+        turned == null &&
         query.isNotEmpty &&
         (scope == GlobalSearchScope.all || scope == GlobalSearchScope.library);
     final searchNotes =
+        (turned == null || turned == GlobalSearchScope.notes) &&
         query.isNotEmpty &&
         (scope == GlobalSearchScope.all || scope == GlobalSearchScope.notes);
     final searchContent =
+        (turned == null || turned == GlobalSearchScope.content) &&
         index != null &&
         (onlyContent || (scope == GlobalSearchScope.all && query.isNotEmpty));
     try {
       if (searchBooks || searchNotes || searchContent) _refreshEntries();
-      final books = searchBooks
-          ? searchLibraryEntries(
-              _entries.values,
-              query,
-              tagsBySeries: widget.tagsBySeries,
-            )
-          : const <LibraryEntry>[];
+      final matches = matchLibrary(
+        _entries.values,
+        query,
+        tagsBySeries: widget.tagsBySeries,
+        books: searchBooks,
+        noteSources: searchNotes,
+      );
       var notes = const <Annotation>[];
       var noteCount = 0;
-      if (searchNotes) {
-        // Only source titles participate in matching notes, independently of
-        // which books match their author, tags, or original filename.
-        final normalized = query.toLowerCase();
-        final sourceMatches = {
-          for (final entry in _entries.values)
-            if (entry.series.title.toLowerCase().contains(normalized) ||
-                entry.publication.title.toLowerCase().contains(normalized))
-              entry.document.id,
-        };
+      if (searchNotes && !_noteVisibility.hideAll) {
         AnnotationQuery noteQuery({int offset = 0}) => AnnotationQuery(
           text: query,
           visibility: _noteVisibility,
-          sourceMatchDocumentIds: sourceMatches,
+          sourceMatchDocumentIds: matches.noteSources,
           offset: offset,
           limit: _pageSize,
         );
@@ -392,16 +375,32 @@ class _GlobalSearchPageState extends State<GlobalSearchPage> {
         }
       }
       setState(() {
-        _books = books;
-        _notes = notes;
-        _noteCount = noteCount;
-        _contentResults = content;
-        _contentError = contentError;
+        if (turned == null) _books = matches.books;
+        if (turned == null || searchNotes) {
+          _notes = notes;
+          _noteCount = noteCount;
+        }
+        if (turned == null || searchContent) {
+          _contentResults = content;
+          _contentError = contentError;
+        }
         _loadedQuery = query;
         _searching = false;
         _error = null;
       });
-      if (widget.controller.scrollOffset == 0 && _scroll.hasClients) {
+      if (turned != null) {
+        final heading = switch (turned) {
+          GlobalSearchScope.library => _bookHeading,
+          GlobalSearchScope.notes => _noteHeading,
+          GlobalSearchScope.content => _contentHeading,
+          GlobalSearchScope.all => throw StateError('No shared result page'),
+        };
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          if (!mounted || !_scroll.hasClients) return;
+          final target = heading.currentContext?.findRenderObject();
+          if (target != null) _scroll.position.ensureVisible(target);
+        });
+      } else if (widget.controller.scrollOffset == 0 && _scroll.hasClients) {
         _scroll.jumpTo(0);
       }
     } catch (_) {
@@ -448,26 +447,21 @@ class _GlobalSearchPageState extends State<GlobalSearchPage> {
   Widget build(BuildContext context) {
     final controller = widget.controller;
     final palette = CNPalette.of(context);
+    final narrow = MediaQuery.sizeOf(context).width < 500;
+    Widget tab(String label) => Padding(
+      padding: EdgeInsets.symmetric(horizontal: narrow ? 2 : 12, vertical: 4),
+      child: Text(label, textAlign: TextAlign.center),
+    );
     final scopeTabs = CupertinoSlidingSegmentedControl<GlobalSearchScope>(
       groupValue: controller.scope,
+      proportionalWidth: true,
       children: {
-        GlobalSearchScope.all: Padding(
-          padding: const EdgeInsets.symmetric(horizontal: 12),
-          child: Text(tr('全部')),
-        ),
-        GlobalSearchScope.library: Padding(
-          padding: const EdgeInsets.symmetric(horizontal: 12),
-          child: Text(tr('书库')),
-        ),
-        GlobalSearchScope.notes: Padding(
-          padding: const EdgeInsets.symmetric(horizontal: 12),
-          child: Text(tr('笔记')),
-        ),
-        if (widget.contentSearch != null)
-          GlobalSearchScope.content: Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 12),
-            child: Text(tr('正文')),
-          ),
+        GlobalSearchScope.all: tab(tr('全部')),
+        GlobalSearchScope.library: tab(tr('书库')),
+        GlobalSearchScope.notes: tab(tr('笔记')),
+        if (widget.contentSearch != null ||
+            controller.scope == GlobalSearchScope.content)
+          GlobalSearchScope.content: tab(tr('正文')),
       },
       onValueChanged: (scope) {
         if (scope != null) controller.setScope(scope);
@@ -488,7 +482,9 @@ class _GlobalSearchPageState extends State<GlobalSearchPage> {
             )
           else
             Padding(
-              padding: widget.embedded
+              padding: narrow
+                  ? const EdgeInsets.fromLTRB(16, 12, 16, 12)
+                  : widget.embedded
                   ? const EdgeInsets.fromLTRB(32, 18, 32, 14)
                   : const EdgeInsets.fromLTRB(32, 24, 24, 20),
               child: Column(
@@ -520,13 +516,13 @@ class _GlobalSearchPageState extends State<GlobalSearchPage> {
             ),
           Divider(height: 1, color: palette.separator),
           if (_opening != null) const LinearProgressIndicator(minHeight: 2),
-          Expanded(child: _content()),
+          Expanded(child: _content(narrow: narrow)),
         ],
       ),
     );
   }
 
-  Widget _content() {
+  Widget _content({required bool narrow}) {
     final controller = widget.controller;
     if (_searching) {
       return const Center(child: CircularProgressIndicator(strokeWidth: 2));
@@ -557,7 +553,8 @@ class _GlobalSearchPageState extends State<GlobalSearchPage> {
         (onlyContent || controller.scope == GlobalSearchScope.all);
     if ((!showBooks || _books.isEmpty) &&
         (!showNotes || _noteCount == 0) &&
-        (!showContent || _contentResults.total == 0) &&
+        (!showContent ||
+            (_contentResults.total == 0 && _contentError == null)) &&
         !onlyContent) {
       return _message(
         CupertinoIcons.search,
@@ -567,69 +564,123 @@ class _GlobalSearchPageState extends State<GlobalSearchPage> {
             : tr('试试其他关键词，或切换搜索范围。'),
       );
     }
-    final bookPageCount = (_books.length / _pageSize).ceil().clamp(1, 1 << 30);
-    final bookPage = controller.bookPage.clamp(0, bookPageCount - 1);
-    final notePageCount = (_noteCount / _pageSize).ceil().clamp(1, 1 << 30);
-    final notePage = controller.notePage.clamp(0, notePageCount - 1);
-    final contentPageCount = (_contentResults.total / _pageSize).ceil().clamp(
-      1,
-      1 << 30,
+    final inset = narrow ? 8.0 : 24.0;
+    Widget box(Widget child) => SliverToBoxAdapter(
+      child: Padding(
+        padding: EdgeInsets.symmetric(horizontal: inset),
+        child: child,
+      ),
     );
-    final contentPage = controller.contentPage.clamp(0, contentPageCount - 1);
-    return ListView(
+
+    // A group header stays mounted even when all of its rows have scrolled
+    // out of view. It is the anchor for both directions of pagination.
+    List<Widget> section<T>({
+      required Key anchor,
+      required String title,
+      required String count,
+      required String label,
+      required List<T> items,
+      int? pagedTotal,
+      required int requestedPage,
+      required ValueChanged<int> changePage,
+      required Widget Function(T item) row,
+      required String empty,
+    }) {
+      // Book matches live in memory. The two stores return just one page.
+      final total = pagedTotal ?? items.length;
+      final pages = total == 0 ? 1 : (total + _pageSize - 1) ~/ _pageSize;
+      final page = requestedPage.clamp(0, pages - 1);
+      final first = pagedTotal == null ? page * _pageSize : 0;
+      return [
+        box(_heading(anchor, title, count)),
+        if (total == 0)
+          box(_groupEmpty(empty))
+        else
+          SliverPadding(
+            padding: EdgeInsets.symmetric(horizontal: inset),
+            sliver: SliverList.builder(
+              itemCount: (items.length - first).clamp(0, _pageSize),
+              itemBuilder: (_, index) => row(items[first + index]),
+            ),
+          ),
+        if (pages > 1) box(_pagination(label, page, pages, changePage)),
+      ];
+    }
+
+    return CustomScrollView(
       key: const PageStorageKey('global-search-results'),
       controller: _scroll,
-      padding: const EdgeInsets.fromLTRB(24, 8, 24, 28),
-      children: [
-        if (onlyContent) _contentControls(),
-        if (showBooks) ...[
-          _heading(tr('书库'), trf('{count} 本漫画', {'count': _books.length})),
-          if (_books.isEmpty) _groupEmpty(tr('没有匹配的漫画')),
-          for (final entry in _books.skip(bookPage * _pageSize).take(_pageSize))
-            _book(entry),
-          if (bookPageCount > 1)
-            _pagination(
-              tr('漫画'),
-              bookPage,
-              bookPageCount,
-              controller.setBookPage,
-            ),
-        ],
-        if (showBooks && showNotes) const SizedBox(height: 24),
-        if (showNotes) ...[
-          _heading(tr('笔记'), trf('{count} 则笔记', {'count': _noteCount})),
-          if (_noteCount == 0) _groupEmpty(tr('没有匹配的笔记')),
-          for (final note in _notes) _note(note),
-          if (notePageCount > 1)
-            _pagination(
-              tr('笔记'),
-              notePage,
-              notePageCount,
-              controller.setNotePage,
-            ),
-        ],
-        if (showContent && (onlyContent || _contentResults.total > 0)) ...[
-          _heading(
-            tr('已收录正文'),
-            trf('{count} 处结果', {'count': _contentResults.total}),
+      slivers: [
+        if (onlyContent) box(_contentControls()),
+        if (showContent && _contentError != null)
+          box(_indexWarning(_contentError!)),
+        if (showBooks)
+          ...section(
+            anchor: _bookHeading,
+            title: tr('书库'),
+            count: trf('{count} 本漫画', {'count': _books.length}),
+            label: tr('漫画'),
+            items: _books,
+            requestedPage: controller.bookPage,
+            changePage: controller.setBookPage,
+            row: _book,
+            empty: tr('没有匹配的漫画'),
           ),
-          if (_contentError != null) _groupEmpty(_contentError!),
-          if (_loadedQuery.isEmpty)
-            _groupEmpty(tr('输入原文关键词，查找已收录的章节或 OCR 页面。'))
-          else if (_contentResults.total == 0)
-            _groupEmpty(tr('已收录范围内没有匹配；未收录内容尚未搜索。')),
-          for (final hit in _contentResults.hits) _contentHit(hit),
-          if (contentPageCount > 1)
-            _pagination(
-              tr('正文'),
-              contentPage,
-              contentPageCount,
-              controller.setContentPage,
-            ),
-        ],
+        if (showNotes)
+          ...section(
+            anchor: _noteHeading,
+            title: tr('笔记'),
+            count: trf('{count} 则笔记', {'count': _noteCount}),
+            label: tr('笔记'),
+            items: _notes,
+            pagedTotal: _noteCount,
+            requestedPage: controller.notePage,
+            changePage: controller.setNotePage,
+            row: _note,
+            empty: tr('没有匹配的笔记'),
+          ),
+        if (showContent &&
+            (_contentResults.total > 0 ||
+                (onlyContent && _contentError == null)))
+          ...section(
+            anchor: _contentHeading,
+            title: tr('已收录正文'),
+            count: trf('{count} 处结果', {'count': _contentResults.total}),
+            label: tr('正文'),
+            items: _contentResults.hits,
+            pagedTotal: _contentResults.total,
+            requestedPage: controller.contentPage,
+            changePage: controller.setContentPage,
+            row: _contentHit,
+            empty: _loadedQuery.isEmpty
+                ? tr('输入原文关键词，查找已收录的章节或 OCR 页面。')
+                : tr('已收录范围内没有匹配；未收录内容尚未搜索。'),
+          ),
+        box(const SizedBox(height: 28)),
       ],
     );
   }
+
+  Widget _indexWarning(String message) => Semantics(
+    liveRegion: true,
+    child: Padding(
+      padding: const EdgeInsets.fromLTRB(8, 16, 8, 4),
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Icon(
+            CupertinoIcons.exclamationmark_triangle,
+            size: 18,
+            color: CNPalette.of(context).warning,
+          ),
+          const SizedBox(width: 8),
+          Expanded(
+            child: Text(message, style: Theme.of(context).textTheme.bodyMedium),
+          ),
+        ],
+      ),
+    ),
+  );
 
   Widget _contentControls() {
     final index = widget.contentSearch;
@@ -696,8 +747,9 @@ class _GlobalSearchPageState extends State<GlobalSearchPage> {
     final version = hit.fingerprint.length <= 24
         ? hit.fingerprint
         : '${hit.fingerprint.substring(0, 10)}…${hit.fingerprint.substring(hit.fingerprint.length - 10)}';
-    return _row(
-      key: ValueKey('search-content-${hit.id}'),
+    return SearchResultRow(
+      query: _loadedQuery.replaceAll(RegExp(r'\s+'), ' '),
+      tapKey: ValueKey('search-content-${hit.id}'),
       leading: const Icon(CupertinoIcons.doc_text, size: 22),
       title: hit.title,
       subtitle: trf('{tr} · {title}\n{OCR} · {version}', {
@@ -719,12 +771,17 @@ class _GlobalSearchPageState extends State<GlobalSearchPage> {
     );
   }
 
-  Widget _heading(String title, String count) => Padding(
+  Widget _heading(Key anchor, String title, String count) => Padding(
+    key: anchor,
     padding: const EdgeInsets.fromLTRB(8, 16, 8, 10),
-    child: Row(
+    child: Wrap(
+      spacing: 10,
+      crossAxisAlignment: WrapCrossAlignment.center,
       children: [
-        Text(title, style: Theme.of(context).textTheme.titleMedium),
-        const SizedBox(width: 12),
+        Semantics(
+          header: true,
+          child: Text(title, style: Theme.of(context).textTheme.titleMedium),
+        ),
         Text(count, style: Theme.of(context).textTheme.bodySmall),
       ],
     ),
@@ -735,37 +792,42 @@ class _GlobalSearchPageState extends State<GlobalSearchPage> {
     child: Text(text, style: Theme.of(context).textTheme.bodySmall),
   );
 
-  Widget _book(LibraryEntry entry) => _row(
-    key: ValueKey('search-book-${entry.document.id.value}'),
-    leading: SizedBox(
-      width: 44,
-      height: 44 / CNLayout.posterAspectRatio,
-      child: ClipRRect(
-        borderRadius: BorderRadius.circular(6),
-        child: ComicCover(
-          document: entry.document,
-          title: entry.series.title,
-          seriesCover: entry.series.coverUri,
-          cache: widget.covers,
-          cachedOnly: true,
-          centerInFrame: true,
+  Widget _book(BookSearchHit hit) {
+    final entry = hit.entry;
+    return SearchResultRow(
+      query: _loadedQuery,
+      tapKey: ValueKey('search-book-${entry.document.id.value}'),
+      leading: SizedBox(
+        width: 44,
+        height: 44 / CNLayout.posterAspectRatio,
+        child: ClipRRect(
+          borderRadius: BorderRadius.circular(6),
+          child: ComicCover(
+            document: entry.document,
+            title: entry.series.title,
+            seriesCover: entry.series.coverUri,
+            cache: widget.covers,
+            cachedOnly: true,
+            centerInFrame: true,
+          ),
         ),
       ),
-    ),
-    title: entry.series.title,
-    subtitle: [
-      entry.publication.title,
-      if (entry.series.author != null) entry.series.author!,
-    ].join(' · '),
-    editionLabels: editionLabelsForEntry(entry),
-    onTap: _opening == null
-        ? () => _open('book:${entry.document.id.value}', () async {
-            if (widget.privacy?.isPrivate(entry.series.id) != true) {
-              await widget.onOpenBook(entry);
-            }
-          })
-        : null,
-  );
+      title: entry.series.title,
+      subtitle: [
+        entry.publication.title,
+        if (entry.series.author != null) entry.series.author!,
+      ].join(' · '),
+      detail: hit.detail,
+      editionLabels: editionLabelsForEntry(entry),
+      onTap: _opening == null
+          ? () => _open('book:${entry.document.id.value}', () async {
+              if (widget.privacy?.isPrivate(entry.series.id) != true) {
+                await widget.onOpenBook(entry);
+              }
+            })
+          : null,
+    );
+  }
 
   Widget _note(Annotation note) {
     final entry = _entries[note.documentId];
@@ -776,8 +838,13 @@ class _GlobalSearchPageState extends State<GlobalSearchPage> {
                 note.source?.publicationTitle ?? note.documentId.value,
           })
         : '${entry.series.title} · ${entry.publication.title}';
-    return _row(
-      key: ValueKey('search-note-${note.id.value}'),
+    final query = _loadedQuery.toLowerCase();
+    final tag = note.tags
+        .where((tag) => tag.toLowerCase().contains(query))
+        .firstOrNull;
+    return SearchResultRow(
+      query: _loadedQuery,
+      tapKey: ValueKey('search-note-${note.id.value}'),
       leading: Icon(
         switch (note.kind) {
           AnnotationKind.region => CupertinoIcons.photo,
@@ -791,13 +858,14 @@ class _GlobalSearchPageState extends State<GlobalSearchPage> {
       subtitle: [
         if (note.point != null) tr('点批注'),
         source,
-        if (note.pageIndex != null)
-          trf('第 {page} 页', {'page': note.pageIndex! + 1}),
+        ?notePageLabel(note),
         if (entry == null) tr('原作不可用'),
       ].join(' · '),
-      detail: note.title.trim().isNotEmpty && note.body.trim().isNotEmpty
-          ? note.body
-          : note.tags.join('、'),
+      detail:
+          tag ??
+          (note.title.trim().isNotEmpty && note.body.trim().isNotEmpty
+              ? note.body
+              : note.tags.join('、')),
       onTap: _opening == null
           ? () {
               if (_noteVisibility.includes(note)) {
@@ -807,70 +875,6 @@ class _GlobalSearchPageState extends State<GlobalSearchPage> {
           : null,
     );
   }
-
-  Widget _row({
-    required Key key,
-    required Widget leading,
-    required String title,
-    required String subtitle,
-    String? detail,
-    List<String> editionLabels = const [],
-    required VoidCallback? onTap,
-  }) => Padding(
-    padding: const EdgeInsets.only(bottom: 2),
-    child: Material(
-      color: Colors.transparent,
-      borderRadius: BorderRadius.circular(8),
-      child: InkWell(
-        key: key,
-        borderRadius: BorderRadius.circular(8),
-        onTap: onTap,
-        child: Padding(
-          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 14),
-          child: Row(
-            children: [
-              leading,
-              const SizedBox(width: 14),
-              Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text(
-                      title,
-                      maxLines: 2,
-                      overflow: TextOverflow.ellipsis,
-                      style: Theme.of(context).textTheme.bodyLarge,
-                    ),
-                    const SizedBox(height: 4),
-                    Text(
-                      subtitle,
-                      maxLines: 2,
-                      overflow: TextOverflow.ellipsis,
-                      style: Theme.of(context).textTheme.bodySmall,
-                    ),
-                    if (editionLabels.isNotEmpty) ...[
-                      const SizedBox(height: 4),
-                      EditionTags.labels(editionLabels),
-                    ],
-                    if (detail != null && detail.trim().isNotEmpty) ...[
-                      const SizedBox(height: 4),
-                      Text(
-                        detail,
-                        maxLines: 2,
-                        overflow: TextOverflow.ellipsis,
-                        style: Theme.of(context).textTheme.bodySmall,
-                      ),
-                    ],
-                  ],
-                ),
-              ),
-              const Icon(CupertinoIcons.chevron_right, size: 13),
-            ],
-          ),
-        ),
-      ),
-    ),
-  );
 
   Widget _pagination(
     String label,

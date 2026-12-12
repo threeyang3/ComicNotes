@@ -44,7 +44,8 @@ final class CatalogImageInfo {
 /// [contentVersion] is a durable, locally assigned observation ID. It must not
 /// be an Atom update date, a download URL, or a claimed whole-file hash. Within
 /// this observation, rendition size changes do not create different PageIds.
-final class RemotePagesDocument extends ComicDocument {
+final class RemotePagesDocument extends ComicDocument
+    implements CancellableComicPageReads, ComicReadShutdown {
   RemotePagesDocument._({
     required this.id,
     required this.resourceId,
@@ -189,11 +190,12 @@ final class RemotePagesDocument extends ComicDocument {
 
   final _lifetime = CancellationController();
   final LinkedHashMap<int, Uint8List> _cache = LinkedHashMap();
-  final Map<int, Future<Uint8List>> _pending = {};
+  late final _requests = InFlightSourceRequests<int, Uint8List>(_schedule);
+  final _transfers = <CancellationController, Future<Uint8List>>{};
   final Map<int, CatalogImageInfo> _imageInfo = {};
-  final Queue<Completer<void>> _waiting = Queue();
+  final Queue<Completer<bool>> _waiting = Queue();
   void Function()? _removeOwner;
-  bool _closed = false;
+  Future<void>? _closing;
   int _active = 0, _cacheBytes = 0;
 
   int get sourceReadRequests => _sourceReadRequests;
@@ -207,13 +209,17 @@ final class RemotePagesDocument extends ComicDocument {
   @override
   Future<Uint8List> readPage(int index) => readPageCancellable(index);
 
-  /// Cancelling one consumer does not cancel a page needed by another reader
-  /// consumer. Closing the document cancels the shared HTTP request itself.
+  @override
+  CancellableComicPageRead get cancellablePageRead =>
+      (index, cancellation) =>
+          readPageCancellable(index, cancellation: cancellation);
+
+  /// The last consumer to leave cancels both queued and active transfers.
   Future<Uint8List> readPageCancellable(
     int index, {
     CancellationToken? cancellation,
   }) async {
-    _check();
+    _lifetime.token.throwIfCancelled();
     cancellation?.throwIfCancelled();
     RangeError.checkValidIndex(index, pages);
     final cached = _cache.remove(index);
@@ -222,45 +228,43 @@ final class RemotePagesDocument extends ComicDocument {
       _cacheHits++;
       return cached;
     }
-    var pending = _pending[index];
-    if (pending == null) {
-      if (_pending.length >= 8) {
-        throw SourceException(
-          kind: SourceErrorKind.unavailable,
-          message: tr('在线页面请求较多，请稍后重试。'),
-          retryable: true,
-        );
-      }
-      pending = _load(index);
-      _pending[index] = pending;
-      unawaited(
-        pending.then<void>(
-          (_) {
-            _pending.remove(index);
-          },
-          onError: (Object _, StackTrace __) {
-            _pending.remove(index);
-          },
-        ),
-      );
-    }
-    final result = cancellation == null
-        ? await pending
-        : await cancellation.wait(pending);
-    _check();
+    final result = await _requests.run(index, cancellation ?? _lifetime.token);
+    _lifetime.token.throwIfCancelled();
     cancellation?.throwIfCancelled();
     return result;
   }
 
-  Future<Uint8List> _load(int index) async {
-    await _acquire();
+  Future<Uint8List> _schedule(int index, CancellationToken lastWaiter) async {
+    if (_active + _waiting.length >= 8) {
+      throw SourceException(
+        kind: SourceErrorKind.unavailable,
+        message: tr('在线页面请求较多，请稍后重试。'),
+        retryable: true,
+      );
+    }
+    // A replacement read can start before the cancelled one has drained.
+    // Track each transfer independently so close still waits for both.
+    final transfer = CancellationController();
+    final unregister = lastWaiter.onCancel(transfer.cancel);
+    final task = _load(index, transfer.token);
+    _transfers[transfer] = task;
     try {
-      _check();
+      return await task;
+    } finally {
+      unregister();
+      _transfers.remove(transfer);
+    }
+  }
+
+  Future<Uint8List> _load(int index, CancellationToken cancellation) async {
+    final acquired = await _acquire(cancellation);
+    try {
+      cancellation.throwIfCancelled();
       _sourceReadRequests++;
       final response = await http.get(
         stream.pageUri(index, maxWidth: maxWidth),
         maxBytes: maxPageBytes,
-        cancellation: _lifetime.token,
+        cancellation: cancellation,
         headers: {'accept': stream.mediaType},
         validateHeaders: (headers) {
           final mime = _mime(headers['content-type']);
@@ -272,7 +276,7 @@ final class RemotePagesDocument extends ComicDocument {
           }
         },
       );
-      _check();
+      cancellation.throwIfCancelled();
       final bytes = response.body;
       _sourceReadBytes += bytes.length;
       final info = inspectCatalogImage(
@@ -291,50 +295,61 @@ final class RemotePagesDocument extends ComicDocument {
       }
       return bytes;
     } finally {
-      if (!_closed && _waiting.isNotEmpty) {
-        // Transfer the occupied slot; don't let a new request overtake the
-        // waiter before its future resumes and exceed the two-request limit.
-        _waiting.removeFirst().complete();
-      } else {
-        _active--;
-      }
+      if (acquired) _release();
     }
   }
 
-  Future<void> _acquire() async {
-    if (_active >= 2) {
-      final ready = Completer<void>();
-      _waiting.add(ready);
-      await _lifetime.token.wait(ready.future);
-      _check();
-      return;
+  Future<bool> _acquire(CancellationToken cancellation) async {
+    if (_active < 2) {
+      _active++;
+      return true;
     }
-    _check();
-    _active++;
+    final ready = Completer<bool>();
+    _waiting.add(ready);
+    final unregister = cancellation.onCancel(() {
+      // Free queue capacity immediately. If a slot was already handed to us,
+      // _load must release it even when cancelled before its next microtask.
+      if (_waiting.remove(ready)) ready.complete(false);
+    });
+    try {
+      return await ready.future;
+    } finally {
+      unregister();
+    }
   }
 
-  void _check() {
-    _lifetime.token.throwIfCancelled();
-    if (_closed) throw StateError('Online page document is closed');
+  void _release() {
+    if (!_lifetime.token.isCancelled && _waiting.isNotEmpty) {
+      // Transfer the occupied slot without letting a new arrival overtake it.
+      _waiting.removeFirst().complete(true);
+    } else {
+      _active--;
+    }
   }
 
   @override
-  Future<void> close() async {
-    if (_closed) return;
-    _closed = true;
+  void stopPendingReads() {
+    _lifetime.cancel();
+    for (final transfer in _transfers.keys) {
+      transfer.cancel();
+    }
+  }
+
+  @override
+  Future<void> close() => _closing ??= _close();
+
+  Future<void> _close() async {
     _removeOwner?.call();
     _removeOwner = null;
-    _lifetime.cancel();
+    stopPendingReads();
     if (ownsHttpClient) http.dispose();
     _cache.clear();
     _cacheBytes = 0;
     _imageInfo.clear();
-    while (_waiting.isNotEmpty) _waiting.removeFirst().complete();
     await Future.wait([
-      for (final future in _pending.values.toList())
+      for (final future in _transfers.values)
         future.then<void>((_) {}, onError: (Object _, StackTrace __) {}),
     ]);
-    _pending.clear();
   }
 }
 

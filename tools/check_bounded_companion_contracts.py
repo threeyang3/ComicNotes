@@ -12,12 +12,20 @@ COMPANIONS = ROOT / "apps/comicnotes/lib/features/companions"
 
 def schema_checks() -> None:
     text = (ROOT / "packages/comicnotes_database/lib/src/database_schema.dart").read_text()
-    ddl = re.findall(
-        r"database\.execute\(\s*'''(.*?)'''\s*,?\s*\);",
-        text,
-        re.S,
-    )
-    assert len(ddl) == 7, "Review the checker if migration structure changes"
+
+    def migration(target: int, statements: int) -> list[str]:
+        # Later migrations also use multiline SQL. Only exercise the two
+        # companion migrations against this minimal documents fixture.
+        start = text.index(f"_migrate(database, {target}, () {{")
+        end = text.index(f"version = {target};", start)
+        ddl = re.findall(
+            r"database\.execute\(\s*'''(.*?)'''\s*,?\s*\);", text[start:end], re.S
+        )
+        assert len(ddl) == statements, f"Review companion migration to v{target}"
+        return ddl
+
+    create = migration(32, 4)
+    upgrade = migration(33, 3)
 
     def v32() -> sqlite3.Connection:
         db = sqlite3.connect(":memory:", isolation_level=None)
@@ -25,7 +33,7 @@ def schema_checks() -> None:
         db.execute("CREATE TABLE documents (id TEXT PRIMARY KEY, format TEXT, fingerprint TEXT, page_count INTEGER)")
         db.execute("INSERT INTO documents VALUES ('book','cbz',?,2)", ("a" * 64,))
         db.execute("BEGIN IMMEDIATE")
-        for sql in ddl[:4]:
+        for sql in create:
             db.execute(sql)
         db.execute("PRAGMA user_version=32")
         db.execute("COMMIT")
@@ -40,7 +48,7 @@ def schema_checks() -> None:
     db = v32()
     try:
         db.execute("BEGIN IMMEDIATE")
-        for sql in ddl[4:]:
+        for sql in upgrade:
             db.execute(sql)
         db.execute("PRAGMA user_version=33")
         db.execute("COMMIT")
@@ -78,7 +86,7 @@ def schema_checks() -> None:
         db.execute("ALTER TABLE document_companion_publications ADD COLUMN verification_kind TEXT")
         db.execute("BEGIN IMMEDIATE")
         try:
-            for sql in ddl[4:]:
+            for sql in upgrade:
                 db.execute(sql)
             raise AssertionError("Expected duplicate-column failure")
         except sqlite3.OperationalError:
