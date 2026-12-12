@@ -153,6 +153,61 @@ void main() {
     });
   }
 
+  testWidgets(
+    'new search waits for committed visibility before exposing notes',
+    (tester) async {
+      final db = sqlite3.openInMemory();
+      final catalog = SqliteLibraryCatalog(db);
+      addTearDown(catalog.close);
+      final store = PrivateLibraryStore()
+        ..saveCredentials(
+          pinVerifier: 'pbkdf2-sha256-v1:${'0' * 32}:${'1' * 64}',
+          recoveryVerifier: 'pbkdf2-sha256-v1:${'2' * 32}:${'3' * 64}',
+        )
+        ..setHidden(_privateSeries, true);
+      addTearDown(store.dispose);
+      final privacy = PrivacySpaceController(store: store);
+      addTearDown(privacy.dispose);
+      final search = GlobalSearchController()..field.text = '相同搜索词';
+      addTearDown(search.dispose);
+      final notes = MemoryAnnotationStore([
+        _note('hidden', minute: 2, sourceSeries: _privateSeries),
+        _note('public', minute: 1, sourceSeries: _publicSeries),
+      ]);
+      Widget app(LibraryCatalog current, PrivacySpaceController? protection) =>
+          MaterialApp(
+            home: Scaffold(
+              body: GlobalSearchPage(
+                catalog: current,
+                controller: search,
+                store: notes,
+                privacy: protection,
+                onOpenBook: (_) async {},
+                onOpenNote: (_) async {},
+              ),
+            ),
+          );
+      final hidden = find.byKey(const ValueKey('search-note-hidden'));
+      final visible = find.byKey(const ValueKey('search-note-public'));
+      for (final replace in [false, true]) {
+        if (replace) {
+          await tester.pumpWidget(app(MemoryLibraryCatalog(), null));
+          await tester.pumpAndSettle();
+          expect(hidden, findsOneWidget);
+        }
+        db.execute('BEGIN');
+        await tester.pumpWidget(app(catalog, privacy));
+        await tester.pump();
+        expect(hidden, findsNothing);
+        db.execute('ROLLBACK');
+        await tester.pumpAndSettle();
+        expect(hidden, findsNothing);
+        expect(visible, findsOneWidget);
+      }
+      await tester.pumpWidget(const SizedBox.shrink());
+    },
+  );
+
   testWidgets('hiding a work removes open search rows and detached notes', (
     tester,
   ) async {

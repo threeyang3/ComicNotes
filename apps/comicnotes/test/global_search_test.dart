@@ -6,6 +6,7 @@ import 'package:comicnotes_annotations/comicnotes_annotations.dart';
 import 'package:comicnotes_core/comicnotes_core.dart';
 import 'package:comicnotes_design/comicnotes_design.dart';
 import 'package:comicnotes_documents/comicnotes_documents.dart';
+import 'package:comicnotes_l10n/comicnotes_l10n.dart';
 import 'package:comicnotes_library/comicnotes_library.dart';
 import 'package:flutter/cupertino.dart' show CupertinoSlidingSegmentedControl;
 import 'package:flutter/material.dart';
@@ -284,6 +285,9 @@ void main() {
         MemoryLibraryCatalog([_book('book', author: '专属作者')]),
         MemoryAnnotationStore([_note('not-about-author', body: '画面的构图')]),
       );
+      await _search(tester, 'rain story');
+      expect(find.text('Rain Story book'), findsOneWidget);
+      expect(find.text('0 则笔记'), findsOneWidget);
       await _search(tester, '专属作者');
       expect(find.text('1 本漫画'), findsOneWidget);
       expect(find.text('0 则笔记'), findsOneWidget);
@@ -363,6 +367,10 @@ void main() {
       await tester.tap(next);
       await tester.pumpAndSettle();
       expect(controller.notePage, 1);
+      expect(
+        find.byKey(const ValueKey('search-note-note-34')).hitTestable(),
+        findsOneWidget,
+      );
       expect(store.queries.last.offset, 30);
       expect(store.queries.every((q) => q.limit == 30), isTrue);
       await tester.pumpWidget(const SizedBox.shrink());
@@ -376,6 +384,174 @@ void main() {
       controller.dispose();
     },
   );
+
+  testWidgets('a restored offset belongs only to the previous query', (
+    tester,
+  ) async {
+    _viewport(tester, size: const Size(600, 550));
+    final controller = GlobalSearchController()
+      ..field.text = '雨夜'
+      ..scrollOffset = 860;
+    addTearDown(controller.dispose);
+    await _mount(
+      tester,
+      controller,
+      MemoryLibraryCatalog([for (var i = 10; i < 55; i++) _book('$i')]),
+      MemoryAnnotationStore(),
+    );
+    final first = find.byKey(const ValueKey('search-book-10')).hitTestable();
+    expect(first, findsNothing);
+    await _search(tester, '漫画');
+    expect(first, findsOneWidget);
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
+
+  testWidgets(
+    'mixed results turn one group at a time and reveal its first row',
+    (tester) async {
+      _viewport(tester, size: const Size(520, 580));
+      final controller = GlobalSearchController()..field.text = '雨夜';
+      addTearDown(controller.dispose);
+      final store = _QueryStore([
+        for (var i = 0; i < 65; i++) _note('n$i', body: '雨夜的灯光', minute: i),
+      ]);
+      final catalog = MemoryLibraryCatalog([
+        for (var i = 10; i < 75; i++) _book('$i'),
+      ]);
+      await _mount(tester, controller, catalog, store);
+      final results = find.byKey(const PageStorageKey('global-search-results'));
+      Future<void> turn(String label) async {
+        final button = find.byTooltip(label);
+        await tester.scrollUntilVisible(
+          button,
+          420,
+          scrollable: find.descendant(
+            of: results,
+            matching: find.byType(Scrollable),
+          ),
+        );
+        await tester.tap(button);
+        await tester.pumpAndSettle();
+      }
+
+      expect(store.queries, hasLength(1));
+      await turn('下一页漫画结果');
+      expect(
+        store.queries,
+        hasLength(1),
+        reason: 'Paging books must not query notes',
+      );
+      expect(
+        find.byKey(const ValueKey('search-book-40')).hitTestable(),
+        findsOneWidget,
+      );
+      await turn('下一页笔记结果');
+      expect(controller.bookPage, 1);
+      expect(store.queries.last.offset, 30);
+      expect(
+        find.byKey(const ValueKey('search-note-n34')).hitTestable(),
+        findsOneWidget,
+      );
+      await turn('上一页笔记结果');
+      expect(
+        find.byKey(const ValueKey('search-note-n64')).hitTestable(),
+        findsOneWidget,
+      );
+      await _search(tester, '漫画');
+      expect(
+        find.byKey(const ValueKey('search-book-10')).hitTestable(),
+        findsOneWidget,
+      );
+      expect(tester.takeException(), isNull);
+      await tester.pumpWidget(const SizedBox.shrink());
+    },
+  );
+
+  testWidgets(
+    'a literal match deep in a note is visible with original casing',
+    (tester) async {
+      _viewport(tester, size: const Size(340, 540));
+      final controller = GlobalSearchController()..field.text = 'a.b';
+      addTearDown(controller.dispose);
+      await _mount(
+        tester,
+        controller,
+        MemoryLibraryCatalog(),
+        MemoryAnnotationStore([
+          _note('long', title: '构图', body: '${"前文🌧️" * 80}A.B 以后'),
+          _note('early', title: '灯光', body: 'a.b${"🌧️" * 600}'),
+        ]),
+      );
+      final excerpt = tester.widget<Text>(find.textContaining('A.B'));
+      final span = excerpt.textSpan! as TextSpan;
+      final early = tester.widget<Text>(find.textContaining('a.b🌧️'));
+      expect(early.textSpan!.toPlainText(), 'a.b${"🌧️" * 160}…');
+      expect(span.toPlainText(), startsWith('…'));
+      expect(span.toPlainText().characters.length, lessThan(24));
+      expect(
+        span.children!
+            .whereType<TextSpan>()
+            .singleWhere((part) => part.text == 'A.B')
+            .style
+            ?.fontWeight,
+        FontWeight.w700,
+      );
+      await tester.pumpWidget(const SizedBox.shrink());
+    },
+  );
+
+  testWidgets('clear keeps the toolbar active, exit closes an empty search', (
+    tester,
+  ) async {
+    final controller = GlobalSearchController()..field.text = '雨夜';
+    addTearDown(controller.dispose);
+    var exits = 0;
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: GlobalSearchField(
+            controller: controller,
+            compact: true,
+            onExit: () => exits++,
+          ),
+        ),
+      ),
+    );
+    await tester.tap(find.byTooltip('清除搜索'));
+    await tester.pumpAndSettle();
+    expect(exits, 0);
+    expect(controller.query, isEmpty);
+    expect(controller.focusNode.hasFocus, isTrue);
+    await tester.tap(find.byTooltip('退出搜索'));
+    expect(exits, 1);
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
+
+  testWidgets('Japanese search keeps scope controls usable at phone width', (
+    tester,
+  ) async {
+    _viewport(tester, size: const Size(320, 540));
+    final language = AppLocale.current;
+    addTearDown(() => AppLocale.current = language);
+    AppLocale.current = AppLanguage.ja;
+    final controller = GlobalSearchController()..field.text = '雨夜';
+    addTearDown(controller.dispose);
+    await _mount(
+      tester,
+      controller,
+      MemoryLibraryCatalog([_book('book')]),
+      MemoryAnnotationStore(),
+    );
+    final tabs = find.byType(
+      CupertinoSlidingSegmentedControl<GlobalSearchScope>,
+    );
+    await tester.tap(find.descendant(of: tabs, matching: find.text('ライブラリ')));
+    await tester.pumpAndSettle();
+    expect(controller.scope, GlobalSearchScope.library);
+    expect(find.text('1 冊のマンガ'), findsOneWidget);
+    expect(tester.takeException(), isNull);
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
 
   for (final dark in [false, true]) {
     testWidgets('narrow search layout is usable ($dark)', (tester) async {

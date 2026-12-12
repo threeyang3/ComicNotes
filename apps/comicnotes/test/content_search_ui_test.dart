@@ -13,6 +13,43 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:sqlite3/sqlite3.dart';
 
 void main() {
+  testWidgets('index errors never masquerade as empty search results', (
+    tester,
+  ) async {
+    final index = _CountingIndex(sqlite3.openInMemory())..fail = true;
+    addTearDown(index.dispose);
+    final controller = GlobalSearchController()..field.text = '原文';
+    addTearDown(controller.dispose);
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: GlobalSearchPage(
+            catalog: MemoryLibraryCatalog(),
+            store: MemoryAnnotationStore(),
+            controller: controller,
+            contentSearch: index,
+            onOpenBook: (_) async {},
+            onOpenNote: (_) async {},
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    final warning = find.textContaining('本机正文索引暂不可用');
+    expect(warning, findsOneWidget);
+    expect(find.text('没有找到匹配的内容'), findsNothing);
+    controller.setScope(GlobalSearchScope.content);
+    await tester.pumpAndSettle();
+    expect(warning, findsOneWidget);
+    expect(find.textContaining('已收录范围内没有匹配'), findsNothing);
+    index.fail = false;
+    index.setEnabled(true);
+    await tester.pumpAndSettle();
+    expect(warning, findsNothing);
+    expect(find.textContaining('已收录范围内没有匹配'), findsOneWidget);
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
+
   testWidgets(
     'content tab exposes opt-in and honest coverage, opens exact result, then clears',
     (tester) async {
@@ -311,6 +348,7 @@ class _CountingNotes extends MemoryAnnotationStore {
 
 class _CountingIndex extends ContentSearchStore {
   _CountingIndex(super.database) : super(ownsDatabase: true);
+  bool fail = false;
   int searches = 0, coverages = 0;
 
   @override
@@ -327,6 +365,7 @@ class _CountingIndex extends ContentSearchStore {
     int offset = 0,
   }) {
     searches++;
+    if (fail) throw StateError('Index unavailable');
     return super.search(
       query,
       validDocuments: validDocuments,

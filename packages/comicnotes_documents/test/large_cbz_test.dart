@@ -38,7 +38,15 @@ void main() {
       addTearDown(doc.close);
       expect(doc.pageCount, pages);
       expect(doc.pageAt(pages - 1).name, _name(pages - 1));
-      expect(source.largestRead, greaterThan(512 * 1024));
+      // The directory crosses the tail search window. Only the missing
+      // prefix should hit the source, even when the directory needs a worker.
+      var directoryBytes = 0;
+      for (var index = 0; index < pages; index++) {
+        directoryBytes += 46 + _name(index).length;
+      }
+      expect(directoryBytes, greaterThan(512 * 1024));
+      expect(source.reads, 2);
+      expect(source.bytesRead, directoryBytes + 22);
       final bytes = await doc.readPage(pages - 1);
       expect(ByteData.sublistView(bytes).getUint32(124, Endian.little), pages);
       expect(doc.fingerprint, matches(RegExp(r'^[0-9a-f]{64}$')));
@@ -169,6 +177,38 @@ void main() {
       expect(Uint8List.sublistView(page, 0, _png.length), _png);
       await document.close();
       expect(source.closes, 1);
+    },
+  );
+
+  test(
+    'short reads join ZIP64 records straddling the tail without overlap',
+    () async {
+      final directory = await Directory.systemTemp.createTemp('split-zip64-');
+      addTearDown(() => directory.delete(recursive: true));
+      const pageSize = 2048;
+      final file = await _writeSparseCbz(
+        directory,
+        count: 1,
+        pageSize: pageSize,
+        zip64: true,
+      );
+      final original = await file.readAsBytes();
+      final directoryStart = 30 + _name(0).length + pageSize;
+      // Start the tail inside the ZIP64 locator, end record and directory.
+      for (final beforeEnd in [10, 40, 90]) {
+        final commentLength = 65535 - beforeEnd;
+        final bytes = Uint8List(original.length + commentLength)
+          ..setAll(0, original);
+        ByteData.sublistView(
+          bytes,
+        ).setUint16(original.length - 2, commentLength, Endian.little);
+        final source = _ShortSource(bytes, maxChunk: 1024);
+        final archive = await ZipResourceArchive.open(source);
+        addTearDown(archive.close);
+        expect(source.bytesRead, bytes.length - directoryStart);
+        expect(await archive.read(_name(0)), hasLength(pageSize));
+        await archive.close();
+      }
     },
   );
 
@@ -378,6 +418,7 @@ class _ShortSource implements RandomAccessDataSource {
   final int maxChunk;
   bool closed = false;
   int reads = 0;
+  int bytesRead = 0;
   @override
   String get identifier => 'short-reads.cbz';
   @override
@@ -388,11 +429,13 @@ class _ShortSource implements RandomAccessDataSource {
   Future<Uint8List> read(int offset, int maxLength) async {
     if (closed) throw StateError('Read after close');
     reads++;
-    return Uint8List.sublistView(
+    final chunk = Uint8List.sublistView(
       bytes,
       offset,
       math.min(bytes.length, offset + math.min(maxChunk, maxLength)),
     );
+    bytesRead += chunk.length;
+    return chunk;
   }
 
   @override

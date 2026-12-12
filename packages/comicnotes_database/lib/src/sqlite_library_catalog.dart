@@ -1277,6 +1277,46 @@ class SqliteLibraryCatalog
       commitOrganizationChanges(changes, notify: false);
 
   @override
+  void clearSeriesShelfOverrides(
+    ShelfId shelfId,
+    Set<SeriesId> series, {
+    required bool removeExplicit,
+  }) {
+    final ids = jsonEncode(series.map((id) => id.value).toList());
+    for (final table in [
+      'shelf_exclusions',
+      if (removeExplicit) 'shelf_documents',
+    ]) {
+      _database.execute(
+        '''DELETE FROM $table WHERE shelf_id=? AND document_id IN (
+          SELECT pd.document_id FROM publications p
+          JOIN publication_documents pd ON pd.publication_id=p.id
+          WHERE p.series_id IN (SELECT value FROM json_each(?))
+        )''',
+        [shelfId.value, ids],
+      );
+      if (_database.updatedRows > 0) organizationDidChange();
+    }
+  }
+
+  @override
+  Map<DocumentId, bool> shelfDocumentInheritance(
+    ShelfId shelfId,
+    Set<DocumentId> documents,
+  ) => {
+    for (final row in _database.select(
+      '''SELECT pd.document_id, MAX(ss.series_id IS NOT NULL) AS inherited
+        FROM publication_documents pd
+        JOIN publications p ON p.id=pd.publication_id
+        LEFT JOIN shelf_series ss ON ss.series_id=p.series_id AND ss.shelf_id=?
+        WHERE pd.document_id IN (SELECT value FROM json_each(?))
+        GROUP BY pd.document_id''',
+      [shelfId.value, jsonEncode(documents.map((id) => id.value).toList())],
+    ))
+      DocumentId(row['document_id'] as String): row['inherited'] == 1,
+  };
+
+  @override
   void setSeriesOnShelf(ShelfId shelfId, SeriesId seriesId, bool included) {
     if (included) {
       _database.execute(
@@ -1364,6 +1404,47 @@ class SqliteLibraryCatalog
     ))
       ShelfId(row['shelf_id'] as String),
   };
+
+  @override
+  DocumentShelfMembership shelfMembershipForDocument(
+    DocumentId documentId, {
+    Set<SeriesId> excludedSeries = const {},
+  }) {
+    // Keep one row for a visible document even if there are no shelves or
+    // every shelf excludes it. Only the shelf IDs leave this query.
+    final rows = _database.select(
+      '''WITH visible AS (
+          SELECT p.series_id FROM publication_documents pd
+          JOIN publications p ON p.id=pd.publication_id
+          WHERE pd.document_id=?1
+          ${excludedSeries.isEmpty ? '' : 'AND p.series_id NOT IN (SELECT value FROM json_each(?2))'}
+        )
+        SELECT s.id, sd.document_id IS NOT NULL AS direct,
+          s.id IN (SELECT shelf_id FROM shelf_series
+                   WHERE series_id IN (SELECT series_id FROM visible)) AS inherited
+        FROM (SELECT 1 FROM visible LIMIT 1)
+        LEFT JOIN shelves s ON NOT EXISTS (
+          SELECT 1 FROM shelf_exclusions se WHERE se.shelf_id=s.id AND se.document_id=?1
+        )
+        LEFT JOIN shelf_documents sd ON sd.shelf_id=s.id AND sd.document_id=?1''',
+      [
+        documentId.value,
+        if (excludedSeries.isNotEmpty)
+          jsonEncode(excludedSeries.map((id) => id.value).toList()),
+      ],
+    );
+    if (rows.isEmpty) return const DocumentShelfMembership.unavailable();
+    return DocumentShelfMembership(
+      direct: [
+        for (final row in rows)
+          if (row['direct'] == 1) ShelfId(row['id'] as String),
+      ],
+      inherited: [
+        for (final row in rows)
+          if (row['inherited'] == 1) ShelfId(row['id'] as String),
+      ],
+    );
+  }
 
   static Series _seriesFromRow(Row row) => Series(
     id: SeriesId(row['id'] as String),

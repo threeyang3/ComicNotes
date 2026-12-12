@@ -4,11 +4,12 @@ import 'package:flutter/material.dart';
 
 import '../settings/app_preferences.dart';
 import 'library_macos_chrome.dart';
+import 'library_sort.dart';
 import 'library_window_toolbar.dart';
 import 'shelf_filter.dart';
 import 'publication_status.dart';
 
-enum LibrarySort { recentRead, recentAdded, title }
+export 'library_sort.dart';
 
 String _sortLabel(LibrarySort sort) => switch (sort) {
   LibrarySort.recentRead => tr('最近阅读'),

@@ -5,6 +5,8 @@ import 'dart:typed_data';
 
 import 'package:comicnotes_catalogs/comicnotes_catalogs.dart';
 import 'package:comicnotes_core/comicnotes_core.dart';
+import 'package:comicnotes_documents/comicnotes_documents.dart'
+    show ComicDocument, ComicPageReadAccess, ComicReadShutdownAccess;
 import 'package:comicnotes_sources/comicnotes_sources.dart';
 import 'package:test/test.dart';
 
@@ -73,6 +75,14 @@ Future<void> _sendPng(HttpRequest request) async {
   request.response.add(_png);
   await request.response.close();
 }
+
+final _cancelled = throwsA(
+  isA<SourceException>().having(
+    (error) => error.kind,
+    'kind',
+    SourceErrorKind.cancelled,
+  ),
+);
 
 void main() {
   test(
@@ -174,24 +184,102 @@ void main() {
       final document = _document(fixture.http, fixture.root);
       addTearDown(document.close);
       final cancel = CancellationController();
-      final first = document.readPageCancellable(1, cancellation: cancel.token);
+      final ComicDocument reader = document;
+      expect(reader.cancellablePageRead, isNotNull);
+      final first = reader.cancellablePageRead!(1, cancel.token);
       final second = document.readPage(1);
-      final firstCheck = expectLater(
-        first,
-        throwsA(
-          isA<SourceException>().having(
-            (e) => e.kind,
-            'kind',
-            SourceErrorKind.cancelled,
-          ),
-        ),
-      );
+      final firstCheck = expectLater(first, _cancelled);
       await arrived.future;
       cancel.cancel();
       await firstCheck;
       release.complete();
       expect(await second, _png);
       expect(count, 1);
+    },
+  );
+
+  test(
+    'abandoned queued pages never start and free their queue capacity',
+    () async {
+      final requested = <int>[];
+      final active = Completer<void>();
+      final release = Completer<void>();
+      final fixture = await _fixture((request) async {
+        requested.add(int.parse(request.uri.pathSegments.last));
+        if (requested.length == 2) active.complete();
+        await release.future;
+        await _sendPng(request);
+      });
+      final document = _document(fixture.http, fixture.root, pages: 9);
+      addTearDown(document.close);
+      final first = document.readPage(0);
+      final second = document.readPage(1);
+      await active.future;
+      final cancel = CancellationController();
+      final queued = [
+        for (var i = 2; i < 8; i++)
+          expectLater(
+            document.readPageCancellable(i, cancellation: cancel.token),
+            _cancelled,
+          ),
+      ];
+      await expectLater(
+        document.readPage(8),
+        throwsA(
+          isA<SourceException>().having(
+            (error) => error.kind,
+            'kind',
+            SourceErrorKind.unavailable,
+          ),
+        ),
+      );
+      cancel.cancel();
+      await Future.wait(queued);
+      final visible = document.readPage(8);
+      release.complete();
+      await Future.wait([first, second, visible]);
+      expect(requested, unorderedEquals([0, 1, 8]));
+      expect(document.sourceReadRequests, 3);
+      expect(document.cachedBytes, _png.length * 3);
+    },
+  );
+
+  test(
+    'last consumer leaving frees a slot for a fresh read of the same page',
+    () async {
+      final stalled = Completer<void>();
+      final release = Completer<void>();
+      var count = 0;
+      final fixture = await _fixture((request) async {
+        if (++count <= 2) {
+          if (count == 2) stalled.complete();
+          await release.future;
+        }
+        await _sendPng(request);
+      });
+      final document = _document(fixture.http, fixture.root);
+      addTearDown(document.close);
+      final cancel = CancellationController();
+      final first = expectLater(
+        document.readPageCancellable(0, cancellation: cancel.token),
+        _cancelled,
+      );
+      final other = document.readPage(1);
+      await stalled.future;
+      cancel.cancel();
+      await first;
+      try {
+        expect(
+          await document.readPage(0).timeout(const Duration(seconds: 2)),
+          _png,
+        );
+      } finally {
+        release.complete();
+      }
+      expect(await other, _png);
+      expect(count, 3);
+      expect(document.cachedBytes, _png.length * 2);
+      expect(document.sourceReadBytes, _png.length * 2);
     },
   );
 
@@ -272,6 +360,43 @@ void main() {
     expect(document.cachedBytes, 0);
     expect(document.imageInfoAt(0), isNull);
   });
+
+  test(
+    'reader shutdown drains active and queued requests before closing',
+    () async {
+      final active = Completer<void>();
+      final release = Completer<void>();
+      var count = 0;
+      final fixture = await _fixture((request) async {
+        if (++count == 2) active.complete();
+        await release.future;
+        await _sendPng(request);
+      });
+      final document = _document(fixture.http, fixture.root, pages: 5);
+      addTearDown(document.close);
+      final ComicDocument reader = document;
+      final checks = Future.wait([
+        for (var i = 0; i < 5; i++)
+          expectLater(
+            reader.readPage(i),
+            throwsA(anyOf(isA<CatalogException>(), isA<SourceException>())),
+          ),
+      ]);
+      await active.future;
+      try {
+        reader.stopPendingReads();
+        await checks.timeout(const Duration(seconds: 2));
+        await expectLater(reader.readPage(0), _cancelled);
+        final close = document.close();
+        expect(document.close(), same(close));
+        await close.timeout(const Duration(seconds: 2));
+      } finally {
+        release.complete();
+      }
+      expect(count, 2);
+      expect(document.cachedBytes, 0);
+    },
+  );
 
   test(
     'PSE rejects HTML, inconsistent image types and unreasonable dimensions',

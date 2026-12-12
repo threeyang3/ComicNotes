@@ -83,6 +83,30 @@ void main() {
     },
   );
 
+  test('tag projection batches distinct series and normalizes metadata', () {
+    final ids = List.generate(1203, (i) => 'work-$i');
+    _insertMetadata(
+      db,
+      ids.first,
+      jsonEncode({
+        'tags': ['  日常', '日常', 12, '', '冒险 ', '  '],
+        'summary': 'unused',
+      }),
+    );
+    _insertMetadata(db, ids.last, '{"tags":false}');
+    _insertMetadata(db, 'hidden', '{malformed');
+
+    final tags = store.tagsForSeries([...ids, ...ids.reversed]);
+    expect(tags, {
+      ids.first: {'日常', '冒险'},
+      ids.last: <String>{},
+    });
+    expect(tracked.reads.map((r) => r.parameters.length), [500, 500, 203]);
+    expect(tracked.reads.expand((r) => r.parameters), ids);
+    expect(store.tagsForSeries([]), isEmpty);
+    expect(tracked.reads, hasLength(3));
+  });
+
   test(
     'snapshot observes updates and preserves single-read decoding errors',
     () {

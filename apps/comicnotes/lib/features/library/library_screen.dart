@@ -1836,16 +1836,11 @@ class _LibraryScreenState extends State<LibraryScreen> {
               .where((shelf) => 'shelf:${shelf.id.value}' == _filter)
               .lastOrNull
         : null;
-    late final tagsBySeries = <String, Set<String>>{
-      for (final id in {for (final entry in allEntries) entry.series.id.value})
-        id: {
-          for (final tag
-              in (widget.sources?.discovery?.store.metadata(id)?['tags']
-                      as List? ??
-                  []))
-            if (tag is String && tag.trim().isNotEmpty) tag.trim(),
-        },
-    };
+    late final tagsBySeries =
+        widget.sources?.discovery?.store.tagsForSeries(
+          allEntries.map((entry) => entry.series.id.value),
+        ) ??
+        const <String, Set<String>>{};
 
     Map<String, int> countTags() {
       final counts = <String, int>{};
@@ -1858,77 +1853,20 @@ class _LibraryScreenState extends State<LibraryScreen> {
     }
 
     late final sectionEntries = _browseSectionEntries(_filter, allEntries);
-    late final entries =
-        filterLibraryEntries(
-          selectedShelf == null
-              ? sectionEntries
-              : _catalog.entriesOnShelf(
-                  selectedShelf.id,
-                  candidates: allEntries,
-                ),
-          _filter,
-          tagsBySeries: _filter.startsWith('tag:') ? tagsBySeries : const {},
-          downloaded: _storageShelf ? storage.downloaded : const {},
-          imported: _storageShelf ? storage.imported : const {},
-          wantToRead: _filter == '欲读清单' ? wantToRead : const {}, // l10n-ignore
-          reading: _readingFilter,
-          publication: _publicationFilter,
-          author: _authorFilter,
-        )..sort((a, b) {
-          int order;
-          switch (_sort) {
-            case LibrarySort.title:
-              order = a.series.title.compareTo(b.series.title);
-              if (order == 0) {
-                order = a.publication.sortOrder.compareTo(
-                  b.publication.sortOrder,
-                );
-              }
-              if (order == 0) {
-                order = a.publication.title.compareTo(b.publication.title);
-              }
-            case LibrarySort.recentAdded:
-              order = b.document.createdAt.compareTo(a.document.createdAt);
-            case LibrarySort.recentRead:
-              final ar = a.progress?.updatedAt;
-              final br = b.progress?.updatedAt;
-              order = ar == null && br == null
-                  ? b.document.createdAt.compareTo(a.document.createdAt)
-                  : ar == null
-                  ? 1
-                  : br == null
-                  ? -1
-                  : br.compareTo(ar);
-          }
-          return order != 0
-              ? order
-              : a.document.id.value.compareTo(b.document.id.value);
-        });
-    late final visibleSeries = summarizeSeries(entries)
-      ..sort((a, b) {
-        int compared;
-        switch (_sort) {
-          case LibrarySort.title:
-            compared = a.series.title.toLowerCase().compareTo(
-              b.series.title.toLowerCase(),
-            );
-          case LibrarySort.recentAdded:
-            compared = _addedAt(b).compareTo(_addedAt(a));
-          case LibrarySort.recentRead:
-            final aRead = a.lastRead?.progress?.updatedAt;
-            final bRead = b.lastRead?.progress?.updatedAt;
-            compared = aRead == null && bRead == null
-                ? _addedAt(b).compareTo(_addedAt(a))
-                : aRead == null
-                ? 1
-                : bRead == null
-                ? -1
-                : bRead.compareTo(aRead);
-        }
-        return compared != 0
-            ? compared
-            : a.series.id.value.compareTo(b.series.id.value);
-      });
+    late final entries = filterLibraryEntries(
+      selectedShelf == null
+          ? sectionEntries
+          : _catalog.entriesOnShelf(selectedShelf.id, candidates: allEntries),
+      _filter,
+      tagsBySeries: _filter.startsWith('tag:') ? tagsBySeries : const {},
+      downloaded: _storageShelf ? storage.downloaded : const {},
+      imported: _storageShelf ? storage.imported : const {},
+      wantToRead: _filter == '欲读清单' ? wantToRead : const {}, // l10n-ignore
+      reading: _readingFilter,
+      publication: _publicationFilter,
+      author: _authorFilter,
+    )..sort(_sort.compareEntries);
+    late final visibleSeries = _sort.sortSeries(summarizeSeries(entries));
 
     Object batchId(LibraryEntry entry) =>
         _singleBooks ? entry.document.id : entry.series.id;
@@ -1989,7 +1927,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
         ? GlobalSearchField(
             controller: _globalSearch,
             compact: !touch,
-            onClear: _closeSearch,
+            onExit: _closeSearch,
           )
         : null;
     final LibraryPageToolsBuilder? pageTools = phone
@@ -3721,7 +3659,13 @@ class _LibraryScreenState extends State<LibraryScreen> {
       await _createShelf();
       if (!mounted || _catalog.shelves.isEmpty) return;
     }
-    await editBookShelves(context, _catalog, entry);
+    if (!_publicEntry(entry)) return;
+    await editBookShelves(
+      context,
+      _catalog,
+      entry,
+      excludedSeries: widget.privacy?.hiddenSeriesIds ?? const {},
+    );
     if (mounted) setState(() {});
   }
 
@@ -6802,10 +6746,6 @@ class _LibraryScreenState extends State<LibraryScreen> {
     );
   }
 }
-
-DateTime _addedAt(SeriesSummary summary) => summary.documents
-    .map((entry) => entry.document.createdAt)
-    .reduce((a, b) => a.isAfter(b) ? a : b);
 
 class _LibraryWorkspacePane extends StatelessWidget {
   const _LibraryWorkspacePane({required this.child, this.heading});

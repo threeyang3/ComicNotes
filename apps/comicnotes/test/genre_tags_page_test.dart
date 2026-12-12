@@ -284,7 +284,10 @@ class _MetadataStore extends Fake implements DiscoveryStore {
   _MetadataStore(this.values);
   final Map<String, Map<String, dynamic>> values;
   @override
-  Map<String, dynamic>? metadata(String series) => values[series];
+  Map<String, Set<String>> tagsForSeries(Iterable<String> seriesIds) => {
+    for (final id in seriesIds)
+      id: (values[id]!['tags'] as List).cast<String>().toSet(),
+  };
 }
 
 class _Discovery extends ChangeNotifier implements ComicDiscovery {

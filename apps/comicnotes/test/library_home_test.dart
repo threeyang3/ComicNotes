@@ -5,6 +5,7 @@ import 'package:comicnotes/app/comicnotes_app.dart';
 import 'package:comicnotes/features/covers/comic_cover.dart';
 import 'package:comicnotes/features/library/library_home.dart';
 import 'package:comicnotes/features/library/library_home_feature.dart';
+import 'package:comicnotes/features/library/library_sort.dart';
 import 'package:comicnotes/features/library/series_detail_screen.dart';
 import 'package:comicnotes/features/settings/app_preferences.dart';
 import 'package:comicnotes_core/comicnotes_core.dart';
@@ -113,6 +114,35 @@ Widget _app(
 Finder _key(String value) => find.byKey(ValueKey(value));
 
 void main() {
+  test(
+    'series sorting preserves read ties and checks all editions for additions',
+    () {
+      final entries = [
+        _entry('b', 'B', addedDay: 12, readDay: 8),
+        _entry('a', 'A', addedDay: 4, readDay: 8),
+        _entry('c', 'C1', publicationId: 'C', addedDay: 1),
+        _entry('d', 'D', addedDay: 11),
+        _entry('c', 'C2', publicationId: 'C', addedDay: 15),
+      ];
+      final summaries = summarizeSeries(entries);
+      List<String> order(LibrarySort sort) => sort
+          .sortSeries([...summaries])
+          .map((item) => item.series.id.value)
+          .toList();
+      expect(order(LibrarySort.recentRead), ['a', 'b', 'c', 'd']);
+      expect(order(LibrarySort.recentAdded), ['c', 'b', 'd', 'a']);
+      expect(order(LibrarySort.title), ['a', 'b', 'c', 'd']);
+      entries.sort(LibrarySort.recentRead.compareEntries);
+      expect(entries.map((entry) => entry.document.id.value), [
+        'A',
+        'B',
+        'C2',
+        'D',
+        'C1',
+      ]);
+    },
+  );
+
   testWidgets(
     'home reuses committed library rows during resize and preference changes',
     (tester) async {

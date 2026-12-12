@@ -10,7 +10,7 @@
 
 把文件夹和网盘中的漫画按系列收纳、管理和阅读，用聚合目录跨卷找章节。整理书目与版别，记下喜欢的分镜，再从笔记回到原页。也可以用 MCP 从 Agent 查询和管理本机书库。
 
-**漫笺 1.0.3（`1.0.3+61`）已发布，新增完整日语界面（日本語）与日语维基百科出版/元数据来源；提供 macOS（Universal）、Windows（x64）与 Android（arm64）安装包，可在 [GitHub Releases](https://github.com/threeyang3/ComicNotes/releases) 获取，也可按 [开发与构建说明](docs/development.md) 从源码自行构建。** [更新日志](CHANGELOG.md) · [安全政策](SECURITY.md)
+**漫笺 1.0.3（`1.0.3+61`）已发布，新增完整日语界面（日本語）与日语维基百科出版/元数据来源；macOS（Universal）、Windows（x64）与 Android（arm64）的安装包分平台发布，可在 [GitHub Releases](https://github.com/threeyang3/ComicNotes/releases) 获取，也可按 [开发与构建说明](docs/development.md) 从源码自行构建。** [更新日志](CHANGELOG.md) · [安全政策](SECURITY.md)
 
 [在线说明网站](https://manjian.threeyang.top/) · [下载与安装](docs/guide/getting-started.md) · [完整说明目录](docs/README.md) · [当前开发状态](docs/project-status.md) · [日语阅读辅助](docs/guide/japanese-translation.md) · [MCP 接入](docs/manjian-agent.md)
 
@@ -107,7 +107,7 @@ Markdown、作品随记、HTML 和 Eagle 的结果保留稳定的 `manjian://` �
 
 ## 从一本本地漫画开始
 
-1. 从 [GitHub Releases v1.0.0](https://github.com/threeyang3/ComicNotes/releases/tag/v1.0.0) 下载对应平台的安装包（macOS Universal DMG / Windows x64 Setup / Android arm64 APK）。首次打开及覆盖升级步骤见[安装指南](docs/guide/getting-started.md)。
+1. 从 [GitHub Releases](https://github.com/threeyang3/ComicNotes/releases) 下载对应平台的安装包（macOS Universal DMG / Windows x64 Setup / Android arm64 APK）。首次打开及覆盖升级步骤见[安装指南](docs/guide/getting-started.md)。
 2. 打开「导入漫画」，选择「导入本地文件…」或「导入本地文件夹…」。本地阅读不需要网盘账号。
 3. 打开一卷，收藏一格画面，再到侧栏「笔记」查看、补充感想或导出。
 

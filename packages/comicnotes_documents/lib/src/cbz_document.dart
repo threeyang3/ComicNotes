@@ -456,21 +456,34 @@ class CbzDocument
     final length = await source.length();
     if (length < 22) throw const ComicDocumentException('Invalid CBZ archive');
     final (tailOffset, tail, eocd) = await _readZipTail(source, length);
-    Future<Uint8List> readDirectoryRange(int offset, int count) async {
-      // The directory and ZIP64 end records commonly fit in the EOCD tail.
-      // Reuse those bytes even when the source has no block cache (for example,
-      // bounded identity verification); do not repeat overlapping HTTP ranges.
-      if (offset >= tailOffset &&
-          offset <= length &&
-          count >= 0 &&
-          count <= length - offset) {
-        return Uint8List.sublistView(
-          tail,
-          offset - tailOffset,
-          offset - tailOffset + count,
-        );
+    // Reuse even a partial overlap with the end-record search window. Keep
+    // the parts separate so worker handoff never needs an extra joined copy.
+    Future<List<Uint8List>> readDirectoryParts(int offset, int count) async {
+      if (offset < 0 ||
+          offset > length ||
+          count < 0 ||
+          count > length - offset) {
+        throw const ComicDocumentException('Invalid ZIP directory range');
       }
-      return _readExact(source, offset, count);
+      final missing = (tailOffset - offset).clamp(0, count);
+      return [
+        if (missing > 0) await _readExact(source, offset, missing),
+        if (missing < count)
+          Uint8List.sublistView(
+            tail,
+            offset + missing - tailOffset,
+            offset + count - tailOffset,
+          ),
+      ];
+    }
+
+    Uint8List joinParts(List<Uint8List> parts) {
+      if (parts.length == 1) return parts.single;
+      final bytes = BytesBuilder(copy: false);
+      for (final part in parts) {
+        bytes.add(part);
+      }
+      return bytes.takeBytes();
     }
 
     if (eocd < 0)
@@ -486,12 +499,12 @@ class CbzDocument
       if (locatorOffset < 0) {
         throw const ComicDocumentException('Invalid ZIP64 locator position');
       }
-      final locator = await readDirectoryRange(locatorOffset, 20);
+      final locator = joinParts(await readDirectoryParts(locatorOffset, 20));
       if (_u32(locator, 0) != _zip64LocatorSignature) {
         throw const ComicDocumentException('ZIP64 locator not found');
       }
       final zip64Offset = _u64(locator, 8);
-      final header = await readDirectoryRange(zip64Offset, 56);
+      final header = joinParts(await readDirectoryParts(zip64Offset, 56));
       if (_u32(header, 0) != _zip64EndOfCentralDirectorySignature) {
         throw const ComicDocumentException('ZIP64 end record not found');
       }
@@ -512,17 +525,14 @@ class CbzDocument
       2 * directorySize + entryCount * 96 + tail.length,
     );
     try {
-      final directory = await readDirectoryRange(
-        directoryOffset,
-        directorySize,
-      );
+      final parts = await readDirectoryParts(directoryOffset, directorySize);
       if (directorySize < _largeDirectorySize) {
-        return prepare(_parseDirectory(directory, entryCount));
+        return prepare(_parseDirectory(joinParts(parts), entryCount));
       }
       final finish = await _zipWorkers.acquire(1);
       try {
         return await _parseDirectoryOnWorker(
-          TransferableTypedData.fromList([directory]),
+          TransferableTypedData.fromList(parts),
           entryCount,
           prepare,
         );

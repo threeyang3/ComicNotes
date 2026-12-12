@@ -388,6 +388,7 @@ class ContentSearchStore extends ChangeNotifier {
       final previous = _unit(identity);
       if (previous != null) _delete(previous['id'] as int);
       if (text.isNotEmpty) {
+        final normalized = _normalize(text);
         database.execute(
           '''INSERT INTO content_search_units
           (identity,document_id,fingerprint,kind,unit_key,page_id,page_index,
@@ -404,7 +405,7 @@ class ContentSearchStore extends ChangeNotifier {
             digest,
             title.length > 1000 ? title.substring(0, 1000) : title,
             text,
-            _normalize(text),
+            normalized,
             fragments,
             bytes,
             _now().toUtc().toIso8601String(),
@@ -413,7 +414,7 @@ class ContentSearchStore extends ChangeNotifier {
         if (_trigram) {
           database.execute(
             'INSERT INTO content_search_fts(rowid,body) VALUES(?,?)',
-            [database.lastInsertRowId, _normalize(text)],
+            [database.lastInsertRowId, normalized],
           );
         } else {
           _markFtsDirty();

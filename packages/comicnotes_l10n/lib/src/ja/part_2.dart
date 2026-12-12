@@ -359,10 +359,8 @@ const jaPart2 = <String, String>{
   '卷号冲突，请确认': '巻番号が競合しています。確認してください',
   '待确认': '確認待ち',
   '在线标签': 'オンラインタグ',
-  'UPDATE comic_roots SET status=\'扫描中断 · 请重新扫描\' WHERE status=\'正在扫描\'':
-      'UPDATE comic_roots SET status=\'扫描中断 · 请重新扫描\' WHERE status=\'正在扫描\'',
-  'INSERT OR IGNORE INTO comic_roots VALUES (?,?,?,?,\'尚未扫描\',NULL)':
-      'INSERT OR IGNORE INTO comic_roots VALUES (?,?,?,?,\'尚未扫描\',NULL)',
+  '扫描中断 · 请重新扫描': 'スキャンが中断されました · 再スキャンしてください',
+  '尚未扫描': '未スキャン',
   '请输入萌娘百科的官方条目链接。': '萌娘百科の公式項目 URL を入力してください。',
   '萌娘百科未返回可识别的条目正文。': '萌娘百科から識別可能な項目本文が返されませんでした。',
   '无法核对萌娘百科条目身份。': '萌娘百科の項目識別子を確認できません。',

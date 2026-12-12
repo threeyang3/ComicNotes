@@ -13,6 +13,7 @@ import '../settings/app_preferences.dart'
 import 'library_card_hover.dart';
 import 'library_context_menu.dart';
 import 'library_home_feature.dart';
+import 'library_sort.dart';
 import 'library_resource_link_menu.dart';
 import 'library_window_toolbar.dart'
     show LibraryPageHeading, LibraryPageToolsBuilder;
@@ -144,18 +145,7 @@ class LibraryHome extends StatelessWidget {
     final wanted = available
         .where((item) => wantToRead.contains(item.series.id))
         .toList();
-    final latestAddedBySeries = {
-      for (final item in available) item.series.id: _latestAdded(item),
-    };
-    final recent = [...available]
-      ..sort((a, b) {
-        final time = latestAddedBySeries[b.series.id]!.compareTo(
-          latestAddedBySeries[a.series.id]!,
-        );
-        return time != 0
-            ? time
-            : a.series.id.value.compareTo(b.series.id.value);
-      });
+    final recent = LibrarySort.recentAdded.sortSeries(available);
     final palette = CNPalette.of(context);
     final compact = layout == HomeLayout.compactList;
     final phoneActivity =
@@ -525,10 +515,6 @@ class _CompactSections extends StatelessWidget {
     );
   }
 }
-
-DateTime _latestAdded(SeriesSummary summary) => summary.documents
-    .map((entry) => entry.document.createdAt)
-    .reduce((a, b) => a.isAfter(b) ? a : b);
 
 LibraryEntry _coverEntry(SeriesSummary summary) => summary.publications.isEmpty
     ? summary.documents.first

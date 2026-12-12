@@ -12,6 +12,7 @@ class GlobalSearchController extends ChangeNotifier {
   final focusNode = FocusNode(debugLabel: 'global-search');
   GlobalSearchScope _scope = GlobalSearchScope.all;
   int _bookPage = 0, _notePage = 0, _contentPage = 0;
+  GlobalSearchScope? _changedPage;
   String _lastText = '';
   double scrollOffset = 0;
 
@@ -21,37 +22,46 @@ class GlobalSearchController extends ChangeNotifier {
   int get notePage => _notePage;
   int get contentPage => _contentPage;
 
+  /// A page turn only invalidates rows from its own section. All other
+  /// notifications change the criteria and reset the scroll position.
+  GlobalSearchScope? get changedPage => _changedPage;
+
+  void _notify([GlobalSearchScope? page]) {
+    _changedPage = page;
+    notifyListeners();
+  }
+
   void _queryChanged() {
-    if (_lastText == field.text) return;
-    _lastText = field.text;
+    if (_lastText == query) return;
+    _lastText = query;
     _bookPage = _notePage = _contentPage = 0;
     scrollOffset = 0;
-    notifyListeners();
+    _notify();
   }
 
   void setScope(GlobalSearchScope scope) {
     if (_scope == scope) return;
     _scope = scope;
     scrollOffset = 0;
-    notifyListeners();
+    _notify();
   }
 
   void setBookPage(int page) {
     if (page < 0 || page == _bookPage) return;
     _bookPage = page;
-    notifyListeners();
+    _notify(GlobalSearchScope.library);
   }
 
   void setNotePage(int page) {
     if (page < 0 || page == _notePage) return;
     _notePage = page;
-    notifyListeners();
+    _notify(GlobalSearchScope.notes);
   }
 
   void setContentPage(int page) {
     if (page < 0 || page == _contentPage) return;
     _contentPage = page;
-    notifyListeners();
+    _notify(GlobalSearchScope.content);
   }
 
   void clear() => field.clear();

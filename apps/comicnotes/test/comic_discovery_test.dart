@@ -76,9 +76,41 @@ class MetadataFixture implements SeriesMetadataProvider {
   Future<SeriesMetadata> artwork(SeriesMetadata data) async => data;
 }
 
+class _ScanCatalog extends SqliteLibraryCatalog {
+  _ScanCatalog(super.database);
+
+  int wholeLibraryReads = 0;
+  final remoteSummaries = <String>[];
+  final targets = <SeriesId>[];
+
+  @override
+  List<LibraryEntry> get entries {
+    wholeLibraryReads++;
+    return super.entries;
+  }
+
+  @override
+  List<LibraryEntry> get summaryEntries {
+    wholeLibraryReads++;
+    return super.summaryEntries;
+  }
+
+  @override
+  LibraryEntry? findRemoteSummary(SourceId sourceId, SourceLocator locator) {
+    remoteSummaries.add(locator.value);
+    return super.findRemoteSummary(sourceId, locator);
+  }
+
+  @override
+  List<LibraryEntry> summariesForSeries(SeriesId id) {
+    targets.add(id);
+    return super.summariesForSeries(id);
+  }
+}
+
 void main() {
   late Database db;
-  late SqliteLibraryCatalog catalog;
+  late _ScanCatalog catalog;
   late RemoteFixture remote;
   late SourceRegistry registry;
   late DiscoveryStore store;
@@ -91,7 +123,7 @@ void main() {
   ScanReport report() => store.scanReport(root.id)!;
   void openDatabase(Database database) {
     db = database;
-    catalog = SqliteLibraryCatalog(db);
+    catalog = _ScanCatalog(db);
     store = DiscoveryStore(db);
     model = ComicDiscovery(
       store: store,
@@ -479,6 +511,21 @@ void main() {
       );
     },
   );
+  test('pending conflicts are limited to the same series and volume', () async {
+    remote.directories[SourceLocator('folder')] = [
+      file('tw', 'Series 台版第1卷.cbz'),
+      file('jp', 'Series 日版第1卷.cbz'),
+      file('unknown', 'Series 第1卷.pdf'),
+      file('next', 'Series 台版第2卷.cbz'),
+      file('other', 'Other 台版第1卷.cbz'),
+    ];
+    await model.scan(root);
+    expect(item('tw').state, 'conflict');
+    expect(item('jp').state, 'conflict');
+    expect(item('unknown').state, 'conflict');
+    expect(item('next').state, 'pending');
+    expect(item('other').state, 'pending');
+  });
   test('scan conflicts follow publisher and fan edition identity', () async {
     await model.scan(root);
     await model.confirm(root, 'Series');
@@ -753,6 +800,26 @@ void main() {
       expect(catalog.entries.length, 3);
     },
   );
+  test('scan rules read only remote summaries and the target series', () async {
+    await model.scan(root);
+    await model.confirm(root, 'Series');
+    final target = catalog.entries.first.series.id;
+    catalog.wholeLibraryReads = 0;
+    catalog.remoteSummaries.clear();
+    remote.directories[SourceLocator('folder')]!.addAll([
+      file('duplicate', 'Series_02.mobi'),
+      file('new', 'Series_03.cbz'),
+    ]);
+    await model.scan(root);
+    expect(report().autoAdded, {'new'});
+    expect(item('duplicate').state, 'conflict');
+    expect(
+      catalog.remoteSummaries,
+      unorderedEquals(['one', 'two', 'duplicate', 'new']),
+    );
+    expect(catalog.targets, [target, target]);
+    expect(catalog.wholeLibraryReads, 0);
+  });
   test('conflicting volume and new series require confirmation', () async {
     await model.scan(root);
     await model.confirm(root, 'Series');
