@@ -47,6 +47,8 @@
 - [当前功能与开发状态](project-status.md)：统一区分实现、自动检查、主分支集成、实机验收和发行。
 - [2026-11-19 个人资料、正文索引与阅读版本](improvements-20261119-personal-data.md)：评价、阅读时间、生词与人工纠正的同步、冲突和恢复保护，按需本机正文检索，以及优先台版的阅读首页。
 - [2026-11-19 接续改进](improvements-20261119-followup.md)：阅读调度、断点接续、显示偏好、笔记选择与现有 iPad 文件流程。
+- [代码来源与发布核查](architecture/code-provenance.md)记录参考实现、独立改写、OpenList 授权范围和离线比对方法。
+- [在线书源接口](architecture/web-sources.md)介绍内置站点、用户脚本和旧版升级。
 - [第三方许可与来源](third-party-notices.md)：随包声明、应用内查看入口及需要独立核对的素材范围。
 - [OPDS 外部书库决策](adr/0010-opds-external-catalogs.md)：目录、外部记录与馆藏边界，访问预算、schema 38、同步和回退限制。
 - [原生整理验证记录](validation/native-editorial-20261111.md)：本轮章节、资料、OCR 与 CBZ 副本的测试证据和平台限制。

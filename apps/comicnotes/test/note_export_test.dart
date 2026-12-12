@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 import 'dart:typed_data';
+import 'package:crypto/crypto.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:image/image.dart' as img;
 import 'package:comicnotes_annotations/comicnotes_annotations.dart';
@@ -85,6 +86,200 @@ void main() {
       expect(root.listSync(), hasLength(2));
     },
   );
+  test('inline labels escape syntax and preserve Unicode and spacing', () {
+    expect(
+      escapeAnnotationMarkdownInline('🫧\n# [A_B] <`*> \\\r漫画'),
+      r'🫧 \# \[A\_B\] \<\`\*\> \\ 漫画',
+    );
+    expect(annotationMarkdownBody(note, pageIndex: 0), contains('构图 **观察**'));
+  });
+
+  test('v2 hashes the exact published blocks and PNG bytes', () async {
+    final bookmark = Annotation.fromJson({
+      ...note.toJson(),
+      'id': 'bookmark',
+      'kind': 'bookmark',
+      'region': null,
+    });
+    final notes = [note, bookmark];
+    final titles = {'doc-1': '原始书名'};
+    final service = AnnotationExportService(
+      resolveImage: (item) async {
+        expect(item.id, note.id);
+        titles.clear();
+        return ResolvedAnnotationImage(
+          bytes: (await image(item)).bytes,
+          quality: AnnotationImageQuality.displayCache,
+          alreadyCropped: true,
+          provenance: {'pageIndex': 8},
+        );
+      },
+      newId: () => 'inspect',
+    );
+    final result = await service.export(
+      destination: root.path,
+      title: '摘录',
+      annotations: notes,
+      sourceTitles: titles,
+    );
+    final md = await File(result.markdownPath).readAsString();
+    final manifest = jsonDecode(
+      await File('${result.directory}/manifest.json').readAsString(),
+    );
+    expect(manifest['schemaVersion'], 2);
+    expect(manifest['exportId'], 'inspect');
+    expect(manifest['annotations'], [for (final item in notes) item.toJson()]);
+    expect(md, contains('来源：原始书名'));
+    expect(md, contains('第 9 张原图'));
+    expect(manifest['assets'].keys, ['note-1']);
+    final asset = manifest['assets']['note-1'];
+    final png = await File(
+      '${result.directory}/${asset['path']}',
+    ).readAsBytes();
+    expect(img.decodePng(png)!.width, 100);
+    expect(asset['sha256'], sha256.convert(png).toString());
+    expect(asset['quality'], 'displayCache');
+    expect(asset['source'], {'pageIndex': 8});
+    expect(result.warnings.single, asset['warning']);
+    for (final item in notes) {
+      final prefix = '<!-- comicnote:annotation:${item.id.value}:';
+      final begin = md.indexOf('${prefix}start -->');
+      final end = '${prefix}end -->\n';
+      final block = md.substring(begin, md.indexOf(end, begin) + end.length);
+      expect(
+        manifest['managedBlockHashes'][item.id.value],
+        sha256.convert(utf8.encode(block)).toString(),
+      );
+    }
+  });
+
+  test(
+    'portable names do not hide or overwrite snapshots and images',
+    () async {
+      final stem = AnnotationExportService.filename;
+      expect(stem('..'), '漫画笔记');
+      expect(stem('  Nul.report... '), '_Nul.report');
+      expect(stem('../私有/目录'), isNot(startsWith('.')));
+      expect(stem('图' * 45 + '📖📖'), '图' * 45 + '📖');
+      final notes = [
+        for (final id in ['x', 'X', 'CON'])
+          Annotation.fromJson({...note.toJson(), 'id': id}),
+      ];
+      final service = AnnotationExportService(resolveImage: image);
+      final first = await service.export(
+        destination: root.path,
+        title: '../私有/目录',
+        annotations: notes,
+      );
+      final files = await Directory(
+        '${first.directory}/assets',
+      ).list().toList();
+      expect(
+        files.map((file) => file.path.toLowerCase()).toSet(),
+        hasLength(3),
+      );
+      final again = await service.exportIncrementally(
+        destination: root.path,
+        title: '随记',
+        annotations: notes,
+      );
+      expect(again.alreadyPresent, 3);
+      expect(again.added, isNull);
+    },
+  );
+
+  test('a folder claimed while resolving an image is left alone', () async {
+    final claimed = Directory('${root.path}/notes-fixed');
+    final service = AnnotationExportService(
+      newId: () => 'fixed',
+      resolveImage: (item) async {
+        await claimed.create();
+        return image(item);
+      },
+    );
+    await expectLater(
+      service.export(
+        destination: root.path,
+        title: 'notes',
+        annotations: [note],
+      ),
+      throwsA(isA<FileSystemException>()),
+    );
+    expect(await claimed.list().isEmpty, isTrue);
+    expect(await root.list().length, 1);
+  });
+
+  test('malformed or duplicate identities never reach the resolver', () async {
+    final service = AnnotationExportService(
+      resolveImage: (_) => fail('checked before resolving images'),
+    );
+    for (final batch in [
+      [note, note],
+      [
+        Annotation.fromJson({...note.toJson(), 'id': '../outside'}),
+      ],
+    ]) {
+      await expectLater(
+        service.export(
+          destination: root.path,
+          title: 'notes',
+          annotations: batch,
+        ),
+        throwsArgumentError,
+      );
+    }
+    expect(await root.list().isEmpty, isTrue);
+  });
+
+  test('a fractional selection includes the last pixel', () async {
+    final tiny = Annotation.fromJson({
+      ...note.toJson(),
+      'region': NormalizedRect(.99, .99, 1, 1).toJson(),
+    });
+    final page = img.Image(width: 4, height: 7)..setPixelRgb(3, 6, 82, 50, 90);
+    final bytes = await cropAnnotationImage(
+      tiny,
+      ResolvedAnnotationImage(
+        bytes: img.encodePng(page),
+        quality: AnnotationImageQuality.original,
+      ),
+    );
+    final excerpt = img.decodePng(bytes)!;
+    expect([excerpt.width, excerpt.height], [1, 1]);
+    expect(excerpt.getPixel(0, 0).r, 82);
+  });
+
+  test(
+    'broken and animated sources cannot publish a partial snapshot',
+    () async {
+      final frames = img.Image(width: 10, height: 8);
+      frames.addFrame().setPixelRgb(1, 2, 255, 0, 0);
+      final broken = img.encodePng(img.Image(width: 3, height: 2));
+      broken[latin1.decode(broken).indexOf('IDAT') + 4] ^= 1;
+      for (final bytes in [
+        Uint8List.fromList([3, 1, 4]),
+        broken,
+        img.encodeGif(frames),
+      ]) {
+        final service = AnnotationExportService(
+          resolveImage: (_) async => ResolvedAnnotationImage(
+            bytes: bytes,
+            quality: AnnotationImageQuality.original,
+          ),
+        );
+        await expectLater(
+          service.export(
+            destination: root.path,
+            title: 'notes',
+            annotations: [note],
+          ),
+          throwsFormatException,
+        );
+        expect(await root.list().isEmpty, isTrue);
+      }
+    },
+  );
+
   test('cancel after resolving source leaves no half export', () async {
     var cancelled = false;
     final service = AnnotationExportService(
@@ -120,6 +315,19 @@ void main() {
     );
     expect(existing.readAsStringSync(), 'keep');
     expect(root.listSync(), hasLength(1));
+  });
+
+  test('incremental export skips unrelated non-UTF8 manifests', () async {
+    final unrelated = File('${root.path}/manifest.json');
+    await unrelated.writeAsBytes([0xff, 0xfe]);
+    final result = await AnnotationExportService(resolveImage: image)
+        .exportIncrementally(
+          destination: root.path,
+          title: 'Notes',
+          annotations: [note],
+        );
+    expect(result.added?.annotationCount, 1);
+    expect(await unrelated.readAsBytes(), [0xff, 0xfe]);
   });
 
   test(

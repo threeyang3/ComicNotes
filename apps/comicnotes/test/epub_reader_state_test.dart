@@ -24,6 +24,35 @@ void main() {
     pageCount: 11,
   );
 
+  test(
+    'resume compares the selected location revision, including verified aliases',
+    () {
+      final initial = DateTime.utc(2026, 1, 1);
+      var now = initial;
+      final store = EpubReaderStateStore(clock: () => now)
+        ..saveLocation('local', 'edition', first);
+      now = initial.add(const Duration(minutes: 2));
+      store
+        ..saveLocation('alias', 'edition', second)
+        ..resolveLocalDocument = (id, fingerprint) =>
+            id == 'alias' ? 'local' : id;
+
+      EpubReaderLocation? resume(int chapter, DateTime at) => store.locationFor(
+        'local',
+        'edition',
+        catalogPosition: (spineIndex: chapter, updatedAt: at),
+      );
+
+      final later = now.add(const Duration(microseconds: 1));
+      expect(resume(0, initial.add(const Duration(minutes: 1))), second);
+      expect(resume(0, now), second);
+      expect(resume(1, later), second);
+      // A newer catalog position may also be an intentional move backwards.
+      expect(resume(0, later), isNull);
+      expect(store.locationFor('local', 'edition'), second);
+    },
+  );
+
   test('EPUB and comic preferences share one atomic backed-up file', () async {
     final directory = Directory.systemTemp.createTempSync('epub-preferences-');
     addTearDown(() => directory.deleteSync(recursive: true));

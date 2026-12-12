@@ -2965,7 +2965,9 @@ private final class ManjianLivePanel: NSObject {
     button.bezelStyle = .rounded
     button.identifier = NSUserInterfaceItemIdentifier(item["id"] as? String ?? "")
     button.isEnabled = item["enabled"] as? Bool ?? true
-    button.tag = item["submitFields"] as? Bool == true ? 1 : 0
+    if item["submitFields"] as? Bool == true {
+      button.tag = item["requestEmailCode"] as? Bool == true ? 2 : 1
+    }
     if let symbol = item["symbol"] as? String {
       button.image = NSImage(systemSymbolName: symbol, accessibilityDescription: nil)
       button.imagePosition = .imageLeading
@@ -3019,8 +3021,18 @@ private final class ManjianLivePanel: NSObject {
     channel.invokeMethod("action", arguments: ["id": id, "value": value])
   }
   @objc private func buttonAction(_ button: NSButton) {
-    guard button.tag == 1 else { send(button.identifier?.rawValue, NSNull()); return }
+    guard button.tag == 1 || button.tag == 2 else { send(button.identifier?.rawValue, NSNull()); return }
     window.makeFirstResponder(nil)
+    if button.tag == 2 {
+      // Requesting a code is an intermediate step. Keep the invitation or
+      // current password in this draft only, never in a panel snapshot.
+      fields["code"]?.stringValue = ""
+      var values = ["email": fields["email"]?.stringValue ?? ""]
+      values["invite"] = fields["invite"]?.stringValue
+      values["currentPassword"] = fields["currentPassword"]?.stringValue
+      send(button.identifier?.rawValue, values)
+      return
+    }
     let values = fields.mapValues { $0.stringValue }
     for field in fields.values where field is NSSecureTextField { field.stringValue = "" }
     send(button.identifier?.rawValue, values)

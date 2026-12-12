@@ -95,6 +95,8 @@ import '../settings/local_storage_service.dart';
 import '../automation/agent_settings.dart';
 import '../automation/agent_library_service.dart' show AgentWorkflow;
 import '../automation/agent_settings_panel.dart';
+import '../manjian_cloud/cloud_account.dart';
+import '../manjian_cloud/cloud_account_panel.dart';
 import '../sync/reading_progress_sync.dart';
 import '../sync/epub_study_sync_data.dart';
 import '../sync/reading_progress_sync_panel.dart';
@@ -212,6 +214,7 @@ class LibraryScreen extends StatefulWidget {
     this.personalReviews,
     this.contentSearch,
     this.readingProgressSync,
+    this.manjianAccount,
     this.baiduImportUpload,
     this.nutstoreSync,
     this.icloudDriveSync,
@@ -236,6 +239,7 @@ class LibraryScreen extends StatefulWidget {
   final PersonalReviewStore? personalReviews;
   final ContentSearchStore? contentSearch;
   final ReadingProgressSyncController? readingProgressSync;
+  final CloudAccount? manjianAccount;
   final BaiduImportUploadController? baiduImportUpload;
   final NutstoreSyncController? nutstoreSync;
   final ICloudDriveSyncController? icloudDriveSync;
@@ -358,6 +362,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
     _lightNovels,
     widget.sources,
     _bangumi,
+    widget.manjianAccount,
     widget.nutstoreSync,
     widget.icloudDriveSync,
     widget.privacy,
@@ -367,6 +372,8 @@ class _LibraryScreenState extends State<LibraryScreen> {
     if (widget.sources != null)
       'accounts': cloudAccountSettingsStatuses(widget.sources),
     if (_bangumi case final model?) 'bangumi': [bangumiSettingsStatus(model)],
+    if (widget.manjianAccount case final model?)
+      'manjianAccount': [manjianAccountStatus(model)],
     if (widget.nutstoreSync case final model?)
       'nutstoreSync': [nutstoreSettingsStatus(model)],
     if (widget.icloudDriveSync case final model?)
@@ -376,6 +383,13 @@ class _LibraryScreenState extends State<LibraryScreen> {
   void _openBangumi() {
     final account = _bangumi;
     if (account != null) showBangumiAccountDialog(context, account);
+  }
+
+  Future<void> Function()? _openManjianAccount({bool parentSettings = false}) {
+    final model = widget.manjianAccount;
+    if (model == null) return null;
+    return () =>
+        showCloudAccountPanel(context, model, parentSettings: parentSettings);
   }
 
   Future<void> Function()? _openICloudDriveSync({bool parentSettings = false}) {
@@ -536,6 +550,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
                 context: context,
               )
             : null,
+        onManjianAccount: _openManjianAccount(parentSettings: true),
         onICloudDriveSync: _openICloudDriveSync(parentSettings: true),
         onBaiduUpload: _openBaiduUpload(parentSettings: true),
         onNutstoreSync: _openNutstoreSync(parentSettings: true),
@@ -589,6 +604,8 @@ class _LibraryScreenState extends State<LibraryScreen> {
   bool get _useNativeSettings =>
       !kIsWeb && defaultTargetPlatform == TargetPlatform.macOS;
   String _filter = '主页'; // l10n-ignore
+  bool _allReading = false;
+  bool _beforeSearchAllReading = false;
   String _fileSection = '已下载'; // l10n-ignore
   bool _sectionManagement = false;
   bool _beforeSearchManagement = false;
@@ -635,6 +652,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
   bool _startupRestorePending = false;
   int? _startupRestoreNavigation;
   int _readingSyncRevision = 0;
+  int _manjianSyncRevision = 0;
   int _uploadBindingRevision = 0;
   int _nutstoreLibraryRevision = 0;
   int _nutstoreNotesRevision = 0;
@@ -842,6 +860,8 @@ class _LibraryScreenState extends State<LibraryScreen> {
     widget.sources?.discovery?.addListener(_refreshPreparation);
     _readingSyncRevision = widget.readingProgressSync?.revision ?? 0;
     widget.readingProgressSync?.addListener(_readingProgressSynced);
+    _manjianSyncRevision = widget.manjianAccount?.revision ?? 0;
+    widget.manjianAccount?.addListener(_manjianProgressSynced);
     _uploadBindingRevision = widget.baiduImportUpload?.bindingRevision ?? 0;
     widget.baiduImportUpload?.addListener(_baiduBindingsChanged);
     _nutstoreLibraryRevision = widget.nutstoreSync?.libraryRevision ?? 0;
@@ -1156,6 +1176,13 @@ class _LibraryScreenState extends State<LibraryScreen> {
     _refreshStorage();
   }
 
+  void _manjianProgressSynced() {
+    final revision = widget.manjianAccount?.revision ?? 0;
+    if (revision == _manjianSyncRevision) return;
+    _manjianSyncRevision = revision;
+    _refreshStorage();
+  }
+
   void _baiduBindingsChanged() {
     final revision = widget.baiduImportUpload?.bindingRevision ?? 0;
     if (_uploadBindingRevision == revision) return;
@@ -1252,6 +1279,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
     widget.sources?.discovery?.removeListener(_refreshPreparation);
     _releaseMediaSnapshot();
     widget.readingProgressSync?.removeListener(_readingProgressSynced);
+    widget.manjianAccount?.removeListener(_manjianProgressSynced);
     widget.baiduImportUpload?.removeListener(_baiduBindingsChanged);
     widget.nutstoreSync?.removeListener(_nutstoreDataChanged);
     widget.icloudDriveSync?.removeListener(_iCloudDataChanged);
@@ -1438,6 +1466,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
     LibrarySort? sort,
     bool preferNativeSettings = true,
     bool management = false,
+    bool allReading = false,
   }) async {
     _cancelStartupRestore();
     if (value == '在线漫画' || value == '在线收藏') {
@@ -1483,6 +1512,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
       // l10n-ignore
       _beforeSearch = _filter;
       _beforeSearchManagement = _sectionManagement;
+      _beforeSearchAllReading = _allReading;
     }
     if (value != '主页' && !_usesMediaLayout(value, management)) {
       // l10n-ignore
@@ -1493,6 +1523,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
     }
     setState(() {
       _filter = value;
+      _allReading = allReading;
       _sectionManagement = management;
       _readingFilter = reading;
       _publicationFilter = publication;
@@ -1521,7 +1552,11 @@ class _LibraryScreenState extends State<LibraryScreen> {
   void _closeSearch() {
     _globalSearch.clear();
     unawaited(
-      _selectSection(_beforeSearch, management: _beforeSearchManagement),
+      _selectSection(
+        _beforeSearch,
+        management: _beforeSearchManagement,
+        allReading: _beforeSearchAllReading,
+      ),
     );
   }
 
@@ -1882,6 +1917,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
     final volumeCountMode = _appPreferences.value.seriesVolumeCountMode;
     final phone = _usesPhoneLayout;
     final touch = phone || CNTheme.usesTouchLayout(context);
+    void closeReading() => unawaited(_selectSection('主页')); // l10n-ignore
     final homePrivacyAccess =
         _filter == '主页' && _hasPrivacySpace && !_opening; // l10n-ignore
     final collapsed = _appPreferences.value.sidebarCollapsed;
@@ -2397,6 +2433,8 @@ class _LibraryScreenState extends State<LibraryScreen> {
           const SingleActivator(LogicalKeyboardKey.escape): _finishSelection,
         if (_filter == '搜索') // l10n-ignore
           const SingleActivator(LogicalKeyboardKey.escape): _closeSearch,
+        if (_allReading)
+          const SingleActivator(LogicalKeyboardKey.escape): closeReading,
       },
       child: Focus(
         autofocus: true,
@@ -2420,7 +2458,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
                       : _filter, // l10n-ignore
                   showSources: openSources != null,
                   onSelect: (value) {
-                    if (value == _filter) return;
+                    if (value == _filter && !_allReading) return;
                     if (value == '设置') {
                       _initialSettingsCategory = null; // l10n-ignore
                     }
@@ -2551,6 +2589,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
                                 context: context,
                               )
                             : null,
+                        onManjianAccount: _openManjianAccount(),
                         onICloudDriveSync: _openICloudDriveSync(),
                         onBaiduUpload: _openBaiduUpload(),
                         onNutstoreSync: _openNutstoreSync(),
@@ -2666,10 +2705,10 @@ class _LibraryScreenState extends State<LibraryScreen> {
                         onShowWantToRead: () =>
                             _selectSection('欲读清单'), // l10n-ignore
                         onShowReading: () => _selectSection(
-                          '所有作品', // l10n-ignore
-                          reading: LibraryReadingFilter.reading,
-                          sort: LibrarySort.recentRead,
+                          '主页', // l10n-ignore
+                          allReading: true,
                         ),
+                        onCloseReading: _allReading ? closeReading : null,
                         onShowRecentAdded: () => _selectSection(
                           '所有作品', // l10n-ignore
                           sort: LibrarySort.recentAdded,
@@ -2973,7 +3012,10 @@ class _LibraryScreenState extends State<LibraryScreen> {
     }
     return PopScope<Object?>(
       canPop:
-          _filter == '主页' && batchSelection == null && !_opening, // l10n-ignore
+          _filter == '主页' && // l10n-ignore
+          !_allReading &&
+          batchSelection == null &&
+          !_opening,
       onPopInvokedWithResult: (didPop, _) {
         if (didPop) return;
         final navigation = AdaptiveLibraryNavigation.maybeOf(context);
@@ -2984,6 +3026,8 @@ class _LibraryScreenState extends State<LibraryScreen> {
           _cancelReaderOpening();
         } else if (batchSelection != null) {
           _finishSelection();
+        } else if (_allReading) {
+          closeReading();
         } else if (_filter == '搜索') {
           // l10n-ignore
           _closeSearch();
@@ -6409,6 +6453,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
       _closeReaderForSource = null;
       _readerSeries = null;
     }
+    if (readerShown && mounted) widget.manjianAccount?.readerClosed();
     if (mounted) setState(() {});
     // Finish releasing the old reader/preparation before opening the explicitly
     // confirmed version. Old note/page targets must never cross this boundary.

@@ -1,13 +1,13 @@
 import 'package:comicnotes/features/reader/reader_preferences_store.dart';
 import 'package:comicnotes/features/settings/app_preferences.dart';
-import 'package:comicnotes/features/web_comics/venera_session.dart';
+import 'package:comicnotes/features/web_comics/web_source_session.dart';
 import 'package:comicnotes/features/web_comics/web_comic_store.dart';
 import 'package:comicnotes/features/web_comics/web_source_browser.dart';
 import 'package:comicnotes_design/comicnotes_design.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 
-class _Catalog extends Fake implements VeneraSession {
+class _Catalog extends Fake implements WebSourceSession {
   final searches = <String>[];
   @override
   Map get metadata => {'key': 'layout', 'name': '作品', 'settings': []};

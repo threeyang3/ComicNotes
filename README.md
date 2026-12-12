@@ -20,6 +20,8 @@
 
 ## 功能概览
 
+开发版新增可选的[漫笺账号](docs/guide/data-and-sync.md#漫笺账号)，目前仅限邀请注册。账号服务使用 [Cloudflare Workers 与 Durable Objects](cloudflare/account/README.md)，只在用户发起或启用同步后交换阅读进度。本地阅读无需登录。
+
 | 你的需要 | 漫笺的处理方式 |
 | --- | --- |
 | 一个系列有很多卷，又有不同扫描版或电子版 | 按作品和卷册管理版本与副本，沿系列继续阅读 |
@@ -152,4 +154,4 @@ Mac 主要在 Apple Silicon 上验收，工程最低系统声明为 macOS 12.0�
 
 遇到问题欢迎直接[提交 Issue](https://github.com/threeyang3/ComicNotes/issues)，请附带应用版本、操作系统与芯片型号以及复现步骤（截图与日志请遮挡账号、凭据与个人路径）。安全问题请参考 [SECURITY.md](SECURITY.md)。
 
-工程与仓库名保留 **ComicNotes**，用户可见产品名为 **漫笺 · Manjian**。开源许可协议将在仓库根目录 `LICENSE` 文件中正式声明。
+工程与仓库名保留 **ComicNotes**，用户可见产品名为 **漫笺 · Manjian**。项目分发许可尚未确定。公开发布前需核对[代码来源与历史版本](docs/architecture/code-provenance.md)、[第三方许可与素材](docs/third-party-notices.md)及[发行验收](docs/release/ACCEPTANCE.md)。

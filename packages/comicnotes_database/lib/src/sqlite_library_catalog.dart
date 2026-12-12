@@ -3457,9 +3457,11 @@ class SqliteLibraryCatalog
 
   /// Uses the stored content signature and page count, independent of each
   /// installation's document IDs and the paths used to import a comic.
-  Map<ProgressSyncIdentity, ProgressSyncValue> exportReadingProgress() {
+  Map<ProgressSyncIdentity, ProgressSyncValue> exportReadingProgress({
+    Set<SeriesId> excludedSeries = const {},
+  }) {
     return {
-      for (final entry in _progressSyncRows().entries)
+      for (final entry in _progressSyncRows(excludedSeries).entries)
         if (entry.value case {
           'page_index': final int index,
           'completed': final int completed,
@@ -3478,10 +3480,22 @@ class SqliteLibraryCatalog
     Map<ProgressSyncIdentity, ProgressSyncValue> incoming,
   ) {
     if (incoming.isEmpty) return 0;
+    return mergeMatchingReadingProgress(
+      (identity) => incoming[identity],
+      excludedSeries: const {},
+    );
+  }
+
+  /// Resolve external keys only for eligible local editions, including
+  /// unread ones. A failed lookup rolls back the entire merge.
+  int mergeMatchingReadingProgress(
+    ProgressSyncValue? Function(ProgressSyncIdentity) lookup, {
+    required Set<SeriesId> excludedSeries,
+  }) {
     return commitOrganizationChanges(() {
       var changed = 0;
-      for (final entry in _progressSyncRows().entries) {
-        final value = incoming[entry.key];
+      for (final entry in _progressSyncRows(excludedSeries).entries) {
+        final value = lookup(entry.key);
         if (value == null ||
             value.pageIndex < 0 ||
             value.pageIndex >= entry.key.pageCount) {
@@ -3518,27 +3532,49 @@ class SqliteLibraryCatalog
     }, notify: false);
   }
 
-  Map<ProgressSyncIdentity, Row> _progressSyncRows() {
+  Map<ProgressSyncIdentity, Row> _progressSyncRows(
+    Set<SeriesId> excludedSeries,
+  ) {
     final unique = <ProgressSyncIdentity, Row>{};
-    final duplicates = <ProgressSyncIdentity>{};
-    for (final row in _database.select('''
+    final excluded = <ProgressSyncIdentity>{};
+    // Keep hidden rows in the uniqueness check. Hiding one of two identical
+    // copies must never make the other copy eligible for sync.
+    final visibility = excludedSeries.isEmpty
+        ? ''
+        : '''
+      , d.id IN (
+          SELECT pd.document_id FROM publication_documents pd
+          JOIN publications p ON p.id=pd.publication_id
+          WHERE p.series_id IN (SELECT value FROM json_each(?))
+        ) AS hidden''';
+    for (final row in _database.select(
+      '''
       SELECT d.id, d.format, d.fingerprint, d.page_count,
              rp.page_index, rp.completed, rp.updated_at
+             $visibility
       FROM documents d LEFT JOIN reading_progress rp ON rp.document_id=d.id
       WHERE d.page_count > 0 AND d.fingerprint IS NOT NULL
         AND EXISTS (SELECT 1 FROM publication_documents pd WHERE pd.document_id=d.id)
         AND NOT EXISTS (SELECT 1 FROM catalog_resources cr WHERE cr.document_id=d.id)
-    ''')) {
+    ''',
+      [
+        if (excludedSeries.isNotEmpty)
+          jsonEncode(excludedSeries.map((id) => id.value).toList()),
+      ],
+    )) {
       final key = (
         format: row['format'] as String,
         fingerprint: row['fingerprint'] as String,
         pageCount: row['page_count'] as int,
       );
       if (!canSyncReadingProgress(key)) continue;
-      if (unique.containsKey(key)) duplicates.add(key);
+      if (unique.containsKey(key) ||
+          (excludedSeries.isNotEmpty && row['hidden'] == 1)) {
+        excluded.add(key);
+      }
       unique[key] = row;
     }
-    for (final key in duplicates) {
+    for (final key in excluded) {
       unique.remove(key);
     }
     return unique;

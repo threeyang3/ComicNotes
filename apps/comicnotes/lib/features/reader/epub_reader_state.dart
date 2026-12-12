@@ -313,8 +313,22 @@ class EpubReaderStateStore {
     }
   }
 
-  EpubReaderLocation? locationFor(String documentId, String fingerprint) =>
-      _readingRecord(documentId, fingerprint)?.location;
+  /// Catalog sync can move to a different chapter without transferring a CFI.
+  /// Keep same-chapter detail and never seed a later save with a stale chapter.
+  EpubReaderLocation? locationFor(
+    String documentId,
+    String fingerprint, {
+    ({int spineIndex, DateTime updatedAt})? catalogPosition,
+  }) {
+    final record = _readingRecord(documentId, fingerprint);
+    if (record == null) return null;
+    if (catalogPosition != null &&
+        catalogPosition.spineIndex != record.location?.spineIndex &&
+        catalogPosition.updatedAt.isAfter(_locationUpdatedAt(record))) {
+      return null;
+    }
+    return record.location;
+  }
 
   List<EpubReaderBookmark> bookmarksFor(
     String documentId,
@@ -337,25 +351,17 @@ class EpubReaderStateStore {
     }
   }
 
+  DateTime _locationUpdatedAt(_EpubDocumentState row) =>
+      _sync.selectedFor(row.locationIdentity.key)?.updatedAt ??
+      DateTime.fromMillisecondsSinceEpoch(0, isUtc: true);
+
   _EpubDocumentState? _readingRecord(String id, String fingerprint) {
     final matches = _readingDocuments(
       id,
       fingerprint,
     ).where((row) => row.location != null).toList();
     matches.sort((a, b) {
-      DateTime time(_EpubDocumentState row) =>
-          _sync
-              .selectedFor(
-                ReadingDataIdentity(
-                  'epub-location',
-                  row.documentId,
-                  row.fingerprint,
-                  'location',
-                ).key,
-              )
-              ?.updatedAt ??
-          DateTime.fromMillisecondsSinceEpoch(0, isUtc: true);
-      final comparison = time(b).compareTo(time(a));
+      final comparison = _locationUpdatedAt(b).compareTo(_locationUpdatedAt(a));
       return comparison == 0
           ? a.documentId.compareTo(b.documentId)
           : comparison;

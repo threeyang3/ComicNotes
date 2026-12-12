@@ -7,6 +7,8 @@ import 'package:comicnotes/features/library/library_home.dart';
 import 'package:comicnotes/features/library/library_home_feature.dart';
 import 'package:comicnotes/features/library/library_sort.dart';
 import 'package:comicnotes/features/library/series_detail_screen.dart';
+import 'package:comicnotes/features/privacy/privacy_space_controller.dart';
+import 'package:comicnotes/features/privacy/private_library_store.dart';
 import 'package:comicnotes/features/settings/app_preferences.dart';
 import 'package:comicnotes_core/comicnotes_core.dart';
 import 'package:comicnotes_database/comicnotes_database.dart';
@@ -25,6 +27,7 @@ LibraryEntry _entry(
   String? publicationId,
   String? seriesTitle,
   String? volumeTitle,
+  String? edition,
   int? number,
   int addedDay = 1,
   int? readDay,
@@ -46,6 +49,8 @@ LibraryEntry _entry(
     pageCount: 40,
     createdAt: DateTime.utc(2026, 1, addedDay),
   ),
+  edition: edition,
+  editionIsManual: edition != null,
   progress: readDay == null
       ? null
       : DocumentProgress(
@@ -72,11 +77,13 @@ Widget _app(
   List<SeriesSummary> series, {
   Set<SeriesId> wanted = const {},
   ValueChanged<LibraryEntry>? onRead,
+  ValueChanged<LibraryEntry>? onReadFromBeginning,
   ValueChanged<SeriesSummary>? onDetails,
   ValueChanged<SeriesSummary>? onToggle,
   VoidCallback? onLibrary,
   VoidCallback? onWantToRead,
   VoidCallback? onReading,
+  VoidCallback? onCloseReading,
   VoidCallback? onRecent,
   Brightness brightness = Brightness.light,
   bool opening = false,
@@ -95,11 +102,13 @@ Widget _app(
         series: series,
         wantToRead: wanted,
         onRead: onRead ?? (_) {},
+        onReadFromBeginning: onReadFromBeginning,
         onShowSeries: onDetails ?? (_) {},
         onToggleWantToRead: onToggle ?? (_) {},
         onShowLibrary: onLibrary ?? () {},
         onShowWantToRead: onWantToRead ?? () {},
         onShowReading: onReading ?? () {},
+        onCloseReading: onCloseReading,
         onShowRecentAdded: onRecent ?? () {},
         opening: opening,
         layout: layout,
@@ -296,6 +305,172 @@ void main() {
     await tester.pumpWidget(_app(summarizeSeries([first, finished])));
     expect(card, findsNothing);
   });
+
+  testWidgets(
+    'expanded reading keeps the shelf order and starts only new volumes from page one',
+    (tester) async {
+      tester.view.physicalSize = const Size(400, 760);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+      final series = summarizeSeries([
+        _entry('B', 'progress', readDay: 9, pageIndex: 12),
+        _entry('A', 'finished', number: 1, readDay: 9, completed: true),
+        _entry('A', 'next', number: 2),
+        for (var i = 1; i <= 7; i++)
+          _entry('story-$i', 'resumed-$i', readDay: i),
+      ]);
+      final opened = <String>[];
+      await tester.pumpWidget(
+        _app(
+          series,
+          onCloseReading: () {},
+          onRead: (entry) => opened.add('resume:${entry.progress!.pageIndex}'),
+          onReadFromBeginning: (entry) =>
+              opened.add('start:${entry.document.id.value}'),
+        ),
+      );
+      expect(
+        tester.getTopLeft(_key('home-reading:A')).dy,
+        lessThan(tester.getTopLeft(_key('home-reading:B')).dy),
+      );
+      await tester.tap(_key('home-reading-open:A'));
+      await tester.tap(_key('home-reading-open:B'));
+      expect(opened, ['start:next', 'resume:12']);
+      await tester.scrollUntilVisible(
+        _key('home-reading:story-1'),
+        300,
+        scrollable: find.descendant(
+          of: _key('home-reading-list'),
+          matching: find.byType(Scrollable),
+        ),
+      );
+      expect(_key('home-reading:story-1').hitTestable(), findsOneWidget);
+    },
+  );
+
+  testWidgets(
+    'opening all reading preserves the chosen edition, visibility and live progress',
+    (tester) async {
+      tester.view.physicalSize = const Size(1180, 860);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+      final catalog = SqliteLibraryCatalog(sqlite3.openInMemory());
+      addTearDown(catalog.close);
+      final privacyStore = PrivateLibraryStore();
+      addTearDown(privacyStore.dispose);
+      final privacy = PrivacySpaceController(store: privacyStore);
+      addTearDown(privacy.dispose);
+      expect(
+        await tester.runAsync(
+          () => privacy.setup('123456', createPrivacyRecoveryCode()),
+        ),
+        isTrue,
+      );
+      privacy.setHidden(const SeriesId('private'), true);
+      privacy.lock();
+      final prefs = AppPreferencesStore()
+        ..setShowArtbookSection(false)
+        ..setSeriesReadingEdition('A', '["日版"]');
+      addTearDown(prefs.dispose);
+      catalog
+        ..add(_entry('A', 'tw', number: 1, readDay: 10, edition: '台版'))
+        ..add(
+          _entry(
+            'A',
+            'jp-first',
+            number: 1,
+            readDay: 7,
+            completed: true,
+            edition: '日版',
+          ),
+        )
+        ..add(_entry('A', 'jp-next', number: 2, edition: '日版'))
+        ..add(_entry('finished', 'done', readDay: 11, completed: true))
+        ..add(_entry('private', 'secret', readDay: 12))
+        ..add(
+          _entry(
+            'hidden',
+            'artbook',
+            readDay: 13,
+            type: PublicationType.artbook,
+          ),
+        );
+      await tester.pumpWidget(
+        ComicNotesApp(
+          catalog: catalog,
+          appPreferences: prefs,
+          privacy: privacy,
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(find.text('下一卷 · 第 2 卷'), findsOneWidget);
+      await tester.tap(_key('home-show-reading'));
+      await tester.pumpAndSettle();
+      expect(_key('home-reading-list'), findsOneWidget);
+      expect(find.byType(HomeResumeCard), findsOneWidget);
+      expect(find.text('下一卷 · 第 2 卷'), findsOneWidget);
+      expect(_key('home-reading:private'), findsNothing);
+      expect(_key('home-reading:hidden'), findsNothing);
+      expect(_key('home-reading:finished'), findsNothing);
+      catalog.updateProgress(
+        _entry('A', 'jp-next', readDay: 14, completed: true).progress!,
+      );
+      await tester.pumpAndSettle();
+      expect(find.byType(HomeResumeCard), findsNothing);
+      expect(find.text('从书库打开一本漫画，下次就能从这里继续。'), findsOneWidget);
+      prefs.setSeriesReadingEdition('A', '["台版"]');
+      await tester.pumpAndSettle();
+      expect(find.byType(HomeResumeCard), findsOneWidget);
+      expect(find.text('下一卷 · 第 2 卷'), findsNothing);
+      privacyStore.setHidden(const SeriesId('A'), true);
+      await tester.pumpAndSettle();
+      expect(find.byType(HomeResumeCard), findsNothing);
+      privacyStore.setHidden(const SeriesId('A'), false);
+      await tester.pumpAndSettle();
+      expect(find.byType(HomeResumeCard), findsOneWidget);
+      await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+      await tester.pumpAndSettle();
+      expect(_key('home-show-reading'), findsOneWidget);
+      await tester.pumpWidget(const SizedBox.shrink());
+    },
+    variant: TargetPlatformVariant.only(TargetPlatform.macOS),
+  );
+
+  testWidgets(
+    'Android back restores the expanded shelf after search, then returns home',
+    (tester) async {
+      tester.view.physicalSize = const Size(390, 800);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+      await tester.pumpWidget(
+        ComicNotesApp(
+          androidTablet: true,
+          catalog: MemoryLibraryCatalog([_entry('A', 'progress', readDay: 1)]),
+        ),
+      );
+      await tester.pumpAndSettle();
+      await tester.tap(_key('home-show-reading'));
+      await tester.pumpAndSettle();
+      await tester.tap(_key('library-search-button'));
+      await tester.pumpAndSettle();
+      expect(_key('global-search-field'), findsOneWidget);
+      await tester.binding.handlePopRoute();
+      await tester.pumpAndSettle();
+      expect(_key('home-reading-list'), findsOneWidget);
+      await tester.binding.handlePopRoute();
+      await tester.pumpAndSettle();
+      expect(_key('home-show-reading'), findsOneWidget);
+      await tester.tap(_key('home-show-reading'));
+      await tester.pumpAndSettle();
+      await tester.tap(_key('home-reading-back'));
+      await tester.pumpAndSettle();
+      expect(_key('home-show-reading'), findsOneWidget);
+    },
+    variant: TargetPlatformVariant.only(TargetPlatform.android),
+  );
 
   testWidgets(
     'desktop home aligns its resume shelf and keeps wanted navigation',

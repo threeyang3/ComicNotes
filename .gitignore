@@ -1,5 +1,6 @@
 .DS_Store
 .codex/
+.wrangler/
 .dart_tool/
 .flutter-plugins
 .flutter-plugins-dependencies

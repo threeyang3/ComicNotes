@@ -6,7 +6,6 @@ import 'dart:typed_data';
 import 'package:comicnotes_annotations/comicnotes_annotations.dart';
 import 'package:comicnotes_core/comicnotes_core.dart';
 import 'package:crypto/crypto.dart';
-import 'package:image/image.dart' as image;
 import 'package:path/path.dart' as p;
 
 import 'note_export_service.dart';
@@ -101,10 +100,12 @@ class NotePublicationService {
     String? directory,
     Map<String, String> sourceTitles = const {},
   }) async {
+    final notes = List<Annotation>.unmodifiable(annotations);
+    final titles = Map<String, String>.unmodifiable(sourceTitles);
     final ids = <String>{};
     if (scopeKey.isEmpty ||
-        annotations.isEmpty ||
-        annotations.any(
+        notes.isEmpty ||
+        notes.any(
           (note) =>
               note.deletedAt != null ||
               !_safeId.hasMatch(note.id.value) ||
@@ -181,7 +182,7 @@ class NotePublicationService {
     }
     final recovered = <NotePublicationRecord>[];
     final items = <NotePublicationItem>[];
-    for (final note in annotations) {
+    for (final note in notes) {
       final id = note.id.value;
       final stored = prior[id];
       final block = external[id];
@@ -223,7 +224,7 @@ class NotePublicationService {
       marker != null,
       legacyPreviousPath,
       recovered,
-      Map.unmodifiable(sourceTitles),
+      titles,
       items,
     );
   }
@@ -309,34 +310,23 @@ class NotePublicationService {
         String? assetPath, warning;
         var pageIndex = note.pageIndex;
         if (note.kind != AnnotationKind.bookmark) {
-          final ResolvedAnnotationImage resolved;
           final Uint8List bytes;
+          final String digest;
           try {
-            resolved = await resolveImage(note);
-            check();
-            if (resolved.bytes.length > 256 * 1024 * 1024) {
-              throw const FormatException('Image is too large');
-            }
-            bytes = resolved.alreadyCropped
-                ? resolved.bytes
-                : await cropAnnotationImage(note, resolved);
-            if (resolved.alreadyCropped) {
-              final info = image.PngDecoder().startDecode(bytes);
-              if (info == null ||
-                  info.width < 1 ||
-                  info.height < 1 ||
-                  info.width * info.height > 40000000) {
-                throw const FormatException('Invalid saved PNG');
-              }
-            }
+            final asset = await prepareNoteAsset(
+              note,
+              resolveImage,
+              check,
+              reuseSavedPng: true,
+            );
+            bytes = asset.png;
+            digest = asset.digest;
+            pageIndex = asset.source.sourcePageIndex ?? pageIndex;
+            warning = asset.source.warning;
           } catch (_) {
             check();
             throw NotePublicationException('imageUnavailable', note: note);
           }
-          check();
-          pageIndex = resolved.provenance?['pageIndex'] as int? ?? pageIndex;
-          warning = resolved.warning;
-          final digest = sha256.convert(bytes).toString();
           final name = '${note.id.value}-$digest.png';
           assetPath = 'assets/manjian/$name';
           final staged = File(p.join(staging.path, name));

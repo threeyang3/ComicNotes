@@ -39,6 +39,7 @@ class LibraryHome extends StatelessWidget {
     required this.onShowLibrary,
     required this.onShowWantToRead,
     required this.onShowReading,
+    this.onCloseReading,
     required this.onShowRecentAdded,
     this.onImport,
     this.onBrowseSources,
@@ -64,6 +65,9 @@ class LibraryHome extends StatelessWidget {
   final ValueChanged<LibraryEntry>? onReadFromBeginning;
   final ValueChanged<SeriesSummary> onShowSeries, onToggleWantToRead;
   final VoidCallback onShowLibrary, onShowWantToRead, onShowReading;
+
+  /// When expanded, keep the home reading scope and return to the shelves here.
+  final VoidCallback? onCloseReading;
   final VoidCallback onShowRecentAdded;
   final VoidCallback? onImport;
   final VoidCallback? onBrowseSources;
@@ -142,6 +146,11 @@ class LibraryHome extends StatelessWidget {
           ? time
           : a.series.series.id.value.compareTo(b.series.series.id.value);
     });
+    // A series can continue at a new volume even when no individual file
+    // has a resume position. Expand the resolved shelf before taking eight.
+    if (onCloseReading case final close?) {
+      return _allReading(context, reading, close, width, inset);
+    }
     final wanted = available
         .where((item) => wantToRead.contains(item.series.id))
         .toList();
@@ -340,6 +349,79 @@ class LibraryHome extends StatelessWidget {
               Expanded(child: scroller),
             ],
           );
+  }
+
+  Widget _allReading(
+    BuildContext context,
+    List<({SeriesSummary series, SeriesResume resume})> reading,
+    VoidCallback close,
+    double width,
+    double inset,
+  ) {
+    final palette = CNPalette.of(context);
+    final heading = Row(
+      children: [
+        BackButton(key: const ValueKey('home-reading-back'), onPressed: close),
+        Expanded(
+          child: Semantics(
+            header: true,
+            child: Text(
+              tr('继续阅读'),
+              style: _text(palette.textPrimary, 20, FontWeight.w600),
+            ),
+          ),
+        ),
+      ],
+    );
+    const gap = 16.0;
+    final columns = math.max(1, (width - inset * 2 + gap) ~/ (320 + gap));
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Padding(
+          padding: EdgeInsets.fromLTRB(inset, 8, inset, 12),
+          child: pageTools == null
+              ? heading
+              : LibraryPageHeading(heading: heading, buildTools: pageTools!),
+        ),
+        Expanded(
+          child: reading.isEmpty
+              ? CNEmptyState(title: tr('从书库打开一本漫画，下次就能从这里继续。'))
+              : ListView.builder(
+                  key: const ValueKey('home-reading-list'),
+                  padding: EdgeInsets.fromLTRB(
+                    inset,
+                    0,
+                    inset,
+                    24 + (phone ? MediaQuery.paddingOf(context).bottom : 0),
+                  ),
+                  itemCount: (reading.length / columns).ceil(),
+                  itemBuilder: (context, row) {
+                    final start = row * columns;
+                    return Padding(
+                      padding: const EdgeInsets.only(bottom: gap),
+                      child: Row(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        spacing: gap,
+                        children: [
+                          for (final item in reading.skip(start).take(columns))
+                            Expanded(
+                              child: _resumeCard(
+                                context,
+                                item.series,
+                                item.resume,
+                              ),
+                            ),
+                          for (var i = reading.length - start; i < columns; i++)
+                            const Spacer(),
+                        ],
+                      ),
+                    );
+                  },
+                ),
+        ),
+      ],
+    );
   }
 
   Widget _resumeCard(

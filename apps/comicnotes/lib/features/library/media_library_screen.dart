@@ -256,17 +256,13 @@ class _MediaLibraryScreenState extends State<MediaLibraryScreen> {
     _select();
   }
 
+  static Object _options(MediaLibraryFilter filter) =>
+      (filter.category, filter.sort, filter.tag, filter.status, filter.year);
+
   void _select() {
-    final selection = (
-      _filter.category,
-      _filter.sort,
-      _filter.query,
-      _filter.tag,
-      _filter.status,
-      _filter.year,
-      _preferPersonal,
-    );
-    final wanted = _filter.category == MediaLibraryCategory.wanted
+    final filter = _filter;
+    final selection = (_options(filter), filter.query, _preferPersonal);
+    final wanted = filter.category == MediaLibraryCategory.wanted
         ? widget.wantToRead
         : const <SeriesId>{};
     if (identical(_selectedIndex, _index) &&
@@ -278,7 +274,7 @@ class _MediaLibraryScreenState extends State<MediaLibraryScreen> {
     _selectedFilter = selection;
     _selectedWantToRead = Set.of(wanted);
     _visible = _index.select(
-      _filter,
+      filter,
       wantToRead: widget.wantToRead,
       preferPersonalRating: _preferPersonal,
     );
@@ -287,27 +283,24 @@ class _MediaLibraryScreenState extends State<MediaLibraryScreen> {
   Timer? _searchDebounce;
 
   void _change(MediaLibraryFilter value) {
-    final queryOnlyChange =
-        value.query != _filter.query &&
-        value.copyWith(query: _filter.query) == _filter;
-    final hadPendingSearch = _searchDebounce?.isActive ?? false;
     _searchDebounce?.cancel();
-    if (queryOnlyChange && value.query.isNotEmpty) {
+    final current = _filter;
+    final query = _search.text;
+    if (query.isNotEmpty &&
+        value.query == query &&
+        query != current.query &&
+        _options(value) == _options(current)) {
       _searchDebounce = Timer(const Duration(milliseconds: 120), () {
-        if (!mounted) return;
-        setState(() {
-          _filter = value;
-          _select();
-        });
+        if (mounted) _apply(_filter.copyWith(query: query));
       });
       return;
     }
-    if (hadPendingSearch &&
-        !queryOnlyChange &&
-        value.query == _filter.query &&
-        _search.text != value.query) {
-      value = value.copyWith(query: _search.text);
-    }
+    // A category, facet or menu can still carry the last rendered query.
+    // Apply the user's choice immediately with the text currently on screen.
+    _apply(value.query == query ? value : value.copyWith(query: query));
+  }
+
+  void _apply(MediaLibraryFilter value) {
     setState(() {
       _filter = value;
       _select();
@@ -315,7 +308,6 @@ class _MediaLibraryScreenState extends State<MediaLibraryScreen> {
   }
 
   void _clear() {
-    _searchDebounce?.cancel();
     _search.clear();
     _change(MediaLibraryFilter(sort: _filter.sort));
   }

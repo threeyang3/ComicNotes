@@ -135,6 +135,67 @@ DocumentReplica _baiduReplica(DocumentId doc, SourceId source, String fsid) =>
     );
 
 void main() {
+  test(
+    'progress filtering checks every publication link and keeps ordinary sync unchanged',
+    () {
+      final db = sqlite3.openInMemory();
+      final catalog = SqliteLibraryCatalog(db);
+      addTearDown(catalog.close);
+      final book = _local('a', original: '/a.cbz');
+      final hidden = _local(
+        'b',
+        original: '/b.cbz',
+        fingerprint: _differentFingerprint,
+      );
+      catalog.add(book);
+      catalog.add(hidden);
+      catalog.updateProgress(
+        DocumentProgress(
+          documentId: book.document.id,
+          pageIndex: 1,
+          updatedAt: DateTime.utc(2025),
+        ),
+      );
+      final excluded = {hidden.series.id};
+      expect(
+        catalog.exportReadingProgress(excludedSeries: excluded),
+        hasLength(1),
+      );
+      db.execute('INSERT INTO publication_documents VALUES (?,?,1)', [
+        hidden.publication.id.value,
+        book.document.id.value,
+      ]);
+      expect(catalog.exportReadingProgress(excludedSeries: excluded), isEmpty);
+      expect(catalog.exportReadingProgress(), hasLength(1));
+      expect(
+        catalog.mergeMatchingReadingProgress(
+          (_) => fail('Hidden document reached external lookup'),
+          excludedSeries: excluded,
+        ),
+        0,
+      );
+    },
+  );
+
+  test('a failed progress lookup rolls back previously matched documents', () {
+    final catalog = SqliteLibraryCatalog(sqlite3.openInMemory());
+    addTearDown(catalog.close);
+    catalog.add(_local('a', original: '/a.cbz'));
+    catalog.add(
+      _local('b', original: '/b.cbz', fingerprint: _differentFingerprint),
+    );
+    var calls = 0;
+    expect(
+      () => catalog.mergeMatchingReadingProgress((identity) {
+        if (++calls == 2) throw const FormatException('bad progress');
+        return (pageIndex: 1, completed: false, updatedAt: DateTime.utc(2025));
+      }, excludedSeries: const {}),
+      throwsFormatException,
+    );
+    expect(calls, 2);
+    expect(catalog.readDocumentProgress(), isEmpty);
+  });
+
   test('batch organization validation rejects the original peer IDs', () {
     final catalog = SqliteLibraryCatalog(sqlite3.openInMemory());
     addTearDown(catalog.close);

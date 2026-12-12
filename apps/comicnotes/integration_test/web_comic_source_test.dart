@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:convert';
 import 'package:comicnotes/app/comicnotes_app.dart';
 import 'package:comicnotes/features/library/local_comic_import.dart';
 import 'package:comicnotes/features/web_comics/web_offline_library.dart';
@@ -12,13 +13,12 @@ import 'package:image/image.dart' as img;
 import '../test/support/web_chapter_images.dart';
 import 'dart:ui' as ui;
 
-import 'package:comicnotes/features/web_comics/venera_session.dart';
+import 'package:comicnotes/features/web_comics/imported_web_source.dart';
 import 'package:comicnotes/features/web_comics/web_comic_document.dart';
 import 'package:comicnotes/features/web_comics/web_comic_download.dart';
 import 'package:comicnotes_core/comicnotes_core.dart' show DocumentId;
 import 'package:comicnotes_documents/comicnotes_documents.dart'
     show CbzDocument, CancellationController;
-import 'package:comicnotes/features/web_comics/web_comic_http.dart';
 import 'package:comicnotes/features/web_comics/web_comic_screen.dart';
 import 'package:comicnotes/features/web_comics/web_comic_store.dart';
 import 'package:comicnotes/features/web_comics/web_source_catalog.dart'
@@ -119,7 +119,7 @@ void webComicChecks() {
     () async {
       final dir = await Directory.systemTemp.createTemp('manjian-web-comic-');
       addTearDown(() => dir.delete(recursive: true));
-      final session = await VeneraSession.open(_sampleSource);
+      final session = await ImportedWebSource.open(_sampleSource);
       addTearDown(session.close);
       final store = WebComicStore('${dir.path}/sources.sqlite');
       addTearDown(store.close);
@@ -153,9 +153,74 @@ void webComicChecks() {
       expect(store.resume('sample', '1', 'c1', 'version-a'), 4);
       expect(store.resume('sample', '1', 'c1', 'version-b'), 0);
       await expectLater(
-        VeneraSession.open('class Broken extends ComicSource {}'),
+        ImportedWebSource.open('class Broken extends ComicSource {}'),
         throwsFormatException,
       );
+    },
+  );
+
+  testWidgets(
+    'a built-in override needs confirmation and removal keeps reading history',
+    (tester) async {
+      final script = _sampleSource.replaceFirst(
+        "key = 'sample'",
+        "key = 'manga_dex'",
+      );
+      final server = (await tester.runAsync(
+        () => HttpServer.bind(InternetAddress.loopbackIPv4, 0),
+      ))!;
+      addTearDown(() => server.close(force: true));
+      server.listen((request) {
+        request.response.add(utf8.encode(script));
+        unawaited(request.response.close());
+      });
+      final store = WebComicStore(null);
+      addTearDown(store.close);
+      final prefs = ReaderPreferencesStore();
+      addTearDown(prefs.dispose);
+      store.remember('manga_dex', 'book', 'ep', '书', '章', 'v', 5);
+      await HttpOverrides.runWithHttpOverrides(() async {
+        await tester.pumpWidget(
+          MaterialApp(
+            theme: CNTheme.light(),
+            home: WebComicScreen(
+              store: store,
+              preferences: prefs,
+              appPreferences: const AppPreferences(),
+            ),
+          ),
+        );
+        Future<void> attempt() async {
+          await tester.tap(find.text('导入书源'));
+          await tester.pumpAndSettle();
+          await tester.enterText(
+            find.byType(TextField),
+            'https://example.org/sample.js',
+          );
+          await tester.pump();
+          await tester.tap(find.text('导入'));
+          await _until(tester, find.text('使用本地脚本替代内置书源？'));
+          expect(find.textContaining('「示例网站」访问「MangaDex」'), findsOneWidget);
+        }
+
+        await attempt();
+        await tester.tap(find.text('取消'));
+        await tester.pumpAndSettle();
+        expect(store.sources, isEmpty);
+        await attempt();
+        await tester.tap(find.text('替换'));
+        await tester.pumpAndSettle();
+        expect(store.script('manga_dex'), script);
+        await tester.scrollUntilVisible(find.byTooltip('移除本地脚本'), 160);
+        expect(find.text('已保存「MangaDex」的本地脚本'), findsOneWidget);
+        await tester.tap(find.byTooltip('移除本地脚本'));
+        await tester.pumpAndSettle();
+        await tester.tap(find.text('移除'));
+        await tester.pumpAndSettle();
+        expect(store.sources, isEmpty);
+        expect(find.text('MangaDex'), findsOneWidget);
+        expect(store.lastRead('manga_dex', 'book')!['page'], 5);
+      }, ChapterImageFixture(server.port, host: 'example.org'));
     },
   );
 
@@ -216,6 +281,7 @@ void webComicChecks() {
           ),
         );
 
+        await tester.scrollUntilVisible(find.text('示例网站'), 160);
         await tester.tap(find.text('示例网站'));
         await tester.pump();
         expect(find.byTooltip('导入书源'), findsNothing);
@@ -315,6 +381,7 @@ void webComicChecks() {
           tester.element(find.byType(Scaffold).last),
         ).popUntil((r) => r.isFirst);
         await tester.pumpAndSettle();
+        await tester.scrollUntilVisible(find.text('在线收藏'), -160);
         await tester.tap(find.text('在线收藏'));
         await tester.pumpAndSettle();
         final savedRow = tester.widget<CNMediaRow>(
@@ -374,8 +441,6 @@ void webComicChecks() {
     (tester) async {
       const id = 'seikaisha_twi4';
       const title = 'ツイ４（星海社）';
-      // The live source test runs outside this widget test's fake clock.
-      addTearDown(() => rootBundle.evict(twi4Asset));
       final store = WebComicStore(null);
       addTearDown(store.close);
       final script = _sampleSource
@@ -422,13 +487,10 @@ void webComicChecks() {
   );
 
   test(
-    'original MangaDex source searches, lists translations and reads JPEG pages',
+    'built-in MangaDex source searches, lists translations and reads JPEG pages',
     () async {
       await HttpOverrides.runWithHttpOverrides(() async {
-        final http = WebComicHttp();
-        addTearDown(http.close);
-        final script = await BuiltInWebSource.mangaDex.loadScript(http);
-        final session = await VeneraSession.open(script);
+        final session = BuiltInWebSource.mangaDex.open();
         addTearDown(session.close);
         await session.call('init');
         final search =
@@ -477,9 +539,7 @@ void webComicChecks() {
     'KADOKAWA catalog, pagination, search and first two public episodes',
     () async {
       await HttpOverrides.runWithHttpOverrides(() async {
-        final session = await VeneraSession.open(
-          await rootBundle.loadString(comicEssayAsset),
-        );
+        final session = BuiltInWebSource.comicEssay.open();
         addTearDown(session.close);
         expect(session.metadata['key'], 'kadokawa_comic_essay');
         final catalog = await session.call('search', ['', 1]) as Map;
@@ -531,9 +591,7 @@ void webComicChecks() {
     'Japanese publisher Twi4 opens two consecutive public episodes',
     () async {
       await HttpOverrides.runWithHttpOverrides(() async {
-        final session = await VeneraSession.open(
-          await rootBundle.loadString(twi4Asset),
-        );
+        final session = BuiltInWebSource.twi4.open();
         addTearDown(session.close);
         await session.call('init');
         final results = await session.call('search', ['トモちゃん', 1]) as Map;

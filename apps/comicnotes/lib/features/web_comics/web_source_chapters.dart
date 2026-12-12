@@ -35,7 +35,7 @@ class _ChapterList extends StatefulWidget {
     this.resume,
     this.cover,
   });
-  final VeneraSession session;
+  final WebSourceSession session;
   final ReaderPreferencesStore preferences;
   final AppPreferences appPreferences;
   final WebComicStore store;

@@ -1,9 +1,32 @@
 import 'package:comicnotes_l10n/comicnotes_l10n.dart';
 
+import '../manjian_cloud/cloud_account.dart';
 import '../sync/icloud_drive_sync.dart';
 import '../sync/nutstore_sync.dart';
 import '../sync/reading_progress_sync.dart';
+import 'settings_catalog.dart' show manjianAccountDescription;
 import 'settings_status.dart';
+
+SettingsStatus manjianAccountStatus(CloudAccount model) {
+  // Keep credentials, identifiers and service errors out of the native
+  // preferences snapshot. The account panel owns the signed-in profile.
+  final (text, tone) = switch (model.signedIn) {
+    _ when model.busy => (tr('处理中'), SettingsStatusTone.busy),
+    false when model.canRetryRestore => (tr('未登录'), SettingsStatusTone.caution),
+    false => (tr('未登录'), SettingsStatusTone.neutral),
+    true when model.error != null => (tr('同步需查看'), SettingsStatusTone.caution),
+    true => (model.autoSync ? tr('自动同步') : tr('手动同步'), SettingsStatusTone.good),
+  };
+  return SettingsStatus(
+    label: model.signedIn ? tr('已登录') : null,
+    text: text,
+    tone: tone,
+    details: [
+      manjianAccountDescription,
+      if (model.signedIn) lastSyncSuccessText(model.lastSync),
+    ],
+  );
+}
 
 SettingsStatus nutstoreSettingsStatus(NutstoreSyncController model) {
   final target = model.target;

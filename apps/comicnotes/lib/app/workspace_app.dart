@@ -22,6 +22,7 @@ Widget buildComicNotesWorkspace(
   privacy: dependencies.privacy,
   accounts: dependencies.accounts,
   cloudAccounts: dependencies.accounts.cloud,
+  manjianAccount: dependencies.manjianAccount,
   readingProgressSync: dependencies.readingProgressSync,
   baiduImportUpload: dependencies.baiduImportUpload,
   nutstoreSync: dependencies.nutstoreSync,

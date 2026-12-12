@@ -1,0 +1,258 @@
+import assert from 'node:assert/strict';
+import { createHash, randomBytes } from 'node:crypto';
+import { createRequire } from 'node:module';
+import test from 'node:test';
+import { setTimeout as delay } from 'node:timers/promises';
+
+const require = createRequire(import.meta.url);
+const { Miniflare, convertV4MiniflareOptions } = require('miniflare');
+
+const invite = () => randomBytes(16).toString('hex');
+const hash = code => createHash('sha256').update(code).digest('hex');
+const password = randomBytes(16).toString('hex');
+const identity = { username: 'reader_1', password };
+const email = 'reader@example.invalid';
+const mail = {
+  BREVO_API_KEY: 'test-only',
+  BREVO_SENDER_EMAIL: 'mail@example.invalid',
+  EMAIL_CODE_SECRET: randomBytes(32).toString('hex'),
+};
+
+async function setup(t, codes, bindings = {}) {
+  const outbox = [];
+  const config = {
+    name: 'account-test',
+    unsafeInspectDurableObjects: true,
+    cf: false,
+    compatibilityFlags: ['nodejs_compat'],
+    compatibilityDate: '2026-12-01',
+    modules: ['worker.mjs', 'accounts.mjs', 'progress.mjs', 'brevo.mjs', 'email_codes.mjs',
+      'accounts.sql', 'progress.sql']
+      .map(name => ({ path: 'src/' + name, type: name.endsWith('.sql') ? 'Text' : 'ESModule' })),
+    durableObjects: { ACCOUNTS: { className: 'AccountDirectory', useSQLite: true } },
+    bindings: { INVITE_HASHES: JSON.stringify(codes), ...bindings },
+    // Intercept every outbound request, including tests that expect no mail.
+    async outboundService(request) {
+      if (request.method !== 'POST' || request.url !== 'https://api.brevo.com/v3/smtp/email' ||
+          request.headers.get('api-key') !== mail.BREVO_API_KEY) {
+        return new Response(null, { status: 403 });
+      }
+      outbox.push(await request.json());
+      return Response.json({ messageId: 'simulated' }, { status: 201 });
+    },
+    ratelimits: {
+      AUTH_GATE: { namespace_id: '614101', simple: { limit: 100, period: 60 } },
+      SYNC_GATE: { namespace_id: '614102', simple: { limit: 180, period: 60 } },
+    },
+  };
+  const mf = new Miniflare(convertV4MiniflareOptions ? convertV4MiniflareOptions(config) : config);
+  t.after(() => mf.dispose());
+  t.after(() => assert.equal(outbox.length, 0, 'unexpected mail'));
+  await mf.ready;
+  const request = async (path, status, body, token, platform) => {
+    const response = await mf.dispatchFetch('https://local.invalid/v1/' + path, {
+      method: body ? 'POST' : 'GET',
+      headers: {
+        'Content-Type': 'application/json',
+        ...(token ? { Authorization: 'Bearer ' + token } : {}),
+        ...(platform ? { 'X-Manjian-Platform': platform } : {}),
+      },
+      body: body ? JSON.stringify(body) : undefined,
+    });
+    assert.equal(response.headers.get('cache-control'), 'no-store');
+    const result = await response.json();
+    assert.equal(response.status, status, path + ' ' + (result.error ?? 'unexpected status'));
+    if (status >= 400) assert.deepEqual(Object.keys(result), ['error']);
+    return result;
+  };
+  const db = await mf.unsafeGetDurableObjectStorage(config.name, 'AccountDirectory',
+    { name: 'invite-directory-v1' });
+  async function requestCode(body, token) {
+    assert.deepEqual(await request('email/code', 200, { email, ...body }, token), { ok: true });
+    // Delivery runs under waitUntil. Wait for its acknowledgement before using the message.
+    const deadline = Date.now() + 2000;
+    const query = 'SELECT 1 FROM email_codes WHERE purpose=? AND ready=1';
+    while (!(await db.exec(query, body.purpose)).length) {
+      if (Date.now() >= deadline) assert.fail('mock delivery did not complete');
+      await delay(10);
+    }
+    assert.equal(outbox.length, 1);
+    const message = outbox.shift();
+    assert.deepEqual(message.to, [{ email }]);
+    const digits = message.textContent.match(/\b\d{6}\b/g);
+    assert.equal(digits?.length, 1);
+    return { email, code: digits[0] };
+  }
+  // Age only send history in the test's temporary SQLite database.
+  const expireCooldown = () => db.exec('UPDATE email_sends SET sent_at=sent_at-61000');
+  return { request, requestCode, expireCooldown };
+}
+
+test('one-use invites, normalized sign-in, scoped sessions, progress and deletion', async t => {
+  const first = invite(), second = invite(), expired = invite();
+  const { request } = await setup(t, {
+    [hash(first)]: Date.now() + 60000, [hash(second)]: Date.now() + 60000,
+    [hash(expired)]: Date.now() - 1,
+  });
+  await request('register', 403, { ...identity, invite: expired });
+  await request('register', 400, { ...identity, invite: first, password: 'short' });
+  const saved = await request('register', 201, { ...identity, invite: first });
+  assert.match(saved.token, /^[a-f0-9]{64}$/);
+  await request('register', 403, { ...identity, invite: first });
+  await request('register', 409, { ...identity, invite: second });
+  const other = await request('register', 201, { ...identity, username: 'reader_2', invite: second });
+  await request('login', 401, { ...identity, password: password + 'x' });
+  const login = await request('login', 200, { ...identity, username: 'READER_1' });
+  assert.equal(login.accountId, saved.accountId);
+  assert.notEqual(login.token, saved.token);
+  const restored = await request('session', 200, undefined, saved.token);
+  assert.deepEqual(restored, { username: 'reader_1', expiresAt: saved.expiresAt, accountId: saved.accountId });
+  const row = { id: hash('book'), page: 7, completed: true, updated: Date.now() * 1000 };
+  await request('progress', 401, { rows: [row] });
+  await request('progress', 400, { rows: [{ ...row, cover: 'file' }] }, saved.token);
+  await request('progress', 200, { rows: [row] }, saved.token);
+  assert.deepEqual((await request('progress', 200, undefined, login.token)).rows, [row]);
+  assert.deepEqual((await request('progress', 200, undefined, other.token)).rows, []);
+  await request('logout', 200, {}, saved.token);
+  await request('session', 401, undefined, saved.token);
+  await request('delete', 401, { password: password + '!' }, login.token);
+  await request('delete', 200, { password }, login.token);
+  await request('progress', 401, undefined, login.token);
+  await request('register', 403, { ...identity, invite: first });
+  await request('login', 401, identity);
+  await request('session', 200, undefined, other.token);
+});
+
+test('missing invitations, invalid routes and oversized bodies fail closed', async t => {
+  const { request } = await setup(t, {});
+  await request('register', 403, { ...identity, invite: invite() });
+  await request('login', 413, { ...identity, password: 'a'.repeat(4096) });
+  await request('session?token=bad', 400);
+  await request('progress?after=bad', 400);
+  await request('upload', 404, {});
+});
+
+test('open registration needs a verified email, login codes are single use and reset revokes sessions', async t => {
+  const { request, requestCode, expireCooldown } = await setup(t, {}, { ...mail, REGISTRATION_MODE: 'open' });
+  assert.deepEqual(await request('options', 200), { emailEnabled: true, inviteRequired: false });
+  const fields = { ...identity, invite: '' };
+  assert.deepEqual(await request('register', 400, fields), { error: 'emailRequired' });
+  for (const purpose of ['login', 'reset']) {
+    assert.deepEqual(await request('email/code', 200, { email, purpose }), { ok: true });
+  }
+  const proof = await requestCode({ purpose: 'register', invite: '', email: email.toUpperCase() });
+  const saved = await request('register', 201, { ...fields, ...proof });
+  assert.equal((await request('security', 200, undefined, saved.token)).email, email);
+  assert.deepEqual(await request('email/code', 200, { purpose: 'login', email }), { ok: true });
+
+  await expireCooldown();
+  const loginProof = await requestCode({ purpose: 'login' });
+  const signedIn = await request('email/login', 200, loginProof, undefined, 'ios');
+  assert.equal(signedIn.accountId, saved.accountId);
+  assert.deepEqual(await request('email/login', 400, loginProof), { error: 'invalidCode' });
+
+  await expireCooldown();
+  const resetProof = await requestCode({ purpose: 'reset' });
+  const updated = { ...resetProof, password: randomBytes(16).toString('hex') };
+  assert.deepEqual(await request('email/login', 400, resetProof), { error: 'invalidCode' });
+  assert.deepEqual(await request('email/reset', 200, updated), { ok: true });
+  assert.deepEqual(await request('email/reset', 400, updated), { error: 'invalidCode' });
+  await request('session', 401, undefined, saved.token);
+  await request('session', 401, undefined, signedIn.token);
+  await request('login', 401, identity);
+  const recovered = await request('login', 200, { username: email, password: updated.password });
+  assert.equal(recovered.accountId, saved.accountId);
+});
+
+test('mail is disabled by default and incomplete open-mode configuration still requires invites', async t => {
+  for (const settings of [{}, { ...mail, REGISTRATION_MODE: 'open', EMAIL_CODE_SECRET: '' }]) {
+    const first = invite();
+    const { request } = await setup(t, { [hash(first)]: Date.now() + 60000 }, settings);
+    assert.deepEqual(await request('options', 200), { emailEnabled: false, inviteRequired: true });
+    await request('register', 403, { ...identity, invite: '' });
+    const proof = { email, code: '123456' };
+    for (const [path, body] of [
+      ['email/code', { email, purpose: 'register', invite: first }],
+      ['email/login', proof],
+      ['email/reset', { ...proof, password }],
+      ['register', { ...identity, invite: first, ...proof }],
+    ]) {
+      assert.deepEqual(await request(path, 503, body), { error: 'emailUnavailable' });
+    }
+    const user = await request('register', 201, { ...identity, invite: first });
+    assert.deepEqual(await request('email/bind', 503, { ...proof, password }, user.token),
+      { error: 'emailUnavailable' });
+    assert.equal((await request('login', 200, identity)).accountId, user.accountId);
+  }
+});
+
+test('device details and revocation are limited to other sessions of the same account', async t => {
+  const first = invite(), second = invite();
+  const { request } = await setup(t, {
+    [hash(first)]: Date.now() + 60000, [hash(second)]: Date.now() + 60000,
+  });
+  const saved = await request('register', 201, { ...identity, invite: first }, undefined, 'macos');
+  const phone = await request('login', 200, identity, undefined, 'android');
+  const other = await request('register', 201, { ...identity, username: 'reader_2', invite: second });
+  await request('security', 401);
+  const security = await request('security', 200, undefined, saved.token);
+  assert.deepEqual(Object.keys(security).sort(), ['devices', 'email']);
+  assert.equal(security.email, null);
+  assert.equal(security.devices.length, 2);
+  const current = security.devices.find(d => d.current);
+  const remote = security.devices.find(d => !d.current);
+  assert.equal(current.platform, 'macos');
+  assert.equal(remote.platform, 'android');
+  assert.notEqual(current.id, remote.id);
+  for (const device of security.devices) {
+    assert.match(device.id, /^[a-f0-9]{32}$/);
+    assert.ok(device.createdAt > 0 && device.createdAt < device.expiresAt);
+    assert.deepEqual(Object.keys(device).sort(), ['createdAt', 'current', 'expiresAt', 'id', 'platform']);
+  }
+  const stranger = await request('security', 200, undefined, other.token);
+  assert.equal(stranger.devices.length, 1);
+  assert.equal(stranger.devices[0].platform, 'unknown');
+  await request('devices/revoke', 401, { id: remote.id });
+  for (const id of ['invalid', current.id, stranger.devices[0].id]) {
+    assert.deepEqual(await request('devices/revoke', 400, { id }, saved.token), { error: 'invalid' });
+  }
+  await request('session', 200, undefined, phone.token);
+  assert.deepEqual(await request('devices/revoke', 200, { id: remote.id }, saved.token), { ok: true });
+  await request('session', 401, undefined, phone.token);
+  await request('session', 200, undefined, other.token);
+  assert.deepEqual((await request('security', 200, undefined, saved.token)).devices, [current]);
+});
+
+test('invited users can bind mail only with their password and the session that requested the code', async t => {
+  const first = invite();
+  const { request, requestCode } = await setup(t, { [hash(first)]: Date.now() + 60000 }, mail);
+  assert.deepEqual(await request('options', 200), { emailEnabled: true, inviteRequired: true });
+  await request('email/code', 403, { email, purpose: 'register', invite: '' });
+  const saved = await request('register', 201, { ...identity, invite: first });
+  const second = await request('login', 200, identity);
+  await request('email/code', 401, { purpose: 'bind', email, password });
+  await request('email/code', 401, { purpose: 'bind', email, password: password + 'x' }, saved.token);
+  const proof = await requestCode({ purpose: 'bind', password }, saved.token);
+  const body = { ...proof, password };
+  await request('email/bind', 401, { ...body, password: password + 'x' }, saved.token);
+  assert.deepEqual(await request('email/bind', 400, body, second.token), { error: 'invalidCode' });
+  assert.deepEqual(await request('email/bind', 200, body, saved.token), { ok: true });
+  await request('session', 401, undefined, second.token);
+  assert.equal((await request('security', 200, undefined, saved.token)).email, email);
+  assert.equal((await request('login', 200, { username: email, password })).accountId, saved.accountId);
+});
+
+test('email registration redeems only the matching, unused invite', async t => {
+  const first = invite(), second = invite();
+  const { request, requestCode } = await setup(t, {
+    [hash(first)]: Date.now() + 60000, [hash(second)]: Date.now() + 60000,
+  }, mail);
+  const proof = await requestCode({ purpose: 'register', invite: first });
+  const body = { ...identity, ...proof };
+  assert.deepEqual(await request('register', 400, { ...body, invite: second }), { error: 'invalidCode' });
+  const saved = await request('register', 201, { ...body, invite: first });
+  assert.equal((await request('security', 200, undefined, saved.token)).email, email);
+  const other = { ...identity, username: 'reader_2' };
+  await request('register', 403, { ...other, invite: first });
+  await request('register', 201, { ...other, invite: second });
+});

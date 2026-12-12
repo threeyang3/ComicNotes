@@ -7,6 +7,21 @@ import 'package:comicnotes_sources/comicnotes_sources.dart'
     show CancellationController, CancellationToken;
 import 'package:comicnotes_l10n/comicnotes_l10n.dart';
 
+const _maxAddressLength = 8192;
+
+bool _allowed(Uri uri) =>
+    uri.scheme == 'https' &&
+    uri.host.isNotEmpty &&
+    uri.userInfo.isEmpty &&
+    uri.toString().length <= _maxAddressLength;
+
+/// Use the same address rules for imports, covers and page requests.
+Uri? parseWebSourceUri(Object? address) {
+  if (address is! String || address.length > _maxAddressLength) return null;
+  final uri = Uri.tryParse(address);
+  return uri != null && _allowed(uri) ? uri : null;
+}
+
 /// Each source session owns its sockets. No browser cookies or app credentials.
 class WebComicHttp {
   final _client = HttpClient()
@@ -26,11 +41,13 @@ class WebComicHttp {
     Object? data,
     CancellationToken? cancellation,
   }) async {
+    cancellation?.throwIfCancelled();
     if (_closed || _active >= 6) throw StateError(tr('书源请求已结束或过于频繁。'));
     if (!const {'GET', 'POST'}.contains(method)) {
       throw FormatException(tr('不支持此请求方式。'));
     }
-    var uri = Uri.parse(address);
+    final initial = parseWebSourceUri(address);
+    if (initial == null) throw FormatException(tr('仅支持 HTTPS 书源地址。'));
     HttpClientRequest? request;
     StreamIterator<List<int>>? bodyStream;
     final stopped = Completer<Never>();
@@ -51,13 +68,10 @@ class WebComicHttp {
     final release = _lifetime.token.onCancel(stop);
     Future<({Uint8List bytes, int status, Map<String, String> headers})>
     run() async {
+      var uri = initial;
+      late final visited = <(String, Uri)>{};
       for (var redirects = 0; redirects < 5; redirects++) {
-        if (uri.scheme != 'https' ||
-            uri.host.isEmpty ||
-            uri.userInfo.isNotEmpty ||
-            uri.toString().length > 8192) {
-          throw FormatException(tr('仅支持 HTTPS 书源地址。'));
-        }
+        if (_closed || stopped.isCompleted) throw StateError(tr('请求已取消。'));
         final req = request = await _client.openUrl(method, uri);
         if (_closed || stopped.isCompleted) {
           req.abort();
@@ -92,7 +106,11 @@ class WebComicHttp {
         final location = response.headers.value('location');
         if (response.isRedirect && location != null) {
           await response.listen(null).cancel();
+          // Fragments never reach the server. A 303 can change the method
+          // while legitimately keeping the URL.
+          visited.add((method, uri.removeFragment()));
           uri = uri.resolve(location);
+          if (!_allowed(uri)) throw FormatException(tr('仅支持 HTTPS 书源地址。'));
           req.abort();
           headers = const {};
           if (response.statusCode == 303) {
@@ -100,6 +118,9 @@ class WebComicHttp {
             data = null;
           }
           if (method != 'GET') throw FormatException(tr('不支持重定向此请求。'));
+          if (visited.contains((method, uri.removeFragment()))) {
+            throw FormatException(tr('网站重定向次数过多。'));
+          }
           continue;
         }
         final bytes = BytesBuilder(copy: false);
@@ -133,6 +154,7 @@ class WebComicHttp {
       return await Future.any([run(), stopped.future]);
     } catch (_) {
       request?.abort();
+      cancellation?.throwIfCancelled();
       rethrow;
     } finally {
       _active--;
@@ -144,6 +166,7 @@ class WebComicHttp {
   }
 
   void close() {
+    if (_closed) return;
     _closed = true;
     _lifetime.cancel();
     _client.close(force: true);
