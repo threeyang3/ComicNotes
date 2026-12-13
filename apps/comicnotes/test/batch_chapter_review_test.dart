@@ -130,6 +130,76 @@ void main() {
     await tester.pumpWidget(const SizedBox.shrink());
   });
 
+  testWidgets('review keeps nested chapter identity, numbers and anchors', (
+    tester,
+  ) async {
+    final root = (await tester.runAsync(
+      () => Directory.systemTemp.createTemp('manjian-batch-nested-'),
+    ))!;
+    addTearDown(() => root.delete(recursive: true));
+    _viewport(tester);
+    final fixture = _ChapterLibrary();
+    addTearDown(fixture.close);
+    final doc = _ScanEpub(
+      4,
+      ['a', 'b'],
+      const [
+        ComicChapter(id: 'part', title: '上篇', pageIndex: 0),
+        ComicChapter(
+          id: 'start',
+          parentId: 'part',
+          number: '1',
+          title: '开始',
+          pageIndex: 0,
+          fragment: 'ch1',
+        ),
+        ComicChapter(
+          id: 'next',
+          parentId: 'part',
+          title: '续',
+          pageIndex: 1,
+          fragment: 'ch2',
+        ),
+      ],
+    );
+    final source = File('${root.path}/nested.epub')
+      ..writeAsStringSync('example');
+    fixture.add(doc, DocumentFormat.epub, path: source.path);
+    await tester.pumpWidget(
+      MaterialApp(
+        home: BatchChapterReviewDialog(
+          catalog: fixture.catalog,
+          ids: [doc.id],
+          openDocument: (_) async => doc,
+          native: _TocNative(),
+          onSaved: () {},
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('扫描未审核卷'));
+    await _waitFor(tester, find.text('EPUB 原生目录'));
+    expect(find.text('1 · 开始'), findsOneWidget);
+    await tester.tap(find.text('确认全部已对齐卷'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('保存已核对的 1 卷'));
+    await _waitFor(tester, find.textContaining('保存到书库：完成 1 卷'));
+    final saved = fixture.catalog.editorialContent(doc.id)!.chapters;
+    expect(saved.map((c) => c.id), ['part', 'start', 'next']);
+    expect(saved[1].number, '1');
+    expect(saved[1].parentId, 'part');
+    expect(saved[1].fragment, 'ch1');
+    await tester.tap(find.byTooltip('排除这项候选').first);
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('保存已核对的 1 卷'));
+    await tester.pump();
+    await _waitFor(tester, find.textContaining('保存到书库：完成 1 卷'));
+    final promoted = fixture.catalog.editorialContent(doc.id)!.chapters;
+    expect(promoted.map((c) => c.id), ['start', 'next']);
+    expect(promoted.every((c) => c.parentId == null), isTrue);
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
+
   testWidgets(
     'volume picker selects the full page or only missing directories',
     (tester) async {
@@ -291,6 +361,12 @@ class _ChapterLibrary {
     catalog.close();
     database.dispose();
   }
+}
+
+class _ScanEpub extends _ScanDocument {
+  _ScanEpub(super.number, super.names, super.chapters);
+  @override
+  String get fingerprint => 'epub-v1:${super.fingerprint}';
 }
 
 class _ScanDocument extends ComicDocument implements ComicInfoDocument {

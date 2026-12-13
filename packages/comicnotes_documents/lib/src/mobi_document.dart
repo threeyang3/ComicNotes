@@ -5,11 +5,13 @@ import 'package:comicnotes_sources/comicnotes_sources.dart';
 import 'package:crypto/crypto.dart';
 import 'package:html/parser.dart' as html;
 import 'comic_document.dart';
+import 'kindle_metadata.dart' show kindleComicInfo;
 import 'package:comicnotes_l10n/comicnotes_l10n.dart';
 
 /// Unencrypted MOBI 6 image comics. Reads the classic HTML rendition in a
 /// dual-format file; KF8-only, HUFF/CDIC and flowing text are explicitly rejected.
-class MobiComicDocument extends ComicDocument implements ComicPresentation {
+class MobiComicDocument extends ComicDocument
+    implements ComicPresentation, ComicInfoDocument {
   MobiComicDocument._(
     this._source,
     this.id,
@@ -19,6 +21,7 @@ class MobiComicDocument extends ComicDocument implements ComicPresentation {
     this._coverRecord,
     this.rightToLeft, {
     this.contentMd5,
+    this.embeddedComicInfo,
     List<DocumentPage>? registeredPageMap,
   }) : _registeredPageMap = registeredPageMap {
     pages = List.unmodifiable(
@@ -48,6 +51,8 @@ class MobiComicDocument extends ComicDocument implements ComicPresentation {
 
   /// MD5 of all source bytes when requested through [openSource].
   final String? contentMd5;
+  @override
+  final ComicInfo? embeddedComicInfo;
   int get contentLength => _offsets.last;
   final List<int> _offsets;
   final List<int> _records;
@@ -275,6 +280,7 @@ class MobiComicDocument extends ComicDocument implements ComicPresentation {
         body.attributes['dir'] == 'rtl' ||
             dom.documentElement?.attributes['dir'] == 'rtl',
         contentMd5: contentMd5,
+        embeddedComicInfo: kindleComicInfo(first),
         registeredPageMap: registeredPageMap,
       );
       // This version uses deterministic document/page identities. Refuse an

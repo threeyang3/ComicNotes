@@ -12,22 +12,27 @@ public enum ManjianPDFOutline {
         guard let root = document.outlineRoot else { return [] }
         var visited = 0
         var result: [[String: Any]] = []
-        func walk(_ item: PDFOutline, depth: Int) {
+        func walk(_ item: PDFOutline, depth: Int, parent: String?) {
             guard depth <= 32, visited < 4096 else { return }
             for index in 0..<min(item.numberOfChildren, 4096 - visited) {
                 guard visited < 4096, let child = item.child(at: index) else { break }
                 visited += 1
+                var ancestor = parent
                 let target = child.destination ?? (child.action as? PDFActionGoTo)?.destination
                 if let page = target?.page, let title = child.label, !title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
                     let index = document.index(for: page)
                     if index >= 0 && index < document.pageCount {
-                        result.append(["title": String(title.prefix(4096)), "page": index])
+                        let id = "pdf-\(result.count)"
+                        var data: [String: Any] = ["title": String(title.prefix(4096)), "page": index, "id": id]
+                        data["parent"] = parent
+                        result.append(data)
+                        ancestor = id
                     }
                 }
-                walk(child, depth: depth + 1)
+                walk(child, depth: depth + 1, parent: ancestor)
             }
         }
-        walk(root, depth: 1)
+        walk(root, depth: 1, parent: nil)
         return result
     }
 }
@@ -35,10 +40,13 @@ public enum ManjianPDFOutline {
 #if os(macOS)
 enum PDFCopyWriter {
     static func write(source: URL, destination: URL, pageCount: Int,
-                      chapters: [CBZCopyWriter.Chapter],
+                      chapters: [[String: Any]]?, fields: [String: Any] = [:],
                       checkCancellation: () throws -> Void) throws -> Bool {
         try checkCancellation()
-        guard let original = PDFDocument(url: source), !original.isLocked, !original.isEncrypted,
+        guard pageCount > 0, pageCount <= 1_000_000,
+              chapters != nil || !fields.isEmpty,
+              !FileManager.default.fileExists(atPath: destination.path),
+              let original = PDFDocument(url: source), !original.isLocked, !original.isEncrypted,
               original.pageCount == pageCount,
               let before = CGPDFDocument(source as CFURL) else {
             throw EditorialFileError.rejected("PDF 已加密、无法读取或页数已变化，不能写入书签。")
@@ -50,27 +58,36 @@ enum PDFCopyWriter {
                 throw EditorialFileError.rejected("带表单或签名的 PDF 不会重写，请保留原件。")
             }
         }
-        for chapter in chapters {
-            try checkCancellation()
-            guard chapter.page >= 0, chapter.page < pageCount,
-                  !chapter.title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
-                  !chapter.title.contains("\0"), chapter.title.count <= 4096 else {
-                throw EditorialFileError.rejected("PDF 章节标题或起始页无效。")
-            }
+        var plan = try chapters.map { try PDFOutlinePlan($0, pageCount: pageCount) }
+        var originalPlan = try PDFOutlinePlan(ManjianPDFOutline.chapters(in: original), pageCount: pageCount)
+        if plan != nil {
+            try originalPlan.readDestinations(in: before)
+            plan?.preserveDestinations(from: originalPlan)
         }
+        let metadata = try PDFMetadataEdit(fields, source: before)
         let incremental = try PDFIncrementalOutline.append(source: source,
-            destination: destination, pageCount: pageCount, chapters: chapters, check: checkCancellation)
+            destination: destination, pageCount: pageCount, plan: plan, metadata: metadata, check: checkCancellation)
         if !incremental {
+            // PDFKit rewrites the file and cannot preserve arbitrary XMP. Use
+            // its checked fallback only when editing bookmarks alone.
+            guard fields.isEmpty, let plan, plan.nodes.allSatisfy({ $0.destination == "/Fit" }) else {
+                throw EditorialFileError.rejected("此 PDF 的索引结构不支持安全保留页内位置或更新出版资料，请导出兼容侧车。")
+            }
             let root = PDFOutline()
-            for (index, chapter) in chapters.enumerated() {
-                guard let page = original.page(at: chapter.page) else {
+            var items: [PDFOutline] = []
+            for node in plan.nodes {
+                try checkCancellation()
+                guard let page = original.page(at: node.entry.page) else {
                     throw EditorialFileError.rejected("PDF 章节起始页不可读。")
                 }
                 let box = page.bounds(for: .cropBox)
                 let item = PDFOutline()
-                item.label = chapter.title
+                item.label = node.entry.title
                 item.destination = PDFDestination(page: page, at: NSPoint(x: box.minX, y: box.maxY))
-                root.insertChild(item, at: index)
+                let parent = node.entry.parent.map { items[$0] } ?? root
+                parent.insertChild(item, at: parent.numberOfChildren)
+                item.isOpen = true
+                items.append(item)
             }
             original.outlineRoot = root
             try checkCancellation()
@@ -83,12 +100,17 @@ enum PDFCopyWriter {
               let after = CGPDFDocument(destination as CFURL), after.numberOfPages == pageCount else {
             throw EditorialFileError.rejected("PDF 新副本的页数回读不一致。")
         }
-        let checked = ManjianPDFOutline.chapters(in: output)
-        guard checked.count == chapters.count,
-              zip(checked, chapters).allSatisfy({ item, chapter in
-                  item["title"] as? String == chapter.title && item["page"] as? Int == chapter.page
-              }) else {
-            throw EditorialFileError.rejected("PDF 原生书签回读不一致。")
+        try metadata.verify(after)
+        let expected = plan ?? originalPlan
+        var checked = try PDFOutlinePlan(ManjianPDFOutline.chapters(in: output), pageCount: pageCount)
+        guard checked.nodes.map(\.entry) == expected.nodes.map(\.entry) else {
+            throw EditorialFileError.rejected("PDF 原生书签或层级回读不一致。")
+        }
+        if incremental, let plan {
+            try checked.readDestinations(in: after)
+            guard checked.nodes.map(\.destination) == plan.nodes.map(\.destination) else {
+                throw EditorialFileError.rejected("PDF 书签页内位置回读不一致。")
+            }
         }
         for index in 0..<pageCount {
             try checkCancellation()

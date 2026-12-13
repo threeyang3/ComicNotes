@@ -15,9 +15,19 @@ final maximumEditorialActors = 256;
 enum EditorialField {
   seriesTitle('中文／书库系列名'),
   originalTitle('系列原文名'),
+  localizedTitle('本地化标题'),
+  seriesStartYear('系列首次连载年'),
+  genres('题材'),
+  tags('书目标签'),
   aliases('补充别名（当前文件，每行一个）'),
   writer('作者／原作'),
   penciller('绘者'),
+  translator('译者'),
+  imprint('出版品牌'),
+  issue('ComicInfo 期号（Number）'),
+  comicInfoVolume('ComicInfo 系列分期（Volume）'),
+  chapterRange('收录章节'),
+  coverUrl('卷封面链接'),
   title('卷册名称'),
   number('单行本卷号'),
   edition('具体出版版本'),
@@ -58,6 +68,17 @@ String? normalizeEditorialValue(EditorialField field, String? value) {
     throw FormatException(tr('资料包含无效字符或过长内容。'));
   }
   switch (field) {
+    case EditorialField.seriesStartYear:
+      if (!RegExp(r'^[1-9]\d{3}$').hasMatch(text)) {
+        throw FormatException(tr('首次连载年请填写四位年份。'));
+      }
+      return text;
+    case EditorialField.comicInfoVolume:
+      final volume = int.tryParse(text, radix: 10);
+      if (volume == null || volume < -2147483648 || volume > 2147483647) {
+        throw FormatException(tr('ComicInfo 系列分期应为 32 位整数。'));
+      }
+      return '$volume';
     case EditorialField.edition:
       return normalizeDocumentEdition(text);
     case EditorialField.number:
@@ -97,6 +118,9 @@ String? normalizeEditorialValue(EditorialField field, String? value) {
         throw FormatException(tr('阅读方向应为 rightToLeft 或 leftToRight。'));
       }
       return text;
+    case EditorialField.coverUrl:
+      if (text.contains('\n')) throw FormatException(tr('卷封面只接受一个链接。'));
+      return normalizeEditorialValue(EditorialField.sourceLinks, text);
     case EditorialField.sourceLinks:
       final links = text
           .split('\n')
@@ -155,6 +179,7 @@ final class EditorialChapter {
     this.resource,
     this.number,
     this.parentId,
+    this.fragment,
     this.source = 'manual',
     this.evidence,
   }) {
@@ -165,6 +190,7 @@ final class EditorialChapter {
         pageIndex < 0 ||
         (pageId != null && !_identifier(pageId!)) ||
         (parentId != null && (!_identifier(parentId!) || parentId == id)) ||
+        (fragment != null && !_identifier(fragment!)) ||
         (resource != null &&
             (resource!.length > 2048 || resource!.contains('\u0000'))) ||
         (number != null &&
@@ -190,6 +216,7 @@ final class EditorialChapter {
     String? resource,
     String? number,
     String? parentId,
+    String? fragment,
   }) => EditorialChapter(
     id: generateUuidV4(),
     title: title.trim(),
@@ -198,11 +225,12 @@ final class EditorialChapter {
     resource: resource,
     number: number,
     parentId: parentId,
+    fragment: fragment,
   );
 
   final String id, title, source;
   final int pageIndex;
-  final String? pageId, resource, number, parentId, evidence;
+  final String? pageId, resource, number, parentId, evidence, fragment;
   String get displayTitle =>
       number == null || number!.isEmpty ? title : '$number · $title';
 
@@ -214,6 +242,8 @@ final class EditorialChapter {
     String? number,
     String? parentId,
     bool clearParent = false,
+    String? fragment,
+    bool clearFragment = false,
   }) => EditorialChapter(
     id: id,
     title: title ?? this.title,
@@ -222,6 +252,11 @@ final class EditorialChapter {
     resource: resource ?? this.resource,
     number: number ?? this.number,
     parentId: clearParent ? null : (parentId ?? this.parentId),
+    fragment:
+        clearFragment ||
+            (fragment == null && pageId != null && pageId != this.pageId)
+        ? null
+        : fragment ?? this.fragment,
     source: source,
     evidence: evidence,
   );
@@ -234,6 +269,7 @@ final class EditorialChapter {
     if (resource != null) 'resource': resource,
     if (number != null) 'number': number,
     if (parentId != null) 'parent': parentId,
+    if (fragment != null) 'fragment': fragment,
     'source': source,
     if (evidence != null) 'evidence': evidence,
   };
@@ -253,6 +289,7 @@ final class EditorialChapter {
       resource: _optionalString(raw, 'resource'),
       number: _optionalString(raw, 'number'),
       parentId: _optionalString(raw, 'parent'),
+      fragment: _optionalString(raw, 'fragment'),
       source: _optionalString(raw, 'source') ?? 'manual',
       evidence: _optionalString(raw, 'evidence'),
     );

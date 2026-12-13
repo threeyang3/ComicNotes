@@ -12,6 +12,7 @@ import 'package:flutter/material.dart';
 
 import '../library/volume_display_name.dart';
 import 'batch_chapter_scan.dart';
+import 'batch_copy_plan_dialog.dart';
 import 'chapter_alignment.dart';
 import 'editorial_entry.dart';
 import 'editorial_session.dart';
@@ -45,11 +46,13 @@ class _ReviewRow {
     this.suggested,
     this.evidence,
     this.source,
+    this.original,
   });
 
   String title;
   final int? printed, suggested;
   final String? evidence, source;
+  final EditorialChapter? original;
   int? approved;
   bool ignored = false;
 }
@@ -74,8 +77,7 @@ class _ReviewVolume {
   int get pending => rows.where((r) => r.approved == null && !r.ignored).length;
   bool get ready => approved > 0 && pending == 0;
   bool get allowsSharedStarts =>
-      entry.document.format == DocumentFormat.epub ||
-      (entry.document.format == DocumentFormat.pdf && nativeDirectory != null);
+      entry.document.format == DocumentFormat.epub || nativeDirectory != null;
   bool get canConfirmAll {
     final retained = rows.where((row) => !row.ignored).toList();
     final pages = retained.map((row) => row.approved ?? row.suggested).toList();
@@ -262,6 +264,7 @@ class _BatchChapterReviewState extends State<BatchChapterReviewDialog> {
               suggested: row.suggested,
               evidence: row.evidence,
               source: row.source,
+              original: row.original,
             ),
         ]);
       volume.saved = false;
@@ -356,24 +359,44 @@ class _BatchChapterReviewState extends State<BatchChapterReviewDialog> {
 
   void _stage(_ReviewVolume volume, EditorialSession session) {
     _checkBase(volume, session);
+    final retained = {
+      for (final row in volume.rows)
+        if (!row.ignored && row.approved != null) row.original?.id,
+    };
+    EditorialChapter reviewedRow(_ReviewRow row) {
+      final original = row.original;
+      if (original != null) {
+        final page = session.document.pageAt(row.approved!);
+        return original.copyWith(
+          title: row.title,
+          pageIndex: page.index,
+          pageId: page.id.value,
+          resource: page.sourceName,
+          clearParent: !retained.contains(original.parentId),
+        );
+      }
+      return anchoredBatchChapter(
+        session.document,
+        row.title,
+        row.approved!,
+        printedPage: row.printed,
+        evidence: row.approved == row.suggested ? row.evidence : null,
+        source: row.approved == row.suggested ? row.source : null,
+      );
+    }
+
     final approved = [
       for (final row in volume.rows)
-        if (!row.ignored && row.approved != null)
-          anchoredBatchChapter(
-            session.document,
-            row.title,
-            row.approved!,
-            printedPage: row.printed,
-            evidence: row.approved == row.suggested ? row.evidence : null,
-            source: row.approved == row.suggested ? row.source : null,
-          ),
+        if (!row.ignored && row.approved != null) reviewedRow(row),
     ];
     if (!volume.allowsSharedStarts &&
         approved.map((row) => row.pageIndex).toSet().length !=
             approved.length) {
       throw StateError(tr('有多个章节指向同一文件页，请先核对起始页。'));
     }
-    final reviewed = volume.entry.document.format == DocumentFormat.epub
+    final reviewed =
+        volume.nativeDirectory != null ||
+            volume.entry.document.format == DocumentFormat.epub
         ? approved
         : applyReviewedToc(session.history.current.chapters, approved);
     // Keep the original order for distinct titles that begin on the same page.
@@ -414,29 +437,60 @@ class _BatchChapterReviewState extends State<BatchChapterReviewDialog> {
     return formats.single.name.toUpperCase();
   }
 
-  Future<void> _export() async {
-    final targets = _exportable;
-    final label = trf('导出 {format} 与侧车', {'format': _exportFormat(targets)});
+  Future<String?> _chooseDirectory(String label) async {
     setState(() => _operation = tr('选择成品文件夹'));
-    String? directory;
     try {
-      directory =
-          await (widget.chooseExportDirectory?.call() ??
-              getDirectoryPath(confirmButtonText: label));
+      return await (widget.chooseExportDirectory?.call() ??
+          getDirectoryPath(confirmButtonText: label));
     } catch (error) {
       if (mounted) {
         setState(() => _message = trf('无法选择文件夹：{error}', {'error': error}));
       }
+      return null;
     } finally {
       if (mounted) setState(() => _operation = null);
     }
+  }
+
+  Future<void> _plan() async {
+    final directory = await _chooseDirectory(tr('选择计划与成品文件夹'));
+    if (directory == null || !mounted) return;
+    final selected = {for (final v in _volumes.where(_canExport)) v.id: v};
+    await showDialog<void>(
+      context: context,
+      barrierDismissible: false,
+      builder: (_) => BatchCopyPlanDialog(
+        directory: directory,
+        labels: {for (final v in selected.values) v.id: v.label},
+        preview: (id, action) {
+          final volume = selected[id]!;
+          if (!volume.ready && volume.rows.isNotEmpty) {
+            throw StateError(tr('请先核对这一卷的目录。'));
+          }
+          return _withSession(volume, (session) async {
+            if (volume.ready && !volume.saved) _stage(volume, session);
+            await action(session);
+          });
+        },
+        execute: (id, action) => _withSession(selected[id]!, action),
+        onExported: (id, name) {
+          if (mounted) setState(() => selected[id]!.output = name);
+        },
+      ),
+    );
+  }
+
+  Future<void> _export() async {
+    final targets = _exportable;
+    final label = trf('导出 {format} 与侧车', {'format': _exportFormat(targets)});
+    final directory = await _chooseDirectory(label);
     if (directory == null || !mounted) return;
     await _run(
       label,
       targets,
       (v) => _withSession(v, (s) async {
         _stage(v, s);
-        v.output = await s.publishCopyPair(directory!);
+        v.output = await s.publishCopyPair(directory);
       }),
     );
   }
@@ -624,6 +678,11 @@ class _BatchChapterReviewState extends State<BatchChapterReviewDialog> {
         ),
         actions: [
           TextButton(onPressed: _busy ? null : _close, child: Text(tr('关闭'))),
+          if (_volumes.any(_canExport))
+            TextButton(
+              onPressed: _busy ? null : _plan,
+              child: Text(tr('整理计划…')),
+            ),
           TextButton(
             onPressed: _busy || savable == 0 ? null : _save,
             child: Text(trf('保存已核对的 {count} 卷', {'count': savable})),
@@ -675,7 +734,13 @@ class _BatchChapterReviewState extends State<BatchChapterReviewDialog> {
     return ListTile(
       key: ValueKey('chapter-review-row-$index'),
       dense: true,
-      title: Text(row.title),
+      title: Text(
+        row.original?.copyWith(title: row.title).displayTitle ?? row.title,
+      ),
+      contentPadding: EdgeInsetsDirectional.only(
+        start: row.original?.parentId == null ? 16 : 34,
+        end: 16,
+      ),
       subtitle: Text(label),
       onTap: _busy || row.ignored ? null : () => _openPicker(volume, row: row),
       trailing: IconButton(

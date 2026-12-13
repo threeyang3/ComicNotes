@@ -120,6 +120,56 @@ class WriterTests(unittest.TestCase):
         self.archive(compression=zipfile.ZIP_STORED)
         self.run_writer(chapters=[{'title': '第一话', 'page': 0}])
 
+    def test_distinct_issue_volume_and_credits(self):
+        self.archive()
+        patch = {'Number': '3.5', 'Volume': '2025', 'Translator': '译者',
+                 'Imprint': '品牌', 'Genre': '冒险', 'Tags': '漫画,奇幻'}
+        stored = self.run_writer(fields=patch)
+        self.assertEqual({name: stored.findtext(name) for name in patch}, patch)
+
+    def test_epub_metadata_and_nested_navigation(self):
+        original = self.root / 'source.epub'
+        opf = ('<package xmlns="http://www.idpf.org/2007/opf" version="3.0">'
+               '<metadata xmlns:dc="http://purl.org/dc/elements/1.1/"><dc:title>原书</dc:title></metadata>'
+               '<manifest><item id="page" href="page.xhtml" media-type="application/xhtml+xml"/>'
+               '<item id="nav" href="nav.xhtml" properties="nav" media-type="application/xhtml+xml"/>'
+               '<item id="toc" href="toc.ncx" media-type="application/x-dtbncx+xml"/></manifest>'
+               '<spine toc="toc"><itemref idref="page"/></spine></package>')
+        resources = {
+            'mimetype': b'application/epub+zip',
+            'META-INF/container.xml': b'<container><rootfiles><rootfile full-path="book.opf"/></rootfiles></container>',
+            'book.opf': opf.encode(),
+            'page.xhtml': b'<html><body><img src="cover.png" id="part"/></body></html>',
+            'nav.xhtml': b'<html><body><nav/></body></html>',
+            'toc.ncx': b'<ncx><navMap/></ncx>',
+            'cover.png': PNG,
+        }
+        with zipfile.ZipFile(original, 'w') as book:
+            for name, data in resources.items():
+                book.writestr(name, data, compress_type=zipfile.ZIP_STORED if name == 'mimetype' else zipfile.ZIP_DEFLATED)
+        before = digest(original)
+        updates = {'book.opf': opf.replace('原书', '新标题')}
+        for nested in (False, True):
+            if nested:
+                updates.update({
+                    'nav.xhtml': '<html><body><nav><ol><li><a href="page.xhtml">卷</a><ol><li>'
+                                 '<a href="page.xhtml#part">话</a></li></ol></li></ol></nav></body></html>',
+                    'toc.ncx': '<ncx><navMap><navPoint><content src="page.xhtml"/><navPoint>'
+                               '<content src="page.xhtml#part"/></navPoint></navPoint></navMap></ncx>',
+                })
+            target = self.root / ('nested.epub' if nested else 'metadata.epub')
+            self.spec.write_text(json.dumps({'epub': updates, 'fields': {}, 'pageCount': 1}), encoding='utf-8')
+            subprocess.run([str(self.binary), str(original), str(target), str(self.spec)],
+                           capture_output=True, text=True, check=True, timeout=30)
+            self.assertEqual(digest(original), before)
+            with zipfile.ZipFile(target) as book:
+                self.assertIsNone(book.testzip())
+                self.assertEqual(book.namelist(), list(resources))
+                self.assertEqual(book.getinfo('mimetype').header_offset, 0)
+                self.assertEqual(book.getinfo('mimetype').compress_type, zipfile.ZIP_STORED)
+                for name, data in resources.items():
+                    self.assertEqual(book.read(name), updates[name].encode() if name in updates else data)
+
     def test_new_comicinfo(self):
         self.archive(metadata=None)
         self.assertEqual(self.run_writer(fields={'Title': '新标题'}).findtext('Title'), '新标题')

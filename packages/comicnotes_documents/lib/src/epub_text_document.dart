@@ -167,10 +167,29 @@ final class EpubTextDocument extends ComicDocument
     }
     final navigation = await package.readNavigation(archive);
     final language = package.field('language');
-    final chapters = [
-      for (final item in navigation)
-        ComicChapter(title: item.title, pageIndex: item.spineIndex),
-    ];
+    final chapters = <ComicChapter>[];
+    final parentIds = <int, String>{};
+    for (final item in navigation) {
+      final id = 'epub-chapter-${chapters.length + 1}';
+      String? fragment;
+      try {
+        final uri = Uri.parse(item.href);
+        if (uri.hasFragment) fragment = Uri.decodeComponent(uri.fragment);
+      } on FormatException {
+        // Invalid optional navigation must not make the text unreadable.
+      }
+      chapters.add(
+        ComicChapter(
+          id: id,
+          parentId: parentIds[item.depth - 1],
+          title: item.title,
+          pageIndex: item.spineIndex,
+          fragment: fragment,
+        ),
+      );
+      parentIds.removeWhere((depth, _) => depth > item.depth);
+      parentIds[item.depth] = id;
+    }
     final embedded = _epubComicInfo(package.xml, chapters);
     final title = embedded?.title ?? package.field('title') ?? 'EPUB';
     final titles = <int, String>{};
@@ -219,12 +238,181 @@ final class EpubTextDocument extends ComicDocument
         series: embedded?.series,
         number: embedded?.number,
         writer: embedded?.writer,
+        penciller: embedded?.penciller,
+        translator: embedded?.translator,
         publisher: embedded?.publisher,
+        gtin: embedded?.gtin,
+        releaseDate: embedded?.releaseDate,
         languageIso: language,
         summary: package.field('description'),
         chapters: chapters,
       ),
     );
+  }
+
+  List<_EpubPageTarget> get _spineTargets => [
+    for (final item in epubPublication.spine)
+      _EpubPageTarget(
+        path: item.path,
+        contentDocument: true,
+        image: null,
+        fragments: const {},
+      ),
+  ];
+
+  /// A text EPUB uses spine indices, including non-linear items. Only existing
+  /// element IDs can be used for in-section links. Never add IDs to the prose.
+  Future<EpubNavigationPlan> planNavigation(
+    List<ComicChapter>? chapters, {
+    Map<String, String?> metadata = const {},
+  }) async {
+    if (chapters == null) return planMetadata(metadata);
+    final package = _EpubPackageNavigation(_package.xml, _package.path);
+    final resources = {for (final item in epubPublication.spine) item.path};
+    final xmlBase = EpubComicDocument._elements(
+      _package.xml,
+      '*',
+    ).any((e) => e.getAttribute('xml:base') != null);
+    final container = await _textEpubXml(_archive, 'META-INF/container.xml');
+    Never unsafe() =>
+        throw ComicDocumentException(tr('文字 EPUB 的目录与正文资源无法安全分离，未导出。'));
+    if (xmlBase ||
+        _archive.contains('META-INF/signatures.xml') ||
+        EpubComicDocument._elements(container, 'rootfile').length != 1 ||
+        resources.length != epubPublication.spine.length ||
+        resources.any((path) => !_archive.contains(path)))
+      unsafe();
+    final allowed = {_package.path};
+    for (final item in [package.nav, package.ncx].nonNulls) {
+      final path = package.resource(item);
+      if (resources.contains(path) ||
+          !allowed.add(path) ||
+          !_archive.contains(path) ||
+          (item == package.nav &&
+              item.getAttribute('media-type') != 'application/xhtml+xml'))
+        unsafe();
+    }
+    final plan = await _planEpubNavigation(
+      _archive,
+      _package.path,
+      _spineTargets,
+      chapters,
+      metadata,
+    );
+    for (final path in plan.updates.keys) {
+      if (resources.contains(path) ||
+          (_archive.contains(path) && !allowed.contains(path)))
+        unsafe();
+    }
+    return plan;
+  }
+
+  Future<EpubNavigationPlan> planMetadata(Map<String, String?> metadata) =>
+      _planEpubNavigation(_archive, _package.path, const [], null, metadata);
+
+  /// Verify both navigation formats, including link fragments and parents.
+  /// Rebuild from the original and compare every intended replacement. Only
+  /// the generated OPF modification timestamp may differ between passes.
+  Future<bool> matchesNavigationCopy(
+    EpubTextDocument copy,
+    List<ComicChapter>? chapters, {
+    Map<String, String?> metadata = const {},
+    List<EpubChapterAnchor>? anchors,
+  }) async {
+    if (chapters == null) {
+      return (anchors == null || anchors.isEmpty) &&
+          matchesMetadataCopy(copy, metadata);
+    }
+    if (_package.path != copy._package.path ||
+        !_matchesEpubMetadata(copy.embeddedComicInfo, metadata))
+      return false;
+    final plan = await planNavigation(chapters, metadata: metadata);
+    if (anchors != null &&
+        (plan.anchors.length != anchors.length ||
+            anchors.indexed.any((p) => plan.anchors[p.$1] != p.$2)))
+      return false;
+    final updates = plan.updates;
+    final source = {
+      for (final item in _archive.resourceLocators) item.entryName: item,
+    };
+    // The native writer compares preserved byte ranges. Here also verify
+    // every unchanged ZIP directory entry, including all text and image CRCs.
+    final remaining = {...source.keys, ...updates.keys};
+    for (final item in copy._archive.resourceLocators) {
+      final path = item.entryName;
+      if (!remaining.remove(path)) return false;
+      final expected = updates[path];
+      if (expected == null) {
+        final before = source[path];
+        if (before == null ||
+            before.crc32 != item.crc32 ||
+            before.uncompressedSize != item.uncompressedSize ||
+            before.archiveOrder != item.archiveOrder)
+          return false;
+      } else if (path == _package.path) {
+        String normalized(XmlDocument xml) {
+          for (final node in EpubComicDocument._elements(xml, 'meta')) {
+            if (node.getAttribute('property') == 'dcterms:modified' &&
+                node.getAttribute('refines') == null &&
+                DateTime.tryParse(node.innerText)?.isUtc == true) {
+              node.innerText = '';
+            }
+          }
+          return xml.toXmlString();
+        }
+
+        if (normalized(_parseTextEpubXml(expected)) !=
+            normalized(copy._package.xml.copy()))
+          return false;
+      } else {
+        final actual = await copy._archive.read(path, maxBytes: _epubXmlLimit);
+        if (sha256.convert(expected) != sha256.convert(actual)) return false;
+      }
+    }
+    if (remaining.isNotEmpty) return false;
+    final targets = copy._spineTargets;
+    final native = await _readEpubNavigation(
+      copy._archive,
+      copy._package.xml,
+      copy._package.path,
+      _EpubTargetIndex(targets),
+      lazyFragments: true,
+    );
+    final outline = _EpubOutline(chapters);
+    final variants = [native.xhtml, native.ncx].nonNulls;
+    return variants.isNotEmpty &&
+        variants.every(
+          (items) => outline.matches(items, targets, plan.anchors),
+        );
+  }
+
+  /// OPF changes invalidate the text document fingerprint. Verify the OPF's
+  /// non-metadata structure, package identifier and all other ZIP entries.
+  bool matchesMetadataCopy(
+    EpubTextDocument copy,
+    Map<String, String?> metadata,
+  ) {
+    String structure(EpubTextDocument book) {
+      final xml = book._package.xml.copy();
+      final id = xml.rootElement.getAttribute('unique-identifier');
+      final uid = EpubComicDocument._elements(
+        xml,
+        'identifier',
+      ).where((e) => e.getAttribute('id') == id).firstOrNull?.innerText;
+      xml.rootElement.children.removeWhere(
+        (e) => e is XmlElement && e.name.local == 'metadata',
+      );
+      return jsonEncode([
+        book._package.path,
+        uid,
+        xml.toXmlString(),
+        for (final item in book._archive.resourceLocators)
+          if (item.entryName != book._package.path) item.toJson(),
+      ]);
+    }
+
+    return _matchesEpubMetadata(copy.embeddedComicInfo, metadata) &&
+        structure(this) == structure(copy);
   }
 
   @override

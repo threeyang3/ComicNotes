@@ -321,6 +321,59 @@ void main() {
     },
   );
 
+  test('CBZ keeps the full same-page tree alongside one bookmark', () async {
+    final (f, writer, source) = await exportFixture();
+    final editing = EditorialSession(
+      catalog: f.catalog,
+      document: f.document,
+      native: writer,
+      localPath: source.path,
+    );
+    editing.replaceChapters(_samePageTree(f.document));
+    await editing.publishCopyPair(source.parent.path);
+    expect(writer.chapters, [
+      {'title': '上篇', 'page': 1},
+    ]);
+    expect(writer.companion['sha256'], await writer.fileDigest(writer.output));
+    final saved = writer.companion['chapters'] as List;
+    expect(saved, hasLength(2));
+    expect(saved.last['parent_id'], 'part');
+    expect(saved.last['start']['index'], 1);
+    expect(writer.discarded, isTrue);
+  });
+
+  test(
+    'PDF metadata-only copy preserves outlines and a tree keeps parent IDs',
+    () async {
+      final f = EditorialFixture(
+        document: _PdfDocument(),
+        format: DocumentFormat.pdf,
+      );
+      addTearDown(f.close);
+      final writer = _PdfWriter();
+      final editing = EditorialSession(
+        catalog: f.catalog,
+        document: f.document,
+        native: writer,
+        localPath: 'original.pdf',
+      );
+      editing.setField(EditorialField.publisher, '出版社');
+      editing.setField(EditorialField.translator, '译者');
+      await editing.publishCopyPair('copies');
+      expect(writer.fields, {'publisher': '出版社'});
+      expect(writer.chapters, isNull);
+      expect(writer.companion, isNot(contains('chapters')));
+      expect(writer.companion['metadata']['translator'], '译者');
+      editing.replaceChapters(_samePageTree(f.document));
+      await editing.publishCopyPair('copies');
+      expect(writer.chapters?.last['parent'], 'part');
+      expect(writer.chapters?.last['page'], 1);
+      expect(writer.companion['chapters'].last['parent_id'], 'part');
+      expect(writer.companion['sha256'], 'b' * 64);
+      expect(writer.discarded, 2);
+    },
+  );
+
   test(
     'CBZ async concurrent revision discards staged copy before publication',
     () async {
@@ -418,12 +471,88 @@ void main() {
   });
 }
 
+List<EditorialChapter> _samePageTree(ComicDocument document) => [
+  for (final id in ['part', 'chapter'])
+    EditorialChapter(
+      id: id,
+      parentId: id == 'part' ? null : 'part',
+      title: id == 'part' ? '上篇' : '第一话',
+      pageIndex: 1,
+      pageId: document.pageAt(1).id.value,
+    ),
+];
+
+class _PdfDocument extends EditorialTestDocument {
+  @override
+  String get fingerprint => 'pdf-sha256:${'a' * 64}';
+}
+
+class _PdfWriter extends EditorialTestNative {
+  List<Map<String, Object?>>? chapters;
+  late Map<String, String?> fields;
+  late Map<String, dynamic> companion;
+  int discarded = 0;
+
+  @override
+  Future<StagedComicCopy> stagePDF({
+    required String source,
+    required String sha256,
+    required int pageCount,
+    Map<String, String?> fields = const {},
+    List<Map<String, Object?>>? chapters,
+  }) async {
+    expect(sha256, 'a' * 64);
+    this.fields = fields;
+    this.chapters = chapters;
+    return StagedComicCopy(
+      token: 'fixture',
+      path: 'staged.pdf',
+      sourceBytes: 5,
+      outputBytes: 10,
+      preservedPrefixBytes: 5,
+    );
+  }
+
+  @override
+  Future<String> fileDigest(String path) async => 'b' * 64;
+  @override
+  Future<String> publishPDFPair(
+    StagedComicCopy copy, {
+    required String directory,
+    required String name,
+    required String sidecar,
+  }) async {
+    companion = jsonDecode(sidecar);
+    return name;
+  }
+
+  @override
+  Future<void> discard(StagedComicCopy copy) async {
+    discarded++;
+  }
+}
+
 class _ExportNative extends EditorialTestNative {
   _ExportNative(this.root);
   final Directory root;
   List<Map<String, Object?>>? chapters;
   void Function()? onStaged;
   bool discarded = false;
+  late Map<String, dynamic> companion;
+  late String output;
+  @override
+  Future<String> publishCBZPair(
+    StagedComicCopy copy, {
+    required String directory,
+    required String name,
+    required String sidecar,
+  }) async {
+    companion = jsonDecode(sidecar);
+    output = '$directory/$name';
+    await File(copy.path).copy(output);
+    return output;
+  }
+
   @override
   Future<String> fileDigest(String path) async =>
       (await sha256.bind(File(path).openRead()).first).toString();

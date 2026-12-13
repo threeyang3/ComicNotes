@@ -140,6 +140,7 @@ void main() {
         plan.updates.keys,
         unorderedEquals([
           'OPS/pages/two.xhtml',
+          'OPS/book.opf',
           'OPS/nav.xhtml',
           'OPS/nav.ncx',
         ]),
@@ -192,6 +193,393 @@ void main() {
     expect(edited.hasMatchingNativeNavigation(chapters), isTrue);
   });
 
+  test(
+    'OPF and nested navigation round-trip without flattening anchors',
+    () async {
+      final files = _files(withNav: true);
+      files['OPS/pages/two.xhtml'] = utf8.encode(
+        '<html><body><div id="扉页"><img src="../images/z.jpg"/></div></body></html>',
+      );
+      files['OPS/nav.ncx'] = utf8.encode(
+        utf8
+            .decode(files['OPS/nav.ncx']!)
+            .replaceFirst(
+              '<navMap>',
+              '<head><meta name="dtb:depth" content="1"/></head><navMap>',
+            ),
+      );
+      final source = await _openFiles(temp, files, 'nested-source');
+      addTearDown(source.close);
+      const chapters = [
+        ComicChapter(
+          title: 'Preface',
+          pageIndex: 0,
+          id: 'b',
+          parentId: 'a',
+          fragment: '扉页',
+        ),
+        ComicChapter(title: 'Part 1', pageIndex: 0, id: 'a'),
+        ComicChapter(title: 'Subsection', pageIndex: 1, id: 'c', parentId: 'b'),
+        ComicChapter(title: 'Afterword', pageIndex: 1),
+      ];
+      const fields = {
+        'title': 'Book <One> & Two',
+        'seriesTitle': 'Series',
+        'number': '2',
+        'language': 'ja',
+        'publisher': 'Press',
+        'isbn': '978-4-04-912345-6',
+        'writer': 'Alice、Bob',
+        'translator': 'T',
+        'penciller': 'Illustrator',
+        'releaseDate': '2024-02-29',
+        'summary': 'new & old',
+      };
+      final plan = await source.planNavigation(chapters, metadata: fields);
+      expect(plan.anchors.first.fragment, '扉页');
+      expect(plan.anchors[1].fragment, isNull);
+      expect(
+        plan.updates.keys,
+        unorderedEquals(['OPS/book.opf', 'OPS/nav.xhtml', 'OPS/nav.ncx']),
+      );
+      final ncx = utf8.decode(plan.updates['OPS/nav.ncx']!);
+      expect(ncx, contains('name="dtb:depth" content="3"'));
+      final opf = utf8.decode(plan.updates['OPS/book.opf']!);
+      expect(opf, contains('dcterms:modified'));
+      expect(opf, contains('refines="#anthology">4'));
+      expect(opf, contains('urn:isbn:9784049123456'));
+      final result = await _openFiles(
+        temp,
+        {...files, ...plan.updates},
+        'nested-result',
+        fingerprint: source.fingerprint,
+      );
+      addTearDown(result.close);
+      expect(
+        result.hasMatchingNativeNavigation(
+          chapters,
+          metadata: fields,
+          anchors: plan.anchors,
+        ),
+        isTrue,
+      );
+      final native = result.nativeChapters;
+      expect(native.map((e) => e.title), [
+        'Part 1',
+        'Preface',
+        'Subsection',
+        'Afterword',
+      ]);
+      expect(native[1].parentId, native[0].id);
+      expect(native[2].parentId, native[1].id);
+      expect(native[3].parentId, isNull);
+      expect(native[1].fragment, '扉页');
+      expect(result.embeddedComicInfo?.translator, 'T');
+      expect(result.embeddedComicInfo?.writer, 'Alice、Bob');
+      expect(result.embeddedComicInfo?.summary, 'new & old');
+      expect(
+        result.hasMatchingNativeNavigation(
+          chapters,
+          metadata: {'publisher': 'Changed'},
+        ),
+        isFalse,
+      );
+      expect(
+        result.hasMatchingNativeNavigation(
+          chapters,
+          anchors: plan.anchors.reversed.toList(),
+        ),
+        isFalse,
+      );
+      expect(
+        result.hasMatchingNativeNavigation([
+          for (final c in native)
+            ComicChapter(title: c.title, pageIndex: c.pageIndex),
+        ]),
+        isFalse,
+      );
+      final badNcx = await _openFiles(temp, {
+        ...files,
+        ...plan.updates,
+        'OPS/nav.ncx': utf8.encode(ncx.replaceFirst('Afterword', 'Wrong')),
+      }, 'tampered-ncx');
+      addTearDown(badNcx.close);
+      expect(badNcx.hasMatchingNativeNavigation(chapters), isFalse);
+    },
+  );
+
+  test('OPF-only edits preserve navigation and reject unsafe values', () async {
+    final files = _files(withNav: true);
+    final source = await _openFiles(temp, files, 'opf-only');
+    addTearDown(source.close);
+    const fields = <String, String?>{
+      'publisher': null,
+      'translator': null,
+      'title': 'New',
+      'number': null,
+      'seriesTitle': null,
+    };
+    final plan = await source.planNavigation(null, metadata: fields);
+    expect(plan.anchors, isEmpty);
+    expect(plan.updates.keys, ['OPS/book.opf']);
+    final result = await _openFiles(temp, {
+      ...files,
+      ...plan.updates,
+    }, 'edited');
+    addTearDown(result.close);
+    expect(result.hasMatchingNativeNavigation(null, metadata: fields), isTrue);
+    expect(result.nativeChapters.single.title, 'Old title');
+    expect(result.embeddedComicInfo?.writer, '漫画家');
+    final opf = utf8.decode(plan.updates['OPS/book.opf']!);
+    expect(opf, isNot(contains('#translator')));
+    expect(opf, contains('#anthology'));
+    for (final invalid in <Map<String, String?>>[
+      {'language': null},
+      {'title': ''},
+      {'unknown': 'x'},
+      {'releaseDate': '2025-02-29'},
+      {'summary': 'bad\u0000value'},
+    ]) {
+      await expectLater(
+        source.planNavigation(null, metadata: invalid),
+        throwsA(isA<ComicDocumentException>()),
+      );
+    }
+    for (final bad in const [
+      [ComicChapter(title: 'bad', pageIndex: 0, fragment: 'absent')],
+      [ComicChapter(title: 'bad', pageIndex: 0, parentId: 'absent')],
+      [ComicChapter(title: 'bad', pageIndex: 0, id: 'self', parentId: 'self')],
+      [
+        ComicChapter(title: 'a', pageIndex: 0, id: 'd'),
+        ComicChapter(title: 'b', pageIndex: 1, id: 'd'),
+      ],
+    ]) {
+      await expectLater(
+        source.planNavigation(bad),
+        throwsA(isA<ComicDocumentException>()),
+      );
+    }
+  });
+
+  for (final version in ['2.0', '3.0']) {
+    test(
+      'OPF $version metadata-only export retains version, UID, aliases and credits',
+      () async {
+        const opf = 'OPS/book.opf';
+        final files = _files(version: version, withNav: true);
+        final original = utf8.decode(files[opf]!);
+        files[opf] = utf8.encode(
+          original.replaceFirst(
+            RegExp('<metadata>.*?</metadata>', dotAll: true),
+            '''
+        <metadata>
+          <dc:identifier id="uid">urn:uuid:stable</dc:identifier>
+          <dc:title>Old</dc:title><dc:title>Alternative title</dc:title>
+          <dc:creator>Author 1</dc:creator><dc:creator>Author 2</dc:creator>
+          <dc:contributor xmlns:opf="http://www.idpf.org/2007/opf" opf:role="trl">Translation</dc:contributor>
+          <dc:language>en</dc:language>
+        </metadata>''',
+          ),
+        );
+        final source = await _openFiles(temp, files, 'multiple-authors');
+        addTearDown(source.close);
+        expect(source.embeddedComicInfo?.writer, 'Author 1、Author 2');
+        const fields = {
+          'title': 'Changed',
+          'writer': 'A、B、C',
+          'publisher': 'New publisher',
+          'isbn': '9784049123456',
+        };
+        final plan = await source.planNavigation(null, metadata: fields);
+        expect(plan.updates.keys, [opf]);
+        final xml = utf8.decode(plan.updates[opf]!);
+        expect(xml, contains('version="$version"'));
+        expect(xml, contains('id="uid">urn:uuid:stable'));
+        expect(xml, contains('Alternative title'));
+        expect(xml.contains('dcterms:modified'), version == '3.0');
+        final result = await _openFiles(
+          temp,
+          {...files, ...plan.updates},
+          'multiple-authors-output',
+          fingerprint: source.fingerprint,
+        );
+        addTearDown(result.close);
+        expect(
+          result.hasMatchingNativeNavigation(null, metadata: fields),
+          isTrue,
+        );
+        expect(result.embeddedComicInfo?.translator, 'Translation');
+        expect(result.nativeChapters.single.title, 'Old title');
+        expect(await result.readPage(1), await source.readPage(1));
+      },
+    );
+
+    test(
+      'OPF $version with no bibliographic fields adds new credits in the same version',
+      () async {
+        const opf = 'OPS/book.opf';
+        final files = _files(version: version);
+        files[opf] = utf8.encode(
+          utf8
+              .decode(files[opf]!)
+              .replaceFirst(
+                RegExp('<metadata>.*?</metadata>', dotAll: true),
+                '<metadata><dc:identifier id="uid">urn:uuid:id</dc:identifier></metadata>',
+              )
+              .replaceFirst(' xmlns:dc="http://purl.org/dc/elements/1.1/"', '')
+              .replaceFirst(
+                '<dc:identifier',
+                '<dc:identifier xmlns:dc="http://purl.org/dc/elements/1.1/"',
+              ),
+        );
+        final source = await _openFiles(temp, files, 'missing-fields');
+        addTearDown(source.close);
+        expect(source.embeddedComicInfo, isNull);
+        const fields = {
+          'writer': 'A、B',
+          'translator': 'Translator',
+          'title': 'Title',
+          'language': 'ja',
+        };
+        final plan = await source.planNavigation(null, metadata: fields);
+        final xml = utf8.decode(plan.updates[opf]!);
+        expect(xml, contains('version="$version"'));
+        expect(xml, contains('urn:uuid:id'));
+        final result = await _openFiles(
+          temp,
+          {...files, ...plan.updates},
+          'new-fields',
+          fingerprint: source.fingerprint,
+        );
+        addTearDown(result.close);
+        expect(
+          result.hasMatchingNativeNavigation(null, metadata: fields),
+          isTrue,
+        );
+        expect(result.nativeChapters, isEmpty);
+      },
+    );
+  }
+
+  test('EPUB 2 nested NCX and legacy metadata keep package identifier', () async {
+    final files = _files(version: '2.0');
+    files['OPS/book.opf'] = utf8.encode(
+      utf8
+          .decode(files['OPS/book.opf']!)
+          .replaceFirst(
+            RegExp('<metadata>.*?</metadata>', dotAll: true),
+            '<metadata><dc:identifier id="uid">urn:isbn:9784049123456</dc:identifier>'
+            '<dc:title>Old</dc:title><dc:language>ja</dc:language></metadata>',
+          ),
+    );
+    final source = await _openFiles(temp, files, 'legacy');
+    addTearDown(source.close);
+    for (final isbn in [null, '9784049123457']) {
+      await expectLater(
+        source.planNavigation(null, metadata: {'isbn': isbn}),
+        throwsA(isA<ComicDocumentException>()),
+      );
+    }
+    const fields = {
+      'seriesTitle': 'Series 2',
+      'number': '3',
+      'translator': 'Other',
+      'writer': 'A',
+    };
+    const chapters = [
+      ComicChapter(title: 'Part', pageIndex: 0, id: 'a'),
+      ComicChapter(title: 'Chapter', pageIndex: 1, parentId: 'a'),
+    ];
+    final plan = await source.planNavigation(chapters, metadata: fields);
+    expect(
+      utf8.decode(plan.updates['OPS/manjian-toc.ncx']!),
+      contains('name="dtb:depth" content="2"'),
+    );
+    expect(
+      utf8.decode(plan.updates['OPS/book.opf']!),
+      contains('calibre:series_index'),
+    );
+    final result = await _openFiles(temp, {
+      ...files,
+      ...plan.updates,
+    }, 'legacy-result');
+    addTearDown(result.close);
+    expect(
+      result.hasMatchingNativeNavigation(
+        chapters,
+        metadata: fields,
+        anchors: plan.anchors,
+      ),
+      isTrue,
+    );
+    expect(result.embeddedComicInfo?.gtin, '9784049123456');
+  });
+
+  test(
+    'MangaTag spine coordinates distinguish multiple images without changing native TOC',
+    () async {
+      final files = _files(sequence: true, withNav: true);
+      const resource = 'OPS/pages/two.xhtml';
+      files[resource] = utf8.encode(
+        '<html><body><p id="front"><img src="../images/z.jpg"/></p>'
+        '<p><img id="second" src="../images/a.jpg"/></p></body></html>',
+      );
+      final source = await _openFiles(temp, files, 'multiple-images');
+      addTearDown(source.close);
+      expect(source.pages.map((p) => p.epubSpineIndex), [0, 0, 1]);
+      expect(source.pages.map((p) => p.epubImageIndex), [0, 1, null]);
+      expect(source.pageAt(1).epubFragments, {'second'});
+      expect(source.pageAt(1).epubSpineResource, resource);
+      expect(source.pageAt(1).chapterResource, '$resource#image-1');
+
+      ComicChapter read(int index, String path, String? fragment) {
+        final sha = 'a' * 64;
+        final json = jsonEncode({
+          'version': 1,
+          'format': 'epub',
+          'sha256': sha,
+          'chapters': [
+            {
+              'title': 'Reviewed',
+              'start': {'index': index, 'resource': path, 'fragment': fragment},
+            },
+          ],
+        });
+        return parseMangaTagSidecar(
+          json,
+          source,
+          format: 'epub',
+          fileSha256: sha,
+        )!.chapters.single;
+      }
+
+      expect(read(0, resource, null).pageIndex, 0);
+      expect(read(0, resource, 'second').pageIndex, 1);
+      expect(read(1, resource, 'second').pageIndex, 1);
+      expect(read(1, resource, null).pageIndex, 1);
+      expect(read(1, '$resource#image-1', null).pageIndex, 1);
+      expect(read(1, 'OPS/pages/one.xhtml', null).pageIndex, 2);
+      expect(read(2, 'OPS/pages/one.xhtml', null).pageIndex, 2);
+      expect(read(0, resource, 'missing').title, 'Old title');
+      expect(read(1, resource, 'front').title, 'Old title');
+      expect(read(1, '$resource#image-1', 'front').title, 'Old title');
+      expect(source.nativeChapters.single.title, 'Old title');
+
+      files['OPS/book.opf'] = utf8.encode(
+        utf8
+            .decode(files['OPS/book.opf']!)
+            .replaceFirst(
+              '<itemref idref="two"/>',
+              '<itemref idref="cover" linear="no"/><itemref idref="two"/>',
+            ),
+      );
+      final nonLinear = await _openFiles(temp, files, 'non-linear');
+      addTearDown(nonLinear.close);
+      expect(nonLinear.pages.map((p) => p.epubSpineIndex), [1, 1, 2]);
+      expect(nonLinear.pageCount, source.pageCount);
+    },
+  );
+
   test('fast reopen preserves TOC chapters using fragment anchors', () async {
     final directory = await Directory.systemTemp.createTemp('comicnotes_epub');
     addTearDown(() => directory.delete(recursive: true));
@@ -231,6 +619,8 @@ void main() {
       pageMap: initial.documentPages,
     );
     addTearDown(reopened.close);
+    final plan = await reopened.planNavigation(reopened.nativeChapters);
+    expect(plan.anchors.map((e) => e.fragment), ['ch1', 'ch2']);
     expect(
       reopened.embeddedComicInfo?.chapters.map((c) => (c.title, c.pageIndex)),
       [('Chapter 1', 0), ('Chapter 2', 1)],

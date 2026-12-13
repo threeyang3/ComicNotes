@@ -5,6 +5,7 @@ import 'package:archive/archive.dart';
 import 'package:comicnotes_core/comicnotes_core.dart';
 import 'package:comicnotes_documents/comicnotes_documents.dart';
 import 'package:test/test.dart';
+import 'package:crypto/crypto.dart';
 
 void main() {
   Future<CbzDocument> openBook(String comicInfo) async {
@@ -107,6 +108,67 @@ void main() {
         withMangaTagSidecar(book, json, format: 'cbz', fileSha256: 'other'),
         same(book),
       );
+    },
+  );
+  test(
+    'only matching SHA-256 and authored data replace native values locally',
+    () async {
+      final source = await Directory.systemTemp.createTemp('mt-exact-');
+      addTearDown(() => source.delete(recursive: true));
+      final file = File('${source.path}/sample.cbz');
+      final archive = Archive()
+        ..addFile(ArchiveFile.bytes('p.png', [1]))
+        ..addFile(
+          ArchiveFile.bytes(
+            'ComicInfo.xml',
+            utf8.encode(
+              '<ComicInfo><Writer>Native</Writer><Pages><Page Image="0" Bookmark="Native"/></Pages></ComicInfo>',
+            ),
+          ),
+        );
+      await file.writeAsBytes(ZipEncoder().encode(archive));
+      final book = await CbzDocument.open(
+        file.path,
+        id: const DocumentId('mt'),
+      );
+      addTearDown(book.close);
+      final sidecar = File('${file.path}.mangatag.json');
+      final data = <String, dynamic>{
+        'version': 1,
+        'format': 'cbz',
+        'sha256': '0' * 64,
+        'metadata': {'author': 'Edited'},
+        'fields': {
+          'author': {'source': 'user', 'value': 'Edited'},
+        },
+        'chapters': [
+          {
+            'id': 'a',
+            'title': 'Book',
+            'start': {'index': 0},
+          },
+          {
+            'id': 'b',
+            'parent_id': 'a',
+            'title': 'One',
+            'start': {'index': 0},
+          },
+        ],
+      };
+      Future<ComicDocument> open() async {
+        await sidecar.writeAsString(jsonEncode(data));
+        return attachLocalMangaTagSidecar(book, file.path, format: 'cbz');
+      }
+
+      expect(await open(), same(book));
+      data['sha256'] = sha256.convert(await file.readAsBytes()).toString();
+      final edited = (await open()).embeddedComicInfo!;
+      expect(edited.writer, 'Edited');
+      expect(edited.chapters.last.parentId, 'a');
+      data['chapters'][0]['parent_id'] = 'b';
+      expect((await open()).embeddedComicInfo!.chapters.single.title, 'Native');
+      data['chapters'] = [];
+      expect((await open()).embeddedComicInfo!.chapters, isEmpty);
     },
   );
 }

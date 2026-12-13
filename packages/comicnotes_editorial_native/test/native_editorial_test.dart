@@ -52,6 +52,78 @@ void main() {
     },
   );
 
+  test('PDF distinguishes unchanged, cleared and nested outlines', () async {
+    final requests = <Map>[];
+    messenger.setMockMethodCallHandler(channel, (call) async {
+      expect(call.method, 'stagePDF');
+      final args = call.arguments as Map;
+      requests.add(args);
+      return {
+        'token': args['requestId'],
+        'path': '/tmp/new.pdf',
+        'sourceBytes': 200,
+        'outputBytes': 300,
+        'preservedPrefixBytes': 200,
+      };
+    });
+    Future<StagedComicCopy> stage(List<Map<String, Object?>>? chapters) =>
+        native.stagePDF(
+          source: '/tmp/source.pdf',
+          sha256: 'f' * 64,
+          pageCount: 2,
+          fields: {'title': '标题', 'author': null},
+          chapters: chapters,
+        );
+    await stage(null);
+    await stage([]);
+    await stage([
+      {'id': 'a', 'title': '卷', 'page': 0},
+      {'parent': 'a', 'title': '话', 'page': 1},
+    ]);
+    expect(requests.first['fields'], {'title': '标题', 'author': null});
+    expect(requests.first.containsKey('chapters'), isFalse);
+    expect(requests[1]['chapters'], isEmpty);
+    expect(requests.last['chapters'].last['parent'], 'a');
+  });
+
+  test('EPUB passes OPF, NCX, Nav and up to 4096 anchor documents', () async {
+    final sizes = <int>[];
+    messenger.setMockMethodCallHandler(channel, (call) async {
+      expect(call.method, 'stageEPUB');
+      final args = call.arguments as Map;
+      final updates = args['updates'] as Map;
+      expect(updates['package.opf'], [1]);
+      sizes.add(updates.length);
+      return {
+        'token': args['requestId'],
+        'path': '/tmp/new.epub',
+        'sourceBytes': 200,
+        'outputBytes': 300,
+        'preservedPrefixBytes': 20,
+      };
+    });
+    final part = Uint8List.fromList([1]);
+    final updates = {'package.opf': part};
+    Future<StagedComicCopy> stage() => native.stageEPUB(
+      source: '/tmp/book.epub',
+      sha256: 'a' * 64,
+      updates: updates,
+    );
+    await stage();
+    updates.addAll({
+      'toc.ncx': part,
+      'nav.xhtml': part,
+      for (var i = 0; i < 4096; i++) 'page$i.xhtml': part,
+    });
+    await stage();
+    updates['overflow.xhtml'] = part;
+    expect(stage, throwsFormatException);
+    updates.clear();
+    updates['oversize.opf'] = Uint8List(8 * 1024 * 1024 + 1);
+    expect(stage, throwsFormatException);
+    expect(sizes, [1, 4099]);
+  });
+
   test('uses queried platform language and revision capabilities', () async {
     messenger.setMockMethodCallHandler(
       channel,

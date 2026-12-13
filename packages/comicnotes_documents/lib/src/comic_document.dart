@@ -125,6 +125,13 @@ class ComicInfo {
     this.title,
     this.series,
     this.number,
+    this.issue,
+    this.comicInfoVolume,
+    this.genres,
+    this.tags,
+    this.readingDirection,
+    this.extraMetadata = const {},
+    this.mangaTag,
     this.publicationFormat,
     this.writer,
     this.penciller,
@@ -147,6 +154,11 @@ class ComicInfo {
   final String? title;
   final String? series;
   final String? number;
+  final String? issue, comicInfoVolume, genres, tags, readingDirection;
+  final Map<String, String> extraMetadata;
+
+  /// Only the validated, file-bound companion can carry history across exports.
+  final Map<String, dynamic>? mangaTag;
 
   /// An explicit ComicInfo Format or Type label, independent of file format.
   final String? publicationFormat;
@@ -171,7 +183,16 @@ class ComicInfo {
 }
 
 class ComicChapter {
-  const ComicChapter({required this.title, required this.pageIndex});
+  const ComicChapter({
+    required this.title,
+    required this.pageIndex,
+    this.id,
+    this.parentId,
+    this.number,
+    this.fragment,
+  });
+
+  final String? id, parentId, number, fragment;
 
   final String title;
 

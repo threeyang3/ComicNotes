@@ -40,7 +40,7 @@ public enum PDFIncrementalOutline {
                 position = range.upperBound
             }
             result.append(bytes[position..<closing])
-            for key in changes.keys.sorted() {
+            for key in changes.keys.sorted() where changes[key] != "" {
                 result.append(Data("\n\(key) \(changes[key]!)".utf8))
             }
             result.append(Data("\n>>".utf8))
@@ -395,10 +395,10 @@ public enum PDFIncrementalOutline {
     /// try a verified system copy instead. I/O or cancellation errors propagate.
     #if os(macOS)
     static func append(source: URL, destination: URL, pageCount: Int,
-                       chapters: [CBZCopyWriter.Chapter], check: () throws -> Void) throws -> Bool {
+                       plan: PDFOutlinePlan?, metadata: PDFMetadataEdit, check: () throws -> Void) throws -> Bool {
         let bytes = try Data(contentsOf: source, options: .mappedIfSafe)
         let revision: Data
-        do { revision = try makeRevision(bytes, pageCount: pageCount, chapters: chapters, check: check) }
+        do { revision = try makeRevision(bytes, pageCount: pageCount, plan: plan, metadata: metadata, check: check) }
         catch Unsupported.layout { return false }
         try check()
         let fm = FileManager.default
@@ -416,7 +416,7 @@ public enum PDFIncrementalOutline {
     }
 
     private static func makeRevision(_ bytes: Data, pageCount: Int,
-        chapters: [CBZCopyWriter.Chapter], check: () throws -> Void) throws -> Data {
+        plan: PDFOutlinePlan?, metadata: PDFMetadataEdit, check: () throws -> Void) throws -> Data {
         guard bytes.count < 9_999_999_000,
               let marker = bytes.range(of: Data("startxref".utf8), options: .backwards,
                   in: max(0, bytes.count - 65_536)..<bytes.count) else { throw Unsupported.layout }
@@ -487,19 +487,24 @@ public enum PDFIncrementalOutline {
             default: throw Unsupported.layout
             }
         }
-        try walk(try reference(catalog.fields["/Pages"]), depth: 0)
-        guard pages.count == pageCount else { throw Unsupported.layout }
+        if let plan, !plan.nodes.isEmpty {
+            try walk(try reference(catalog.fields["/Pages"]), depth: 0)
+            guard pages.count == pageCount else { throw Unsupported.layout }
+        }
 
-        var outline = (xref.keys.max() ?? 0) + 1
+        var firstNew = (xref.keys.max() ?? 0) + 1
         for trailer in trailers {
             if let size = trailer.fields["/Size"] {
                 var value = Cursor(bytes, at: size.lowerBound, limit: size.upperBound)
-                outline = max(outline, try value.integer())
+                firstNew = max(firstNew, try value.integer())
             }
         }
-        let newObjectsAfterOutline = chapters.count + (latestUsesStream ? 1 : 0)
-        guard outline < objectLimit - newObjectsAfterOutline else { throw Unsupported.layout }
-        let finalObject = outline + newObjectsAfterOutline
+        let outlineObjects = plan.map { $0.nodes.count + 1 } ?? 0
+        let additions = outlineObjects + (metadata.info.isEmpty ? 0 : 1) + (metadata.xmp == nil ? 0 : 1)
+        guard additions > 0, firstNew < objectLimit - additions else { throw Unsupported.layout }
+        let finalObject = firstNew + additions - (latestUsesStream ? 0 : 1)
+        let infoNumber = firstNew + outlineObjects
+        let xmpNumber = infoNumber + (metadata.info.isEmpty ? 0 : 1)
         var revision = Data("\n".utf8)
         func add(_ value: String) { revision.append(Data(value.utf8)) }
         var offsets: [(Int, Int, Int)] = []
@@ -507,22 +512,64 @@ public enum PDFIncrementalOutline {
             offsets.append((number, bytes.count + revision.count, generation))
             add("\(number) \(generation) obj\n")
         }
-        begin(root.number, generation: root.generation)
-        revision.append(catalog.replacing(in: bytes, fields: ["/Outlines": "\(outline) 0 R"]))
-        add("\nendobj\n")
-        begin(outline)
-        if chapters.isEmpty { add("<< /Type /Outlines /Count 0 >>\nendobj\n") }
-        else {
-            add("<< /Type /Outlines /First \(outline + 1) 0 R /Last \(outline + chapters.count) 0 R /Count \(chapters.count) >>\nendobj\n")
+        func pdfString(_ text: String) -> String {
+            let hex = Array("0123456789ABCDEF".utf8)
+            var bytes = Array("<FEFF".utf8)
+            for unit in text.utf16 {
+                for shift in [12, 8, 4, 0] { bytes.append(hex[Int(unit >> shift) & 15]) }
+            }
+            bytes.append(62)
+            return String(decoding: bytes, as: UTF8.self)
         }
-        for (index, chapter) in chapters.enumerated() {
-            let number = outline + index + 1
-            let title = chapter.title.utf16.map { String(format: "%04X", Int($0)) }.joined()
-            begin(number)
-            add("<< /Title <FEFF\(title)> /Parent \(outline) 0 R /Dest [\(pages[chapter.page].text) /Fit]")
-            if index > 0 { add(" /Prev \(number - 1) 0 R") }
-            if index + 1 < chapters.count { add(" /Next \(number + 1) 0 R") }
+        var changes: [String: String] = [:]
+        if plan != nil { changes["/Outlines"] = "\(firstNew) 0 R" }
+        if metadata.xmp != nil { changes["/Metadata"] = "\(xmpNumber) 0 R" }
+        if let language = metadata.changes["language"] {
+            changes["/Lang"] = language.isEmpty ? "" : pdfString(language)
+        }
+        begin(root.number, generation: root.generation)
+        revision.append(catalog.replacing(in: bytes, fields: changes))
+        add("\nendobj\n")
+        if let plan {
+            func outlineRef(_ index: Int) -> String { "\(firstNew + 1 + index) 0 R" }
+            begin(firstNew)
+            add("<< /Type /Outlines /Count \(plan.nodes.count)")
+            if let last = plan.lastRoot {
+                add(" /First \(outlineRef(0)) /Last \(outlineRef(last))")
+            }
             add(" >>\nendobj\n")
+            for (index, node) in plan.nodes.enumerated() {
+                try check()
+                let entry = node.entry
+                begin(firstNew + 1 + index)
+                let parent = entry.parent.map(outlineRef) ?? "\(firstNew) 0 R"
+                add("<< /Title \(pdfString(entry.title)) /Parent \(parent) /Dest [\(pages[entry.page].text) \(node.destination)]")
+                if let previous = node.previous { add(" /Prev \(outlineRef(previous))") }
+                if let next = node.next { add(" /Next \(outlineRef(next))") }
+                if let first = node.first, let last = node.last {
+                    add(" /First \(outlineRef(first)) /Last \(outlineRef(last)) /Count \(node.descendants)")
+                }
+                add(" >>\nendobj\n")
+            }
+        }
+        if !metadata.info.isEmpty {
+            begin(infoNumber)
+            let replacements = metadata.info.mapValues(pdfString)
+            if let original = trailers.compactMap({ $0.fields["/Info"] }).first {
+                let info = try object(reference(original))
+                revision.append(info.replacing(in: bytes, fields: replacements))
+            } else {
+                add("<<")
+                for key in replacements.keys.sorted() { add(" \(key) \(replacements[key]!)") }
+                add(" >>")
+            }
+            add("\nendobj\n")
+        }
+        if let xmp = metadata.xmp {
+            begin(xmpNumber)
+            add("<< /Type /Metadata /Subtype /XML /Length \(xmp.count) >>\nstream\n")
+            revision.append(xmp)
+            add("\nendstream\nendobj\n")
         }
         let newXref = bytes.count + revision.count
         guard newXref < 10_000_000_000 else { throw Unsupported.layout }
@@ -539,9 +586,10 @@ public enum PDFIncrementalOutline {
                 rows.append(UInt8(truncatingIfNeeded: generation >> 8))
                 rows.append(UInt8(truncatingIfNeeded: generation))
             }
-            add("<< /Type /XRef /W [1 5 2] /Index [\(root.number) 1 \(outline) \(chapters.count + 2)]")
+            add("<< /Type /XRef /W [1 5 2] /Index [\(root.number) 1 \(firstNew) \(additions + 1)]")
             add("\n/Size \(finalObject + 1) /Root \(root.text) /Prev \(newest) /Length \(rows.count)")
-            for key in ["/Info", "/ID"] {
+            if !metadata.info.isEmpty { add("\n/Info \(infoNumber) 0 R") }
+            for key in ["/Info", "/ID"] where key != "/Info" || metadata.info.isEmpty {
                 if let inherited = trailers.compactMap({ $0.fields[key] }).first {
                     add("\n\(key) ")
                     revision.append(bytes[inherited])
@@ -554,11 +602,12 @@ public enum PDFIncrementalOutline {
         }
         add("xref\n\(root.number) 1\n")
         add(String(format: "%010lld %05d n \n", Int64(offsets[0].1), offsets[0].2))
-        add("\(outline) \(chapters.count + 1)\n")
+        add("\(firstNew) \(additions)\n")
         for (_, position, _) in offsets.dropFirst() { add(String(format: "%010lld 00000 n \n", Int64(position))) }
         add("trailer\n")
-        var fields = ["/Size": "\(outline + chapters.count + 1)", "/Root": root.text, "/Prev": "\(newest)"]
-        for key in ["/Info", "/ID"] where latest.fields[key] == nil {
+        var fields = ["/Size": "\(finalObject + 1)", "/Root": root.text, "/Prev": "\(newest)"]
+        if !metadata.info.isEmpty { fields["/Info"] = "\(infoNumber) 0 R" }
+        for key in ["/Info", "/ID"] where fields[key] == nil && latest.fields[key] == nil {
             if let inherited = trailers.compactMap({ $0.fields[key] }).first {
                 fields[key] = String(decoding: bytes[inherited], as: UTF8.self)
             }

@@ -64,6 +64,235 @@ void main() {
     },
   );
 
+  test('text OPF edits leave all text and fragment links intact', () async {
+    final files = textEpubFiles();
+    final source = await open(files) as EpubTextDocument;
+    final chapters = source.embeddedComicInfo.chapters;
+    expect(chapters.first.fragment, 'start');
+    expect(chapters.last.parentId, chapters.first.id);
+    const fields = {
+      'title': '书名',
+      'writer': '作者 A、作者 B',
+      'penciller': '画家',
+      'translator': '翻译',
+      'summary': '正文介绍',
+      'publisher': '出版者',
+      'language': 'zh-Hans',
+      'releaseDate': '2020-01-01',
+      'isbn': '9784049123456',
+      'seriesTitle': '书系名',
+      'number': '2',
+    };
+    final plan = await source.planMetadata(fields);
+    expect(plan.updates.keys, ['OPS/book.opf']);
+    final result = await open({...files, ...plan.updates}) as EpubTextDocument;
+    expect(source.matchesMetadataCopy(result, fields), isTrue);
+    expect(source.fingerprint, isNot(result.fingerprint));
+    expect(
+      result.epubPublication.navigation.first.href,
+      'OPS/text.xhtml#start',
+    );
+    expect(result.embeddedComicInfo.penciller, '画家');
+    final changed =
+        await open({
+              ...files,
+              ...plan.updates,
+              'OPS/later.xhtml': utf8.encode(
+                '<html><body>changed</body></html>',
+              ),
+            })
+            as EpubTextDocument;
+    expect(source.matchesMetadataCopy(changed, fields), isFalse);
+  });
+
+  test(
+    'text EPUB 3 updates nested TOC and NCX with existing same-section anchors',
+    () async {
+      final files = textEpubFiles();
+      const opf = 'OPS/book.opf';
+      const text = 'OPS/text.xhtml';
+      const ncx = 'OPS/book.ncx';
+      files[opf] = utf8.encode(
+        utf8
+            .decode(files[opf]!)
+            .replaceFirst(
+              '</manifest>',
+              '<item id="ncx" href="book.ncx" media-type="application/x-dtbncx+xml"/></manifest>',
+            )
+            .replaceFirst('<spine>', '<spine toc="ncx">'),
+      );
+      files[ncx] = utf8.encode(
+        '<ncx xmlns="http://www.daisy.org/z3986/2005/ncx/"><head/>'
+        '<navMap><navPoint id="old" playOrder="1"><navLabel><text>Chapter</text>'
+        '</navLabel><content src="text.xhtml"/></navPoint></navMap></ncx>',
+      );
+      files[text] = utf8.encode(
+        utf8
+            .decode(files[text]!)
+            .replaceFirst('</body>', '<p id="後半">More</p></body>'),
+      );
+      final source = await open(files) as EpubTextDocument;
+      const chapters = [
+        ComicChapter(title: 'Notes', pageIndex: 0, id: 'notes'),
+        ComicChapter(
+          title: 'Introduction',
+          pageIndex: 2,
+          id: 'intro',
+          fragment: 'start',
+        ),
+        ComicChapter(
+          title: 'Part B',
+          pageIndex: 2,
+          parentId: 'intro',
+          fragment: '後半',
+        ),
+        ComicChapter(title: 'End', pageIndex: 3),
+      ];
+      const fields = {'publisher': 'Book press', 'title': 'A title'};
+      final plan = await source.planNavigation(chapters, metadata: fields);
+      expect(plan.updates.keys, unorderedEquals([opf, 'OPS/nav.xhtml', ncx]));
+      expect(plan.anchors[2], (resource: text, fragment: '後半'));
+      final xml = XmlDocument.parse(utf8.decode(plan.updates[ncx]!));
+      expect(
+        xml.findAllElements('navPoint').map((e) => e.getAttribute('playOrder')),
+        ['1', '2', '3', '4'],
+      );
+      final result =
+          await open({...files, ...plan.updates}) as EpubTextDocument;
+      expect(
+        await source.matchesNavigationCopy(
+          result,
+          chapters,
+          metadata: fields,
+          anchors: plan.anchors,
+        ),
+        isTrue,
+      );
+      expect(result.epubPublication.navigation.map((item) => item.spineIndex), [
+        0,
+        2,
+        2,
+        3,
+      ]);
+      expect(result.epubPublication.navigation[2].depth, 1);
+      expect(result.embeddedComicInfo.chapters[2].fragment, '後半');
+      expect(result.epubPublication.spine.first.linear, isFalse);
+      expect(
+        await source.matchesNavigationCopy(
+          result,
+          chapters,
+          metadata: fields,
+          anchors: plan.anchors.reversed.toList(),
+        ),
+        isFalse,
+      );
+      for (final entry in {
+        text: utf8.encode('<html><body>Corrupted</body></html>'),
+        'OPS/picture.jpg': [3, 2, 1],
+        ncx: utf8.encode(
+          utf8
+              .decode(plan.updates[ncx]!)
+              .replaceFirst('Introduction', 'Incorrect'),
+        ),
+        'OPS/nav.xhtml': files['OPS/nav.xhtml']!,
+        opf: utf8.encode(
+          utf8
+              .decode(plan.updates[opf]!)
+              .replaceFirst('linear="no"', 'linear="yes"'),
+        ),
+      }.entries) {
+        final changed =
+            await open({...files, ...plan.updates, entry.key: entry.value})
+                as EpubTextDocument;
+        expect(
+          await source.matchesNavigationCopy(
+            changed,
+            chapters,
+            metadata: fields,
+          ),
+          isFalse,
+          reason: entry.key,
+        );
+      }
+    },
+  );
+
+  test(
+    'text EPUB 2 exports only NCX while preserving notes and fonts',
+    () async {
+      final files = legacyNovelFiles();
+      final source = await open(files) as EpubTextDocument;
+      const chapters = [
+        ComicChapter(title: 'Book', pageIndex: 0, id: 'book'),
+        ComicChapter(title: '正文', pageIndex: 2, parentId: 'book'),
+      ];
+      final plan = await source.planNavigation(chapters);
+      expect(plan.updates.keys, ['OEBPS/toc.ncx']);
+      final result =
+          await open({...files, ...plan.updates}) as EpubTextDocument;
+      expect(await source.matchesNavigationCopy(result, chapters), isTrue);
+      expect(result.epubPublication.navigation.last.depth, 1);
+      await expectLater(
+        source.planNavigation(const [
+          ComicChapter(title: 'Ambiguous', pageIndex: 2, fragment: 'note1'),
+        ]),
+        throwsA(isA<ComicDocumentException>()),
+      );
+    },
+  );
+
+  test(
+    'text EPUB 3 creates missing navigation and rejects ambiguous targets',
+    () async {
+      final files = textEpubFiles();
+      const opf = 'OPS/book.opf';
+      final base = utf8.decode(files[opf]!);
+      files[opf] = utf8.encode(
+        base.replaceFirst(RegExp('<item id="nav"[^>]*/>'), ''),
+      );
+      files.remove('OPS/nav.xhtml');
+      final source = await open(files) as EpubTextDocument;
+      const chapters = [
+        ComicChapter(title: 'New', pageIndex: 2, fragment: 'start'),
+      ];
+      final plan = await source.planNavigation(chapters);
+      expect(
+        plan.updates.keys,
+        unorderedEquals([opf, 'OPS/manjian-nav.xhtml']),
+      );
+      final result =
+          await open({...files, ...plan.updates}) as EpubTextDocument;
+      expect(await source.matchesNavigationCopy(result, chapters), isTrue);
+      await expectLater(
+        source.planNavigation(const [
+          ComicChapter(title: 'Missing', pageIndex: 3, fragment: 'start'),
+        ]),
+        throwsA(isA<ComicDocumentException>()),
+      );
+      final unsafe = textEpubFiles();
+      unsafe[opf] = utf8.encode(
+        base.replaceFirst('</spine>', '<itemref idref="nav"/></spine>'),
+      );
+      final outlineInBody = await open(unsafe) as EpubTextDocument;
+      await expectLater(
+        outlineInBody.planNavigation(chapters),
+        throwsA(isA<ComicDocumentException>()),
+      );
+      const fields = {'title': 'OPF only'};
+      final metadata = await outlineInBody.planNavigation(
+        null,
+        metadata: fields,
+      );
+      final copy =
+          await open({...unsafe, ...metadata.updates}) as EpubTextDocument;
+      expect(metadata.updates.keys, [opf]);
+      expect(
+        await outlineInBody.matchesNavigationCopy(copy, null, metadata: fields),
+        isTrue,
+      );
+    },
+  );
+
   test(
     'automatic image route preserves the old comic fingerprint and pages',
     () async {

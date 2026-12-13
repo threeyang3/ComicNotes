@@ -223,6 +223,49 @@ void main() {
     },
   );
 
+  testWidgets(
+    'desktop local copy tools do not import or overwrite on launch',
+    (tester) async {
+      _view(tester);
+      final catalog = MemoryLibraryCatalog();
+      await tester.pumpWidget(
+        ComicNotesApp(
+          catalog: catalog,
+          documentsDirectory: p.join(temporary.path, 'documents'),
+        ),
+      );
+      await tester.pumpAndSettle();
+      for (final title in ['CBR 转为 CBZ', '编辑 Kindle 书目']) {
+        if (title == 'CBR 转为 CBZ' &&
+            defaultTargetPlatform != TargetPlatform.macOS) {
+          continue;
+        }
+        await tester.tap(find.byTooltip('导入漫画'));
+        await tester.pumpAndSettle();
+        expect(
+          find.text('CBR 转为 CBZ…'),
+          defaultTargetPlatform == TargetPlatform.macOS
+              ? findsOneWidget
+              : findsNothing,
+        );
+        await tester.tap(find.text('$title…'));
+        await tester.pumpAndSettle();
+        expect(find.text(title), findsOneWidget);
+        expect(find.text('选择文件…'), findsOneWidget);
+        expect(find.text('选择输出文件夹并保存…'), findsNothing);
+        await tester.tap(find.text('取消'));
+        await tester.pumpAndSettle();
+        expect(tester.takeException(), isNull);
+        expect(catalog.entries, isEmpty);
+      }
+      await tester.pumpWidget(const SizedBox.shrink());
+    },
+    variant: const TargetPlatformVariant({
+      TargetPlatform.macOS,
+      TargetPlatform.windows,
+    }),
+  );
+
   testWidgets('the import menu opens OPDS without a cloud account', (
     tester,
   ) async {

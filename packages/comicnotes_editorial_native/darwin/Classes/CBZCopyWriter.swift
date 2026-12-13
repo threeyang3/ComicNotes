@@ -507,7 +507,7 @@ final class CBZCopyWriter {
         return decoded
     }
     static func updateXML(_ bytes: Data?, fields: [String: String?], chapters: [Chapter]?, pageCount: Int) throws -> Data {
-        let allowed = Set(["Title", "Series", "Number", "Writer", "Penciller", "Publisher", "Summary", "GTIN", "Web", "LanguageISO", "Manga", "Year", "Month", "Day"])
+        let allowed = Set(["Title", "Series", "Number", "Volume", "Writer", "Penciller", "Translator", "Publisher", "Imprint", "Genre", "Tags", "Summary", "GTIN", "Web", "LanguageISO", "Manga", "Year", "Month", "Day"])
         guard pageCount > 0, pageCount <= 1_000_000,
               fields.keys.allSatisfy(allowed.contains), fields.count <= allowed.count,
               fields.values.allSatisfy({ ($0?.utf8.count ?? 0) <= 65536 && ($0.map(validXMLText) ?? true) }) else {

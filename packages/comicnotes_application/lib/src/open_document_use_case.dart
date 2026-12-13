@@ -1,5 +1,4 @@
 import 'dart:convert';
-import 'dart:io';
 
 import 'package:crypto/crypto.dart';
 
@@ -101,9 +100,11 @@ final class OpenDocumentUseCase {
               );
               if (json == null) continue;
               // Check original-location companions against the managed copy.
-              final digest = base == path
-                  ? null
-                  : (await sha256.bind(File(path).openRead()).first).toString();
+              final digest = await localCompanionDigest(
+                path,
+                json,
+                requiredForOrigin: base != path,
+              );
               final info = parseMangaTagMetadata(
                 json,
                 format: format.name,

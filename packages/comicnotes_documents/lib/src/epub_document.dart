@@ -1,3 +1,4 @@
+import 'dart:collection';
 import 'dart:convert';
 import 'dart:typed_data';
 import 'package:comicnotes_core/comicnotes_core.dart';
@@ -11,8 +12,52 @@ import 'epub_publication.dart';
 import 'package:comicnotes_l10n/comicnotes_l10n.dart';
 
 part 'epub_navigation.dart';
+part 'epub_metadata.dart';
 part 'epub_text_document.dart';
 part 'epub_resource_policy.dart';
+
+/// The reader may expose several images for a single OPF item. Preserve
+/// their archive coordinates without re-reading the page markup at export.
+final class _EpubComicPage extends ComicPage {
+  const _EpubComicPage({
+    required super.id,
+    required super.index,
+    required super.name,
+    required super.chapterResource,
+    required super.size,
+    required super.locator,
+    required this.spineIndex,
+    required this.target,
+  });
+
+  final int spineIndex;
+  final _EpubPageTarget target;
+}
+
+extension EpubPageAccess on ComicPage {
+  /// The OPF index includes non-linear entries skipped by the image reader.
+  int? get epubSpineIndex => switch (this) {
+    _EpubComicPage page => page.spineIndex,
+    _ => null,
+  };
+
+  String? get epubSpineResource => switch (this) {
+    _EpubComicPage page => page.target.path,
+    _ => null,
+  };
+
+  /// Only multi-image content documents need an additional image ordinal.
+  int? get epubImageIndex => switch (this) {
+    _EpubComicPage page => page.target.image,
+    _ => null,
+  };
+
+  Set<String> get epubFragments => switch (this) {
+    _EpubComicPage page when page.target.fragments.isNotEmpty =>
+      UnmodifiableSetView(page.target.fragments),
+    _ => const {},
+  };
+}
 
 /// Image-only EPUB pages in package spine order. Text/composite layouts are
 /// rejected rather than silently dropping content or relocating annotations.
@@ -119,14 +164,17 @@ class EpubComicDocument extends ComicDocument
       }
       final spine = _elements(package, 'spine').single;
       final spineItems = <_Item>[];
-      for (final ref in spine.childElements.where(
-        (e) => e.name.local == 'itemref',
-      )) {
+      final spineIndices = <int>[];
+      for (final (index, ref)
+          in spine.childElements
+              .where((e) => e.name.local == 'itemref')
+              .indexed) {
         if (ref.getAttribute('linear') == 'no') continue;
         final item = manifest[ref.getAttribute('idref')];
         if (item == null)
           throw ComicDocumentException(tr('EPUB 阅读顺序引用了不存在的资源。'));
         spineItems.add(item);
+        spineIndices.add(index);
       }
       final coverLocator = cover == null ? null : archive.locator(cover);
       final rtl = spine.getAttribute('page-progression-direction') == 'rtl';
@@ -178,9 +226,15 @@ class EpubComicDocument extends ComicDocument
         throw ComicDocumentException(tr('EPUB 内容或阅读顺序已改变，请重新导入。'));
       }
       final saved = {for (final page in pageMap) page.pageIndex: page.id};
-      final pages = [
+      var linearIndex = -1;
+      final pages = <ComicPage>[
         for (final (index, page) in pageSources.indexed)
-          ComicPage(
+          _EpubComicPage(
+            spineIndex:
+                spineIndices[(page.target.image ?? 0) == 0
+                    ? ++linearIndex
+                    : linearIndex],
+            target: page.target,
             id: saved[index] ?? PageId('${id.value}/epub/$index'),
             index: index,
             name: trf('第 {index} 页', {'index': index + 1}),
@@ -245,22 +299,26 @@ class EpubComicDocument extends ComicDocument
   @override
   Future<void> close() => _archive.close();
 
-  /// Only the package/navigation XML and necessary fragment anchors are
-  /// changed. The native ZIP writer preserves all other members and ordering.
-  Future<EpubNavigationPlan> planNavigation(List<ComicChapter> chapters) =>
-      _planEpubNavigation(_archive, _packagePath, _targets, chapters);
+  /// A null chapter list leaves navigation intact. Anchors are returned in
+  /// the caller's order, even when a child preceded its parent in the draft.
+  Future<EpubNavigationPlan> planNavigation(
+    List<ComicChapter>? chapters, {
+    Map<String, String?> metadata = const {},
+  }) =>
+      _planEpubNavigation(_archive, _packagePath, _targets, chapters, metadata);
 
-  bool hasMatchingNativeNavigation(List<ComicChapter> expected) {
+  bool hasMatchingNativeNavigation(
+    List<ComicChapter>? expected, {
+    Map<String, String?> metadata = const {},
+    List<EpubChapterAnchor>? anchors,
+  }) {
+    if (!_matchesEpubMetadata(embeddedComicInfo, metadata)) return false;
+    if (expected == null) return anchors == null || anchors.isEmpty;
+    final outline = _EpubOutline(expected);
     final variants = [_navigation.xhtml, _navigation.ncx].nonNulls;
     return variants.isNotEmpty &&
         variants.every(
-          (chapters) =>
-              chapters.length == expected.length &&
-              chapters.indexed.every(
-                (entry) =>
-                    entry.$2.title == expected[entry.$1].title &&
-                    entry.$2.pageIndex == expected[entry.$1].pageIndex,
-              ),
+          (chapters) => outline.matches(chapters, _targets, anchors),
         );
   }
 
@@ -522,85 +580,6 @@ class EpubComicDocument extends ComicDocument
     'image/webp',
   };
   static const _pageMarkupTypes = {'application/xhtml+xml', 'image/svg+xml'};
-}
-
-ComicInfo? _epubComicInfo(XmlDocument package, List<ComicChapter> chapters) {
-  const dc = 'http://purl.org/dc/elements/1.1/';
-  const opf = 'http://www.idpf.org/2007/opf';
-  final metadata = package.rootElement.childElements
-      .where((element) => element.name.local == 'metadata')
-      .firstOrNull;
-  Iterable<XmlElement> fields(String name) =>
-      metadata?.findElements(name, namespace: dc) ?? const [];
-  String? value(XmlElement? element) {
-    final text = element?.innerText.trim();
-    return text == null || text.isEmpty ? null : text;
-  }
-
-  final titles = fields('title');
-  final mainTitleIds = {
-    for (final meta
-        in metadata?.findElements('meta', namespace: opf) ??
-            const <XmlElement>[])
-      if (meta.getAttribute('property') == 'title-type' &&
-          value(meta) == 'main')
-        if (meta.getAttribute('refines') case final String target) target,
-  };
-  final title =
-      titles
-          .where((element) {
-            final id = element.getAttribute('id');
-            return id != null && mainTitleIds.contains('#$id');
-          })
-          .map(value)
-          .nonNulls
-          .firstOrNull ??
-      titles.map(value).nonNulls.firstOrNull;
-  final roles = {
-    for (final meta in metadata?.childElements ?? const <XmlElement>[])
-      if (meta.name.local == 'meta' && meta.getAttribute('property') == 'role')
-        if (meta.getAttribute('refines') case final String target)
-          target: meta.innerText.trim().toLowerCase(),
-  };
-  String? role(XmlElement creator) {
-    final id = creator.getAttribute('id');
-    return (id == null ? null : roles['#$id']) ??
-        creator.getAttribute('role', namespace: opf)?.trim().toLowerCase();
-  }
-
-  final creators = fields('creator').where((creator) => value(creator) != null);
-  final authors = creators.where((creator) => role(creator) == 'aut').toList();
-  final writer =
-      (authors.isNotEmpty
-              ? authors
-              : creators.where((creator) => role(creator) == null))
-          .map((creator) => value(creator)!)
-          .toSet()
-          .join('、');
-  final publisher = fields(
-    'publisher',
-  ).map(value).whereType<String>().firstOrNull;
-  final language = fields(
-    'language',
-  ).map(value).whereType<String>().firstOrNull;
-  final series = metadata == null ? null : _epubSeries(metadata);
-  if (title == null &&
-      writer.isEmpty &&
-      publisher == null &&
-      language == null &&
-      series == null &&
-      chapters.isEmpty) {
-    return null;
-  }
-  return ComicInfo(
-    title: title,
-    series: series?.title,
-    number: series?.number,
-    writer: writer.isEmpty ? null : writer,
-    publisher: publisher,
-    languageIso: language,
-    chapters: chapters,
-  );
 }
 
 ({String title, String? number})? _epubSeries(XmlElement metadata) {

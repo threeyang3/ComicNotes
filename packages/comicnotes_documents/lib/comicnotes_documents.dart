@@ -9,3 +9,5 @@ export 'src/epub_publication.dart';
 export 'src/local_mangatag_sidecar.dart';
 export 'src/mangatag_sidecar.dart';
 export 'src/mobi_document.dart';
+export 'src/kindle_metadata.dart'
+    show readKindleMetadata, writeKindleMetadataCopy;
