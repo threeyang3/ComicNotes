@@ -5,6 +5,7 @@ import 'dart:io';
 import 'package:comicnotes_core/comicnotes_core.dart' show DocumentFormat;
 import 'package:comicnotes_database/comicnotes_database.dart';
 import 'package:comicnotes_design/comicnotes_design.dart';
+import 'package:comicnotes_documents/comicnotes_documents.dart';
 import 'package:comicnotes_editorial_native/comicnotes_editorial_native.dart';
 import 'package:comicnotes_l10n/comicnotes_l10n.dart';
 import 'package:file_selector/file_selector.dart';
@@ -22,6 +23,7 @@ import 'editorial_ocr_panel.dart';
 import 'editorial_presentation.dart';
 import 'editorial_session.dart';
 import 'online_metadata_dialog.dart';
+import 'text_epub_outline_dialog.dart';
 
 class EditorialResult {
   const EditorialResult({this.saved = false, this.pageIndex});
@@ -87,6 +89,7 @@ class _EditorialDialogState extends State<EditorialDialog> {
   bool _selectingChapters = false;
   late int _tab = widget.startInMetadata ? 1 : 0;
   bool _exporting = false, _exportCancelled = false;
+  List<ComicChapter>? _outlineForCopy;
   bool get _chapterLocked =>
       _busy || !session.canAnchorPages || !session.documentIsCurrent;
 
@@ -235,6 +238,7 @@ class _EditorialDialogState extends State<EditorialDialog> {
     if (_chapterLocked) return;
     final name = TextEditingController(text: title ?? chapter?.title ?? '');
     final number = TextEditingController(text: chapter?.number ?? '');
+    final fragment = TextEditingController(text: chapter?.fragment ?? '');
     final location = TextEditingController(
       text: ((page ?? chapter?.pageIndex ?? widget.pageIndex) + 1).toString(),
     );
@@ -293,6 +297,16 @@ class _EditorialDialogState extends State<EditorialDialog> {
                     ),
                     maxLength: 64,
                   ),
+                  if (session.initialEntry.document.format ==
+                      DocumentFormat.epub)
+                    TextFormField(
+                      controller: fragment,
+                      maxLength: 512,
+                      decoration: InputDecoration(
+                        labelText: tr('EPUB 页内元素 ID（可留空）'),
+                        helperText: tr('填写当前 XHTML 页中已有的 ID，导出时会核对位置。'),
+                      ),
+                    ),
                   CNDropdownButtonFormField<String>(
                     isExpanded: true,
                     initialValue: parent ?? '',
@@ -340,6 +354,7 @@ class _EditorialDialogState extends State<EditorialDialog> {
       if (result != true || !mounted || _chapterLocked) return;
       final index = int.parse(location.text) - 1;
       final anchor = session.document.pageAt(index);
+      final element = fragment.text.trim();
       final edited = chapter == null
           ? EditorialChapter.manual(
               title: name.text,
@@ -348,6 +363,7 @@ class _EditorialDialogState extends State<EditorialDialog> {
               pageId: anchor.id.value,
               resource: anchor.sourceName,
               parentId: parent,
+              fragment: element.isEmpty ? null : element,
             )
           : chapter.copyWith(
               title: name.text.trim(),
@@ -357,6 +373,10 @@ class _EditorialDialogState extends State<EditorialDialog> {
               resource: anchor.sourceName,
               parentId: parent,
               clearParent: parent == null,
+              fragment: element,
+              clearFragment:
+                  element.isEmpty ||
+                  (index != chapter.pageIndex && element == chapter.fragment),
             );
       if (onEdited != null) {
         onEdited(edited);
@@ -376,6 +396,7 @@ class _EditorialDialogState extends State<EditorialDialog> {
     } finally {
       name.dispose();
       number.dispose();
+      fragment.dispose();
       location.dispose();
     }
   }
@@ -543,6 +564,55 @@ class _EditorialDialogState extends State<EditorialDialog> {
   }
 
   Widget _chapterTab() {
+    if (session.isReflowableEpub) {
+      final publication = session.document.epubPublication;
+      final navigation = publication?.navigation ?? const [];
+      return Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          EditorialGuide(
+            key: const ValueKey('editorial-chapter-guide'),
+            title: tr('文字 EPUB 使用书内目录'),
+            message: _canExportCopy
+                ? tr('目录按书内分节和元素 ID 定位。修改只写入新副本，原书目录和阅读进度保持不变。')
+                : tr('请在阅读器中打开目录并跳转到正文位置。这里可以继续编辑书目资料。'),
+            icon: CupertinoIcons.book,
+          ),
+          if (_canExportCopy && publication != null)
+            Padding(
+              padding: const EdgeInsets.symmetric(vertical: 8),
+              child: FilledButton.icon(
+                onPressed:
+                    _busy || _invalid.isNotEmpty || !session.documentIsCurrent
+                    ? null
+                    : _editTextOutline,
+                icon: const Icon(CupertinoIcons.pencil, size: 16),
+                label: Text(tr('编辑目录并另存 EPUB…')),
+              ),
+            ),
+          Expanded(
+            child: ListView.builder(
+              itemCount: navigation.length,
+              itemBuilder: (context, i) {
+                final item = navigation[i];
+                return ListTile(
+                  dense: true,
+                  contentPadding: EdgeInsetsDirectional.only(
+                    start: 12 + 14.0 * item.depth.clamp(0, 5),
+                  ),
+                  title: Text(item.title),
+                  subtitle: Text(
+                    item.href,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                  ),
+                );
+              },
+            ),
+          ),
+        ],
+      );
+    }
     final chapters = session.history.current.chapters;
     final locked = _chapterLocked;
     return Column(
@@ -666,20 +736,16 @@ class _EditorialDialogState extends State<EditorialDialog> {
               SliverToBoxAdapter(
                 child: EditorialGuide(
                   key: const ValueKey('editorial-chapter-guide'),
-                  title: session.isReflowableEpub
-                      ? tr('文字 EPUB 使用书内目录')
-                      : tr('设置章节起点，保存后用于阅读跳转'),
-                  message: session.isReflowableEpub
-                      ? tr('请在阅读器中打开目录并跳转到正文位置。这里可以继续编辑书目资料。')
-                      : trf(
-                          '点击标题或铅笔修改；书本按钮跳转。新增默认从第 {page} 页开始，'
-                          '可以改成实际起始页。这里使用文件页序，不是印刷页码。',
-                          {'page': widget.pageIndex + 1},
-                        ),
+                  title: tr('设置章节起点，保存后用于阅读跳转'),
+                  message: trf(
+                    '点击标题或铅笔修改；书本按钮跳转。新增默认从第 {page} 页开始，'
+                    '可以改成实际起始页。这里使用文件页序，不是印刷页码。',
+                    {'page': widget.pageIndex + 1},
+                  ),
                   icon: CupertinoIcons.book,
                 ),
               ),
-              if (!session.canAnchorPages && !session.isReflowableEpub)
+              if (!session.canAnchorPages)
                 SliverToBoxAdapter(
                   child: EditorialGuide(
                     title: tr('暂时不能修改页面位置'),
@@ -1303,7 +1369,7 @@ class _EditorialDialogState extends State<EditorialDialog> {
 
   bool get _canExportCopy =>
       session.localPath != null &&
-      session.canReadImages &&
+      session.readable &&
       switch (session.initialEntry.document.format) {
         DocumentFormat.cbz => _capabilities?.cbzCopy == true,
         DocumentFormat.pdf => _capabilities?.pdfCopy == true,
@@ -1311,24 +1377,40 @@ class _EditorialDialogState extends State<EditorialDialog> {
         _ => false,
       };
 
-  Future<bool> _previewCopy(DocumentFormat format) async {
+  Future<void> _editTextOutline() async {
+    final publication = session.document.epubPublication;
+    if (publication == null || !_canExportCopy || _busy) return;
+    try {
+      final outline = await editTextEpubOutline(
+        context,
+        publication,
+        _outlineForCopy ??
+            session.document.embeddedComicInfo?.chapters ??
+            const [],
+      );
+      if (!mounted || outline == null) return;
+      _outlineForCopy = outline;
+      await _export('copy', textOutline: outline);
+    } catch (error) {
+      if (mounted) _error(error);
+    }
+  }
+
+  Future<bool> _previewCopy(
+    DocumentFormat format,
+    List<ComicChapter>? textOutline,
+  ) async {
     final cbz = format == DocumentFormat.cbz;
     final formatLabel = format.name.toUpperCase();
-    final content = session.history.current;
-    final fields = cbz
-        ? content.metadata.entries
-              .where(
-                (entry) =>
-                    comicInfoWriteFields({entry.key: entry.value}).isNotEmpty,
-              )
-              .toList()
-        : const <MapEntry<EditorialField, String?>>[];
-    final omitted = cbz
-        ? content.metadata.keys.where(
-            (field) =>
-                comicInfoWriteFields({field: content.metadata[field]}).isEmpty,
-          )
-        : const <EditorialField>[];
+    final content = textOutline == null
+        ? session.history.current
+        : session.textCopyContent(textOutline);
+    final fields = content.metadata.entries
+        .where((item) => session.writesNativeField(item.key))
+        .toList();
+    final omitted = content.metadata.keys.where(
+      (key) => !session.writesNativeField(key),
+    );
     return await showDialog<bool>(
           context: context,
           builder: (context) => CNDialog(
@@ -1342,10 +1424,10 @@ class _EditorialDialogState extends State<EditorialDialog> {
                   Text(
                     cbz
                         ? tr('原件和书库关联保持原样。新副本保留原图字节、阅读顺序及未修改的资料。')
-                        : tr('原件和书库关联保持原样。新副本保留阅读顺序并写入文件目录，卷册资料将写入兼容侧车。'),
+                        : tr('在新副本中写入下列资料和目录，保留原文件和书库关联。'),
                   ),
                   const SizedBox(height: 12),
-                  if (cbz && fields.isEmpty) Text(tr('没有待写入的资料字段。')),
+                  if (fields.isEmpty) Text(tr('没有待写入的资料字段。')),
                   for (final field in fields)
                     ListTile(
                       title: Text(field.key.label),
@@ -1364,14 +1446,14 @@ class _EditorialDialogState extends State<EditorialDialog> {
                   Text(
                     content.overridesChapters
                         ? tr('将替换为下列已审核章节：')
-                        : cbz
-                        ? tr('保留文件原有目录。')
-                        : tr('请先核对并添加章节，再生成带目录的新副本。'),
+                        : tr('保留文件原有目录。'),
                   ),
                   if (content.overridesChapters)
                     for (final chapter in content.chapters.take(100))
                       Text(
-                        '${_chapterPageLabel(chapter)} · ${chapter.displayTitle}',
+                        textOutline == null
+                            ? '${_chapterPageLabel(chapter)} · ${chapter.displayTitle}'
+                            : '${chapter.displayTitle} · ${chapter.resource}${chapter.fragment == null ? '' : '#${chapter.fragment}'}',
                       ),
                   if (content.chapters.length > 100)
                     Text(tr('这里只列出前 100 项，全部章节可在编辑器中检查。')),
@@ -1387,7 +1469,11 @@ class _EditorialDialogState extends State<EditorialDialog> {
                       ),
                     ),
                   const SizedBox(height: 12),
-                  Text(tr('如目录包含层级或文件结构不能安全保留，将停止写入并提示导出 JSON。')),
+                  Text(
+                    cbz
+                        ? tr('每页写入首个书签，完整层级、同页其他章节和单行本卷号保存在配套侧车。')
+                        : tr('导出后会回读并核对新副本。请连同配套侧车一起保存。'),
+                  ),
                 ],
               ),
             ),
@@ -1397,7 +1483,7 @@ class _EditorialDialogState extends State<EditorialDialog> {
                 child: Text(tr('取消')),
               ),
               FilledButton(
-                onPressed: cbz || content.overridesChapters
+                onPressed: cbz || content.overridesChapters || fields.isNotEmpty
                     ? () => Navigator.pop(context, true)
                     : null,
                 child: Text(tr('生成并校验新副本')),
@@ -1476,11 +1562,13 @@ class _EditorialDialogState extends State<EditorialDialog> {
     });
   }
 
-  Future<void> _export(String format) async {
+  Future<void> _export(String format, {List<ComicChapter>? textOutline}) async {
     if (_busy || _invalid.isNotEmpty) return;
     final documentFormat = session.initialEntry.document.format;
     final formatLabel = documentFormat.name.toUpperCase();
-    if (format == 'copy' && !await _previewCopy(documentFormat)) return;
+    if (format == 'copy' && !await _previewCopy(documentFormat, textOutline)) {
+      return;
+    }
     if (!mounted) return;
     setState(() {
       _busy = true;
@@ -1498,6 +1586,7 @@ class _EditorialDialogState extends State<EditorialDialog> {
         if (directory != null) {
           output = await session.publishCopyPair(
             directory,
+            textOutline: textOutline,
             isCurrent: () => mounted && !_exportCancelled,
           );
         }
@@ -1874,6 +1963,7 @@ class _EditorialDialogState extends State<EditorialDialog> {
             onSelected: (value) => switch (value) {
               'import' => _importProposal(),
               'companions' => _companions(),
+              'text-outline' => _editTextOutline(),
               _ => _export(value),
             },
             itemBuilder: (_) => [
@@ -1886,6 +1976,11 @@ class _EditorialDialogState extends State<EditorialDialog> {
                 PopupMenuItem(
                   value: 'original-mangatag',
                   child: Text(tr('在原文件旁写入 .mangatag.json…')),
+                ),
+              if (_canExportCopy && session.document.epubPublication != null)
+                PopupMenuItem(
+                  value: 'text-outline',
+                  child: Text(tr('编辑目录并另存 EPUB…')),
                 ),
               if (_canExportCopy)
                 PopupMenuItem(

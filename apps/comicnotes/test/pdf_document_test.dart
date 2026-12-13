@@ -53,6 +53,45 @@ void main() {
         .setMockMethodCallHandler(channel, null);
   });
 
+  test('local PDF imports native fields and outline parent links', () async {
+    TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+        .setMockMethodCallHandler(channel, (call) async {
+          if (call.method == 'close') return true;
+          return {
+            'handle': 'pdf-test',
+            'pageCount': 2,
+            'metadata': {
+              'title': '上卷',
+              'author': '原作',
+              'publisher': '出版社',
+              'language': 'ja',
+              'tags': '科幻',
+              'description': '卷册简介',
+            },
+            'chapters': [
+              {'id': 'pdf-0', 'title': '第一部', 'page': 0},
+              {'id': 'pdf-1', 'parent': 'pdf-0', 'title': '第一话', 'page': 1},
+            ],
+          };
+        });
+    final book = await const LocalDocumentFactory().inspect(
+      id: const DocumentId('native-pdf'),
+      format: DocumentFormat.pdf,
+      source: await LocalFileDataSource.open(input.path),
+    );
+    addTearDown(book.close);
+    final info = book.embeddedComicInfo!;
+    expect(info.title, '上卷');
+    expect(info.writer, '原作');
+    expect(info.summary, '卷册简介');
+    expect(info.tags, '科幻');
+    expect(info.publisher, '出版社');
+    expect(info.languageIso, 'ja');
+    expect(info.chapters.first.id, 'pdf-0');
+    expect(info.chapters.last.parentId, info.chapters.first.id);
+    expect(info.chapters.last.pageIndex, 1);
+  });
+
   test('local PDF reuses a cold cache and rehashes a same-size edit', () async {
     const id = DocumentId('cached-local-pdf');
     final records = Directory(p.join(directory.path, 'fingerprints'));

@@ -3,6 +3,7 @@
 import 'core.dart';
 import 'download_polish.dart';
 import 'editorial.dart';
+import 'editorial_files.dart';
 import 'library_1.dart';
 import 'library_2.dart';
 import 'library_3.dart';
@@ -23,6 +24,7 @@ Map<String, String> buildJapaneseCatalog() => {
   ...jaCore,
   ...jaDownloadPolish,
   ...jaEditorial,
+  ...jaEditorialFiles,
   ...jaLibrary1,
   ...jaLibrary2,
   ...jaLibrary3,

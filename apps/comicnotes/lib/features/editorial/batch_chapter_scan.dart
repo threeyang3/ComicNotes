@@ -1,5 +1,5 @@
 import 'package:comicnotes_core/comicnotes_core.dart';
-import 'package:comicnotes_documents/comicnotes_documents.dart';
+import 'package:comicnotes_database/comicnotes_database.dart';
 import 'package:comicnotes_l10n/comicnotes_l10n.dart';
 
 import 'chapter_alignment.dart';
@@ -12,6 +12,7 @@ typedef BatchChapterSuggestion = ({
   int? suggested,
   String? evidence,
   String? source,
+  EditorialChapter? original,
 });
 
 typedef BatchChapterScan = ({
@@ -29,32 +30,30 @@ Future<BatchChapterScan> scanBatchChapterDirectory(
   final format = session.entry.document.format;
   final document = session.document;
   if (tryFileDirectory && toc == null) {
-    final embedded = switch (format) {
-      DocumentFormat.epub => await session.readEmbeddedEpubChapters(),
-      DocumentFormat.pdf ||
-      DocumentFormat.cbz => document.embeddedComicInfo?.chapters ?? const [],
-      _ => const <ComicChapter>[],
-    };
-    final native = [
-      for (final chapter in embedded)
-        if (chapter.pageIndex >= 0 && chapter.pageIndex < document.pageCount)
-          chapter,
-    ];
-    if (native.isNotEmpty) {
-      final label = switch (format) {
-        DocumentFormat.epub => tr('EPUB 原生目录'),
-        DocumentFormat.pdf => tr('PDF 原生书签'),
-        _ => tr('CBZ 内嵌目录'),
-      };
+    // Use the same directory as the single-volume editor. A saved manual
+    // tree and a matching MangaTag companion take precedence over flat bookmarks.
+    final current = session.history.current;
+    if (current.chapters.isNotEmpty) {
+      final resolver = EditorialPageResolver(document.documentPages);
+      final label = current.overridesChapters
+          ? tr('书库目录')
+          : current.chapters.first.source == 'sidecar'
+          ? tr('外挂资料')
+          : switch (format) {
+              DocumentFormat.epub => tr('EPUB 原生目录'),
+              DocumentFormat.pdf => tr('PDF 原生书签'),
+              _ => tr('CBZ 内嵌目录'),
+            };
       return (
         rows: [
-          for (final chapter in native)
+          for (final chapter in current.chapters)
             (
               title: chapter.title,
               printed: null,
-              suggested: chapter.pageIndex,
+              suggested: resolver.resolve(chapter),
               evidence: label,
-              source: 'native',
+              source: chapter.source,
+              original: chapter,
             ),
         ],
         toc: null,
@@ -73,6 +72,7 @@ Future<BatchChapterScan> scanBatchChapterDirectory(
                 suggested: candidate.chapter.pageIndex,
                 evidence: tr('文件名或子目录'),
                 source: 'filename',
+                original: null,
               ),
           ],
           toc: null,
@@ -99,6 +99,7 @@ Future<BatchChapterScan> scanBatchChapterDirectory(
           suggested: chapter.pageIndex,
           evidence: chapter.evidence,
           source: 'ocr-toc',
+          original: null,
         ),
     ],
     toc: scan.pageIndex ?? toc,

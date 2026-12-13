@@ -320,15 +320,36 @@ class PdfComicDocument extends ComicDocument
               'page': final int page,
             })
               if (title.trim().isNotEmpty && page >= 0 && page < count)
-                ComicChapter(title: title, pageIndex: page),
+                ComicChapter(
+                  title: title,
+                  pageIndex: page,
+                  id: value['id'] as String?,
+                  parentId: value['parent'] as String?,
+                ),
       ];
+      final raw = metadata['metadata'];
+      String? field(String name) {
+        final value = raw is Map ? raw[name] : null;
+        return value is String && value.trim().isNotEmpty ? value : null;
+      }
+
       return PdfComicDocument._(
         input,
         handle,
         id,
         verifiedFingerprint,
         List.unmodifiable(pages),
-        chapters.isEmpty ? null : ComicInfo(chapters: chapters),
+        chapters.isEmpty && (raw is! Map || raw.isEmpty)
+            ? null
+            : ComicInfo(
+                title: field('title'),
+                writer: field('author'),
+                summary: field('description'),
+                tags: field('tags'),
+                languageIso: field('language'),
+                publisher: field('publisher'),
+                chapters: chapters,
+              ),
       );
     } catch (error) {
       try {

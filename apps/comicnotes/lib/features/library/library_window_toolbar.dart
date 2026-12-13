@@ -3,6 +3,7 @@ import 'package:comicnotes_l10n/comicnotes_l10n.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 
+import '../editorial/local_copy_dialog.dart';
 import 'adaptive_library_navigation.dart';
 import 'library_macos_chrome.dart';
 import 'windows_library_window_chrome.dart';
@@ -184,6 +185,7 @@ class PhoneLibraryTools extends StatelessWidget {
               ),
             if (onImport case final importFiles?)
               _importMenu(
+                context,
                 tooltip: importTooltip ?? tr('导入漫画'),
                 onImport: importFiles,
                 onOpenLocal: onOpenLocal,
@@ -275,6 +277,7 @@ class LibraryPageTools extends StatelessWidget {
         iconSize: 22,
       ),
       _importMenu(
+        context,
         tooltip: importTooltip ?? tr('导入漫画'),
         onImport: onImport,
         onOpenLocal: onOpenLocal,
@@ -453,7 +456,8 @@ class LibraryToolbarDestinations {
   }
 }
 
-Widget _importMenu({
+Widget _importMenu(
+  BuildContext context, {
   required String tooltip,
   required VoidCallback onImport,
   VoidCallback? onOpenLocal,
@@ -482,6 +486,9 @@ Widget _importMenu({
         onOpenLocal?.call();
       case 'local':
         onImport();
+      case 'cbr':
+      case 'kindle':
+        if (context.mounted) showLocalCopyDialog(context, cbr: value == 'cbr');
       case 'folder':
         onImportFolder?.call();
       case 'rescanLocalFolder':
@@ -517,6 +524,17 @@ Widget _importMenu({
       PopupMenuItem(value: 'webComics', child: Text(tr('漫画网站…'))),
     if (onOnlineCatalogs != null)
       PopupMenuItem(value: 'opds', child: Text(tr('在线书库（OPDS）…'))),
+    if (!kIsWeb &&
+        const {
+          TargetPlatform.macOS,
+          TargetPlatform.windows,
+          TargetPlatform.linux,
+        }.contains(defaultTargetPlatform)) ...[
+      const PopupMenuDivider(),
+      if (defaultTargetPlatform == TargetPlatform.macOS)
+        PopupMenuItem(value: 'cbr', child: Text(tr('CBR 转为 CBZ…'))),
+      PopupMenuItem(value: 'kindle', child: Text(tr('编辑 Kindle 书目…'))),
+    ],
     if (onAdd != null) ...[
       const PopupMenuDivider(),
       PopupMenuItem(value: 'record', child: Text(tr('手动创建条目…'))),
@@ -685,6 +703,7 @@ class LibraryWindowToolbar extends StatelessWidget
       iconSize: 19,
     );
     final importAction = _importMenu(
+      context,
       tooltip: importTooltip ?? tr('导入漫画'),
       onImport: onImport,
       onOpenLocal: onOpenLocal,

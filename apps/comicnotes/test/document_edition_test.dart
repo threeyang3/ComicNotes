@@ -260,27 +260,46 @@ void main() {
       addTearDown(db.dispose);
       final catalog = SqliteLibraryCatalog(db);
       const fileInfo = ComicInfo(edition: '民间', translator: '样本翻译组');
-      for (final manual in [false, true]) {
+      for (final (manual, hasCredit) in [
+        (false, false),
+        (true, false),
+        (false, true),
+        (true, true),
+      ]) {
         final fingerprint = (manual ? 'b' : 'a') * 64;
-        final source = entry('legacy-$manual', fingerprint: fingerprint);
+        final source = entry(
+          'legacy-$manual-$hasCredit',
+          fingerprint: fingerprint,
+        );
         final id = source.document.id;
         catalog.add(source);
         expect(
           catalog.fillSourceEditorial(
             id,
-            {EditorialField.edition: '民间 · 彩版'},
+            {
+              EditorialField.edition: '民间 · 彩版',
+              if (hasCredit) EditorialField.translator: fileInfo.translator,
+            },
             fingerprint: fingerprint,
             replaceInferredTitle: false,
           ),
           isTrue,
         );
         if (manual) catalog.saveDocumentEdition(id, '民间 · 彩版');
+        final before = catalog.browseDocument(id)!.edition;
+        // The result counts all book fields. A manual edition locks the
+        // label, while an absent translator can still be filled once.
         expect(
           fillComicSourceMetadata(catalog, id, fingerprint, fileInfo),
-          !manual,
+          !manual || !hasCredit,
         );
         final saved = SqliteLibraryCatalog(db).browseDocument(id)!;
         expect(saved.editionIsManual, manual);
+        if (manual) expect(saved.edition, before);
+        expect(
+          catalog.editorialContent(id)?.metadata[EditorialField.translator],
+          fileInfo.translator,
+        );
         expect(editionLabelsForEntry(saved), containsAll(['民间', '彩版']));
         expect(
           editionIdentityForEntry(saved).translatorGroup,

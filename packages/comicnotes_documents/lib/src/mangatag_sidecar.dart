@@ -5,6 +5,7 @@ import 'dart:typed_data';
 import 'package:comicnotes_core/comicnotes_core.dart';
 
 import 'comic_document.dart';
+import 'epub_document.dart' show EpubPageAccess;
 import 'epub_publication.dart';
 
 const mangaTagSidecarSuffix = '.mangatag.json';
@@ -71,43 +72,99 @@ ComicInfo? _parseMangaTag(
   if (metadata is! Map && fields is! Map && decoded['chapters'] is! List) {
     return null;
   }
-  String? field(String name) {
-    final value = metadata is Map ? _nonempty(metadata[name]) : null;
+  // Only a verified v1 metadata patch may replace embedded information.
+  // Older fields-only companions remain useful for filling blanks.
+  final verified =
+      fileSha256 != null && RegExp(r'^[a-f0-9]{64}$').hasMatch(fileSha256);
+  final patch = metadata is Map ? metadata : const {};
+  String? field(String name, [String? native]) {
+    final value = patch[name];
     final record = fields is Map ? fields[name] : null;
-    return value ?? (record is Map ? _nonempty(record['value']) : null);
+    // A legacy metadata-only EPUB may be a title hint with guessed credits.
+    // Replace embedded credits only for a matching explicit field record.
+    final authored =
+        record is Map &&
+        record['value'] == value &&
+        record['source'] is String &&
+        record['source'] != 'file';
+    if (verified &&
+        value is String &&
+        (authored ||
+            native == null ||
+            const {'title', 'volume', 'series'}.contains(name))) {
+      return _nonempty(value);
+    }
+    final fallback =
+        _nonempty(value) ?? (record is Map ? _nonempty(record['value']) : null);
+    if (format == 'epub' &&
+        const {'title', 'series', 'volume'}.contains(name)) {
+      return fallback ?? native;
+    }
+    return native ?? fallback;
   }
 
-  // Manjian writes edited EPUB titles and series to the sidecar.
-  String? titleField(String? native, String? edited) =>
-      format == 'epub' ? edited ?? native : native ?? edited;
+  DateTime? date(String key, DateTime? fallback) => verified && patch[key] == ''
+      ? null
+      : _date(field(key, fallback?.toIso8601String().split('T').first)) ??
+            fallback;
+  final nativeChapters = embedded?.chapters ?? const <ComicChapter>[];
+  final raw = decoded['chapters'];
+  final chapters = document == null
+      ? const <ComicChapter>[]
+      : _chapters(raw, document.pages);
+  final replace = verified && raw is List && raw.length == chapters.length;
+  final direction = field('direction');
   return ComicInfo(
-    title: titleField(embedded?.title, field('title')),
-    series: titleField(embedded?.series, field('series')),
-    number: titleField(embedded?.number, field('volume') ?? field('issue')),
+    mangaTag: verified ? decoded : null,
+    title: field('title', embedded?.title),
+    series: field('series', embedded?.series),
+    number: field('volume', embedded?.number ?? field('issue')),
+    issue: field('issue', embedded?.issue),
+    comicInfoVolume: field(
+      'comicinfo_series_volume',
+      embedded?.comicInfoVolume,
+    ),
+    genres: field('genres', embedded?.genres),
+    tags: field('tags', embedded?.tags),
+    readingDirection: switch (direction) {
+      'rtl' => 'rightToLeft',
+      'ltr' => 'leftToRight',
+      _ => embedded?.readingDirection,
+    },
+    extraMetadata: {
+      ...?embedded?.extraMetadata,
+      for (final name in const [
+        'aliases',
+        'localized_title',
+        'series_start_year',
+        'chapter_range',
+        'cover_url',
+      ])
+        if (field(name) case final String value) name: value,
+    },
     publicationFormat: embedded?.publicationFormat,
-    writer: embedded?.writer ?? field('author'),
-    penciller: embedded?.penciller ?? field('artist'),
-    translator: embedded?.translator ?? field('translator'),
-    publisher: embedded?.publisher ?? field('publisher'),
-    imprint: embedded?.imprint ?? field('imprint'),
-    edition: embedded?.edition ?? field('edition'),
-    summary: embedded?.summary ?? field('description'),
-    gtin: embedded?.gtin ?? field('isbn'),
-    web: embedded?.web ?? field('url'),
-    languageIso: embedded?.languageIso ?? field('language'),
-    originalTitle: embedded?.originalTitle ?? field('original_title'),
-    originalLanguageIso:
-        embedded?.originalLanguageIso ?? field('original_language'),
+    writer: field('author', embedded?.writer),
+    penciller: field('artist', embedded?.penciller),
+    translator: field('translator', embedded?.translator),
+    publisher: field('publisher', embedded?.publisher),
+    imprint: field('imprint', embedded?.imprint),
+    edition: field('edition', embedded?.edition),
+    summary: field('description', embedded?.summary),
+    gtin: field('isbn', embedded?.gtin),
+    web: field('url', embedded?.web),
+    languageIso: field('language', embedded?.languageIso),
+    originalTitle: field('original_title', embedded?.originalTitle),
+    originalLanguageIso: field(
+      'original_language',
+      embedded?.originalLanguageIso,
+    ),
     isManga: embedded?.isManga ?? false,
-    releaseDate: embedded?.releaseDate ?? _date(field('publication_date')),
-    originalReleaseDate:
-        embedded?.originalReleaseDate ??
-        _date(field('original_publication_date')),
-    chapters: embedded != null && embedded.chapters.isNotEmpty
-        ? embedded.chapters
-        : document == null
-        ? const []
-        : _chapters(decoded['chapters'], document.pages),
+    releaseDate: date('publication_date', embedded?.releaseDate),
+    originalReleaseDate: date(
+      'original_publication_date',
+      embedded?.originalReleaseDate,
+    ),
+    chapters: replace || nativeChapters.isEmpty ? chapters : nativeChapters,
   );
 }
 
@@ -125,8 +182,75 @@ DateTime? _date(String? text) {
       : null;
 }
 
+/// The v1 EPUB position is a spine index and an optional XHTML element ID.
+/// Older Manjian files can instead use a page index and a synthetic #image-N
+/// resource. Never let a contradictory ID retarget such a legacy chapter.
+final class _EpubSidecarPages {
+  _EpubSidecarPages(this.pages) {
+    for (final (index, page) in pages.indexed) {
+      final spine = page.epubSpineIndex!;
+      final path = page.epubSpineResource!;
+      if (!_first.containsKey(spine)) {
+        _first[spine] = index;
+        _byPath[path] = _byPath.containsKey(path) ? null : spine;
+      }
+      if (page.epubImageIndex != null) {
+        for (final id in page.epubFragments) {
+          _images[(spine, id)] = index;
+        }
+      }
+    }
+  }
+
+  final List<ComicPage> pages;
+  final _first = <int, int>{};
+  final _byPath = <String, int?>{};
+  final _images = <(int, String), int>{};
+
+  int? resolve(
+    String? resource,
+    Object? rawIndex,
+    String? fragment,
+    int? legacy,
+  ) {
+    final index = rawIndex is int ? rawIndex : null;
+    final asPage = index != null && index >= 0 && index < pages.length
+        ? pages[index]
+        : null;
+    final exact = _first[index];
+    if (resource != null && !_byPath.containsKey(resource)) {
+      if (legacy == null) return null;
+      final page = pages[legacy];
+      if (fragment != null &&
+          page.epubImageIndex != null &&
+          !page.epubFragments.contains(fragment))
+        return null;
+      return legacy;
+    }
+    if (resource == null && fragment == null) return legacy;
+    final bySpine =
+        exact != null &&
+        (resource == null || pages[exact].epubSpineResource == resource);
+    final spine = bySpine ? index : _byPath[resource];
+    final first = _first[spine];
+    if (spine == null || first == null) return null;
+    // Fast reopens of a single-image spine item deliberately avoid loading
+    // XHTML fragments. There is only one possible image in that case.
+    if (pages[first].epubImageIndex == null) return first;
+    if (fragment != null) {
+      final image = _images[(spine, fragment)];
+      if (!bySpine && asPage?.epubSpineIndex == spine && image != index)
+        return null;
+      return image;
+    }
+    if (!bySpine && asPage?.epubSpineIndex == spine) return index;
+    return first;
+  }
+}
+
 List<ComicChapter> _chapters(Object? chapters, List<ComicPage> pages) {
-  if (chapters is! List || chapters.isEmpty) return const [];
+  if (chapters is! List || chapters.isEmpty || chapters.length > 4096)
+    return const [];
   final byResource = <String, int?>{};
   for (var i = 0; i < pages.length; i++) {
     final page = pages[i];
@@ -135,25 +259,73 @@ List<ComicChapter> _chapters(Object? chapters, List<ComicPage> pages) {
     }
   }
 
+  final epub = pages.isNotEmpty && pages.first.epubSpineIndex != null
+      ? _EpubSidecarPages(pages)
+      : null;
   final result = <ComicChapter>[];
   for (final chapter in chapters) {
     if (chapter is! Map || chapter['start'] is! Map) continue;
     final title = _nonempty(chapter['title']);
-    if (title == null) continue;
+    if (title == null || title.length > 4096 || title.contains('\u0000'))
+      continue;
     final start = chapter['start'] as Map;
     final resource = _nonempty(start['resource']);
     final index = start['index'];
     final validIndex = index is int && index >= 0 && index < pages.length;
-    final target = resource == null
+    final legacy = resource == null
         ? (validIndex ? index : null)
         : validIndex &&
               (pages[index].locator.entryName == resource ||
                   pages[index].chapterResource == resource)
         ? index
         : byResource[resource];
+    final fragment = _nonempty(start['fragment']);
+    if (fragment != null &&
+        (fragment.length > 512 || fragment.contains('\u0000')))
+      continue;
+    final target = epub == null
+        ? legacy
+        : epub.resolve(resource, index, fragment, legacy);
     if (target != null) {
-      result.add(ComicChapter(title: title, pageIndex: target));
+      String? part(Object? value, [int limit = 512]) {
+        final text = _nonempty(value);
+        return text == null || text.length > limit || text.contains('\u0000')
+            ? null
+            : text;
+      }
+
+      result.add(
+        ComicChapter(
+          title: title,
+          pageIndex: target,
+          id: part(chapter['id']),
+          parentId: part(chapter['parent_id']),
+          number: part(chapter['number'], 64),
+          fragment: part(start['fragment']),
+        ),
+      );
     }
+  }
+  // Reject broken graphs without allowing a companion to break the editor.
+  final parents = <String, String?>{};
+  for (final chapter in result) {
+    final id = chapter.id;
+    if (id == null) {
+      if (chapter.parentId != null) return const [];
+      continue;
+    }
+    if (parents.containsKey(id)) return const [];
+    parents[id] = chapter.parentId;
+  }
+  final done = <String>{};
+  for (final id in parents.keys) {
+    final path = <String>{};
+    String? next = id;
+    while (next != null && !done.contains(next)) {
+      if (!path.add(next) || !parents.containsKey(next)) return const [];
+      next = parents[next];
+    }
+    done.addAll(path);
   }
   return List.unmodifiable(result);
 }
@@ -189,7 +361,11 @@ class _MangaTagDocument extends ComicDocument
   CancellableComicPageRead? get cancellablePageRead =>
       _inner.cancellablePageRead;
   @override
-  bool get rightToLeft => _inner.prefersRightToLeft;
+  bool get rightToLeft => switch (embeddedComicInfo.readingDirection) {
+    'rightToLeft' => true,
+    'leftToRight' => false,
+    _ => _inner.prefersRightToLeft,
+  };
   @override
   Future<Uint8List> readCover() => _inner.coverBytes();
   @override

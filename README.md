@@ -120,6 +120,8 @@ Markdown、作品随记、HTML 和 Eagle 的结果保留稳定的 `manjian://` �
 | EPUB | 图片漫画，以及可重排的 EPUB 2／3 文字书；新增文字阅读能力见[使用范围](docs/guide/epub-reading.md) |
 | MOBI | 未加密的经典 MOBI 6 图片漫画；不支持 KF8-only／AZW3、HUFF/CDIC 与 DRM |
 
+Mac 可单卷或[按计划批量整理](docs/guide/editorial-workflow.md#整理计划与续跑)并导出带配套侧车的 CBZ、PDF、EPUB。书库「＋」另有 [CBR 转 CBZ 与 Kindle 书目编辑](docs/guide/metadata-and-chapters.md#独立的本地文件工具)。
+
 Mac 主要在 Apple Silicon 上验收，工程最低系统声明为 macOS 12.0。较旧系统和 Intel 兼容性以随包说明为准。iPad 私有测试包面向 iPadOS 15 及以上的 arm64 iPad，需要签名后安装。iPad 与 Mac 共用书库、阅读和笔记工作区，iPad 支持 CBZ、PDF、图片 EPUB 和经典图片 MOBI。主分支已可从「文件」直接读取原位置的漫画。[iPad 安装与平台差异](docs/guide/getting-started.md#ipados-私有测试)
 
 文字 EPUB 是新增源码能力，需使用包含此变更的 Mac／iPad 构建。字体、行距、页边距、分页／滚动、主题、目录和文字书签可在独立阅读界面调整。精确文字位置与书签目前保存在本机；原生编译、实机体验与安装包增量见[验收状态](docs/validation/epub-reflow-20261118.md)。

@@ -196,7 +196,8 @@ final class ComicNotesPDFService {
       let handle = UUID().uuidString
       set(.local(document), handle: handle)
       return ["handle": handle, "pageCount": document.pageCount,
-              "chapters": ManjianPDFOutline.chapters(in: document)]
+              "chapters": ManjianPDFOutline.chapters(in: document),
+              "metadata": document.documentRef.map(ManjianPDFMetadata.read) ?? [:]]
     }
     guard let handle = args["handle"] as? String else {
       return FlutterError(code: "invalid_handle", message: "PDF 未打开。", details: nil)

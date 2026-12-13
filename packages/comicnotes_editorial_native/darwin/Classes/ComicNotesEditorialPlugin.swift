@@ -143,14 +143,14 @@ public final class ComicNotesEditorialPlugin: NSObject, FlutterPlugin {
                 result(Self.failure(EditorialFileError.rejected("文件、摘要或导出状态无效。"))); return
             }
             let count = args["pageCount"] as? Int ?? 0
-            let rawChapters = args["chapters"] as? [[String: Any]]
-            let values = rawChapters ?? []
-            let chapters = values.compactMap { value -> CBZCopyWriter.Chapter? in
-                guard let title = value["title"] as? String, let page = value["page"] as? Int else { return nil }
-                return .init(title: title, page: page)
-            }
             let updates = (args["updates"] as? [String: FlutterStandardTypedData] ?? [:]).mapValues { $0.data }
-            guard epub ? !updates.isEmpty : (count > 0 && rawChapters != nil && values.count <= 4096 && chapters.count == values.count) else {
+            let chapters = args["chapters"] as? [[String: Any]]
+            let fields = args["fields"] as? [String: Any] ?? [:]
+            let validPDF = count > 0 && count <= 1_000_000 &&
+                (args["chapters"] == nil || chapters != nil) && (chapters?.count ?? 0) <= 4096 &&
+                (args["fields"] == nil || args["fields"] is [String: Any]) &&
+                (chapters != nil || !fields.isEmpty)
+            guard epub ? !updates.isEmpty : validPDF else {
                 result(Self.failure(EditorialFileError.rejected("章节资料无效。"))); return
             }
             run(args, result: { value in
@@ -176,7 +176,7 @@ public final class ComicNotesEditorialPlugin: NSObject, FlutterPlugin {
                             updates: updates, cancelled: { cancellation.isCancelled }).preservedPrefixBytes
                     } else {
                         let appended = try PDFCopyWriter.write(source: source, destination: destination, pageCount: count,
-                            chapters: chapters, checkCancellation: cancellation.check)
+                            chapters: chapters, fields: fields, checkCancellation: cancellation.check)
                         preserved = appended ? UInt64(sourceSize) : 0
                     }
                     guard try Self.digest(source, cancellation: cancellation) == expected else {

@@ -51,6 +51,40 @@ Iterable<String> localMangaTagCompanionBases(
   }
 }
 
+// Avoid hashing a large local book on every chapter lookup. Reuse a digest
+// only for an unchanged file, never for publication or a remote source.
+final _recentDigests = <String, ({FileStat stat, String digest})>{};
+
+Future<String?> localCompanionDigest(
+  String path,
+  String json, {
+  bool requiredForOrigin = false,
+}) async {
+  if (!requiredForOrigin) {
+    try {
+      final data = jsonDecode(json);
+      if (data is! Map || data['sha256'] == null) return null;
+    } on FormatException {
+      return null;
+    }
+  }
+  final file = File(path);
+  final stat = await file.stat();
+  bool same(FileStat other) =>
+      other.type == FileSystemEntityType.file &&
+      stat.size == other.size &&
+      stat.modified == other.modified &&
+      stat.changed == other.changed;
+  final known = _recentDigests[path];
+  if (known != null && same(known.stat)) return known.digest;
+  final digest = (await sha256.bind(file.openRead()).first).toString();
+  if (!same(await file.stat())) throw FileSystemException('File changed', path);
+  if (_recentDigests.length >= 64)
+    _recentDigests.remove(_recentDigests.keys.first);
+  _recentDigests[path] = (stat: stat, digest: digest);
+  return digest;
+}
+
 /// Prefer a replica's own companion. An original import location is a fallback
 /// for old managed copies, and must identify the same archive by raw SHA-256.
 Future<ComicDocument> attachLocalMangaTagSidecar(
@@ -60,7 +94,6 @@ Future<ComicDocument> attachLocalMangaTagSidecar(
   Iterable<String> origins = const [],
   bool requireRead = false,
 }) async {
-  String? hash;
   for (final base in localMangaTagCompanionBases(
     path,
     format: format,
@@ -72,19 +105,22 @@ Future<ComicDocument> attachLocalMangaTagSidecar(
     );
     if (sidecar == null) continue;
     final isOrigin = !p.equals(path, base);
-    if (isOrigin) {
-      try {
-        hash ??= (await sha256.bind(File(path).openRead()).first).toString();
-      } on FileSystemException {
-        if (requireRead) rethrow;
-        return document;
-      }
+    final String? hash;
+    try {
+      hash = await localCompanionDigest(
+        path,
+        sidecar,
+        requiredForOrigin: isOrigin,
+      );
+    } on FileSystemException {
+      if (requireRead) rethrow;
+      return document;
     }
     final attached = withMangaTagSidecar(
       document,
       sidecar,
       format: format,
-      fileSha256: isOrigin ? hash : null,
+      fileSha256: hash,
     );
     if (!identical(attached, document)) return attached;
   }

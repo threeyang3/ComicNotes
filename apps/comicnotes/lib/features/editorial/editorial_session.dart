@@ -18,6 +18,7 @@ import '../library/edition_tags.dart'
         editionWithDirectoryHints,
         editionWithSourceTranslation;
 import '../library/import_title.dart';
+import 'mangatag_export.dart';
 
 class MetadataSuggestion {
   const MetadataSuggestion(
@@ -143,23 +144,33 @@ class EditorialSession {
     }
   }
 
-  static List<EditorialChapter> nativeChapters(ComicDocument document) => [
-    for (final (index, chapter)
-        in (document.embeddedComicInfo?.chapters ?? const <ComicChapter>[])
-            .indexed)
-      if (chapter.pageIndex >= 0 &&
-          chapter.pageIndex < document.pageCount &&
-          document.documentPages.length == document.pageCount)
-        EditorialChapter(
-          id: 'native-${sha256.convert(utf8.encode('${document.fingerprint}|$index|${chapter.pageIndex}|${chapter.title}'))}',
-          title: chapter.title,
-          pageIndex: chapter.pageIndex,
-          pageId: document.pageAt(chapter.pageIndex).id.value,
-          resource: document.pageAt(chapter.pageIndex).sourceName,
-          source: 'native',
-          evidence: tr('文件或兼容侧车中的章节目录'),
-        ),
-  ];
+  static List<EditorialChapter> nativeChapters(ComicDocument document) {
+    final info = document.embeddedComicInfo;
+    if (info == null ||
+        info.chapters.isEmpty ||
+        document.documentPages.length != document.pageCount) {
+      return const [];
+    }
+    final fromSidecar = info.mangaTag?['chapters'] is List;
+    return [
+      for (final (index, chapter) in info.chapters.indexed)
+        if (chapter.pageIndex >= 0 && chapter.pageIndex < document.pageCount)
+          EditorialChapter(
+            parentId: chapter.parentId,
+            number: chapter.number,
+            fragment: chapter.fragment,
+            id:
+                chapter.id ??
+                'native-${sha256.convert(utf8.encode('${document.fingerprint}|$index|${chapter.pageIndex}|${chapter.title}'))}',
+            title: chapter.title,
+            pageIndex: chapter.pageIndex,
+            pageId: document.pageAt(chapter.pageIndex).id.value,
+            resource: document.pageAt(chapter.pageIndex).sourceName,
+            source: fromSidecar ? 'sidecar' : 'native',
+            evidence: tr('文件或兼容侧车中的章节目录'),
+          ),
+    ];
+  }
 
   void replaceChapters(Iterable<EditorialChapter> chapters) {
     _requirePageChapters();
@@ -318,7 +329,8 @@ class EditorialSession {
     history.push(proposal.content);
   }
 
-  /// MangaTag v1 is a compatibility projection, not a deletion/sync protocol.
+  /// MangaTag v1 describes a file and its chapter tree. Catalog revisions
+  /// and conflict resolution still belong to the complete editorial JSON.
   /// An exact file hash is mandatory before emitting a .mangatag.json sidecar.
   Future<String> mangaTagJSON({bool Function()? isCurrent}) async {
     final path = localPath;
@@ -433,74 +445,105 @@ class EditorialSession {
     String digest, {
     List<EpubChapterAnchor>? epubAnchors,
   }) {
-    final metadata = displayedFields;
-    final fields = <String, Object?>{};
-    const mapping = {
-      EditorialField.title: 'title',
-      EditorialField.seriesTitle: 'series',
-      EditorialField.originalTitle: 'original_title',
-      EditorialField.writer: 'author',
-      EditorialField.penciller: 'artist',
-      EditorialField.number: 'volume',
-      EditorialField.edition: 'edition',
-      EditorialField.publisher: 'publisher',
-      EditorialField.releaseDate: 'publication_date',
-      EditorialField.japaneseReleaseDate: 'original_publication_date',
-      EditorialField.isbn: 'isbn',
-      EditorialField.summary: 'description',
-      EditorialField.language: 'language',
-      EditorialField.originalLanguage: 'original_language',
-      EditorialField.sourceLinks: 'url',
-    };
-    for (final item in mapping.entries) {
-      final value = metadata[item.key];
-      if (value != null) {
-        fields[item.value] = {
-          'value': value,
-          'source': 'manjian-user-reviewed',
+    return encodeMangaTag(
+      document: document,
+      format: entry.document.format.name,
+      digest: digest,
+      content: content,
+      displayed: displayedFields,
+      chapters: _resolvedChapters(content),
+      anchors: epubAnchors,
+    );
+  }
+
+  Map<String, String?> nativeFields(EditorialContent content) {
+    switch (entry.document.format) {
+      case DocumentFormat.pdf:
+        return {
+          for (final item in content.metadata.entries)
+            if (pdfFields.containsKey(item.key))
+              pdfFields[item.key]!: item.value,
         };
-      }
+      case DocumentFormat.epub:
+        return {
+          for (final item in content.metadata.entries)
+            if (epubMetadataFields.contains(item.key.name))
+              item.key.name: item.value,
+          if (content.metadata[EditorialField.number] != null &&
+              !content.metadata.containsKey(EditorialField.seriesTitle) &&
+              displayedFields[EditorialField.seriesTitle] != null)
+            'seriesTitle': displayedFields[EditorialField.seriesTitle],
+        };
+      case DocumentFormat.cbz:
+        return comicInfoWriteFields(content.metadata);
+      default:
+        return const {};
     }
-    final text = const JsonEncoder.withIndent('  ').convert({
-      'version': 1,
-      'format': entry.document.format.name,
-      'sha256': digest,
-      'fields': fields,
-      'chapters': [
-        for (final (i, chapter) in _resolvedChapters(content).indexed)
-          {
-            'title': chapter.displayTitle,
-            'start': {
-              'index': chapter.pageIndex,
-              if (epubAnchors != null) ...{
-                'resource': epubAnchors[i].resource,
-                'fragment': ?epubAnchors[i].fragment,
-              } else if (entry.document.format == DocumentFormat.pdf)
-                'resource': ''
-              else if (chapter.pageIndex < document.pages.length)
-                'resource':
-                    document.pageAt(chapter.pageIndex).chapterResource ??
-                    document.pageAt(chapter.pageIndex).locator.entryName,
-            },
-          },
+  }
+
+  bool writesNativeField(EditorialField key) => switch (entry.document.format) {
+    DocumentFormat.pdf => pdfFields.containsKey(key),
+    DocumentFormat.epub => epubMetadataFields.contains(key.name),
+    DocumentFormat.cbz => comicInfoWriteFields({key: null}).isNotEmpty,
+    _ => false,
+  };
+
+  static const pdfFields = {
+    EditorialField.title: 'title',
+    EditorialField.writer: 'author',
+    EditorialField.publisher: 'publisher',
+    EditorialField.summary: 'description',
+    EditorialField.language: 'language',
+    EditorialField.tags: 'tags',
+  };
+
+  /// A reflowable book has no stable display page numbers. Bind a temporary
+  /// export outline to its OPF spine only. Never install it in reading history.
+  EditorialContent textCopyContent(List<ComicChapter> outline) {
+    final publication = document.epubPublication;
+    if (publication == null ||
+        entry.document.format != DocumentFormat.epub ||
+        outline.isEmpty ||
+        outline.any(
+          (c) => c.pageIndex < 0 || c.pageIndex >= publication.spine.length,
+        )) {
+      throw FormatException(tr('EPUB 导出需要有效且已核对的章节。'));
+    }
+    return history.current.copyWith(
+      overridesChapters: true,
+      chapters: [
+        for (final (i, c) in outline.indexed)
+          EditorialChapter(
+            id: c.id ?? 'section-$i',
+            parentId: c.parentId,
+            title: c.title.trim(),
+            number: c.number,
+            pageIndex: c.pageIndex,
+            pageId: document.pageAt(c.pageIndex).id.value,
+            resource: publication.spine[c.pageIndex].path,
+            fragment: c.fragment,
+          ),
       ],
-    });
-    if (utf8.encode(text).length > mangaTagSidecarMaxBytes) {
-      throw FormatException(tr('兼容侧车超过 1 MiB，请使用完整章节 JSON。'));
-    }
-    return text;
+    );
   }
 
   /// The companion describes the exported bytes, not the original file.
   Future<String> publishCopyPair(
     String directory, {
     String? name,
+    List<ComicChapter>? textOutline,
     bool Function()? isCurrent,
   }) async {
     final snapshot = _exportSnapshot();
     final format = entry.document.format;
+    if (isReflowableEpub && snapshot.content.overridesChapters) {
+      _requirePageChapters();
+    }
+    final content = textOutline == null
+        ? snapshot.content
+        : textCopyContent(textOutline);
     final epub = format == DocumentFormat.epub
-        ? await _stageEpubCopy(snapshot.content, isCurrent: isCurrent)
+        ? await _stageEpubCopy(content, isCurrent: isCurrent)
         : null;
     final staged =
         epub?.copy ??
@@ -520,11 +563,7 @@ class EditorialSession {
         staged,
         directory: directory,
         name: name ?? suggestedFileName,
-        sidecar: _encodeMangaTag(
-          snapshot.content,
-          digest,
-          epubAnchors: epub?.anchors,
-        ),
+        sidecar: _encodeMangaTag(content, digest, epubAnchors: epub?.anchors),
       );
     } finally {
       await native.discard(staged);
@@ -537,13 +576,13 @@ class EditorialSession {
   }) async {
     _ensureExportActive(isCurrent);
     final path = localPath;
-    if (!readable || path == null || !content.overridesChapters) {
-      throw StateError(tr('导出带书签的 PDF 需要本机文件和已经核对的目录。'));
+    final fields = nativeFields(content);
+    if (!readable ||
+        path == null ||
+        (!content.overridesChapters && fields.isEmpty)) {
+      throw StateError(tr('导出需要本机文件和已核对的目录或可写资料。'));
     }
     final chapters = _resolvedChapters(content);
-    if (chapters.any((chapter) => chapter.parentId != null)) {
-      throw FormatException(tr('批量导出使用平面书签，请先在单卷整理器核对目录层级。'));
-    }
     const prefix = 'pdf-sha256:';
     final fingerprint = document.fingerprint;
     String digest;
@@ -577,74 +616,111 @@ class EditorialSession {
       source: path,
       sha256: digest,
       pageCount: document.pageCount,
-      chapters: [
-        for (final chapter in chapters)
-          {'title': chapter.displayTitle, 'page': chapter.pageIndex},
-      ],
+      fields: fields,
+      chapters: !content.overridesChapters
+          ? null
+          : [
+              for (final chapter in chapters)
+                {
+                  'id': chapter.id,
+                  'parent': ?chapter.parentId,
+                  'title': chapter.displayTitle,
+                  'page': chapter.pageIndex,
+                },
+            ],
     );
   }
 
   Future<({StagedComicCopy copy, List<EpubChapterAnchor> anchors})>
   _stageEpubCopy(EditorialContent content, {bool Function()? isCurrent}) async {
     _ensureExportActive(isCurrent);
-    if (isReflowableEpub) {
-      throw StateError(tr('文字 EPUB 的目录按正文位置定位，暂不支持按漫画页码重写目录。'));
-    }
     final path = localPath;
-    if (!readable || path == null || !content.overridesChapters) {
-      throw StateError(tr('导出带原生目录的 EPUB 需要本机文件和已经核对的目录。'));
+    final fields = nativeFields(content);
+    if (!readable ||
+        path == null ||
+        (!content.overridesChapters && fields.isEmpty)) {
+      throw StateError(tr('导出需要本机文件和已核对的目录或可写资料。'));
     }
-    final reviewed = _resolvedChapters(content);
-    if (reviewed.any((chapter) => chapter.parentId != null)) {
-      throw FormatException(tr('批量导出使用平面目录，请先核对目录层级。'));
-    }
-    final chapters = [
-      for (final chapter in reviewed)
-        ComicChapter(title: chapter.displayTitle, pageIndex: chapter.pageIndex),
-    ];
-    Future<EpubComicDocument> reopen(String local) async =>
-        EpubComicDocument.openSource(
-          await LocalFileDataSource.open(local),
-          id: id,
-          pageMap: document.documentPages,
-          expectedFingerprint: document.fingerprint,
-        );
+    final chapters = !content.overridesChapters
+        ? null
+        : [
+            for (final c in _resolvedChapters(content))
+              ComicChapter(
+                id: c.id,
+                parentId: c.parentId,
+                title: c.displayTitle,
+                pageIndex: c.pageIndex,
+                fragment: c.fragment,
+              ),
+          ];
     final before = await File(path).stat();
-    final original = await reopen(path);
-    final plan = await (() async {
-      try {
-        return await original.planNavigation(chapters);
-      } finally {
-        await original.close();
-      }
-    })();
-    final digest = await native.fileDigest(path);
-    final after = await File(path).stat();
-    if (before.size != after.size ||
-        before.modified != after.modified ||
-        before.changed != after.changed) {
-      throw StateError(tr('EPUB 在核验期间变化，未导出。'));
-    }
-    _ensureExportActive(isCurrent);
-    final staged = await native.stageEPUB(
-      source: path,
-      sha256: digest,
-      updates: plan.updates,
+    final original = await EpubDocument.openSource(
+      await LocalFileDataSource.open(path),
+      id: id,
+      pageMap: document.documentPages,
+      expectedFingerprint: document.fingerprint,
     );
     try {
-      final exported = await reopen(staged.path);
-      try {
-        if (exported.pageCount != document.pageCount ||
-            !exported.hasMatchingNativeNavigation(chapters)) {
-          throw StateError(tr('新 EPUB 的页序或原生目录回读不一致。'));
-        }
-      } finally {
-        await exported.close();
+      final plan = switch (original) {
+        EpubTextDocument() => await original.planNavigation(
+          chapters,
+          metadata: fields,
+        ),
+        EpubComicDocument() => await original.planNavigation(
+          chapters,
+          metadata: fields,
+        ),
+        _ => throw StateError(tr('无法核对 EPUB 格式。')),
+      };
+      final digest = await native.fileDigest(path);
+      final after = await File(path).stat();
+      if (before.size != after.size ||
+          before.modified != after.modified ||
+          before.changed != after.changed) {
+        throw StateError(tr('EPUB 在核验期间变化，未导出。'));
       }
-      return (copy: staged, anchors: plan.anchors);
-    } catch (_) {
-      await native.discard(staged);
-      rethrow;
+      _ensureExportActive(isCurrent);
+      final staged = await native.stageEPUB(
+        source: path,
+        sha256: digest,
+        updates: plan.updates,
+      );
+      try {
+        final exported = await EpubDocument.openSource(
+          await LocalFileDataSource.open(staged.path),
+          id: id,
+          pageMap: document.documentPages,
+          expectedFingerprint: isReflowableEpub ? null : document.fingerprint,
+        );
+        try {
+          final matches = switch ((original, exported)) {
+            (final EpubTextDocument text, final EpubTextDocument copy) =>
+              await text.matchesNavigationCopy(
+                copy,
+                chapters,
+                metadata: fields,
+                anchors: plan.anchors,
+              ),
+            (EpubComicDocument(), final EpubComicDocument copy) =>
+              copy.pageCount == document.pageCount &&
+                  copy.hasMatchingNativeNavigation(
+                    chapters,
+                    metadata: fields,
+                    anchors: plan.anchors,
+                  ),
+            _ => false,
+          };
+          if (!matches) throw StateError(tr('新 EPUB 的资料、页序或目录回读不一致。'));
+        } finally {
+          await exported.close();
+        }
+        return (copy: staged, anchors: plan.anchors);
+      } catch (_) {
+        await native.discard(staged);
+        rethrow;
+      }
+    } finally {
+      await original.close();
     }
   }
 
@@ -657,12 +733,12 @@ class EditorialSession {
         path == null) {
       throw StateError(tr('此格式或来源目前只提供库内编辑与 JSON 侧车，不会覆盖远端原件。'));
     }
-    final chapters = _resolvedChapters(snapshot.content);
-    if (chapters.any((c) => c.parentId != null)) {
-      throw FormatException(
-        tr('ComicInfo Bookmark 不能保留章节层级；请导出完整 JSON，或显式整理为平面目录。'),
-      );
-    }
+    // A ComicInfo page accepts just one bookmark. Its matching v1 companion
+    // carries the full tree, including multiple entries on the same page.
+    final occupied = <int>{};
+    final chapters = _resolvedChapters(
+      snapshot.content,
+    ).where((chapter) => occupied.add(chapter.pageIndex)).toList();
     // Pin the source again; a different replica must not receive this edit.
     final original = await CbzDocument.open(
       path,
@@ -835,7 +911,8 @@ Map<EditorialField, String?> documentEditorialFields(ComicDocument document) {
   final info = document.embeddedComicInfo;
   return {
     ...comicInfoFields(info),
-    if (document is ComicPresentation &&
+    if (info?.readingDirection == null &&
+        document is ComicPresentation &&
         (document.prefersRightToLeft || info?.isManga == true))
       EditorialField.readingDirection: document.prefersRightToLeft
           ? 'rightToLeft'
@@ -852,6 +929,17 @@ String? _comicInfoComparableValue(String? value) {
 Map<EditorialField, String?> comicInfoFields(ComicInfo? info) => {
   if (info != null) ...{
     EditorialField.seriesTitle: info.series,
+    EditorialField.translator: info.translator,
+    EditorialField.imprint: info.imprint,
+    EditorialField.genres: info.genres,
+    EditorialField.tags: info.tags,
+    EditorialField.issue: info.issue,
+    EditorialField.comicInfoVolume: info.comicInfoVolume,
+    if (info.readingDirection != null)
+      EditorialField.readingDirection: info.readingDirection,
+    for (final item in mangaTagFields.entries)
+      if (info.extraMetadata.containsKey(item.value))
+        item.key: info.extraMetadata[item.value],
     EditorialField.originalTitle: info.originalTitle,
     EditorialField.writer: info.writer,
     EditorialField.penciller: info.penciller,
@@ -860,7 +948,8 @@ Map<EditorialField, String?> comicInfoFields(ComicInfo? info) => {
     EditorialField.edition: info.edition,
     EditorialField.publisher: info.publisher,
     EditorialField.releaseDate: editorialDate(info.releaseDate),
-    if (const {'ja', 'jpn', 'ja-JP'}.contains(info.originalLanguageIso))
+    if (const {'ja', 'jpn', 'ja-JP'}.contains(info.originalLanguageIso) ||
+        (info.mangaTag?['metadata'] is Map && info.originalReleaseDate != null))
       EditorialField.japaneseReleaseDate: editorialDate(
         info.originalReleaseDate,
       ),
@@ -1021,7 +1110,12 @@ Map<String, String?> comicInfoWriteFields(Map<EditorialField, String?> values) {
     EditorialField.seriesTitle: 'Series',
     EditorialField.writer: 'Writer',
     EditorialField.penciller: 'Penciller',
-    EditorialField.number: 'Number',
+    EditorialField.issue: 'Number',
+    EditorialField.comicInfoVolume: 'Volume',
+    EditorialField.translator: 'Translator',
+    EditorialField.imprint: 'Imprint',
+    EditorialField.genres: 'Genre',
+    EditorialField.tags: 'Tags',
     EditorialField.publisher: 'Publisher',
     EditorialField.summary: 'Summary',
     EditorialField.isbn: 'GTIN',

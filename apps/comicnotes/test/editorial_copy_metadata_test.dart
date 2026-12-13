@@ -76,6 +76,92 @@ void main() {
   }
 
   test(
+    'MangaTag v1 preserves a reviewed tree, history, clears and separate numbers',
+    () async {
+      final f = await exportFixture(
+        initial: {..._originalFields, 'Number': '27', 'Volume': '2'},
+      );
+      final original = f.session;
+      final page = original.document.pageAt(1);
+      original.setField(EditorialField.publisher, 'Reviewed');
+      original.setField(EditorialField.issue, '27a');
+      original.setField(EditorialField.number, '3');
+      original.setField(EditorialField.translator, 'Translator');
+      original.setField(EditorialField.comicInfoVolume, '4');
+      original.replaceChapters([
+        EditorialChapter(
+          id: 'parent',
+          title: 'Arc',
+          pageIndex: 1,
+          pageId: page.id.value,
+        ),
+        EditorialChapter(
+          id: 'child',
+          title: 'Part',
+          number: '03',
+          parentId: 'parent',
+          pageIndex: 1,
+          pageId: page.id.value,
+        ),
+      ]);
+      final text = await original.mangaTagJSON();
+      final raw = jsonDecode(text) as Map<String, dynamic>;
+      expect(raw['metadata'], containsPair('publisher', 'Reviewed'));
+      expect(raw['metadata'], containsPair('issue', '27a'));
+      expect(raw['metadata'], containsPair('volume', '3'));
+      expect(raw['metadata'], containsPair('comicinfo_series_volume', '4'));
+      expect(raw['metadata'], containsPair('translator', 'Translator'));
+      expect(raw['metadata'], containsPair('direction', 'rtl'));
+      expect(raw['ids'], hasLength(3));
+      expect(raw['chapters'][1]['parent_id'], 'parent');
+      expect(raw['chapters'][1]['title'], 'Part');
+      expect(raw['chapters'][1]['number'], '03');
+      final opened = withMangaTagSidecar(
+        original.document,
+        text,
+        format: 'cbz',
+        fileSha256: raw['sha256'],
+      );
+      final roundtrip = EditorialSession(
+        catalog: original.catalog,
+        document: opened,
+        native: f.native,
+        localPath: f.source.path,
+      );
+      expect(roundtrip.history.current.chapters.last.parentId, 'parent');
+      expect(roundtrip.history.current.chapters.last.displayTitle, '03 · Part');
+      expect(roundtrip.displayedFields[EditorialField.publisher], 'Reviewed');
+      roundtrip.setField(EditorialField.publisher, null);
+      final cleared = jsonDecode(await roundtrip.mangaTagJSON());
+      expect(cleared['metadata']['publisher'], '');
+      expect(cleared['history']['publisher'].last['value'], 'Reviewed');
+      expect(cleared['ids'], raw['ids']);
+      expect(cleared['chapters'][1]['parent_id'], 'parent');
+      expect(comicInfoWriteFields(original.history.current.metadata), {
+        'Publisher': 'Reviewed',
+        'Number': '27a',
+        'Volume': '4',
+        'Translator': 'Translator',
+      });
+      expect(comicInfoWriteFields({EditorialField.number: '6'}), isEmpty);
+    },
+  );
+
+  test(
+    'metadata-only sidecar does not clear a native table of contents',
+    () async {
+      final f = await exportFixture();
+      f.session.setField(EditorialField.publisher, 'Manual');
+      expect(
+        jsonDecode(await f.session.mangaTagJSON()).containsKey('chapters'),
+        isFalse,
+      );
+      f.session.replaceChapters([]);
+      expect(jsonDecode(await f.session.mangaTagJSON())['chapters'], isEmpty);
+    },
+  );
+
+  test(
     'writes the MangaTag beside the original and protects both files',
     () async {
       final fixture = await exportFixture(managedCopy: true);

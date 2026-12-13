@@ -65,12 +65,17 @@ enum CBZWriterMain {
                 FileHandle.standardOutput.write(Data("{\"published\":true}\n".utf8))
                 return
             }
-            let report = try CBZCopyWriter.write(
-                source: source,
-                destination: URL(fileURLWithPath: CommandLine.arguments[2]),
-                fields: fields, chapters: chapters, pageCount: count,
-                cancelled: cancelled
-            )
+            let report: CBZCopyWriter.Report
+            if let updates = raw["epub"] as? [String: String] {
+                report = try CBZCopyWriter.writeEPUB(
+                    source: source, destination: destination,
+                    updates: updates.mapValues { Data($0.utf8) }, cancelled: cancelled)
+            } else {
+                report = try CBZCopyWriter.write(
+                    source: source, destination: destination,
+                    fields: fields, chapters: chapters, pageCount: count,
+                    cancelled: cancelled)
+            }
             let result: [String: Any] = [
                 "sourceBytes": report.sourceBytes, "outputBytes": report.outputBytes,
                 "entries": report.entries, "preservedPrefixBytes": report.preservedPrefixBytes

@@ -128,20 +128,33 @@ class NativeEditorial {
     required String source,
     required String sha256,
     required int pageCount,
-    required List<Map<String, Object?>> chapters,
+    Map<String, String?> fields = const {},
+    List<Map<String, Object?>>? chapters,
   }) {
     _path(source);
+    const supported = {
+      'title',
+      'author',
+      'description',
+      'tags',
+      'publisher',
+      'language',
+    };
     if (pageCount <= 0 ||
         pageCount > 1000000 ||
-        chapters.length > 4096 ||
+        (chapters?.length ?? 0) > 4096 ||
+        (chapters == null && fields.isEmpty) ||
+        !supported.containsAll(fields.keys) ||
+        fields.values.any((value) => (value?.length ?? 0) > 16384) ||
         !RegExp(r'^[0-9a-f]{64}$').hasMatch(sha256)) {
-      throw FormatException(tr('PDF 页数、摘要或章节数量无效。'));
+      throw FormatException(tr('PDF 页数、摘要、资料或章节无效。'));
     }
     return _stage('stagePDF', {
       'source': source,
       'sha256': sha256,
       'pageCount': pageCount,
-      'chapters': chapters,
+      if (fields.isNotEmpty) 'fields': fields,
+      if (chapters != null) 'chapters': chapters,
     });
   }
 
@@ -151,8 +164,13 @@ class NativeEditorial {
     required Map<String, Uint8List> updates,
   }) {
     _path(source);
+    // A distinct anchor document for every chapter plus OPF, Nav and NCX.
+    // Bound the channel payload to the same limits as writeEPUB in Swift.
     if (updates.isEmpty ||
-        updates.length > 4096 ||
+        updates.length > 4099 ||
+        updates.values.any((bytes) => bytes.length > 8 * 1024 * 1024) ||
+        updates.values.fold<int>(0, (n, bytes) => n + bytes.length) >
+            16 * 1024 * 1024 ||
         !RegExp(r'^[0-9a-f]{64}$').hasMatch(sha256)) {
       throw FormatException(tr('EPUB 目录或文件摘要无效。'));
     }
