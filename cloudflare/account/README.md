@@ -74,3 +74,15 @@ flutter test --no-pub tool/cloud_account_live_test.dart
 - `POST /v1/register`、`POST /v1/login` 建立会话。会话管理、进度和邮箱绑定使用 Bearer 认证。`GET /v1/session` 验证会话，`POST /v1/logout` 撤销本机会话，`POST /v1/delete` 需要密码。请求体仅接受 JSON。
 - `GET /v1/progress` 返回有序的 `rows` 和下一页游标 `next`。用 `?after=<id>` 继续，直到 `next` 为 null。`POST /v1/progress` 仅接收 `rows`。每行仅含按账号限定的版本摘要 `id`、从 0 开始的 `page`、布尔值 `completed` 与 UTC 微秒时间戳 `updated`。每批最多 500 条、96 KiB，每账号上限 20,000 条，按时间、读完状态、页码依次比较。服务端可以读取这四个字段。
 - 客户端先完整拉取并校验，再合并已有且能唯一匹配的本地版本，仅上传有差异的进度。不同分页独立提交，中断后重试可收敛。隐私状态不可读时停止合并和上传。作品从书库移除或改为私密不会删除已同步的云端行。
+
+### 维护者本机一键邀请
+
+一键签发只给配置了专用签发密钥的维护者使用。仅新配置
+`LOCAL_INVITE_KEY` 后才生效，不需要改动或读取 `INVITE_HASHES`，没有新增公网管理入口。
+密钥应为独立的 32 字节随机值（64 位小写十六进制），不要复用 Token 或邮件密钥。
+维护者本机把同一密钥保存为仅自己可读写的
+`~/.config/manjian/local-invite-signing-key`（权限 0600）。
+在已验证账户 Worker 版本以及对应密钥生效后，执行
+`node copy-local-invite.mjs` 会把邀请文案复制到 macOS 剪贴板，不显示原码。
+在 Worker 中撤下该专用密钥可让尚未使用的本机签发码失效，不修改旧式邀请码。
+签发码今天起 14 个日历日内到期（UTC），同一码不因再次签发而提前失效。
