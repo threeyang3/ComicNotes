@@ -30,6 +30,29 @@ const _other = (
 
 class _Account extends ChangeNotifier implements CloudAccount {
   @override
+  bool libraryAvailable = false;
+  @override
+  bool autoLibrary = false;
+  @override
+  String? libraryUsage;
+  @override
+  DateTime? lastLibrarySync;
+  @override
+  Future<void> setAutoLibrary(
+    bool enabled, {
+    bool useLocalSettings = false,
+  }) async {
+    autoLibrary = enabled;
+    notifyListeners();
+  }
+
+  final libraryCalls = <bool>[];
+  @override
+  Future<void> syncLibrary({required bool useLocalSettings}) async {
+    libraryCalls.add(useLocalSettings);
+  }
+
+  @override
   CloudSyncReport? syncReport;
   @override
   String? username;
@@ -238,6 +261,34 @@ extension on WidgetTester {
 }
 
 void main() {
+  testWidgets(
+    'library data requires a separate confirmation and preference choice',
+    (tester) async {
+      final account = _Account()
+        ..username = 'reader_1'
+        ..libraryAvailable = true;
+      addTearDown(account.dispose);
+      final closed = showCloudAccountPanel(await _home(tester), account);
+      await tester.pumpAndSettle();
+      await tester.tapLabel('同步书库与个人资料…');
+      expect(find.textContaining('在线收藏与历史'), findsOneWidget);
+      expect(account.autoLibrary, isFalse);
+      await tester.tapLabel('自动同步书库与个人资料');
+      expect(account.autoLibrary, isTrue);
+      expect(account.autoSync, isFalse);
+      await tester.tapLabel('返回');
+      expect(account.libraryCalls, isEmpty);
+      await tester.tapLabel('同步书库与个人资料…');
+      await tester.tapLabel('改用本机偏好…');
+      await tester.tapLabel('合并并上传本机偏好');
+      expect(account.libraryCalls, [true]);
+      await tester.tapLabel('同步书库与个人资料…');
+      await tester.tapLabel('合并并采用云端偏好');
+      expect(account.libraryCalls, [true, false]);
+      await tester.tapLabel('关闭');
+      await closed;
+    },
+  );
   for (final retry in [true, false]) {
     testWidgets(
       'interrupted restore protects the saved session (retry = $retry)',

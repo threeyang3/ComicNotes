@@ -4,6 +4,8 @@ import 'dart:convert';
 import 'package:comicnotes/features/manjian_cloud/cloud_account.dart';
 import 'package:comicnotes/features/manjian_cloud/cloud_api.dart';
 import 'package:comicnotes/features/manjian_cloud/cloud_progress.dart';
+import 'package:comicnotes/features/manjian_cloud/cloud_library.dart';
+import 'package:comicnotes/features/sync/epub_study_sync_data.dart';
 import 'package:comicnotes/features/privacy/private_library_store.dart';
 import 'package:flutter_test/flutter_test.dart';
 
@@ -203,6 +205,39 @@ class _Locked extends MemoryLogin {
   }
 }
 
+class _Snapshots extends Fake implements CloudLibrary {
+  @override
+  int snapshotBytes = 0;
+  @override
+  int coverBytes = 0;
+  @override
+  EpubStudySyncData? get study => null;
+  @override
+  String? get syncedSettings => 'baseline';
+  final calls = <String?>[];
+  @override
+  Future<void> exchange(
+    CloudApi api,
+    String token, {
+    required bool useLocalSettings,
+    required bool Function() active,
+    String? previousSettings,
+  }) async {
+    if (!active()) throw StateError("Inactive session");
+    calls.add(previousSettings);
+  }
+}
+
+class _ReadyAccount extends CloudAccount {
+  _ReadyAccount({
+    required super.api,
+    required super.progress,
+    required super.credentials,
+  });
+  @override
+  bool get libraryAvailable => true;
+}
+
 class _Many extends Fake implements CloudProgressStore {
   @override
   final privacy = PrivateLibraryStore();
@@ -238,6 +273,110 @@ void main() {
     addTearDown(account.dispose);
     return account;
   }
+
+  _ReadyAccount ready(_Snapshots snapshots) {
+    final account = _ReadyAccount(
+      api: api,
+      progress: library,
+      credentials: credentials,
+    )..library = snapshots;
+    addTearDown(account.dispose);
+    return account;
+  }
+
+  testWidgets('previous scope never opts in to new source metadata', (
+    tester,
+  ) async {
+    final snapshots = _Snapshots();
+    final one = ready(snapshots);
+    await one.signIn('reader', 'sample-password');
+    credentials.entries.updateAll(
+      (_, _) => jsonEncode({
+        'token': _session.token,
+        'autoSync': false,
+        'autoLibrary': true,
+      }),
+    );
+    final next = ready(snapshots);
+    await next.restore();
+    await tester.pump(const Duration(minutes: 20));
+    expect(next.signedIn, isTrue);
+    expect(next.autoLibrary, isFalse);
+    expect(snapshots.calls, isEmpty);
+  });
+
+  testWidgets(
+    'library consent survives restart independently and stops on sign out',
+    (tester) async {
+      final snapshots = _Snapshots();
+      final one = ready(snapshots);
+      await one.signIn('reader', 'sample-password');
+      expect(one.autoLibrary, isFalse);
+      await one.setAutoLibrary(true);
+      expect(one.autoSync, isFalse);
+      expect(snapshots.calls, [null]);
+      one.setPollingPaused(true);
+      final two = ready(snapshots);
+      await two.restore();
+      expect(two.autoLibrary, isTrue);
+      await tester.pump(const Duration(seconds: 6));
+      expect(snapshots.calls, [null, 'baseline']);
+      two.localLibraryChanged();
+      two.localLibraryChanged();
+      await tester.pump(const Duration(seconds: 119));
+      expect(snapshots.calls, hasLength(2));
+      await tester.pump(const Duration(seconds: 2));
+      expect(snapshots.calls, hasLength(3));
+      two.setPollingPaused(true);
+      await tester.pump(const Duration(minutes: 16));
+      expect(snapshots.calls, hasLength(3));
+      two.setPollingPaused(false);
+      await tester.pump(const Duration(seconds: 6));
+      expect(snapshots.calls, hasLength(4));
+      await tester.pump(const Duration(minutes: 15));
+      expect(snapshots.calls, hasLength(5));
+      expect(api.reads, 0);
+      await two.signOut();
+      await tester.pump(const Duration(minutes: 20));
+      expect(snapshots.calls, hasLength(5));
+      expect(two.autoLibrary, isFalse);
+    },
+  );
+
+  testWidgets(
+    'old progress consent never enables library and toggles remain independent',
+    (tester) async {
+      final snapshots = _Snapshots();
+      final account = ready(snapshots);
+      await account.signIn('reader', 'sample-password');
+      await account.setAutoSync(true);
+      await tester.pump(const Duration(minutes: 16));
+      expect(snapshots.calls, isEmpty);
+      await account.setAutoLibrary(true);
+      await account.setAutoSync(false);
+      expect(
+        jsonDecode(credentials.entries.values.single)['autoLibrary'],
+        isTrue,
+      );
+      await account.setAutoLibrary(false);
+      expect(
+        jsonDecode(credentials.entries.values.single)['autoLibrary'],
+        isNull,
+      );
+      await tester.pump(const Duration(minutes: 16));
+      expect(snapshots.calls, hasLength(1));
+    },
+  );
+
+  test('library consent must be saved before any exchange', () async {
+    credentials = _Locked();
+    final snapshots = _Snapshots();
+    final account = ready(snapshots);
+    await account.signIn('reader', 'sample-password');
+    await account.setAutoLibrary(true);
+    expect(account.autoLibrary, isFalse);
+    expect(snapshots.calls, isEmpty);
+  });
 
   Future<void> savedLogin({bool auto = true}) async {
     await model().signIn('reader', 'sample-password');

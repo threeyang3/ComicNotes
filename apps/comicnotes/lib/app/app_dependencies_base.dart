@@ -1,3 +1,5 @@
+import '../features/sync/organization_cover_assets.dart';
+import '../features/manjian_cloud/cloud_library.dart';
 import '../features/discovery/comic_discovery.dart';
 import '../features/reading_stats/reading_statistics_store.dart';
 import '../features/reviews/personal_review_store.dart';
@@ -366,8 +368,13 @@ Future<AppDependencies> openAppDependencies({
   nutstoreSync.attachPrivateLibrary(privateLibrary);
   icloudDriveSync?.attachPrivateLibrary(privateLibrary);
 
-  if (icloudDriveSync != null || portableArchive != null) {
-    annotationStore.onChanged = scheduleSync;
+  if (icloudDriveSync != null ||
+      portableArchive != null ||
+      manjianAccount != null) {
+    annotationStore.onChanged = () {
+      scheduleSync();
+      manjianAccount?.localLibraryChanged();
+    };
   }
   if (portableArchive != null) {
     catalog.chapterDirectoryChanges.listen(
@@ -383,6 +390,7 @@ Future<AppDependencies> openAppDependencies({
   };
   catalog.onLocalLibraryChanged = () {
     libraryChanged?.call();
+    manjianAccount?.localLibraryChanged();
     scheduleSync();
   };
   void protectLegacySync() => readingProgressSync.setNutstoreActive(
@@ -616,6 +624,34 @@ Future<AppDependencies> openAppDependencies({
     database: database,
     defaultSplitWide: iPhone,
   );
+  if (manjianAccount != null) {
+    for (final source in <Listenable>[
+      readingStatistics,
+      personalReviews,
+      appPreferences,
+      readerPreferences,
+    ]) {
+      source.addListener(manjianAccount.localLibraryChanged);
+    }
+    readerPreferences.epub.addListener(manjianAccount.localLibraryChanged);
+    accounts.addListener(manjianAccount.localLibraryChanged);
+    catalog.chapterDirectoryChanges.listen(
+      (_) => manjianAccount.localLibraryChanged(),
+    );
+    manjianAccount.library = CloudLibrary(
+      accounts: accounts.accounts.records,
+      registry: sources,
+      refreshSources: accounts.cloud.runtimeChanged,
+      catalog: catalog,
+      privacy: privateLibrary,
+      notes: notesSync,
+      personal: personalData,
+      reader: readerPreferences,
+      app: appPreferences,
+      covers: OrganizationCoverAssets(directory),
+      webPath: p.join(directory.path, 'web-comics.sqlite'),
+    );
+  }
   Future<void> dispatchAgentLink(Uri uri) async {
     if (!agentLinks.hasListener) {
       throw const AgentToolException(

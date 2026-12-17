@@ -85,7 +85,7 @@ async function setup(t, codes, bindings = {}) {
   }
   // Age only send history in the test's temporary SQLite database.
   const expireCooldown = () => db.exec('UPDATE email_sends SET sent_at=sent_at-61000');
-  return { request, requestCode, expireCooldown };
+  return { request, requestCode, expireCooldown, db };
 }
 
 test('one-use invites, normalized sign-in, scoped sessions, progress and deletion', async t => {
@@ -255,4 +255,54 @@ test('email registration redeems only the matching, unused invite', async t => {
   const other = { ...identity, username: 'reader_2' };
   await request('register', 403, { ...other, invite: first });
   await request('register', 201, { ...other, invite: second });
+});
+
+test('library snapshots isolate users, reject stale writes and cascade on deletion', async t => {
+  const a = invite(), b = invite();
+  const { request, db } = await setup(t, { [hash(a)]: Date.now()+60000, [hash(b)]: Date.now()+60000 });
+  const first = await request('register', 201, { ...identity, invite:a });
+  const second = await request('register', 201, { ...identity, username:'other', invite:b });
+  const empty = { revision:0, payload:'' };
+  await request('library', 401);
+  assert.deepEqual(await request('library', 200, undefined, first.token), empty);
+  const payload = (await import('node:zlib')).gzipSync('{"version":1}').toString('base64');
+  const body = { revision:0, payload };
+  await request('library',400,{...body,accountId:second.accountId},first.token);
+  await request('library',400,{...body,payload:'invalid'},first.token);
+  assert.deepEqual(await request('library',200,body,first.token),{revision:1});
+  assert.equal((await request('library',409,body,first.token)).error,'libraryConflict');
+  assert.deepEqual(await request('library',200,undefined,second.token),empty);
+  assert.deepEqual(await request('library',200,undefined,first.token),{revision:1,payload});
+  await request('library',409,{revision:1,payload:'H4sI'+'A'.repeat(4194304)},first.token);
+  const full = 'H4sI' + 'A'.repeat(4194300);
+  await request('library', 401, body);
+  await request('library', 413, { revision: 1, payload: full + 'A'.repeat(200) }, first.token);
+  await request('library', 200, { revision: 1, payload: full }, first.token);
+  assert.equal((await request('library', 200, undefined, first.token)).payload, full);
+  const image = Buffer.from('cover');
+  const digest = createHash('sha256').update(image).digest('hex');
+  const read = { revision: 2, digest };
+  const put = { ...read, image: image.toString('base64') };
+  await request('covers', 401, put);
+  await request('covers', 400, { ...put, digest: '0'.repeat(64) }, first.token);
+  await request('covers', 200, put, first.token);
+  await request('covers', 409, { revision: 1, keep: [] }, first.token);
+  assert.deepEqual(await request('covers', 200, { revision: 2, keep: [digest] }, first.token), { stored: [digest], used: image.length });
+  assert.equal((await request('covers', 200, read, first.token)).image, put.image);
+  await request('library', 200, body, second.token);
+  assert.equal((await request('covers', 200, { ...read, revision: 1 }, second.token)).image, null);
+  await request('covers', 200, { revision: 2, keep: [] }, first.token);
+  assert.equal((await request('covers', 200, read, first.token)).image, null);
+  // Exercise the account quota with fixture blobs, without uploading files.
+  await db.exec(`WITH RECURSIVE idx(n) AS (VALUES(1) UNION ALL SELECT n+1 FROM idx WHERE n<24)
+    INSERT INTO library_covers SELECT ?,printf('%064x', n),zeroblob(1048576) FROM idx`, first.accountId);
+  assert.deepEqual(await request('covers', 409, put, first.token), { error: 'coverCapacity' });
+  assert.deepEqual(await request('library', 200, {revision:2,payload}, first.token), {revision:3});
+  assert.equal((await db.exec('SELECT part FROM library_parts')).length, 0);
+  await request('delete', 200, { password }, second.token);
+  await request('delete', 200, { password }, first.token);
+  assert.equal((await db.exec('SELECT digest FROM library_covers')).length, 0);
+  assert.equal((await db.exec('SELECT part FROM library_parts')).length, 0);
+  assert.equal((await db.exec('SELECT revision FROM library_snapshots')).length, 0);
+  await request('library',401,undefined,first.token);
 });

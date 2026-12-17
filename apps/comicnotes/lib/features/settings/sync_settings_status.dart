@@ -18,7 +18,10 @@ SettingsStatus manjianAccountStatus(CloudAccount model) {
         when model.error != null ||
             model.syncReport?.phase == CloudSyncPhase.failed =>
       (tr('同步需查看'), SettingsStatusTone.caution),
-    true => (model.autoSync ? tr('自动同步') : tr('手动同步'), SettingsStatusTone.good),
+    true => (
+      (model.autoSync || model.autoLibrary) ? tr('自动同步') : tr('手动同步'),
+      SettingsStatusTone.good,
+    ),
   };
   return SettingsStatus(
     label: model.signedIn ? tr('已登录') : null,

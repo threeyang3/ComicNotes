@@ -67,10 +67,23 @@ flutter test --no-pub tool/cloud_account_live_test.dart
 
 ## 存储和同步协议
 
-- 同一个 [SQLite Durable Object](https://developers.cloudflare.com/durable-objects/api/sqlite-storage-api/) 处理邀请核销、账号、会话和进度。小规模邀请制部署选择单一实例以简化唯一性及原子操作。扩大规模前需复核单实例吞吐、CPU、存储和费用。
+- 同一个 [SQLite Durable Object](https://developers.cloudflare.com/durable-objects/api/sqlite-storage-api/) 处理邀请核销、账号、会话、进度与书库快照。小规模邀请制部署选择单一实例以简化唯一性及原子操作。扩大规模前需复核单实例吞吐、CPU、存储和费用。
 - 用户名为 3 到 32 位 ASCII 字母、数字、下划线或连字符，首位为字母或数字，统一存为小写。密码通过 HTTPS 提交，服务端做 NFC 规范化，使用 scrypt（N=16384、r=8、p=5）和 16 字节随机盐，仅保存校验值与盐。未绑定邮箱的账号无法自助找回密码。
-- 设备仅把 32 字节随机会话令牌及自动同步选择放入系统凭据库。服务端只存令牌摘要，有效期 30 天，一个账号最多保留 12 个会话。服务端会话过期即拒绝访问，新建会话时清理过期记录。注销账号会级联删除活跃数据库内的会话和进度，已核销邀请码保持失效。Cloudflare 的恢复历史由平台策略管理。
+- 设备仅把 32 字节随机会话令牌、自动同步选择及用于判断偏好变化的摘要放入系统凭据库。服务端只存令牌摘要，有效期 30 天，一个账号最多保留 12 个会话。服务端会话过期即拒绝访问，新建会话时清理过期记录。注销账号会级联删除活跃数据库内的会话、进度和书库快照，已核销邀请码保持失效。Cloudflare 的恢复历史由平台策略管理。
 - Worker 使用[限流绑定](https://developers.cloudflare.com/workers/runtime-apis/bindings/rate-limit/)，身份请求与进度请求分开计数。连续输错密码还会触发账号冷却。不要在网关、调试输出或错误报告中记录请求体、Authorization 或原始返回值。
 - `POST /v1/register`、`POST /v1/login` 建立会话。会话管理、进度和邮箱绑定使用 Bearer 认证。`GET /v1/session` 验证会话，`POST /v1/logout` 撤销本机会话，`POST /v1/delete` 需要密码。请求体仅接受 JSON。
 - `GET /v1/progress` 返回有序的 `rows` 和下一页游标 `next`。用 `?after=<id>` 继续，直到 `next` 为 null。`POST /v1/progress` 仅接收 `rows`。每行仅含按账号限定的版本摘要 `id`、从 0 开始的 `page`、布尔值 `completed` 与 UTC 微秒时间戳 `updated`。每批最多 500 条、96 KiB，每账号上限 20,000 条，按时间、读完状态、页码依次比较。服务端可以读取这四个字段。
 - 客户端先完整拉取并校验，再合并已有且能唯一匹配的本地版本，仅上传有差异的进度。不同分页独立提交，中断后重试可收敛。隐私状态不可读时停止合并和上传。作品从书库移除或改为私密不会删除已同步的云端行。
+
+## 书库同步与免费额度估算
+
+手动确认或单独开启资料自动同步后，客户端以 Bearer 会话访问 `GET /v1/library`，合并后如内容变化再向同一路径 POST `{revision,payload}`。每账号只存最新一版。版本不符返回 409，客户端需重新拉取合并。payload 为 gzip 后的 Base64，最多 4 MiB 文本（压缩后 3 MiB，分成至多四行，事务内更新），客户端原始 JSON 上限 16 MiB。服务端检查编码外形，内容由客户端解压校验。数据库超过 700 MB 时拒绝新的快照写入，为进度和账号操作留空间。保护线无法限制其他业务的用量。
+
+新版支持读取 v1 快照，上传 v2 后旧版客户端会停止资料合并。自动同步选择绑定资料范围版本。v2 新增词条、人工纠正、章节、链接、受支持来源的账号配置与文件引用，不含隐私空间配置或笔记图片。
+
+`POST /v1/covers` 在同一账号及书库版本下校验封面清单、读写二进制封面。按 SHA-256 去重，提交完整清单时回收不再引用的封面，账号删除时级联清理。单张 1 MiB，每账号 512 张、24 MiB，数据库达到 480 MB 时拒绝新增封面。容量按实际占用共享，不能承诺每人同时用满。没有新增 D1、R2 或百度网盘后端。
+
+按 [Workers 免费限制](https://developers.cloudflare.com/workers/platform/limits/)、[Durable Objects 定价](https://developers.cloudflare.com/durable-objects/platform/pricing/)和[单实例限制](https://developers.cloudflare.com/durable-objects/platform/limits/)估算，Workers 和 DO 各有每日 10 万次请求，DO 每日 13000 GB-s、SQLite 每日读 500 万行、写 10 万行，账号共 5 GB，当前单实例上限 1 GB。免费额度共享，触顶可能中断服务。维持邀请制，扩容前核对实际套餐、用量及最新限制。
+
+- 预留一半读额度。按每位日活用户每天拉取进度 20 次、每次 300 行估算，250 万 ÷ 6000 约为 417 人。若每天拉取 100 次，约为 83 人。尚未扣除会话、索引和其他查询，不能作为承诺容量。
+- 以全库 480 MB 封面保护线估算，若平均每人压缩快照 256 KiB、封面共 2 MiB，计入 Base64 后约容纳 196 个账号。若每人同时用满 3 MiB 快照和 24 MiB 封面，则约 16 个账号。两者都未扣除进度、数据库页、索引与其他数据。建议在数据库到达 350 MB 前复核实际增长和迁移方案。不要将用户资料自动转存至私人网盘。

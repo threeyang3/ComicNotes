@@ -64,6 +64,9 @@ class CloudApi {
     'expired',
     'limited',
     'capacity',
+    'coverCapacity',
+    'libraryCapacity',
+    'libraryConflict',
     'unavailable',
   };
   static const _pageSize = 500;
@@ -405,6 +408,69 @@ class CloudApi {
     }
   }
 
+  Future<({int revision, String payload})> readLibrary(String token) async {
+    final data = await _request('library', token: token);
+    if (data
+        case {'revision': final int revision, 'payload': final String payload}
+        when data.length == 2 &&
+            revision >= 0 &&
+            (revision == 0) == payload.isEmpty) {
+      return (revision: revision, payload: payload);
+    }
+    throw _unavailable;
+  }
+
+  Future<({Set<String> stored, int used})> reconcileCovers(
+    String token,
+    int revision,
+    Set<String> keep,
+  ) async {
+    final result = await _request(
+      'covers',
+      token: token,
+      body: {'revision': revision, 'keep': keep.toList()},
+    );
+    final rows = result['stored'];
+    if (rows is! List || !rows.every(keep.contains)) throw _unavailable;
+    final used = result['used'];
+    if (used is! int || used < 0 || used > 24 * 1048576) throw _unavailable;
+    return (stored: rows.cast<String>().toSet(), used: used);
+  }
+
+  Future<Uint8List?> exchangeCover(
+    String token,
+    int revision,
+    String digest, {
+    Uint8List? upload,
+  }) async {
+    final result = await _request(
+      'covers',
+      token: token,
+      body: {
+        'revision': revision,
+        'digest': digest,
+        if (upload != null) 'image': base64Encode(upload),
+      },
+    );
+    if (upload != null) {
+      if (result['ok'] != true) throw _unavailable;
+      return null;
+    }
+    final image = result['image'];
+    if (image == null) return null;
+    if (image is! String || image.length > 1398104) throw _unavailable;
+    return base64Decode(image);
+  }
+
+  Future<void> writeLibrary(String token, int revision, String payload) async {
+    final data = await _request(
+      'library',
+      token: token,
+      body: {'revision': revision, 'payload': payload},
+    );
+    if (data['revision'] != revision + 1) throw _unavailable;
+  }
+
   Future<Map<String, Object?>> _request(
     String path, {
     String? token,
@@ -426,7 +492,12 @@ class CloudApi {
       // Serialize now so a mutable batch cannot change after validation.
       final payload = body == null ? null : utf8.encode(jsonEncode(body));
       if (payload != null &&
-          payload.length > (path == 'progress' ? 96 * 1024 : 2048)) {
+          payload.length >
+              (path == 'library' || path == 'covers'
+                  ? 4194432
+                  : path == 'progress'
+                  ? 96 * 1024
+                  : 2048)) {
         throw const CloudApiException('invalid');
       }
       final progressPage = path == 'progress' && body == null;
@@ -435,7 +506,11 @@ class CloudApi {
         uri,
         token,
         payload,
-        progressPage ? 96 * 1024 : 4096,
+        path == 'library' || path == 'covers'
+            ? 4194432
+            : progressPage
+            ? 96 * 1024
+            : 4096,
       ).timeout(const Duration(seconds: 20));
     } on CloudApiException {
       rethrow;

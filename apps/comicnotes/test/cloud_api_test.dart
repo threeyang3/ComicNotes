@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
+import 'dart:typed_data';
 
 import 'package:comicnotes/features/manjian_cloud/cloud_api.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -61,6 +62,67 @@ Map<String, Object> _row(int index) => {
 };
 
 void main() {
+  test(
+    'cover requests carry the revision and only account credentials',
+    () => _withServer((api, server) async {
+      final digest = 'c' * 64;
+      final bytes = Uint8List(1048576);
+      server.listen((req) async {
+        expect(req.uri.path, '/v1/covers');
+        expect(req.headers.value('Authorization'), 'Bearer $_token');
+        final row = jsonDecode(await utf8.decoder.bind(req).join()) as Map;
+        expect(row['revision'], 5);
+        if (row.containsKey('keep')) {
+          expect(row['keep'], [digest]);
+          return _reply(req, {
+            'stored': [digest],
+            'used': bytes.length,
+          });
+        }
+        expect(row['digest'], digest);
+        if (row.containsKey('image')) {
+          expect(base64Decode(row['image']).length, bytes.length);
+          return _reply(req, {'ok': true});
+        }
+        return _reply(req, {'image': base64Encode(bytes)});
+      });
+      await api.exchangeCover(_token, 5, digest, upload: bytes);
+      expect(
+        (await api.reconcileCovers(_token, 5, {digest})).used,
+        bytes.length,
+      );
+      expect(
+        (await api.exchangeCover(_token, 5, digest))?.length,
+        bytes.length,
+      );
+    }),
+  );
+
+  test(
+    'authenticated library supports large payloads and surfaces stale revisions',
+    () => _withServer((api, server) async {
+      final payload = 'H4sI${'a' * 1200000}';
+      server.listen((req) async {
+        expect(req.uri.path, '/v1/library');
+        expect(req.headers.value('Authorization'), 'Bearer $_token');
+        if (req.method == 'GET') {
+          await _reply(req, {'revision': 3, 'payload': payload});
+        } else {
+          expect(jsonDecode(await utf8.decoder.bind(req).join()), {
+            'revision': 3,
+            'payload': payload,
+          });
+          await _reply(req, {'error': 'libraryConflict'}, status: 409);
+        }
+      });
+      final snapshot = await api.readLibrary(_token);
+      expect(snapshot.payload, payload);
+      await expectLater(
+        api.writeLibrary(_token, snapshot.revision, payload),
+        _error('libraryConflict'),
+      );
+    }),
+  );
   test('only a bare HTTPS origin can receive credentials', () {
     for (final invalid in [
       'http://$_host',

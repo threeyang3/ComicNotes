@@ -87,6 +87,7 @@ void main() {
 
     await openDelete();
     expect(find.textContaining('原文件和笔记会保留'), findsOneWidget);
+    expect(find.textContaining('请先到笔记页导出或另存'), findsOneWidget);
     await tester.tap(find.widgetWithText(TextButton, '取消'));
     await tester.pumpAndSettle();
     expect(peer.entries, hasLength(1));

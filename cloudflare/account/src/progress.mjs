@@ -1,3 +1,5 @@
+import { createHash } from 'node:crypto';
+import { Buffer } from 'node:buffer';
 const keyPattern = /^[a-f0-9]{64}$/;
 const pageSize = 500;
 
@@ -68,4 +70,75 @@ export function writeProgress(sql, accountId, body) {
     }
     throw error;
   }
+}
+
+// Called synchronously inside AccountDirectory after session validation.
+// Never trust an account ID from the body. A stale writer must merge again.
+export function librarySnapshot(sql, accountId, body) {
+  if (body === null) {
+    const head = sql.exec('SELECT revision,payload FROM library_snapshots WHERE account_id=?',
+      accountId).toArray()[0] ?? { revision: 0, payload: '' };
+    if (head.payload.length === 1048576) {
+      for (const row of sql.exec('SELECT payload FROM library_parts WHERE account_id=? ORDER BY part', accountId)) {
+        head.payload += row.payload;
+      }
+    }
+    return head;
+  }
+  if (!hasFields(body, ['revision', 'payload']) ||
+      !Number.isSafeInteger(body.revision) || body.revision < 0 ||
+      typeof body.payload !== 'string') throw new RangeError();
+  const { revision, payload } = body;
+  if (payload.length > 4194304 || sql.databaseSize > 700000000) {
+    throw new RangeError('libraryCapacity');
+  }
+  if (!payload.startsWith('H4sI') || payload.length < 28 ||
+      payload.length % 4 || !/^[A-Za-z0-9+/]+={0,2}$/.test(payload)) throw new RangeError();
+  const current = sql.exec('SELECT revision FROM library_snapshots WHERE account_id=?',
+    accountId).toArray()[0]?.revision ?? 0;
+  if (current !== revision) throw new RangeError('libraryConflict');
+  sql.exec(`INSERT INTO library_snapshots VALUES(?,?,?)
+    ON CONFLICT(account_id) DO UPDATE SET revision=excluded.revision,payload=excluded.payload`,
+    accountId, revision + 1, payload.slice(0, 1048576));
+  sql.exec('DELETE FROM library_parts WHERE account_id=?', accountId);
+  for (let offset = 1048576; offset < payload.length; offset += 1048576) {
+    sql.exec('INSERT INTO library_parts VALUES(?,?,?)',
+      accountId, offset / 1048576, payload.slice(offset, offset + 1048576));
+  }
+  return { revision: revision + 1 };
+}
+
+// A client reconciles only after publishing the matching snapshot. Never
+// retire assets on behalf of a stale device or on a partial snapshot.
+export function coverExchange(sql, accountId, body) {
+  if (!Number.isSafeInteger(body?.revision)) throw new RangeError();
+  const head = sql.exec('SELECT revision FROM library_snapshots WHERE account_id=?',
+    accountId).toArray()[0];
+  if (!head || body.revision !== head.revision) throw new RangeError('libraryConflict');
+  if (hasFields(body, ['revision', 'keep'])) {
+    if (!Array.isArray(body.keep) || body.keep.length > 512 ||
+        !body.keep.every(validKey)) throw new RangeError();
+    sql.exec(`DELETE FROM library_covers WHERE account_id=? AND digest NOT IN
+      (SELECT value FROM json_each(?))`, accountId, JSON.stringify(body.keep));
+    const rows = sql.exec('SELECT digest,length(content) AS size FROM library_covers WHERE account_id=?',
+      accountId).toArray();
+    return { stored: rows.map(row => row.digest), used: rows.reduce((sum, row) => sum + row.size, 0) };
+  }
+  if (!validKey(body.digest)) throw new RangeError();
+  if (hasFields(body, ['revision', 'digest'])) {
+    const row = sql.exec('SELECT content FROM library_covers WHERE account_id=? AND digest=?',
+      accountId, body.digest).toArray()[0];
+    return { image: row ? Buffer.from(row.content).toString('base64') : null };
+  }
+  if (!hasFields(body, ['revision', 'digest', 'image']) || typeof body.image !== 'string' ||
+      body.image.length > 1398104) throw new RangeError();
+  const bytes = Buffer.from(body.image, 'base64');
+  if (!bytes.length || bytes.length > 1048576 || bytes.toString('base64') !== body.image ||
+      createHash('sha256').update(bytes).digest('hex') !== body.digest) throw new RangeError();
+  const usage = sql.exec(`SELECT count(*) AS items,coalesce(sum(length(content)),0) AS used
+    FROM library_covers WHERE account_id=?`, accountId).one();
+  if (usage.items >= 512 || usage.used + bytes.length > 24 * 1048576 ||
+      sql.databaseSize >= 480000000) throw new RangeError('coverCapacity');
+  sql.exec('INSERT OR IGNORE INTO library_covers VALUES(?,?,?)', accountId, body.digest, bytes);
+  return { ok: true };
 }

@@ -53,6 +53,18 @@ Future<void> _showNative(_AccountForm form, bool parentSettings) async {
   List<Map<String, Object?>> items() => [
     if (model.signedIn) {'type': 'heading', 'label': model.username},
     {'label': form.description},
+    if (form.step == _Step.library || form.step == _Step.publishSettings) ...[
+      {
+        'type': 'toggle',
+        'id': 'autoLibrary',
+        'label': _autoLibraryLabel,
+        'value': model.autoLibrary,
+        'enabled': !model.busy,
+      },
+      {'label': _autoLibraryHint},
+      if (model.libraryUsage case final usage?) {'label': usage},
+      {'label': lastSyncSuccessText(model.lastLibrarySync)},
+    ],
     if (form.step == _Step.sync) ...[
       {
         'type': 'toggle',
@@ -268,6 +280,23 @@ class _AccountDialogState extends State<_AccountDialog> {
                   ],
                 ),
               Text(form.description),
+              if (form.step == _Step.library ||
+                  form.step == _Step.publishSettings)
+                SwitchListTile.adaptive(
+                  contentPadding: EdgeInsets.zero,
+                  value: model.autoLibrary,
+                  title: Text(_autoLibraryLabel),
+                  subtitle: Text(
+                    '$_autoLibraryHint\n${lastSyncSuccessText(model.lastLibrarySync)}',
+                  ),
+                  onChanged: busy
+                      ? null
+                      : (value) => form.handle('autoLibrary', value),
+                ),
+              if ((form.step == _Step.library ||
+                      form.step == _Step.publishSettings) &&
+                  model.libraryUsage != null)
+                Text(model.libraryUsage!),
               if (form.step == _Step.sync) ...[
                 SwitchListTile.adaptive(
                   contentPadding: EdgeInsets.zero,
@@ -298,6 +327,10 @@ class _AccountDialogState extends State<_AccountDialog> {
                   children: [
                     for (final (page, label) in form.links)
                       _link('go-${page.name}', label),
+                    if ((form.step == _Step.library ||
+                            form.step == _Step.publishSettings) &&
+                        model.libraryUsage != null)
+                      Text(model.libraryUsage!),
                     if (form.step == _Step.sync) ...[
                       _link('signOut', _signOut),
                       _link('remove', _remove, destructive: true),

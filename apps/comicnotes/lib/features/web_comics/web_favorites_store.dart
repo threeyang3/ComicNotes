@@ -25,6 +25,18 @@ class WebFavoritesStore {
         PRIMARY KEY(source, comic)
       )
     ''');
+    _db.execute('''CREATE TABLE IF NOT EXISTS removed_favorites (
+      source TEXT NOT NULL, comic TEXT NOT NULL, removed INTEGER NOT NULL,
+      PRIMARY KEY(source,comic))''');
+    _db.execute('''CREATE TRIGGER IF NOT EXISTS record_favorite_removal
+      BEFORE DELETE ON web_favorites BEGIN
+      INSERT OR REPLACE INTO removed_favorites VALUES(OLD.source,OLD.comic,
+        MAX(OLD.saved+1,CAST((julianday('now')-2440587.5)*86400000000 AS INTEGER)));
+      END''');
+    _db.execute('''CREATE TRIGGER IF NOT EXISTS clear_favorite_removal
+      AFTER INSERT ON web_favorites BEGIN
+      DELETE FROM removed_favorites WHERE source=NEW.source AND comic=NEW.comic;
+      END''');
     _db.execute(
       'CREATE INDEX IF NOT EXISTS web_favorites_saved ON web_favorites(saved DESC)',
     );

@@ -48,6 +48,8 @@ Future<bool> confirmRemoveDownloadedCopies(
     message: [
       tr('仅移除此设备上的下载文件，保留漫画条目、阅读进度和笔记。之后阅读需要可用的其他副本或网络。'),
       if (hasLastCopy)
+        tr('漫笺账号只同步笔记的原页和选区等信息，不保存笔记图片。移除后可能无法还原图片，请先到笔记页导出或另存。'),
+      if (hasLastCopy)
         single ? tr('这是最后一个可用副本，移除后暂时无法阅读。') : tr('部分卷册将暂时没有可用副本。'),
     ].join('\n'),
     confirm: tr('仅移除下载'),

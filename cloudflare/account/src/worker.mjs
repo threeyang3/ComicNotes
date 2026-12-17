@@ -3,7 +3,7 @@ import accountSchema from './accounts.sql';
 import progressSchema from './progress.sql';
 import { Accounts, Rejection } from './accounts.mjs';
 import { EmailCodes, optionsFor } from './email_codes.mjs';
-import { readProgress, writeProgress } from './progress.mjs';
+import { coverExchange, librarySnapshot, readProgress, writeProgress } from './progress.mjs';
 
 function reply(data, status = 200) {
   return Response.json(data, {
@@ -16,6 +16,7 @@ const routes = new Set([
   'GET /v1/options', 'GET /v1/security', 'POST /v1/devices/revoke',
   'POST /v1/email/code', 'POST /v1/email/login', 'POST /v1/email/reset', 'POST /v1/email/bind',
   'POST /v1/register', 'POST /v1/login', 'POST /v1/logout', 'POST /v1/delete',
+  'POST /v1/covers', 'GET /v1/library', 'POST /v1/library',
   'GET /v1/session', 'GET /v1/progress', 'POST /v1/progress',
 ]);
 
@@ -24,10 +25,10 @@ async function bodyOf(request, limit) {
   if (request.headers.get('content-type')?.split(';')[0].trim().toLowerCase() !== 'application/json' ||
       request.headers.has('content-encoding') || !request.body) throw new Rejection(400, 'invalid');
   if (Number(request.headers.get('content-length')) > limit) throw new Rejection(413, 'invalid');
-  const bytes = new Uint8Array(limit);
+  const bytes = new Uint8Array(Number(request.headers.get('content-length')) || limit);
   let offset = 0;
   for await (const part of request.body) {
-    if (part.length > limit - offset) throw new Rejection(413, 'invalid');
+    if (part.length > bytes.length - offset) throw new Rejection(413, 'invalid');
     bytes.set(part, offset);
     offset += part.length;
   }
@@ -153,7 +154,11 @@ export class AccountDirectory extends DurableObject {
   async fetch(request) {
     try {
       const url = new URL(request.url);
-      const body = await bodyOf(request, url.pathname === '/v1/progress' ? 96 * 1024 : 2048);
+      const library = ['/v1/library', '/v1/covers'].includes(url.pathname);
+      // Reject unauthenticated uploads before buffering, and recheck after the await.
+      if (library && request.method === 'POST') this.accounts.session(request.headers.get('Authorization'));
+      const body = await bodyOf(request, library ? (url.pathname === '/v1/covers' ? 1400000 : 4194432) : url.pathname === '/v1/progress' ? 96 * 1024 : 2048);
+      if (library && request.method === 'POST' && body === null) throw new RangeError();
       // No awaits between authentication and the final SQLite operation.
       const auth = this.accounts;
       const header = request.headers.get('Authorization');
@@ -168,6 +173,9 @@ export class AccountDirectory extends DurableObject {
       }
       const user = auth.session(header);
       switch (url.pathname) {
+        case '/v1/covers': return reply(coverExchange(this.sql, user.accountId, body));
+        case '/v1/library': return reply(this.ctx.storage.transactionSync(
+          () => librarySnapshot(this.sql, user.accountId, body)));
         case '/v1/session': return reply(user);
         case '/v1/security': return reply(auth.security(user, header));
         case '/v1/devices/revoke': return reply(auth.revoke(user, header, body));
@@ -182,6 +190,7 @@ export class AccountDirectory extends DurableObject {
     } catch (error) {
       if (error instanceof Rejection) return reply({ error: error.message }, error.status);
       if (error instanceof RangeError) {
+        if (['libraryConflict', 'libraryCapacity', 'coverCapacity'].includes(error.message)) return reply({ error: error.message }, 409);
         if (error.message === 'capacity') return reply({ error: 'capacity' }, 409);
         return reply({ error: 'invalid' }, 400);
       }

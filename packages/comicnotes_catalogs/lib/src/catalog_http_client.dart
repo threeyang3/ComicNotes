@@ -291,8 +291,16 @@ final class CatalogHttpClient {
           authorization: null,
           isTrustedBaidu: true,
         );
-        if (!const {301, 302, 303, 307, 308, 403, 404, 410}
-            .contains(direct.statusCode)) {
+        if (!const {
+          301,
+          302,
+          303,
+          307,
+          308,
+          403,
+          404,
+          410,
+        }.contains(direct.statusCode)) {
           operation.response = direct;
           return (uri: cached.target, response: direct);
         }

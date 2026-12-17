@@ -26,3 +26,25 @@ BEGIN
   UPDATE reading_progress_counts SET entries = entries - 1
   WHERE account_id = OLD.account_id;
 END;
+
+-- One replaceable compressed snapshot, no version history or attachment bucket.
+CREATE TABLE IF NOT EXISTS library_snapshots (
+  account_id TEXT PRIMARY KEY REFERENCES accounts(id) ON DELETE CASCADE,
+  revision INTEGER NOT NULL,
+  payload TEXT NOT NULL CHECK(length(payload) <= 1048576)
+) STRICT, WITHOUT ROWID;
+
+-- Keep the original head readable without rebuilding existing databases.
+CREATE TABLE IF NOT EXISTS library_parts (
+  account_id TEXT NOT NULL REFERENCES accounts(id) ON DELETE CASCADE,
+  part INTEGER NOT NULL CHECK(part BETWEEN 1 AND 3),
+  payload TEXT NOT NULL CHECK(length(payload) <= 1048576),
+  PRIMARY KEY(account_id,part)
+) STRICT, WITHOUT ROWID;
+
+CREATE TABLE IF NOT EXISTS library_covers (
+  account_id TEXT NOT NULL REFERENCES accounts(id) ON DELETE CASCADE,
+  digest TEXT NOT NULL,
+  content BLOB NOT NULL CHECK(length(content) BETWEEN 1 AND 1048576),
+  PRIMARY KEY(account_id,digest)
+) STRICT, WITHOUT ROWID;
