@@ -34,6 +34,7 @@ Future<base.AppDependencies> openAppDependencies({
   final catalog = dependencies.catalog;
   if (catalog is SqliteLibraryCatalog) {
     const credentials = KeychainCredentialStore();
+    final manjianAccount = dependencies.manjianAccount;
     final online = OnlineCatalogService(
       catalog: catalog,
       documents: SqliteDocumentStore(dependencies.database),
@@ -43,7 +44,19 @@ Future<base.AppDependencies> openAppDependencies({
       readSecret: credentials.readSecret,
       writeSecret: credentials.writeSecret,
       deleteSecret: credentials.delete,
+      readManjianBearerToken: () => manjianAccount?.sessionToken,
     )..attach();
+    if (manjianAccount != null) {
+      void syncCloudCatalog() {
+        online.syncBuiltinCloudConnection(
+          signedIn: manjianAccount.signedIn,
+          origin: manjianAccount.origin,
+        );
+      }
+
+      syncCloudCatalog();
+      manjianAccount.addListener(syncCloudCatalog);
+    }
     dependencies.preparations
       ..isCatalogDocument = online.ownsDocument
       ..openCatalogDocument = online.open;

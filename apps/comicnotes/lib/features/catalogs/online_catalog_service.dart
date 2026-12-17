@@ -25,8 +25,12 @@ class OnlineCatalogService {
     required this.readSecret,
     required this.writeSecret,
     required this.deleteSecret,
+    this.readManjianBearerToken,
     DateTime Function()? now,
   }) : _now = now ?? DateTime.now;
+
+  static const builtinCloudConnectionId = 'manjian-cloud-opds';
+  static const builtinCloudAccountScope = 'manjian:bearer';
 
   final SqliteLibraryCatalog catalog;
   final SqliteDocumentStore documents;
@@ -36,6 +40,7 @@ class OnlineCatalogService {
   final Future<String?> Function(String) readSecret;
   final Future<void> Function(String, String) writeSecret;
   final Future<void> Function(String) deleteSecret;
+  final FutureOr<String?> Function()? readManjianBearerToken;
   final DateTime Function() _now;
   final _sessions = <String, SourceSession>{};
   final _generations = <String, int>{};
@@ -75,6 +80,41 @@ class OnlineCatalogService {
 
   /// Existing document opens pay only this prefix check, no extra SQL or I/O.
   bool ownsDocument(DocumentId id) => id.value.startsWith('opds-');
+
+  static bool isBuiltinCloudConnection(String connectionId) =>
+      connectionId == builtinCloudConnectionId;
+
+  bool isReadOnlyMetadataDocument(DocumentId id) =>
+      ownsDocument(id) &&
+      store.resourceForDocument(id)?.connectionId == builtinCloudConnectionId;
+
+  CatalogConnection? syncBuiltinCloudConnection({
+    required bool signedIn,
+    required String origin,
+  }) {
+    if (_disposed) return null;
+    final trimmed = origin.trim().replaceAll(RegExp(r'/+$'), '');
+    if (signedIn && trimmed.startsWith('https://')) {
+      final connection = CatalogConnection(
+        id: builtinCloudConnectionId,
+        name: tr('漫笺云端漫画库'),
+        uri: Uri.parse('$trimmed/v1/opds/catalog'),
+        accountScope: builtinCloudAccountScope,
+        allowInsecureHttp: false,
+      );
+      store.saveConnection(connection, connected: true);
+      _activate(connection);
+      return connection;
+    }
+    final existing = store.connections
+        .where((c) => c.id == builtinCloudConnectionId)
+        .firstOrNull;
+    if (existing != null && store.isConnected(builtinCloudConnectionId)) {
+      store.saveConnection(existing, connected: false);
+      _revoke(builtinCloudConnectionId);
+    }
+    return null;
+  }
 
   static String _digest(String value) =>
       sha256.convert(utf8.encode(value)).toString();
@@ -323,8 +363,19 @@ class OnlineCatalogService {
     CatalogConnection connection, {
     void Function(Future<String?>)? onAuthorizationRead,
   }) {
+    final isBuiltinCloud = isBuiltinCloudConnection(connection.id);
     Future<String?>? cachedAuthorization;
     Future<String?> authorization() async {
+      if (isBuiltinCloud) {
+        final token = await readManjianBearerToken?.call();
+        if (token == null || token.isEmpty) {
+          throw CatalogException(
+            kind: CatalogErrorKind.unauthorized,
+            message: tr('请先登录漫笺账号以访问云端漫画库。'),
+          );
+        }
+        return 'Bearer $token';
+      }
       if (connection.accountScope == 'anonymous') return null;
       final encoded = await readSecret(_credentialsKey(connection));
       if (encoded == null) {
@@ -365,6 +416,7 @@ class OnlineCatalogService {
 
     return CatalogHttpClient(
       connection: connection,
+      allowTrustedBaiduRedirect: isBuiltinCloud,
       authorizationProvider: () {
         final cached = cachedAuthorization;
         if (cached != null) return cached;

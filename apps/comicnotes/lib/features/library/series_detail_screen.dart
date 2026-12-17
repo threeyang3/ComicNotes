@@ -2924,8 +2924,17 @@ class SeriesDetailScreen extends StatelessWidget {
                     .seriesReadingEditions[summary.series.id.value],
               )?.documents ??
               const <LibraryEntry>[];
+    final isReadOnlyCloudSeries =
+        editorial != null &&
+        summary.documents.isNotEmpty &&
+        summary.documents.every(
+          (entry) => editorial.isReadOnlyMetadata(entry.document.id),
+        );
     final metadataCommand =
-        editorial != null && editorial.supported && summary.documents.isNotEmpty
+        editorial != null &&
+            editorial.supported &&
+            !isReadOnlyCloudSeries &&
+            summary.documents.isNotEmpty
         ? LibraryMenuCommand(tr('卷册资料…'), CupertinoIcons.doc_text, () {
             if (context.mounted) {
               unawaited(
@@ -2939,7 +2948,9 @@ class SeriesDetailScreen extends StatelessWidget {
           })
         : null;
     final batchCommands = [
-      if (editorial?.supported == true && editionEntries.isNotEmpty)
+      if (editorial?.supported == true &&
+          !isReadOnlyCloudSeries &&
+          editionEntries.isNotEmpty)
         LibraryMenuCommand(
           tr('批量补全卷册资料…'),
           CupertinoIcons.doc_on_doc,

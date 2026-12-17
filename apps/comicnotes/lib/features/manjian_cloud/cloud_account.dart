@@ -73,6 +73,8 @@ class CloudAccount extends ChangeNotifier {
   int _retrySeconds = 0;
 
   bool get signedIn => _session != null;
+  String get origin => _api.origin;
+  String? get sessionToken => _session?.token;
   bool get canRetryRestore => _restorePending && !signedIn;
   bool get busy => _busy;
   bool get autoSync => _auto;
