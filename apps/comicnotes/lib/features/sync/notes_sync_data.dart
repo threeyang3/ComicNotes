@@ -42,6 +42,14 @@ class NotesSyncManifest {
       if (record.asset case final asset?) asset.digest,
   };
 
+  NotesSyncManifest restrictTo(Set<String> documents) => NotesSyncManifest._(
+    records.where((r) => documents.contains(r.note.documentId.value)),
+    deletions,
+    conflicts: conflicts.where(
+      (r) => documents.contains(r.note.documentId.value),
+    ),
+  );
+
   int get version {
     var version = 2;
     for (final record in allVersions) {
@@ -244,6 +252,25 @@ class NotesSyncData {
   static const maxAttachmentBytes = 256 * 1024 * 1024;
   final SqliteAnnotationStore store;
   final NoteAttachments attachments;
+
+  // Account sync never opens attachment files or publishes image references.
+  NotesSyncManifest textSnapshot(bool Function(Annotation) allowed) {
+    final deleted = store.permanentDeletions();
+    return NotesSyncManifest._(
+      [
+        for (final state in store.readAllForSync())
+          if (!deleted.contains(state.note.id) && allowed(state.note))
+            NotesSyncRecord(state, null),
+      ],
+      deleted,
+      conflicts: [
+        for (final raw in store.conflictsForSync().values)
+          for (final variant in _readVariants(raw))
+            if (!deleted.contains(variant.note.id) && allowed(variant.note))
+              NotesSyncRecord(variant.state, null),
+      ],
+    );
+  }
 
   /// References are emitted only after the respective asset was uploaded or
   /// found in a previously committed manifest. A missing local copy does not

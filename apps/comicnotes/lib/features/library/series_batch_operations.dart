@@ -122,10 +122,12 @@ Future<bool> removeSeriesLocalImports(
   final confirmed = await cnConfirm(
     context,
     title: tr('删除本地副本？'),
-    message: trf(
-      '删除所选 {count} 个文件的漫笺管理副本，并解除已有的外部原文件引用。漫画原文件、书库记录、阅读进度和笔记会保留。',
-      {'count': ids.length},
-    ),
+    message: [
+      trf('删除所选 {count} 个文件的漫笺管理副本，并解除已有的外部原文件引用。漫画原文件、书库记录、阅读进度和笔记会保留。', {
+        'count': ids.length,
+      }),
+      tr('漫笺账号只同步笔记的原页和选区等信息，不保存笔记图片。移除后可能无法还原图片，请先到笔记页导出或另存。'),
+    ].join('\n'),
     confirm: tr('删除本地副本'),
     destructive: true,
   );

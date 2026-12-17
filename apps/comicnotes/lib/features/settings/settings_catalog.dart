@@ -14,7 +14,8 @@ import 'settings_category.dart';
 
 enum SettingsControl { choice, toggle, slider, shortcut, action }
 
-String get manjianAccountDescription => tr('登录后可同步阅读进度，不上传书名、封面或文件。未登录也能离线阅读。');
+String get manjianAccountDescription =>
+    tr('进度同步不上传书名。可另行同步书库、文字笔记和个人资料。未登录也能离线阅读。');
 
 const libraryVisualSettings = {
   'libraryCoverWidth',

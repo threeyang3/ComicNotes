@@ -837,12 +837,18 @@ class _LibraryScreenState extends State<LibraryScreen> {
     _hiddenSeries = widget.privacy?.hiddenSeriesIds.toSet() ?? const {};
     widget.privacy?.addListener(_privacyChanged);
     if (_catalog case final SqliteLibraryCatalog catalog) {
-      if (widget.nutstoreSync != null || widget.icloudDriveSync != null) {
+      if (widget.nutstoreSync != null ||
+          widget.icloudDriveSync != null ||
+          widget.manjianAccount?.library != null) {
         final data = _readingData = EpubStudySyncData(
           epub: _readerPreferences.epub,
           lightNovels: _lightNovels,
           catalog: catalog,
         );
+        widget.manjianAccount?.library?.study = data;
+        if (widget.manjianAccount case final account?) {
+          data.addListener(account.localLibraryChanged);
+        }
         widget.nutstoreSync?.attachReadingData(data);
         widget.icloudDriveSync?.attachReadingData(data);
       }
@@ -1262,6 +1268,9 @@ class _LibraryScreenState extends State<LibraryScreen> {
     _removePrivacyShield();
     _openingRequest?.cancel();
     if (_readingData case final data?) {
+      if (identical(widget.manjianAccount?.library?.study, data)) {
+        widget.manjianAccount?.library?.study = null;
+      }
       if (identical(widget.nutstoreSync?.readingData, data)) {
         widget.nutstoreSync?.attachReadingData(null);
       }
@@ -3540,6 +3549,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
             ? tr('这本漫画会从已开启书库同步的 Mac 上移除。')
             : tr('这本漫画会从此 Mac 的书库中移除。开启书库同步后，删除也会同步。'),
         tr('原文件和笔记会保留。'),
+        tr('漫笺账号只同步笔记的原页和选区等信息，不保存笔记图片。移除后可能无法还原图片，请先到笔记页导出或另存。'),
       ].join('\n'),
       confirm: tr('永久删除书库记录'),
       destructive: true,
@@ -3567,12 +3577,14 @@ class _LibraryScreenState extends State<LibraryScreen> {
     final confirmed = await cnConfirm(
       context,
       title: hasReference ? tr('移除本地来源？') : tr('删除本地导入文件？'),
-      message: hasReference
-          ? [
-              tr('移除此书与外部原文件的关联。原文件、书库记录、笔记和阅读进度均会保留。'),
-              if (hasCopy) tr('复制到漫笺的副本也会移除。'),
-            ].join('\n')
-          : tr('仅移除应用内的导入文件，保留书库记录、笔记和阅读进度。你当初选择的外部原文件不会删除。若没有其他副本，之后将暂时无法阅读。'),
+      message: [
+        if (hasReference) ...[
+          tr('移除此书与外部原文件的关联。原文件、书库记录、笔记和阅读进度均会保留。'),
+          if (hasCopy) tr('复制到漫笺的副本也会移除。'),
+        ] else
+          tr('仅移除应用内的导入文件，保留书库记录、笔记和阅读进度。你当初选择的外部原文件不会删除。若没有其他副本，之后将暂时无法阅读。'),
+        tr('漫笺账号只同步笔记的原页和选区等信息，不保存笔记图片。移除后可能无法还原图片，请先到笔记页导出或另存。'),
+      ].join('\n'),
       confirm: hasReference ? tr('移除本地来源') : tr('仅删除本地文件'),
       destructive: true,
     );
@@ -5847,6 +5859,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
 
   Future<void> _openWebComics({bool favoritesOnly = false}) async {
     final directory = widget.documentsDirectory;
+    final syncAccount = widget.manjianAccount;
     late final WebComicStore store;
     store = WebComicStore(
       directory == null
@@ -5888,6 +5901,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
       await route.completed;
     } finally {
       store.close();
+      syncAccount?.localLibraryChanged();
     }
   }
 
@@ -5895,10 +5909,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
     final online = OnlineCatalogService.maybeOf(_catalog);
     final account = widget.manjianAccount;
     if (online == null || account == null || !account.signedIn) return;
-    online.syncBuiltinCloudConnection(
-      signedIn: true,
-      origin: account.origin,
-    );
+    online.syncBuiltinCloudConnection(signedIn: true, origin: account.origin);
     await _openOnlineCatalogs(
       initialConnectionId: OnlineCatalogService.builtinCloudConnectionId,
       builtinCloudOnly: true,

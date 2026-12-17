@@ -9,6 +9,7 @@ import 'package:flutter/foundation.dart';
 import '../../platform/keychain_credential_store.dart';
 import '../privacy/private_library_store.dart';
 import 'cloud_api.dart';
+import 'cloud_library.dart';
 import 'cloud_progress.dart';
 import 'cloud_sync_report.dart';
 
@@ -78,6 +79,21 @@ class CloudAccount extends ChangeNotifier {
   bool get canRetryRestore => _restorePending && !signedIn;
   bool get busy => _busy;
   bool get autoSync => _auto;
+  bool get autoLibrary => _autoLibrary;
+  bool _autoLibrary = false, _libraryDirty = false, _mergingLibrary = false;
+  Timer? _libraryWake;
+  String? _settingsDigest;
+  DateTime? _lastLibrarySync;
+  DateTime? get lastLibrarySync => _lastLibrarySync;
+  String? get libraryUsage {
+    final store = library;
+    if (!signedIn || store == null || store.snapshotBytes == 0) return null;
+    return trf('最近合并用量 · 资料 {data} / 3 MiB，封面 {covers} / 24 MiB', {
+      'data': (store.snapshotBytes / 1048576).toStringAsFixed(3),
+      'covers': (store.coverBytes / 1048576).toStringAsFixed(2),
+    });
+  }
+
   String? get username => _session?.username;
   bool get emailEnabled => _options.emailEnabled;
   bool get inviteRequired => _options.inviteRequired;
@@ -107,10 +123,19 @@ class CloudAccount extends ChangeNotifier {
     notifyListeners();
   }
 
-  Future<void> _save(String token, bool enabled) => _credentials.writeSecret(
-    _reference,
-    jsonEncode({'token': token, 'autoSync': enabled}),
-  );
+  Future<void> _save(String token, bool enabled, {bool? libraryEnabled}) =>
+      _credentials.writeSecret(
+        _reference,
+        jsonEncode({
+          'token': token,
+          'autoSync': enabled,
+          if (libraryEnabled ?? _autoLibrary) ...{
+            'autoLibrary': true,
+            'libraryConsentVersion': 2,
+            if (_settingsDigest != null) 'settingsDigest': _settingsDigest,
+          },
+        }),
+      );
 
   Future<void> restore() => _restore();
 
@@ -141,9 +166,12 @@ class CloudAccount extends ChangeNotifier {
     } when RegExp(r'^[0-9a-f]{64}$').hasMatch(token)) {
       // A scheduled retry must recheck consent and may only resume the
       // original session. A failed keychain read leaves no retry armed.
+      final libraryAuto =
+          record['autoLibrary'] == true && record['libraryConsentVersion'] == 2;
+      final resume = auto || libraryAuto;
       _pendingToken = token;
-      if (retryToken != null && (token != retryToken || !auto)) return;
-      if (auto && _paused) {
+      if (retryToken != null && (token != retryToken || !resume)) return;
+      if (resume && _paused) {
         _retryRestoreToken = token;
         return;
       }
@@ -151,7 +179,7 @@ class CloudAccount extends ChangeNotifier {
       try {
         current = await _api.restore(token);
       } on CloudApiException catch (error) {
-        if (!_disposed && auto && _backOff(error)) _retryRestoreToken = token;
+        if (!_disposed && resume && _backOff(error)) _retryRestoreToken = token;
         rethrow;
       }
       if (_disposed) return;
@@ -159,6 +187,13 @@ class CloudAccount extends ChangeNotifier {
       _restorePending = false;
       _session = current;
       _auto = auto;
+      _autoLibrary = libraryAuto;
+      if (libraryAuto) {
+        if (record['settingsDigest'] case final String digest) {
+          _settingsDigest = digest;
+        }
+        _scheduleLibrary(const Duration(seconds: 5));
+      }
       _retrySeconds = 0;
       if (_auto && !_paused) await _exchange(current, automatic: true);
     } else {
@@ -233,6 +268,11 @@ class CloudAccount extends ChangeNotifier {
     _session = current;
     _security = (email: email?.trim().toLowerCase(), devices: const []);
     _auto = false;
+    _stopLibrary();
+    if (library case final store?) {
+      store.snapshotBytes = 0;
+      store.coverBytes = 0;
+    }
     _lastSync = null;
     _syncReport = null;
     try {
@@ -316,6 +356,11 @@ class CloudAccount extends ChangeNotifier {
     _pendingToken = null;
     _restorePending = false;
     _auto = false;
+    _stopLibrary();
+    if (library case final store?) {
+      store.snapshotBytes = 0;
+      store.coverBytes = 0;
+    }
     _lastSync = null;
     _syncReport = null;
     _cancelAutomaticWork();
@@ -405,6 +450,8 @@ class CloudAccount extends ChangeNotifier {
   void setPollingPaused(bool paused) {
     if (_disposed || _paused == paused) return;
     _paused = paused;
+    _libraryWake?.cancel();
+    if (!paused) _scheduleLibrary(const Duration(seconds: 5));
     // Keep a running server cooldown across foreground transitions. Its
     // callback clears the limit but cannot dispatch a request while paused.
     if (_limited && _wake?.isActive == true) return;
@@ -415,6 +462,7 @@ class CloudAccount extends ChangeNotifier {
   }
 
   void localProgressChanged() {
+    localLibraryChanged();
     if (_disposed || !_auto || _dirty) return;
     _dirty = true;
     if (_retrySeconds > 0) return;
@@ -426,6 +474,104 @@ class CloudAccount extends ChangeNotifier {
   /// every time a reader closes or bypassing a temporary service limit.
   void readerClosed() {
     if (_dirty && _retrySeconds == 0) _runAutomatic();
+  }
+
+  CloudLibrary? library;
+  bool get libraryAvailable => library?.study != null;
+  void _stopLibrary() {
+    _libraryWake?.cancel();
+    _autoLibrary = _libraryDirty = false;
+    _settingsDigest = null;
+    _lastLibrarySync = null;
+  }
+
+  Future<void> setAutoLibrary(bool enabled, {bool useLocalSettings = false}) =>
+      _run(() async {
+        final current = _session;
+        if (current == null || enabled == _autoLibrary) return;
+        if (!enabled) {
+          _stopLibrary();
+          try {
+            await _save(current.token, _auto);
+          } catch (_) {
+            _error = tr('已暂停本次自动同步，但设置未能保存。请检查系统凭据库或退出本机登录。');
+          }
+          return;
+        }
+        if (!libraryAvailable) {
+          throw const CloudApiException('libraryUnavailable');
+        }
+        await _save(current.token, _auto, libraryEnabled: true);
+        if (_disposed) return;
+        _autoLibrary = true;
+        if (!_paused) await _exchangeLibrary(useLocalSettings, automatic: true);
+      });
+
+  // Keep large snapshots off the per-page progress timer. The account lock
+  // serializes both transports and any changes to session credentials.
+  void localLibraryChanged() {
+    // Applying a snapshot can notify every store. Avoid triggering another
+    // upload from those notifications. The idle poll catches concurrent edits.
+    if (!_autoLibrary || _disposed || _libraryDirty || _mergingLibrary) return;
+    _libraryDirty = true;
+    _scheduleLibrary(const Duration(minutes: 2));
+  }
+
+  void _scheduleLibrary(Duration delay) {
+    if (_disposed || !_autoLibrary || _paused || !signedIn) return;
+    _libraryWake?.cancel();
+    _libraryWake = Timer(delay, () {
+      if (_disposed || !_autoLibrary || _paused || !signedIn) return;
+      if (_busy || _limited || !libraryAvailable) {
+        _scheduleLibrary(const Duration(seconds: 30));
+        return;
+      }
+      unawaited(_run(() => _exchangeLibrary(false, automatic: true)));
+    });
+  }
+
+  Future<void> syncLibrary({required bool useLocalSettings}) =>
+      _run(() => _exchangeLibrary(useLocalSettings, automatic: false));
+
+  Future<void> _exchangeLibrary(
+    bool useLocalSettings, {
+    required bool automatic,
+  }) async {
+    final session = _session;
+    final store = library;
+    if (session == null || store == null) {
+      throw const CloudApiException('libraryUnavailable');
+    }
+    _libraryWake?.cancel();
+    _libraryDirty = false;
+    _mergingLibrary = true;
+    var delay = const Duration(minutes: 15);
+    try {
+      await store.exchange(
+        _api,
+        session.token,
+        useLocalSettings: useLocalSettings,
+        previousSettings: automatic ? _settingsDigest : null,
+        active: () =>
+            !_disposed &&
+            identical(session, _session) &&
+            (!automatic || (!_paused && _autoLibrary)),
+      );
+      if (_disposed) return;
+      _lastLibrarySync = DateTime.now();
+      if (_autoLibrary && _settingsDigest != store.syncedSettings) {
+        _settingsDigest = store.syncedSettings;
+        await _save(session.token, _auto);
+      }
+    } on CloudApiException catch (e) {
+      if (automatic && _paused && e.code == 'privacy') return;
+      if (e.code == 'libraryConflict') delay = const Duration(minutes: 2);
+      rethrow;
+    } finally {
+      _mergingLibrary = false;
+      if (!_disposed) _revision++;
+      if (_libraryWake?.isActive != true) _scheduleLibrary(delay);
+    }
   }
 
   Future<void> syncNow() => _sync(automatic: false);
@@ -544,6 +690,11 @@ class CloudAccount extends ChangeNotifier {
         'emailRequired' => tr('请使用邮箱验证码注册。'),
         'limited' => tr('请求过于频繁，请稍后再试。'),
         'expired' => tr('登录已过期，请重新登录。'),
+        'coverCapacity' => tr('书库已合并，部分封面超过容量或暂不可用。请保留本机封面。'),
+        'libraryCapacity' => tr('书库资料超过同步容量，未覆盖云端资料。可改用文件夹同步。'),
+        'libraryPrivate' => tr('云端书库与本机私密作品重叠，已暂停资料同步。'),
+        'libraryConflict' => tr('云端资料已更改或版本无法匹配。请重新同步并核对书库。'),
+        'libraryUnavailable' => tr('阅读资料尚未就绪，请稍后重试。'),
         'capacity' => tr('账号最多同步 20000 条阅读进度。'),
         'invalid' => tr('请求内容无效，请检查输入或更新漫笺。'),
         'privacy' => tr('隐私设置已变更，请重新同步。'),
@@ -564,6 +715,7 @@ class CloudAccount extends ChangeNotifier {
   @override
   void dispose() {
     _disposed = true;
+    _stopLibrary();
     _syncReport = null;
     _cancelAutomaticWork();
     _session = null;

@@ -1036,6 +1036,23 @@ Future<void> _choose(WidgetTester tester, String id, String value) async {
 
 class _ManjianAccount extends ChangeNotifier implements CloudAccount {
   @override
+  bool libraryAvailable = false;
+  @override
+  bool autoLibrary = false;
+  @override
+  String? libraryUsage;
+  @override
+  DateTime? lastLibrarySync;
+  @override
+  Future<void> setAutoLibrary(
+    bool enabled, {
+    bool useLocalSettings = false,
+  }) async {
+    autoLibrary = enabled;
+    notifyListeners();
+  }
+
+  @override
   CloudSyncReport? syncReport;
   bool closed = false;
   bool paused = false;

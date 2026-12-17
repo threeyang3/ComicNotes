@@ -8,6 +8,7 @@ import 'web_comic_download.dart';
 import 'baozi_publisher_covers.dart';
 
 part 'web_favorites_store.dart';
+part 'web_account_sync.dart';
 part 'web_archive_store.dart';
 
 typedef WebReadingPosition = ({int page, int? half});

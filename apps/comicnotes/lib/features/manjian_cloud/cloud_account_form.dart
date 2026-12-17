@@ -8,6 +8,8 @@ enum _Step {
   reset,
   restore,
   sync,
+  library,
+  publishSettings,
   security,
   bind,
   revoke,
@@ -37,6 +39,8 @@ enum _Input {
   bool get secure => this != username && this != email;
 }
 
+String get _autoLibraryLabel => tr('自动同步书库与个人资料');
+String get _autoLibraryHint => tr('开启后立即合并，之后应用在前台时定期同步。本机修改过偏好时会上传，否则采用云端偏好。');
 String get _automatic => tr('自动同步阅读进度');
 String get _signOut => tr('退出本机登录');
 String get _remove => tr('删除账号…');
@@ -99,7 +103,10 @@ class _AccountForm extends ChangeNotifier {
   _Step _resolveStep() {
     if (account.signedIn) {
       return switch (step) {
-        _Step.security || _Step.delete => step,
+        _Step.security ||
+        _Step.delete ||
+        _Step.library ||
+        _Step.publishSettings => step,
         _Step.bind => account.emailEnabled ? step : _Step.security,
         _Step.revoke =>
           account.devices.contains(_target) ? step : _Step.security,
@@ -147,11 +154,16 @@ class _AccountForm extends ChangeNotifier {
     _Step.registerEmail => tr('验证邮箱后，可用邮箱登录或找回密码。用户名不区分大小写。'),
     _Step.loginCode => tr('请输入已绑定的邮箱，使用邮件中的验证码登录。'),
     _Step.reset => tr('使用已绑定的邮箱重设密码。重设后，所有设备都需要重新登录。'),
-    _Step.sync => tr('仅同步非私密作品的版本标识、页码、读完状态和更新时间。不上传书名、路径、封面、原件或笔记。'),
+    _Step.sync => tr('「立即同步」和「自动同步阅读进度」不上传书名。书库与个人资料可单独开启自动同步。'),
+    _Step.library || _Step.publishSettings => tr(
+      '将本机书库与此账号双向合并，包括书名、书架、收藏、欲读、阅读历史和时长、在线收藏与历史、评分、短评、文字笔记、标签、书签及备注。还会同步章节、网页书签、生词、人工纠正、网盘账号标识与来源引用及自定义封面。资料存放在 Cloudflare，书库压缩后上限 3 MiB，封面共 24 MiB。笔记只传原页和选区等参数，不传笔记图片、私密作品、原件或网盘凭据。首次同步上传本机偏好，之后默认采用云端阅读和外观偏好。',
+    ),
     _Step.security => tr('查看已登录的设备。若发现陌生设备，可让它退出登录。'),
     _Step.bind => tr('请输入当前密码并验证新邮箱。绑定成功后，其他设备会退出登录。'),
     _Step.revoke => tr('此设备将退出登录，本地书库和阅读记录会保留。'),
-    _Step.delete => tr('账号及云端阅读进度将永久删除，所有设备都会退出登录。本机书库和阅读记录会保留。请重新输入密码确认。'),
+    _Step.delete => tr(
+      '账号及云端阅读进度、书库与个人资料将永久删除，所有设备都会退出登录。本机书库和阅读记录会保留。请重新输入密码确认。',
+    ),
   };
 
   List<_Input> get inputs => switch (step) {
@@ -203,6 +215,8 @@ class _AccountForm extends ChangeNotifier {
     _Step.reset => tr('重设密码'),
     _Step.restore => tr('重试恢复登录'),
     _Step.sync => tr('立即同步'),
+    _Step.library => tr('合并并采用云端偏好'),
+    _Step.publishSettings => tr('合并并上传本机偏好'),
     _Step.security => tr('刷新设备'),
     _Step.bind => tr('确认绑定'),
     _Step.revoke => tr('确认退出'),
@@ -212,7 +226,11 @@ class _AccountForm extends ChangeNotifier {
   String? get secondary => switch (step) {
     _Step.login =>
       account.inviteRequired || account.emailEnabled ? tr('注册新账号') : null,
-    _Step.bind || _Step.revoke || _Step.security => tr('返回'),
+    _Step.bind ||
+    _Step.revoke ||
+    _Step.security ||
+    _Step.library ||
+    _Step.publishSettings => tr('返回'),
     _Step.delete => tr('取消删除'),
     _Step.sync || _Step.restore => _signOut,
     _ => tr('返回登录'),
@@ -232,7 +250,12 @@ class _AccountForm extends ChangeNotifier {
     _Step.registerEmail when account.inviteRequired => [
       (_Step.register, tr('仅用邀请码注册')),
     ],
-    _Step.sync => [(_Step.security, tr('账号安全与登录设备'))],
+    _Step.sync => [
+      if (account.libraryAvailable) (_Step.library, tr('同步书库与个人资料…')),
+      (_Step.security, tr('账号安全与登录设备')),
+    ],
+    _Step.library => [(_Step.publishSettings, tr('改用本机偏好…'))],
+    _Step.publishSettings => [(_Step.library, tr('改用云端偏好…'))],
     _Step.security when account.emailEnabled && account.devices.isNotEmpty => [
       (_Step.bind, account.email == null ? tr('绑定邮箱') : tr('更换邮箱')),
     ],
@@ -272,7 +295,10 @@ class _AccountForm extends ChangeNotifier {
         _show(switch (step) {
           _Step.login =>
             account.inviteRequired ? _Step.register : _Step.registerEmail,
-          _Step.delete || _Step.security => _Step.sync,
+          _Step.delete ||
+          _Step.security ||
+          _Step.library ||
+          _Step.publishSettings => _Step.sync,
           _Step.bind || _Step.revoke => _Step.security,
           _ => _Step.login,
         });
@@ -289,6 +315,22 @@ class _AccountForm extends ChangeNotifier {
     switch (step) {
       case _Step.restore:
         if (id == 'restore') await account.restore();
+      case _Step.library || _Step.publishSettings:
+        if (id == 'autoLibrary' && value is bool) {
+          await account.setAutoLibrary(
+            value,
+            useLocalSettings: step == _Step.publishSettings,
+          );
+          return;
+        }
+        if (id != step.name) return;
+        await account.syncLibrary(
+          useLocalSettings: step == _Step.publishSettings,
+        );
+        if (account.signedIn && account.error == null) {
+          _show(_Step.sync);
+          notice = tr('书库与个人资料已同步。');
+        }
       case _Step.sync:
         switch (id) {
           case 'auto':
@@ -397,7 +439,7 @@ class _AccountForm extends ChangeNotifier {
         case _Step.delete:
           await account.deleteAccount(password);
           if (!account.signedIn && account.error == null) {
-            notice = tr('账号与云端阅读进度已删除，本机数据已保留。');
+            notice = tr('账号与云端阅读进度、书库及个人资料已删除，本机数据已保留。');
           }
         default:
           return;

@@ -487,6 +487,42 @@ class ReaderPreferencesStore extends ChangeNotifier {
     _persist();
   }
 
+  // Use a whitelist of visible series. Folder paths, page locators and
+  // device-specific resume state must never leave this store.
+  Map<String, Object?> accountOverrides(Set<String> visible) => {
+    for (final id in {
+      ..._series.keys,
+      ..._seriesAnnotationDisplays.keys,
+    }.where(visible.contains).toList()..sort())
+      id: {
+        if (_series[id] case final value?) 'reading': value.toJson(),
+        if (_seriesAnnotationDisplays[id] case final display?)
+          'display': display.name,
+      },
+  };
+
+  void applyAccountOverrides(Map<String, dynamic> rows, Set<String> shared) {
+    final values = <String, ReaderPreferences>{};
+    final modes = <String, ReaderAnnotationDisplay>{};
+    for (final id in rows.keys.where(shared.contains)) {
+      final row = rows[id] as Map<String, dynamic>;
+      if (row['reading'] case final Map<String, dynamic> value) {
+        values[id] = ReaderPreferences.fromJson(value);
+      }
+      if (row['display'] case final String display) {
+        modes[id] = ReaderAnnotationDisplay.values.byName(display);
+      }
+    }
+    _series
+      ..removeWhere((id, _) => shared.contains(id))
+      ..addAll(values);
+    _seriesAnnotationDisplays
+      ..removeWhere((id, _) => shared.contains(id))
+      ..addAll(modes);
+    _persist();
+    notifyListeners();
+  }
+
   void reset(String id) {
     _series.remove(id);
     _seriesAnnotationDisplays.remove(id);
