@@ -45,11 +45,15 @@ class OnlineCatalogScreen extends StatefulWidget {
     this.onDownloads,
     this.onOpenCollection,
     this.isSeriesVisible,
+    this.initialConnectionId,
+    this.builtinCloudOnly = false,
   });
   final OnlineCatalogService service;
   final Future<void> Function(CatalogReadRequest) onRead;
   final VoidCallback? onDownloads;
   final bool Function(SeriesId)? isSeriesVisible;
+  final String? initialConnectionId;
+  final bool builtinCloudOnly;
 
   /// Opens the selected reading version's confirmed collection destination.
   /// This local management action remains available when its source is offline.
@@ -65,9 +69,21 @@ class _OnlineCatalogScreenState extends State<OnlineCatalogScreen> {
   @override
   void initState() {
     super.initState();
-    final first = _model.connections
-        .where((c) => widget.service.store.isConnected(c.id))
-        .firstOrNull;
+    final preferredId = widget.initialConnectionId;
+    final preferred = preferredId == null
+        ? null
+        : _model.connections
+              .where(
+                (c) =>
+                    c.id == preferredId &&
+                    widget.service.store.isConnected(c.id),
+              )
+              .firstOrNull;
+    final first =
+        preferred ??
+        _model.connections
+            .where((c) => widget.service.store.isConnected(c.id))
+            .firstOrNull;
     if (first != null) unawaited(_model.select(first));
   }
 
@@ -881,6 +897,7 @@ class _CatalogEntryDialogState extends State<_CatalogEntryDialog> {
   }
 
   Future<void> _edit() => _action(() async {
+    if (OnlineCatalogService.isBuiltinCloudConnection(connection.id)) return;
     final saved = _saved ?? await service.remember(connection, _entry);
     if (!mounted) return;
     final title = TextEditingController(text: saved.title);
@@ -1224,7 +1241,13 @@ class _CatalogEntryDialogState extends State<_CatalogEntryDialog> {
                         value: 'versions',
                         child: Text(tr('选择已保留的阅读版本')),
                       ),
-                    PopupMenuItem(value: 'edit', child: Text(tr('修改本机名称与简介'))),
+                    if (!OnlineCatalogService.isBuiltinCloudConnection(
+                      connection.id,
+                    ))
+                      PopupMenuItem(
+                        value: 'edit',
+                        child: Text(tr('修改本机名称与简介')),
+                      ),
                     if (connected)
                       PopupMenuItem(
                         value: 'refresh',

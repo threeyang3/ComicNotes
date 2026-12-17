@@ -31,6 +31,7 @@ final class CatalogHttpClient {
   CatalogHttpClient({
     required this.connection,
     this.authorizationProvider,
+    this.allowTrustedBaiduRedirect = false,
     this.timeout = const Duration(seconds: 20),
     this.totalTimeout = const Duration(seconds: 60),
     this.downloadTimeout = const Duration(minutes: 15),
@@ -48,10 +49,35 @@ final class CatalogHttpClient {
 
   final CatalogConnection connection;
   final CatalogAuthorizationProvider? authorizationProvider;
+  final bool allowTrustedBaiduRedirect;
   final Duration timeout;
   final Duration totalTimeout;
   final Duration downloadTimeout;
   final int maxRedirects;
+
+  static final _baiduHost = RegExp(r'^[a-z0-9-]{1,32}\.baidupcs\.com$');
+  static final _forbiddenBaiduQuery = RegExp(
+    r'(?:access.?token|refresh.?token|authorization|cookie|password|secret|credential)',
+    caseSensitive: false,
+  );
+  static const _baiduRedirectTtl = Duration(minutes: 5);
+  final Map<Uri, ({Uri target, DateTime expires})> _baiduRedirectCache = {};
+
+  static bool isTrustedBaiduCdnUri(Uri uri) {
+    if (uri.scheme != 'https' ||
+        uri.host.isEmpty ||
+        uri.port != 443 ||
+        uri.userInfo.isNotEmpty ||
+        uri.fragment.isNotEmpty ||
+        uri.toString().length > 8192 ||
+        !_baiduHost.hasMatch(uri.host)) {
+      return false;
+    }
+    for (final key in uri.queryParameters.keys) {
+      if (_forbiddenBaiduQuery.hasMatch(key)) return false;
+    }
+    return true;
+  }
 
   // Created on first operation, so merely listing saved connections is inert.
   HttpClient? _client;
@@ -252,58 +278,73 @@ final class CatalogHttpClient {
     Map<String, String> headers,
     _CatalogOperation operation,
   ) async {
+    checkUri(uri);
+    final now = DateTime.now();
+    if (allowTrustedBaiduRedirect) {
+      final cached = _baiduRedirectCache[uri];
+      if (cached != null && cached.expires.isAfter(now)) {
+        final direct = await _openOnce(
+          cached.target,
+          method,
+          headers,
+          operation,
+          authorization: null,
+          isTrustedBaidu: true,
+        );
+        if (!const {301, 302, 303, 307, 308, 403, 404, 410}
+            .contains(direct.statusCode)) {
+          operation.response = direct;
+          return (uri: cached.target, response: direct);
+        }
+        _discard(direct);
+        _baiduRedirectCache.remove(uri);
+      }
+    }
+
     var current = uri;
-    checkUri(current);
+    var isTrustedBaidu = false;
     final authorization = await operation.wait(
       Future<String?>.sync(() => authorizationProvider?.call()),
       timeout,
     );
     for (var redirects = 0; ; redirects++) {
-      checkUri(current);
-      operation.check();
-      final request = await operation.wait(
-        _http.openUrl(method, current).then((request) {
-          if (operation.ended) request.abort();
-          return request;
-        }),
-        timeout,
-      );
-      operation.request = request;
-      request.followRedirects = false;
-      request.persistentConnection = true;
-      request.headers.set(HttpHeaders.userAgentHeader, 'ComicNotes/OPDS');
-      for (final header in headers.entries) {
-        final name = header.key.toLowerCase();
-        if (const {
-          'authorization',
-          'cookie',
-          'host',
-          'proxy-authorization',
-        }.contains(name)) {
+      if (isTrustedBaidu) {
+        if (!allowTrustedBaiduRedirect || !isTrustedBaiduCdnUri(current)) {
           throw CatalogException(
             kind: CatalogErrorKind.unsafeUrl,
-            message: tr('请求包含不允许的认证或主机覆盖'),
+            message: tr('在线书库资源跳转到了另一来源，已停止请求'),
           );
         }
-        request.headers.set(header.key, header.value);
+      } else {
+        checkUri(current);
       }
-      if (authorization != null && authorization.isNotEmpty) {
-        request.headers.set(HttpHeaders.authorizationHeader, authorization);
-      }
-      final response = await operation.wait(
-        request.close().then((response) {
-          if (operation.ended) _discard(response);
-          return response;
-        }),
-        timeout,
+      operation.check();
+      final response = await _openOnce(
+        current,
+        method,
+        headers,
+        operation,
+        authorization: isTrustedBaidu ? null : authorization,
+        isTrustedBaidu: isTrustedBaidu,
       );
       if (!const {301, 302, 303, 307, 308}.contains(response.statusCode)) {
+        if (isTrustedBaidu &&
+            (response.statusCode == HttpStatus.ok ||
+                response.statusCode == HttpStatus.partialContent)) {
+          if (_baiduRedirectCache.length >= 64) {
+            _baiduRedirectCache.remove(_baiduRedirectCache.keys.first);
+          }
+          _baiduRedirectCache[uri] = (
+            target: current,
+            expires: DateTime.now().add(_baiduRedirectTtl),
+          );
+        }
         operation.response = response;
         return (uri: current, response: response);
       }
       final location = response.headers.value(HttpHeaders.locationHeader);
       _discard(response);
-      request.abort();
+      operation.request?.abort();
       operation.request = null;
       if (location == null || redirects >= maxRedirects)
         throw _invalid(tr('重定向无效或次数过多'));
@@ -312,7 +353,58 @@ final class CatalogHttpClient {
       } on FormatException {
         throw _invalid(tr('重定向地址无效'));
       }
+      isTrustedBaidu =
+          allowTrustedBaiduRedirect && isTrustedBaiduCdnUri(current);
     }
+  }
+
+  Future<HttpClientResponse> _openOnce(
+    Uri current,
+    String method,
+    Map<String, String> headers,
+    _CatalogOperation operation, {
+    required String? authorization,
+    required bool isTrustedBaidu,
+  }) async {
+    final request = await operation.wait(
+      _http.openUrl(method, current).then((request) {
+        if (operation.ended) request.abort();
+        return request;
+      }),
+      timeout,
+    );
+    operation.request = request;
+    request.followRedirects = false;
+    request.persistentConnection = true;
+    request.headers.set(
+      HttpHeaders.userAgentHeader,
+      isTrustedBaidu ? 'pan.baidu.com' : 'ComicNotes/OPDS',
+    );
+    for (final header in headers.entries) {
+      final name = header.key.toLowerCase();
+      if (const {
+        'authorization',
+        'cookie',
+        'host',
+        'proxy-authorization',
+      }.contains(name)) {
+        throw CatalogException(
+          kind: CatalogErrorKind.unsafeUrl,
+          message: tr('请求包含不允许的认证或主机覆盖'),
+        );
+      }
+      request.headers.set(header.key, header.value);
+    }
+    if (!isTrustedBaidu && authorization != null && authorization.isNotEmpty) {
+      request.headers.set(HttpHeaders.authorizationHeader, authorization);
+    }
+    return operation.wait(
+      request.close().then((response) {
+        if (operation.ended) _discard(response);
+        return response;
+      }),
+      timeout,
+    );
   }
 
   _CatalogOperation _begin(CancellationToken? cancellation) {

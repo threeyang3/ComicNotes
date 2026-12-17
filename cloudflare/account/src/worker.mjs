@@ -38,12 +38,86 @@ async function bodyOf(request, limit) {
   }
 }
 
+const opdsPaths = new Set(['/v1/opds/catalog', '/v1/opds/browse', '/v1/opds/file']);
+const baiduHostRe = /^[a-z0-9-]{1,32}\.baidupcs\.com$/;
+
+async function handleOpds(request, env, url) {
+  const key = request.headers.get('CF-Connecting-IP') ?? 'unknown';
+  if (!(await env.SYNC_GATE.limit({ key })).success) return reply({ error: 'limited' }, 429);
+  const authHeader = request.headers.get('Authorization');
+  if (!authHeader) return reply({ error: 'unauthorized' }, 401);
+  const sessionCheck = await env.ACCOUNTS.getByName('invite-directory-v1').fetch(
+    new Request('https://internal/v1/session', {
+      method: 'GET',
+      headers: { Authorization: authHeader },
+    }),
+  );
+  if (sessionCheck.status !== 200) {
+    await sessionCheck.body?.cancel();
+    return reply({ error: 'unauthorized' }, 401);
+  }
+  await sessionCheck.body?.cancel();
+
+  const originKey = env.MANJIAN_OPDS_ORIGIN_KEY;
+  if (!originKey) return reply({ error: 'unavailable' }, 503);
+  const originBase = (env.MANJIAN_OPDS_ORIGIN || 'https://muse-oci.threeyang.top').replace(/\/+$/, '');
+  const target = originBase + '/manjian-opds' + url.pathname.slice('/v1/opds'.length) + url.search;
+  const outHeaders = new Headers({
+    'X-Manjian-Opds-Origin': originKey,
+    'Accept-Encoding': 'identity',
+  });
+  const accept = request.headers.get('Accept');
+  if (accept) outHeaders.set('Accept', accept);
+
+  const upstream = await fetch(target, {
+    method: request.method,
+    headers: outHeaders,
+    redirect: 'manual',
+    signal: request.signal,
+  });
+  if (upstream.status === 302) {
+    await upstream.body?.cancel();
+    const loc = upstream.headers.get('Location') ?? '';
+    try {
+      const parsed = new URL(loc);
+      if (parsed.protocol !== 'https:' || !baiduHostRe.test(parsed.hostname)) {
+        return reply({ error: 'unavailable' }, 502);
+      }
+    } catch {
+      return reply({ error: 'unavailable' }, 502);
+    }
+    return new Response(null, {
+      status: 302,
+      headers: {
+        Location: loc,
+        'Cache-Control': 'private, no-store',
+        'Referrer-Policy': 'no-referrer',
+        'X-Content-Type-Options': 'nosniff',
+      },
+    });
+  }
+  const respHeaders = new Headers({
+    'Cache-Control': 'private, no-store',
+    'X-Content-Type-Options': 'nosniff',
+  });
+  const ct = upstream.headers.get('Content-Type');
+  if (ct) respHeaders.set('Content-Type', ct);
+  return new Response(upstream.body, { status: upstream.status, headers: respHeaders });
+}
+
 export default {
   async fetch(request, env) {
     const url = new URL(request.url);
     if (url.protocol !== 'https:') return reply({ error: 'invalid' }, 400);
     if (url.pathname === '/health' && request.method === 'GET') {
       return reply({ api: 1, registration: optionsFor(env).inviteRequired ? 'invite' : 'open' });
+    }
+    if ((request.method === 'GET' || request.method === 'HEAD') && opdsPaths.has(url.pathname)) {
+      try {
+        return await handleOpds(request, env, url);
+      } catch {
+        return reply({ error: 'unavailable' }, 503);
+      }
     }
     const route = request.method + ' ' + url.pathname;
     if (!routes.has(route)) return reply({ error: 'invalid' }, 404);

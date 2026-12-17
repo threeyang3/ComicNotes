@@ -7,6 +7,7 @@ import 'package:comicnotes_l10n/comicnotes_l10n.dart';
 import 'package:comicnotes_library/comicnotes_library.dart';
 import 'package:flutter/material.dart';
 
+import '../catalogs/online_catalog_service.dart';
 import 'batch_chapter_review.dart';
 import 'batch_volume_metadata_dialog.dart';
 import 'editorial_catalog_document.dart';
@@ -45,6 +46,10 @@ class EditorialAccessScope extends InheritedWidget {
       context.dependOnInheritedWidgetOfExactType<EditorialAccessScope>();
   bool get supported => catalog is SqliteLibraryCatalog;
 
+  bool isReadOnlyMetadata(DocumentId id) =>
+      OnlineCatalogService.maybeOf(catalog)?.isReadOnlyMetadataDocument(id) ==
+      true;
+
   void _notifySaved() {
     try {
       onChanged();
@@ -67,6 +72,7 @@ class EditorialAccessScope extends InheritedWidget {
   Future<bool> edit(BuildContext context, DocumentId id) async {
     final library = catalog;
     if (library is! SqliteLibraryCatalog) return false;
+    if (isReadOnlyMetadata(id)) return false;
     final entry = library.summaryForDocument(id);
     if (entry == null) return false;
     final result = await openLibraryEditorial(

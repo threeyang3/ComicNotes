@@ -1929,6 +1929,29 @@ class _LibraryScreenState extends State<LibraryScreen> {
         OnlineCatalogService.maybeOf(_catalog) == null
         ? null
         : _openOnlineCatalogs;
+    final Widget? builtinCloudLibraryAction =
+        widget.manjianAccount != null &&
+            OnlineCatalogService.maybeOf(_catalog) != null
+        ? ListenableBuilder(
+            listenable: widget.manjianAccount!,
+            builder: (context, _) {
+              if (!widget.manjianAccount!.signedIn) {
+                return const SizedBox.shrink();
+              }
+              return IconButton(
+                key: const ValueKey('manjian-cloud-library-button'),
+                tooltip: tr('漫笺云端漫画库'),
+                onPressed: _openBuiltinCloudLibrary,
+                style: LibraryWindowToolbar.buttonStyle(context),
+                icon: CNSystemSymbol(
+                  'icloud',
+                  fallback: CupertinoIcons.cloud,
+                  size: libraryBrowseSymbolSize(context),
+                ),
+              );
+            },
+          )
+        : null;
     final destinations = LibraryToolbarDestinations(
       selected: _filter,
       onSelected: _selectSection,
@@ -1945,7 +1968,11 @@ class _LibraryScreenState extends State<LibraryScreen> {
         : null;
     final LibraryPageToolsBuilder? pageTools = phone
         ? (actions) => PhoneLibraryTools(
-            actions: [if (_sectionManagement) ?managementAction, ...actions],
+            actions: [
+              ?builtinCloudLibraryAction,
+              if (_sectionManagement) ?managementAction,
+              ...actions,
+            ],
             search: search,
             onCloseSearch: _closeSearch,
             onSearch: showsMedia || _filter == '阅读统计'
@@ -1990,7 +2017,11 @@ class _LibraryScreenState extends State<LibraryScreen> {
             onWebComics: _openWebComics,
             onSearch: showsMedia ? null : _openSearch,
             search: search,
-            actions: [if (_sectionManagement) ?managementAction, ...actions],
+            actions: [
+              ?builtinCloudLibraryAction,
+              if (_sectionManagement) ?managementAction,
+              ...actions,
+            ],
             destinations: destinations,
           )
         : null;
@@ -2462,7 +2493,12 @@ class _LibraryScreenState extends State<LibraryScreen> {
                   search: search,
                   unitAction: unitAction,
                   destinations: destinations,
-                  actions: actions,
+                  actions: builtinCloudLibraryAction == null
+                      ? actions
+                      : Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [builtinCloudLibraryAction, ?actions],
+                        ),
                   trailing: trailing,
                 ),
           body: _LibraryOpeningRow(
@@ -5855,13 +5891,32 @@ class _LibraryScreenState extends State<LibraryScreen> {
     }
   }
 
-  Future<void> _openOnlineCatalogs() async {
+  Future<void> _openBuiltinCloudLibrary() async {
+    final online = OnlineCatalogService.maybeOf(_catalog);
+    final account = widget.manjianAccount;
+    if (online == null || account == null || !account.signedIn) return;
+    online.syncBuiltinCloudConnection(
+      signedIn: true,
+      origin: account.origin,
+    );
+    await _openOnlineCatalogs(
+      initialConnectionId: OnlineCatalogService.builtinCloudConnectionId,
+      builtinCloudOnly: true,
+    );
+  }
+
+  Future<void> _openOnlineCatalogs({
+    String? initialConnectionId,
+    bool builtinCloudOnly = false,
+  }) async {
     final online = OnlineCatalogService.maybeOf(_catalog);
     if (online == null) return;
     await Navigator.of(context).push(
       MaterialPageRoute<void>(
         builder: (catalogContext) => OnlineCatalogScreen(
           service: online,
+          initialConnectionId: initialConnectionId,
+          builtinCloudOnly: builtinCloudOnly,
           isSeriesVisible: _publicSeries,
           onDownloads: _openDownloadQueue,
           onOpenCollection: (documentId) async {
