@@ -2,7 +2,7 @@
 
 [漫笺说明网站](https://manjian.threeyang.top/)与[应用内帮助链接的 GitHub Pages 站点](https://threeyang.top/ComicNotes/)使用同一份静态产物。页面包括产品首页、说明目录和 19 篇指南，具体路由见 `build.mjs` 的 `pages`。[截图清单](../docs/screenshots.md)记录实拍环境和示例素材。
 
-首页与指南共用[平台功能对照](../docs/guide/features.md#平台功能对照)。表中第一列名为「功能」，其余列按设备排列，脚本根据列标题生成筛选按钮。关闭 JavaScript 后仍可横向滚动查看全部列。首页测试构建号来自 `apps/comicnotes/pubspec.yaml`，公开下载需按 GitHub Releases 实际附件单独核对，版本变化时同步更新安装指南、首页和对照表。
+首页与指南共用[平台功能对照](../docs/guide/features.md#平台功能对照)。表中第一列名为「功能」，其余列按设备排列，脚本根据列标题生成筛选按钮。关闭 JavaScript 后仍可横向滚动查看全部列。首页与说明目录的正式版本、下载地址和体积取自 `website/release.json`。每次正式发布完成后，按 GitHub Releases 的实际附件更新 `build`（版本号加构建号）和 `assets`（每项含 `name` 与字节数 `size`），同步核对安装指南和对照表。开发分支改版号不会提前替换公开下载链接。
 
 ## 构建与检查
 
@@ -38,7 +38,7 @@ python3 -m http.server 8080 --bind 127.0.0.1 --directory website/dist
 | `vendor/marked.mjs` | 构建期 Markdown 解析；不作为浏览器脚本分发 |
 | `vendor/marked.LICENSE.md` | Marked MIT 许可原文 |
 
-应用实拍和流程图来自 `docs/media/`。指南正文生成到站内，进一步参考和源码链接可能需要 GitHub 仓库权限。
+应用实拍和流程图来自 `docs/media/`。指南正文生成到站内，进一步参考和源码链接指向 GitHub 公开仓库。
 
 ## 如何继续维护
 
@@ -57,7 +57,7 @@ python3 -m http.server 8080 --bind 127.0.0.1 --directory website/dist
 
 ## 验证范围
 
-`check.mjs` 检查站内链接、资源、锚点、重复 ID 与基础元数据。应用功能依据见用户指南末尾与对应验收记录。
+`check.mjs` 检查站内链接、资源、锚点、重复 ID 与基础元数据，并对照发行附件检查平台表、安装包文件名、地址编码和下载体积。应用功能依据见用户指南末尾与对应验收记录。
 
 ## 第三方代码与素材
 

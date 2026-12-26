@@ -91,7 +91,7 @@
 
 ## 4. 按用途，把笔记带到别处
 
-在 `1.0.4+62` 同源测试构建中，各平台均可导出 Markdown 与原图或独立 HTML。Mac、Windows、iPhone 和 iPad 还可增量导出到 Obsidian、追加到作品随记。导入 Eagle 仅在 Mac 和 Windows 提供。详见[平台功能对照](features.md#平台功能对照)。
+各平台均可导出 Markdown 与原图或独立 HTML。Mac、Windows、iPhone 和 iPad 还可增量导出到 Obsidian、追加到作品随记。导入 Eagle 仅在 Mac 和 Windows 提供。详见[平台功能对照](features.md#平台功能对照)。
 
 在笔记工作区打开「导出笔记」，或在选择栏点「导出」。菜单顶部显示范围和数量。所选笔记优先；没有勾选时导出全部匹配结果，涵盖其他分页。Obsidian、Eagle 与作品随记用于向已有目标追加内容，Markdown 与 HTML 用于创建当次快照。
 

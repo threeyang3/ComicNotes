@@ -4,7 +4,7 @@
 
 [在线说明网站](https://manjian.threeyang.top/) · [备用站](https://threeyang.top/ComicNotes/) · [项目首页](../README.md) · [功能地图](guide/features.md) · [当前开发状态](project-status.md) · [静态网站源码](../website/README.md)
 
-> 公开下载有 [Mac 1.0.3](https://github.com/threeyang3/ComicNotes/releases/tag/v1.0.3) 和 [Windows、iPhone、iPad、Android 1.0.2](https://github.com/threeyang3/ComicNotes/releases/tag/v1.0.2)。iPhone 与 iPad 共用一份未签名 IPA。五个平台的 **1.0.4+62** 仍为测试构建。请先核对[平台功能对照](guide/features.md#平台功能对照)和[当前开发状态](project-status.md)。
+> [漫笺 1.0.4 正式版](https://github.com/threeyang3/ComicNotes/releases/tag/v1.0.4)（`1.0.4+63`）适用于 Mac、Windows、iPhone、iPad 和 Android。iPhone 与 iPad 共用一份未签名 IPA，需自行签名。安装前请核对[平台功能对照](guide/features.md#平台功能对照)和[系统要求与签名说明](guide/getting-started.md#获取正式版)。实测范围见[当前开发状态](project-status.md)。
 
 ## 使用指南
 

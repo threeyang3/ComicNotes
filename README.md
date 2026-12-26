@@ -8,11 +8,11 @@
 
 [平台功能对照](docs/guide/features.md#平台功能对照) · [iPhone 与 iPad 指南](docs/guide/ipad-private-testing.md) · [Android 手机和平板指南](docs/guide/android-tablet-testing.md) · [源码构建指南](docs/development.md) · [Windows 桌面说明](docs/guide/windows-desktop-preview.md) · [贡献指南](CONTRIBUTING.md)
 
-把文件夹和网盘中的漫画按系列收纳、管理和阅读，用聚合目录跨卷找章节。整理书目与版别，记下喜欢的分镜，再从笔记回到原页。也可以用 MCP 从 Agent 查询和管理本机书库。
+把文件夹和网盘中的漫画按系列收纳、管理和阅读，用聚合目录跨卷找章节。整理书目与版别，记下喜欢的分镜，再从笔记回到原页。Mac 和 Windows 还可用本机 MCP 接入 Codex，查询和管理书库。
 
-**公开版本**为 [Mac 1.0.3](https://github.com/threeyang3/ComicNotes/releases/tag/v1.0.3) 与 [Windows、Android、iPhone 和 iPad 1.0.2](https://github.com/threeyang3/ComicNotes/releases/tag/v1.0.2)。iPhone 和 iPad 共用未签名的 IPA，需要自行签名。
+**[漫笺 1.0.4 正式版](https://github.com/threeyang3/ComicNotes/releases/tag/v1.0.4)**（`1.0.4+63`）通过 GitHub Releases 自行分发。Mac 使用通用 DMG，Windows 使用 x64 安装程序，Android 使用 ARM64 APK。iPhone 和 iPad 共用一份未签名 IPA，需自行签名后安装。
 
-下文包含 `1.0.4+62` 测试构建的功能，尚未公开发布。安装前请核对[发行说明与校验和](https://github.com/threeyang3/ComicNotes/releases)。[更新日志](CHANGELOG.md) · [安全政策](SECURITY.md)
+安装前请核对发行页的 `SHA256SUMS.txt`。Mac 使用 Ad Hoc 签名，未经 Apple 公证。Windows 安装程序未做 Authenticode 签名。Android 沿用构建 62 的开发签名，从 1.0.0 或 1.0.2 升级前请[备份并核对原机签名](docs/guide/android-tablet-testing.md#安装并导入第一本漫画)。[更新日志](CHANGELOG.md) · [安全政策](SECURITY.md)
 
 [在线说明网站](https://manjian.threeyang.top/) · [下载与安装](docs/guide/getting-started.md) · [完整说明目录](docs/README.md) · [当前开发状态](docs/project-status.md) · [日语阅读辅助](docs/guide/japanese-translation.md) · [MCP 接入](docs/manjian-agent.md)
 
@@ -34,7 +34,7 @@
 | 在 Obsidian 或 Eagle 中整理自己的资料 | 导出图片与文字，主动追加到作品随记，并保留回到原页的链接 |
 | 想读日文原版漫画或轻小说，同时顺手查词记生词 | 按需框选/整页 OCR 与对照翻译（按平台提供 Apple 或 Google 本机翻译，也可配置 DeepL 或 AI 服务），支持人工修订、短语解释与本机生词本 |
 | 习惯使用日语界面与日语书目资料 | 设置中一键切换简体中文 / 日本語（含 macOS 原生菜单与设置窗口），新增元数据时自动按界面语言选用日文维基百科与 openBD / NDL 封面，不覆盖已有资料 |
-| 想在线追更或在另一台设备续读 | [在线漫画](docs/guide/features.md#在线漫画与自定义书源)可按作品搜索、收藏与翻章。测试版还可通过受邀的漫笺账号接续在线阅读记录 |
+| 想在线追更或在另一台设备续读 | [在线漫画](docs/guide/features.md#在线漫画与自定义书源)可按作品搜索、收藏与翻章。通过漫笺账号的「同步书库与个人资料…」可接续支持的在线阅读记录 |
 | 想在 Codex 里查书库或批量整理卷册 | 在 Mac 或 Windows 启用本机 MCP，查询作品、版本、进度和笔记，预览导入或整理计划 |
 
 ## 按系列整理和阅读
@@ -112,9 +112,9 @@ Markdown、作品随记、HTML 和 Eagle 的结果保留稳定的 `manjian://` �
 
 ## 从一本本地漫画开始
 
-1. 从 [GitHub Releases](https://github.com/threeyang3/ComicNotes/releases) 下载对应平台的安装包（macOS Universal DMG / Windows x64 Setup / Android arm64 APK / iOS 和 iPadOS 通用未签名 IPA）。首次打开及覆盖升级步骤见[安装指南](docs/guide/getting-started.md)。
+1. 从 [GitHub Releases 1.0.4](https://github.com/threeyang3/ComicNotes/releases/tag/v1.0.4) 选择设备对应的安装包。首次打开和更新前请先看[安装指南](docs/guide/getting-started.md)。
 2. 打开「导入漫画」，选择「导入本地文件…」或「导入本地文件夹…」。本地阅读不需要网盘账号。
-3. 打开一卷，收藏一格画面，再到侧栏「笔记」查看、补充感想或导出。
+3. 打开一卷，收藏一格画面，再从侧栏或手机底部导航打开「笔记」，查看、补充感想或导出。
 
 | 格式 | 当前支持范围 |
 | --- | --- |
@@ -133,11 +133,11 @@ Mac 最低支持 macOS 12，Windows 需要 Windows 10 / 11 x64，Android 需要 
 
 ## 数据、同步与更新
 
-应用程序与资料目录分开存放。正常覆盖同一身份的应用包，通常不会覆盖资料库；**测试阶段仍应在升级前备份，保留旧包，并按随包说明操作**。签名或应用身份变化可能影响资料路径及 Keychain 访问，不能把换包写成无条件无风险。
+**升级前先备份资料，并更新所有参与同步的设备。** 书库和应用分开存放，正常覆盖升级会沿用同一应用身份和资料路径。更换签名或应用身份可能影响资料目录与系统凭据访问。旧客户端无法合并含永久删除记录的 V5 账号笔记清单，请保留升级前的备份。
 
-各平台均可用坚果云同步书库、进度、图文笔记和截图。Mac、iPhone 与 iPad 也可选择 iCloud Drive。测试版的漫笺账号支持按需同步进度、书库与个人资料，原漫画与摘录图片不会随账号上传。各设备需分别导入原件、连接来源或下载。[同步方式对比](docs/guide/data-and-sync.md#如何选择同步方式)
+各平台均可用坚果云同步书库、进度、图文笔记和截图。Mac、iPhone 与 iPad 也可选择 iCloud Drive。漫笺账号注册需邀请码，可单独同步进度，也可合并书库与个人资料。原漫画与摘录图片不会随账号上传，各设备需分别导入原件、连接来源或下载。[同步方式对比](docs/guide/data-and-sync.md#如何选择同步方式)
 
-完整资料库备份用于同机、相同资料路径恢复；笔记独立备份可带走笔记、图片、出处与回收站，恢复到另一份资料库。两者都不包含 Keychain 凭据。详细范围见[数据、同步与备份](docs/guide/data-and-sync.md)。
+完整资料库备份用于同一设备、相同资料路径恢复。独立笔记备份可带走笔记、图片、出处与回收站，恢复到另一份资料库。两者都不包含系统登录凭据。[数据、同步与备份](docs/guide/data-and-sync.md)
 
 ## 说明与反馈
 
@@ -148,15 +148,17 @@ Mac 最低支持 macOS 12，Windows 需要 Windows 10 / 11 x64，Android 需要 
 | EPUB 字体重排、目录、文字位置与书签 | [EPUB 文字阅读](docs/guide/epub-reading.md) |
 | 漫画与轻小说的日语翻译、词句学习及生词本 | [日语阅读辅助](docs/guide/japanese-translation.md) |
 | 可选的完整封面详情、横向卷册与馆藏筛选 | [媒体库与沉浸详情](docs/guide/media-library-and-cinematic-detail.md) |
-| 日文框选／整页识别、原译对照与人工修订 | [日文漫画对照阅读（第一期）](docs/guide/japanese-translation.md) |
+| 日文框选／整页识别、原译对照与人工修订 | [日文漫画对照阅读](docs/guide/japanese-translation.md) |
 | 聚合目录、章节编辑与卷册元数据 | [聚合目录与卷册元数据](docs/guide/metadata-and-chapters.md) |
 | 画面摘录、连续回顾、随记与 Eagle | [笔记与导出](docs/guide/notes-and-export.md) |
 | 从 Codex 查询或整理本机书库 | [MCP 与 Agent 接入](docs/manjian-agent.md) |
 | 网盘、离线、同步范围、恢复 | [数据与同步](docs/guide/data-and-sync.md) |
-| 测试版边界与常见问题 | [FAQ](docs/guide/faq.md) |
+| 平台差异与常见问题 | [FAQ](docs/guide/faq.md) |
 | 开发、架构与贡献 | [开发说明](docs/development.md) · [依赖架构](docs/architecture/dependencies.md) · [贡献指南](CONTRIBUTING.md) |
 | 替换真实截图、维护网站 | [配图清单](docs/screenshots.md) · [网站维护](website/README.md) |
 
 遇到问题欢迎直接[提交 Issue](https://github.com/threeyang3/ComicNotes/issues)，请附带应用版本、操作系统与芯片型号以及复现步骤（截图与日志请遮挡账号、凭据与个人路径）。安全问题请参考 [SECURITY.md](SECURITY.md)。
 
-工程与仓库名保留 **ComicNotes**，用户可见产品名为 **漫笺 · Manjian**。项目分发许可尚未确定。公开发布前需核对[代码来源与历史版本](docs/architecture/code-provenance.md)、[第三方许可与素材](docs/third-party-notices.md)及[发行验收](docs/release/ACCEPTANCE.md)。
+工程与仓库名保留 **ComicNotes**，产品名为 **漫笺 · Manjian**。本版通过 GitHub 自分发。各平台实际安装、覆盖升级、跨构建凭据和网盘授权的验证范围见[发行与验收](docs/release/README.md)。历史验收记录只对应当时的设备和构建。
+
+项目级分发许可尚未确定。[代码来源与历史版本](docs/architecture/code-provenance.md)、[第三方许可与素材](docs/third-party-notices.md)和第三方服务的使用范围仍需核查。

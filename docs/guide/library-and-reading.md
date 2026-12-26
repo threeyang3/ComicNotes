@@ -2,7 +2,7 @@
 
 [说明目录](../README.md) · [功能地图](features.md) · [笔记与导出](notes-and-export.md)
 
-这份指南从导入第一部作品开始，说明如何整理卷册、调整封面、区分资源版本，并设置适合页漫或条漫的阅读方式。下文的整理操作以 Mac 为例。使用 `1.0.4+62` 同源测试构建时，可先查[平台功能对照](features.md#平台功能对照)，确认设备上可用的工具。
+这份指南从导入第一部作品开始，说明如何整理卷册、调整封面、区分资源版本，并设置适合页漫或条漫的阅读方式。下文的整理操作以 Mac 为例。可先查[平台功能对照](features.md#平台功能对照)，确认设备上可用的工具。
 
 ## 先把一部作品整理好
 
@@ -272,7 +272,7 @@ macOS 菜单中的“设置…”、`⌘,` 和应用内设置入口共用设置�
 
 ## 格式与平台限制
 
-Mac、Windows、iPhone、iPad 和 Android 的同源测试构建均支持 CBZ、图片漫画 EPUB、经典 MOBI 6 和 PDF。可重排文字 EPUB 2／3 在独立阅读器中打开，可调整字体和段落外观，按文字位置续读。Windows 需安装 WebView2，Android 使用系统 WebView。详见[文字 EPUB 指南与验收边界](epub-reading.md)。需要密码的 PDF 须先解锁。MOBI 只支持经典图片漫画。RAR／CBR 无法直接阅读，Mac 可先用「导入漫画 → CBR 转为 CBZ…」转换。KF8-only／AZW3、HUFF/CDIC、固定文字 EPUB 版式与 DRM 不在当前支持范围。
+Mac、Windows、iPhone、iPad 和 Android 均支持 CBZ、图片漫画 EPUB、经典 MOBI 6 和 PDF。可重排文字 EPUB 2／3 在独立阅读器中打开，可调整字体和段落外观，按文字位置续读。Windows 需安装 WebView2，Android 使用系统 WebView。详见[文字 EPUB 指南与验收边界](epub-reading.md)。需要密码的 PDF 须先解锁。MOBI 只支持经典图片漫画。RAR／CBR 无法直接阅读，Mac 可先用「导入漫画 → CBR 转为 CBZ…」转换。KF8-only／AZW3、HUFF/CDIC、固定文字 EPUB 版式与 DRM 不在当前支持范围。
 
 跨设备与网盘使用请继续阅读[使用指南](../manjian-internal-test.md)、[夸克接续说明](../quark-cross-device.md)和[同步范围](../sync-format.md)。
 

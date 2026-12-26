@@ -2,14 +2,14 @@
 
 [说明目录](../README.md) · [书库与阅读](library-and-reading.md)
 
-包含此功能的 macOS 测试版可以把书库中可读的一卷漫画转换成图片 EPUB，再通过 QQ 邮箱发送到 Kindle 的个人文档地址。漫笺保留原漫画文件。
+在 Mac 或 Windows 上，可将书库中的一卷图片漫画转换成 EPUB，再通过 QQ 邮箱发送到 Kindle 的个人文档地址。漫笺保留原漫画文件。
 
 ## 配置发件邮箱
 
 1. 在 QQ 邮箱网页版开启 IMAP/SMTP 服务并生成授权码。[QQ 邮箱帮助](https://help.mail.qq.com/detail/106/985)
 2. 在 Amazon 的个人文档设置中找到 Kindle 的 `@kindle.com` 收件地址，将你的 QQ 邮箱加入认可的发件地址列表。[Amazon 帮助](https://digprjsurvey.amazon.com/csad/help/node/GX9XLEVV8G4DB28H)
 3. 在漫笺打开「设置 → 账号 → 发送到 Kindle → 配置发件」，填写 QQ 发件邮箱、Kindle 收件地址和 QQ 邮箱生成的 SMTP 授权码。
-4. 点击「测试并保存」。漫笺验证 QQ 发件授权，并将设置保存到 Mac 的钥匙串。首次发件后，仍需在 Kindle 上确认文档已到达。
+4. 点击「测试并保存」。漫笺验证 QQ 发件授权后，在 Mac 上将凭据保存到系统钥匙串，在 Windows 上用当前用户的 DPAPI 保护凭据。首次发件后，仍需在 Kindle 上确认文档已到达。
 
 「邮件大小上限」默认 25 MB，可填 5 到 100 的整数。它限制编码后的整封邮件，发送面板会显示按该设置算出的 EPUB 附件上限。实际可投递大小还受 QQ 邮箱和 Amazon 限制。[Amazon 邮件投递要求](https://digprjsurvey.amazon.com/csad/help/node/G7NECT4B4ZWHQ8WV)
 

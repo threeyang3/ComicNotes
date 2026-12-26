@@ -48,22 +48,35 @@ for (const [, name, row] of rows) {
   const values = cells(row);
   if (values.length !== headers.length - 1 || values.some(value => !value.trim())) errors.push(`Incomplete row: ${name}`);
 }
-const build = (await readFile(path.resolve(dist, '../../apps/comicnotes/pubspec.yaml'), 'utf8'))
-  .match(/^version:\s*(\S+)/m)?.[1];
-if (!build || !home.includes(build) || !features.includes(build) || /\{\{[A-Z]+\}\}/.test(home)) {
-  errors.push('Check the tested build number against pubspec.yaml');
+const { build, assets } = JSON.parse(await readFile(path.resolve(dist, '../release.json'), 'utf8'));
+const [version, number] = build.split('+');
+if (!home.includes(build) || !features.includes(build) || /\{\{[A-Z_]+\}\}/.test(home)
+    || !home.includes(`/releases/tag/v${version}"`) || !home.includes(`漫笺 ${version} (${number})`)) {
+  errors.push('Check the published version and unresolved template fields');
 }
 const releaseRow = rows.find(([, name]) => name === '公开下载');
 const packages = cells(releaseRow?.[2] ?? '');
 const suffixes = ['macOS-universal.dmg', 'windows-x64-setup.exe', 'iOS-iPadOS-arm64-unsigned.ipa',
   'iOS-iPadOS-arm64-unsigned.ipa', 'android-arm64.apk'];
 const downloads = [...home.matchAll(/href="https:\/\/github\.com\/threeyang3\/ComicNotes\/releases\/download\/([^"]+)"/g)]
-  .map(m => decodeURIComponent(m[1]));
+  .map(m => m[1]);
+const expected = new Set(['SHA256SUMS.txt', 'release-manifest.json']);
+const labels = ['DMG', 'EXE', '未签名 IPA', '未签名 IPA', 'APK'];
 suffixes.forEach((suffix, i) => {
-  const version = packages[i]?.split(' ')[0];
-  const prefix = `v${version}/Manjian-${version}+`;
-  if (!version || !downloads.some(url => url.startsWith(prefix) && url.endsWith('-' + suffix))
-      || !downloads.includes(`v${version}/SHA256SUMS.txt`)) errors.push(`Check release links for ${headers[i + 1]}`);
+  const file = `Manjian-${build}-${suffix}`;
+  expected.add(file);
+  const asset = assets.find(item => item.name === file);
+  const link = `/download/v${version}/${encodeURIComponent(file)}"`;
+  const button = home.split(link)[1]?.split('</a>')[0];
+  if (packages[i] !== `${version} ${labels[i]}` || !asset ||
+      !button?.includes(`${(asset.size / 1_000_000).toFixed(1)} MB`)) {
+    errors.push(`Check release links for ${headers[i + 1]}`);
+  }
 });
+if (assets.length !== expected.size || assets.some(a => !expected.has(a.name))
+    || new Set(downloads).size !== expected.size
+    || [...expected].some(file => !downloads.includes(`v${version}/${encodeURIComponent(file)}`))) {
+  errors.push('Homepage downloads must match the published release inventory');
+}
 if (errors.length) { console.error(errors.join('\n')); process.exitCode = 1; }
 else console.log(`Checked ${pages.length} pages and ${checked} local links/assets: all targets and anchors exist.`);
