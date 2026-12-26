@@ -521,6 +521,7 @@ class _WebSourceBrowserState extends State<WebSourceBrowser> {
     await Navigator.push(
       from ?? context,
       MaterialPageRoute<void>(
+        settings: webComicRouteSettings,
         builder: (_) => _ChapterList(
           preferences: widget.preferences,
           appPreferences: widget.appPreferences,
@@ -655,6 +656,7 @@ class _WebSourceBrowserState extends State<WebSourceBrowser> {
                     onPressed: () => Navigator.push(
                       context,
                       MaterialPageRoute<void>(
+                        settings: webComicRouteSettings,
                         builder: (_) => OfficialComicReader(
                           site: site,
                           store: widget.store,

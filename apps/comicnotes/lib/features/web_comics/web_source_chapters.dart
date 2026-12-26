@@ -329,6 +329,7 @@ class _ChapterListState extends State<_ChapterList> {
                   onPressed: () => Navigator.push(
                     context,
                     MaterialPageRoute<void>(
+                      settings: webComicRouteSettings,
                       builder: (_) => OfficialComicReader(
                         site: site,
                         store: widget.store,
