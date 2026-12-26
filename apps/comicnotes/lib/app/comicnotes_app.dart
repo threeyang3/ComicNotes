@@ -498,8 +498,8 @@ class _ComicNotesAppState extends State<ComicNotesApp>
             );
             final workspace = CNWindowGlassScope(
               enabled: _windowMaterialActive,
-              child: switch (_macLibraryWindowLayout) {
-                final layout? => ValueListenableBuilder(
+              child: switch ((_macLibraryWindowLayout, _windowsLibraryChrome)) {
+                (final layout?, _) => ValueListenableBuilder(
                   valueListenable: layout,
                   child: navigation,
                   builder: (context, state, child) => MacLibraryFullscreenScope(
@@ -510,7 +510,11 @@ class _ComicNotesAppState extends State<ComicNotesApp>
                     ),
                   ),
                 ),
-                null => navigation,
+                (_, final chrome?) => WindowsLibraryWindowChromeScope(
+                  chrome: chrome,
+                  child: navigation,
+                ),
+                _ => navigation,
               },
             );
             final overlayStyle = widget.androidTablet

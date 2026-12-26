@@ -1,12 +1,20 @@
 import 'package:comicnotes_design/comicnotes_design.dart';
+import 'package:comicnotes_l10n/comicnotes_l10n.dart';
+import 'package:flutter/foundation.dart' show defaultTargetPlatform, kIsWeb;
 import 'package:flutter/material.dart';
 
 import '../library/library_macos_chrome.dart';
-import 'package:comicnotes_l10n/comicnotes_l10n.dart';
+import '../library/windows_library_window_chrome.dart';
+
+RouteSettings? get webComicRouteSettings =>
+    !kIsWeb && defaultTargetPlatform == TargetPlatform.windows
+    ? WindowsLibraryWindowChrome.onlineRouteSettings
+    : null;
 
 // The first frame after selecting a source belongs to its native page,
 // including while the source is still starting.
 PageRoute<T> webComicEntryRoute<T>(WidgetBuilder build) => PageRouteBuilder<T>(
+  settings: webComicRouteSettings,
   transitionDuration: Duration.zero,
   reverseTransitionDuration: Duration.zero,
   pageBuilder: (context, _, _) => build(context),
@@ -18,6 +26,48 @@ PreferredSizeWidget webComicBar(
   List<Widget> actions = const [],
 ]) {
   final label = Text(title, maxLines: 1, overflow: TextOverflow.ellipsis);
+  late final buttonTheme = IconButtonThemeData(
+    style: CNCompactWindowToolbar.buttonStyle(
+      context,
+    ).copyWith(iconSize: const WidgetStatePropertyAll(18)),
+  );
+  final windows = WindowsLibraryWindowChromeScope.maybeOf(context);
+  final metrics = windows?.metrics.value;
+  final route = metrics == null ? null : ModalRoute.of(context);
+  if (windows != null &&
+      route != null &&
+      route.settings == WindowsLibraryWindowChrome.onlineRouteSettings &&
+      metrics != null) {
+    // Keep the native caption and a draggable gap reachable even with a
+    // long source name or large system text in a narrow window.
+    final available = MediaQuery.sizeOf(context).width - metrics.trailingInset;
+    return WindowsIntegratedTitlebar(
+      metrics: metrics,
+      dragRegionKey: const ValueKey('web-comic-window-drag-region'),
+      captionSpaceKey: const ValueKey('web-comic-window-caption-space'),
+      onDragRegionChanged: (bounds) => windows.updateDragRegion(route, bounds),
+      controls: IconButtonTheme(
+        data: buttonTheme,
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          spacing: 4,
+          children: [
+            if (Navigator.canPop(context)) const BackButton(),
+            ConstrainedBox(
+              constraints: BoxConstraints(
+                maxWidth: (available / 4).clamp(0.0, 240.0),
+              ),
+              child: DefaultTextStyle.merge(
+                style: Theme.of(context).textTheme.titleMedium,
+                child: label,
+              ),
+            ),
+            ...actions,
+          ],
+        ),
+      ),
+    );
+  }
   return CNCompactWindowToolbar.usesCompactLayout(context) &&
           Navigator.canPop(context)
       ? LibraryCompactWindowToolbar(
@@ -26,11 +76,7 @@ PreferredSizeWidget webComicBar(
           actions: [
             if (actions.isNotEmpty)
               IconButtonTheme(
-                data: IconButtonThemeData(
-                  style: CNCompactWindowToolbar.buttonStyle(
-                    context,
-                  ).copyWith(iconSize: const WidgetStatePropertyAll(18)),
-                ),
+                data: buttonTheme,
                 child: Row(mainAxisSize: MainAxisSize.min, children: actions),
               ),
           ],

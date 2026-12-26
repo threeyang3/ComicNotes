@@ -139,6 +139,101 @@ void main() {
   );
 
   testWidgets(
+    'Windows online comics keeps the integrated caption and restores the library drag region',
+    (tester) async {
+      final calls = await _mountWindowsWorkspace(tester);
+
+      List<bool> integrationChanges() => [
+        for (final call in calls)
+          if (call.method == 'setIntegratedTitlebar')
+            (call.arguments as Map)['enabled'] as bool,
+      ];
+
+      void expectPublishedDragRegion(Rect region) {
+        expect(
+          calls
+              .lastWhere((call) => call.method == 'updateDragRegion')
+              .arguments,
+          {
+            'left': region.left,
+            'top': region.top,
+            'width': region.width,
+            'height': region.height,
+          },
+        );
+      }
+
+      final libraryDrag = find.byKey(_drag);
+      final homeRegion = tester.getRect(libraryDrag);
+      await tapLibrarySidebar(tester, '在线漫画');
+      await tester.pumpAndSettle();
+
+      expect(integrationChanges(), [true]);
+      final onlineDrag = find.byKey(
+        const ValueKey('web-comic-window-drag-region'),
+      );
+      final caption = find.byKey(
+        const ValueKey('web-comic-window-caption-space'),
+      );
+      final dragRegion = tester.getRect(onlineDrag);
+      final captionRegion = tester.getRect(caption);
+      expect(dragRegion.width, greaterThan(0));
+      expect(dragRegion.top, homeRegion.top);
+      expect(dragRegion.right, captionRegion.left);
+      expect(captionRegion.width, 138);
+      expect(captionRegion.right, tester.getSize(find.byType(Scaffold)).width);
+      expectPublishedDragRegion(dragRegion);
+
+      final backTooltip = MaterialLocalizations.of(
+        tester.element(onlineDrag),
+      ).backButtonTooltip;
+      final back = find.byTooltip(backTooltip).hitTestable();
+      expect(back, findsOneWidget);
+      expect(tester.getRect(back).right, lessThanOrEqualTo(dragRegion.left));
+      await tester.tap(find.byTooltip('阅读历史'));
+      await tester.pumpAndSettle();
+      expect(find.text('阅读历史'), findsOneWidget);
+      expect(integrationChanges(), [true]);
+      expectPublishedDragRegion(tester.getRect(onlineDrag));
+      await tester.tap(back);
+      await tester.pumpAndSettle();
+      expect(tester.getRect(onlineDrag), dragRegion);
+      expectPublishedDragRegion(dragRegion);
+
+      tester.view.physicalSize = const Size(420, 720);
+      tester.platformDispatcher.textScaleFactorTestValue = 2;
+      addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+      await tester.pumpAndSettle();
+      expect(tester.getRect(onlineDrag).width, greaterThan(32));
+      expect(tester.getRect(caption).right, 420);
+      for (final tooltip in ['阅读历史', '打开作品链接', '导入书源']) {
+        expect(find.byTooltip(tooltip).hitTestable(), findsOneWidget);
+      }
+      expect(back, findsOneWidget);
+      tester.platformDispatcher.clearTextScaleFactorTestValue();
+      tester.view.physicalSize = const Size(1000, 720);
+      await tester.pumpAndSettle();
+      await tester.tap(back);
+      await tester.pumpAndSettle();
+
+      expect(integrationChanges(), [true]);
+      expect(onlineDrag, findsNothing);
+      expect(tester.getRect(libraryDrag), homeRegion);
+      expectPublishedDragRegion(homeRegion);
+
+      await tapLibrarySidebar(tester, '在线收藏');
+      await tester.pumpAndSettle();
+      expect(find.text('还没有在线收藏'), findsOneWidget);
+      expectPublishedDragRegion(tester.getRect(onlineDrag));
+      await tester.tap(back);
+      await tester.pumpAndSettle();
+      expect(integrationChanges(), [true]);
+      expectPublishedDragRegion(homeRegion);
+    },
+    variant: TargetPlatformVariant.only(TargetPlatform.windows),
+  );
+
+  testWidgets(
     'Windows groups destinations in the sidebar and preserves narrow navigation',
     (tester) async {
       final preferences = AppPreferencesStore()
@@ -221,6 +316,16 @@ void main() {
       await tapLibraryDestination(tester, '媒体库');
       await tester.pumpAndSettle();
       final title = find.byKey(const ValueKey('library-window-title'));
+      expect(tester.widget<Text>(title).data, '媒体库');
+      await tapLibrarySidebar(tester, '在线漫画');
+      await tester.pumpAndSettle();
+      expect(
+        find.byKey(const ValueKey('web-comic-window-drag-region')),
+        findsNothing,
+      );
+      expect(find.byTooltip('阅读历史').hitTestable(), findsOneWidget);
+      await tester.binding.handlePopRoute();
+      await tester.pumpAndSettle();
       expect(tester.widget<Text>(title).data, '媒体库');
     },
     variant: TargetPlatformVariant.only(TargetPlatform.windows),
