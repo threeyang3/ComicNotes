@@ -10,9 +10,9 @@ void main() {
     const revision = String.fromEnvironment('MANJIAN_REVISION');
     const name = String.fromEnvironment(
       'MANJIAN_VERSION',
-      defaultValue: '1.0.3',
+      defaultValue: '1.0.4',
     );
-    const build = String.fromEnvironment('MANJIAN_BUILD', defaultValue: '61');
+    const build = String.fromEnvironment('MANJIAN_BUILD', defaultValue: '62');
     expect(manjianVersionDisplay, '$name ($build)');
     expect(version, manjianVersionInfo(revision: revision));
   });

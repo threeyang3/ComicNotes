@@ -6,11 +6,11 @@ import 'package:comicnotes_l10n/comicnotes_l10n.dart';
 /// the bundle version and build independently of the working tree.
 const manjianVersion = String.fromEnvironment(
   'MANJIAN_VERSION',
-  defaultValue: '1.0.3',
+  defaultValue: '1.0.4',
 );
 const manjianBuildNumber = String.fromEnvironment(
   'MANJIAN_BUILD',
-  defaultValue: '61',
+  defaultValue: '62',
 );
 const manjianVersionDisplay = '$manjianVersion ($manjianBuildNumber)';
 

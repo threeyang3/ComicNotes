@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Build an unsigned iPad IPA for the private preview release."""
+"""Build an unsigned iPad or universal iPhone and iPad Release IPA."""
 
 from __future__ import annotations
 
@@ -20,6 +20,7 @@ import zipfile
 
 BUNDLE = 'com.manjian.preview.ipad'
 APP = 'Payload/Runner.app/'
+DEVICE_FAMILIES = {'ipad': [2], 'universal': [1, 2]}
 PRIVATE_NAMES = {
     '.env', 'ManjianCredentials', 'comicnotes.sqlite', 'kernel_blob.bin',
     'note-attachments', 'nutstore-sync.json',
@@ -47,13 +48,13 @@ def release_version(app_root):
 
 def inspect_payload(bundle):
     if not bundle.is_dir() or bundle.is_symlink():
-        raise RuntimeError('Expected the compiled iPad Runner.app.')
+        raise RuntimeError('Expected the compiled iOS Runner.app.')
     for item in bundle.rglob('*'):
         if item.is_symlink() and (not item.exists() or not item.resolve().is_relative_to(bundle.resolve())):
             raise RuntimeError(f'External or broken symlink in Runner.app: {item.relative_to(bundle)}')
 
     if output_of('/usr/bin/lipo', '-archs', str(bundle / 'Runner')).split() != ['arm64']:
-        raise RuntimeError('The iPad executable must have the arm64 device architecture.')
+        raise RuntimeError('The iOS executable must have the arm64 device architecture.')
     # Xcode or the linker may leave an ad-hoc seal, but published payloads cannot
     # contain a Personal Team signature or that team's provisioning profile.
     signature = subprocess.run(
@@ -62,10 +63,10 @@ def inspect_payload(bundle):
     if signature.returncode == 0 and 'Signature=adhoc' not in signature.stderr:
         raise RuntimeError('Runner.app unexpectedly carries a signing identity.')
     if signature.returncode and 'not signed at all' not in signature.stderr:
-        raise RuntimeError(f'Could not inspect the iPad signature: {signature.stderr.strip()}')
+        raise RuntimeError(f'Could not inspect the iOS signature: {signature.stderr.strip()}')
 
 
-def verify_archive(ipa, version, build):
+def verify_archive(ipa, version, build, device_family='ipad'):
     with zipfile.ZipFile(ipa) as archive:
         names = archive.namelist()
         if len(set(names)) != len(names) or any(not name.startswith('Payload/') for name in names):
@@ -86,7 +87,7 @@ def verify_archive(ipa, version, build):
             'CFBundleSupportedPlatforms': ['iPhoneOS'],
             'CFBundleShortVersionString': version,
             'CFBundleVersion': build,
-            'UIDeviceFamily': [2],
+            'UIDeviceFamily': DEVICE_FAMILIES[device_family],
         }
         for key, value in expected.items():
             if info.get(key) != value:
@@ -104,9 +105,9 @@ def sha256(path):
     return digest.hexdigest()
 
 
-def build_ipa(repo, output):
+def build_ipa(repo, output, device_family='ipad'):
     if sys.platform != 'darwin':
-        raise RuntimeError('An iPad Release build requires macOS and Xcode.')
+        raise RuntimeError('An iOS Release build requires macOS and Xcode.')
     if output.suffix != '.ipa' or os.path.lexists(output):
         raise RuntimeError('Choose a new output path with the .ipa extension.')
     commit = clean_head(repo)
@@ -127,10 +128,11 @@ def build_ipa(repo, output):
         'BAIDU_CLIENT_ID', 'BAIDU_CLIENT_SECRET', 'BAIDU_SCOPE',
     ):
         env.pop(key, None)
-    # The regular Runner supports iPhone and iPad. This preview remains iPad-only.
-    with tempfile.TemporaryDirectory(prefix='manjian-ipad-build-') as temporary:
-        config = Path(temporary) / 'iPadPreview.xcconfig'
-        config.write_text('TARGETED_DEVICE_FAMILY = 2\n', encoding='utf-8')
+    # Keep the historical iPad-only default, independent of local Xcode settings.
+    families = ','.join(map(str, DEVICE_FAMILIES[device_family]))
+    with tempfile.TemporaryDirectory(prefix='manjian-ios-build-') as temporary:
+        config = Path(temporary) / 'Devices.xcconfig'
+        config.write_text(f'TARGETED_DEVICE_FAMILY = {families}\n', encoding='utf-8')
         env['XCODE_XCCONFIG_FILE'] = str(config)
         subprocess.run(
             [flutter, 'build', 'ios', '--release', '--no-codesign', '--no-pub',
@@ -145,7 +147,7 @@ def build_ipa(repo, output):
     original = app_root / 'build/ios/iphoneos/Runner.app'
     inspect_payload(original)
     output.parent.mkdir(parents=True, exist_ok=True)
-    with tempfile.TemporaryDirectory(prefix='.manjian-ipad-ipa-', dir=output.parent) as temporary:
+    with tempfile.TemporaryDirectory(prefix='.manjian-ios-ipa-', dir=output.parent) as temporary:
         stage = Path(temporary)
         payload = stage / 'Payload'
         payload.mkdir()
@@ -153,7 +155,7 @@ def build_ipa(repo, output):
         candidate = stage / 'candidate.ipa'
         subprocess.run(['/usr/bin/ditto', '-c', '-k', '--norsrc', '--keepParent',
                         str(payload), str(candidate)], check=True)
-        verify_archive(candidate, version, build)
+        verify_archive(candidate, version, build, device_family)
         digest = sha256(candidate)
         # Publish only the fully checked archive and never replace an existing file.
         os.link(candidate, output)
@@ -163,15 +165,17 @@ def build_ipa(repo, output):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--output', type=Path, required=True, help='New path for the unsigned .ipa')
+    parser.add_argument('--device-family', choices=DEVICE_FAMILIES, default='ipad',
+                        help='Use universal for iPhone and iPad (default: iPad only)')
     args = parser.parse_args()
     output = args.output.expanduser().absolute()
     repo = Path(__file__).resolve().parents[2]
     try:
-        commit, digest = build_ipa(repo, output)
+        commit, digest = build_ipa(repo, output, args.device_family)
     except (OSError, RuntimeError, ValueError, KeyError, subprocess.CalledProcessError, zipfile.BadZipFile) as error:
-        print(f'Could not build iPad IPA: {error}', file=sys.stderr)
+        print(f'Could not build iOS IPA: {error}', file=sys.stderr)
         return 1
-    print(f'Unsigned iPad IPA: {output}')
+    print(f'Unsigned iOS IPA ({args.device_family}): {output}')
     print(f'Commit: {commit}')
     print(f'SHA-256: {digest}')
     return 0
