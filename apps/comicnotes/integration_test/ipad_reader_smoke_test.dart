@@ -189,6 +189,14 @@ void main() {
         await tester.pumpAndSettle();
       }
 
+      Future<void> goBack() async {
+        final tooltip = MaterialLocalizations.of(
+          tester.element(find.byType(Scaffold).last),
+        ).backButtonTooltip;
+        await tester.tap(find.byTooltip(tooltip).hitTestable());
+        await tester.pumpAndSettle();
+      }
+
       Future<void> showSeries(LibraryEntry entry) async {
         await selectDestination('漫画');
         final switchToSeries = find.byTooltip('切换到系列');
@@ -204,6 +212,17 @@ void main() {
         ListTile,
         volumeDisplayName(entry, includeVolumeTitle: true),
       );
+
+      Future<void> openVolume(LibraryEntry entry) async {
+        final row = volumeRow(entry);
+        await tester.ensureVisible(row);
+        await tester.tap(row);
+        // Opening a local or remote archive can outlive the route animation.
+        final reader = find.byType(ComicReaderScreen);
+        await pumpUntil(() => reader.evaluate().isNotEmpty);
+        await tester.pumpAndSettle();
+        expect(reader, findsOneWidget, reason: 'Open volume failed');
+      }
 
       Future<void> openDownloadQueue() async {
         await selectDestination('已下载');
@@ -291,7 +310,9 @@ void main() {
         await tester.pumpAndSettle();
         await tester.tap(find.text('Folder'));
         await tester.pumpAndSettle();
-        await tester.tap(find.text('Volume.cbz'));
+        expect(find.text('Volume.cbz'), findsOneWidget);
+        expect(source.opens, 0);
+        await tester.tap(find.widgetWithText(TextButton, '加入资料库'));
         await tester.pumpAndSettle();
         await tester.enterText(
           find.widgetWithText(TextFormField, '新系列标题'),
@@ -304,9 +325,7 @@ void main() {
         await tester.tap(find.text('加入书库'));
         await tester.pumpAndSettle();
         final imported = first.catalog.entries.single;
-        await tester.tap(volumeRow(imported));
-        await tester.pumpAndSettle();
-        expect(find.byType(ComicReaderScreen), findsOneWidget);
+        await openVolume(imported);
         final entry = first.catalog.entries.single;
         expect(entry.document.pageCount, 3);
         documentId = entry.document.id.value;
@@ -348,8 +367,7 @@ void main() {
           childDirectory.locator,
         ]);
         expect(source.opens, greaterThan(0));
-        await tester.pageBack();
-        await tester.pumpAndSettle();
+        await goBack();
 
         await showSeries(entry);
         await tester.ensureVisible(volumeRow(entry));
@@ -364,8 +382,7 @@ void main() {
             DownloadQueueState.completed,
           ]),
         );
-        await tester.pageBack();
-        await tester.pumpAndSettle();
+        await goBack();
         await openDownloadQueue();
         if (interrupting) {
           final id = entry.document.id;
@@ -446,8 +463,7 @@ void main() {
         await tester.tap(find.text('继续队列'));
         final downloaded = await finishDownload(restored, id);
         expect(downloaded.id.value, isNot('offline-$priorOperation'));
-        await tester.pageBack();
-        await tester.pumpAndSettle();
+        await goBack();
       } else {
         expect(verifyDownload(restored, entry.document.id).id.value, replicaId);
       }
@@ -455,6 +471,7 @@ void main() {
       await selectDestination('网盘来源');
       await tester.tap(find.byTooltip('管理网盘账号'));
       await tester.pumpAndSettle();
+      await tester.ensureVisible(find.text('断开连接'));
       await tester.tap(find.text('断开连接'));
       await pumpUntil(
         () =>
@@ -470,13 +487,13 @@ void main() {
       await tester.tap(find.text('关闭'));
       await tester.pumpAndSettle();
       await showSeries(entry);
-      expect(
-        find.descendant(of: volumeRow(entry), matching: find.text('第 2 / 3 页')),
-        findsOneWidget,
+      final position = find.descendant(
+        of: volumeRow(entry),
+        matching: find.text('2 / 3'),
       );
+      expect(tester.widget<Text>(position).semanticsLabel, '第 2 / 3 页');
       final requests = (source.opens, source.reads, source.stats, source.lists);
-      await tester.tap(volumeRow(entry));
-      await tester.pumpAndSettle();
+      await openVolume(entry);
       final reader = tester.widget<ComicReaderScreen>(
         find.byType(ComicReaderScreen),
       );
@@ -491,8 +508,7 @@ void main() {
         source.stats,
         source.lists,
       ), requests);
-      await tester.pageBack();
-      await tester.pumpAndSettle();
+      await goBack();
       const pdfId = DocumentId('synced-pdf');
       final fingerprint =
           'pdf-sha256:${sha256.convert(utf8.encode('peer-pdf'))}';
