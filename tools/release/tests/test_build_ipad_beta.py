@@ -65,7 +65,13 @@ class IosReleaseTests(unittest.TestCase):
             with self.subTest(name=name), self.assertRaisesRegex(RuntimeError, 'private file'):
                 build.verify_archive(self.ipa, '1.2.3', '45', 'universal')
 
-    def test_universal_build_sets_device_family_and_keeps_quick_auth_in_normal_library(self):
+    def test_universal_build_keeps_private_quick_auth_in_beta(self):
+        self._check_universal_build('true')
+
+    def test_public_ipa_disables_private_quick_auth_and_cloud_preview(self):
+        self._check_universal_build('false', channel='release')
+
+    def _check_universal_build(self, private_test, **options):
         app = self.root / 'apps/comicnotes'
         app.mkdir(parents=True)
         (app / 'pubspec.yaml').write_text('version: 1.2.3+45\n')
@@ -80,7 +86,9 @@ class IosReleaseTests(unittest.TestCase):
                 self.assertEqual(config.strip(), 'TARGETED_DEVICE_FAMILY = 1,2')
                 self.assertNotIn('DART_DEFINES', env)
                 self.assertIn('--no-codesign', command)
-                self.assertIn('--dart-define=MANJIAN_IPAD_PRIVATE_TEST=true', command)
+                self.assertEqual([arg for arg in command if 'MANJIAN_IPAD_PRIVATE_TEST=' in arg],
+                                 [f'--dart-define=MANJIAN_IPAD_PRIVATE_TEST={private_test}'])
+                self.assertIn('--dart-define=MANJIAN_CLOUD_AUTH_PREVIEW=false', command)
                 self.assertNotIn('--dart-define=MANJIAN_CLOUD_AUTH_PREVIEW=true', command)
                 self.assertIn('--dart-define=MANJIAN_REVISION=abc123', command)
                 self.assertIn('--dart-define=MANJIAN_VERSION=1.2.3', command)
@@ -97,14 +105,14 @@ class IosReleaseTests(unittest.TestCase):
             patch.object(build.subprocess, 'run', side_effect=fake_run) as run,
             patch.object(build, 'inspect_payload'),
         ):
-            commit, digest = build.build_ipa(self.root, self.ipa, 'universal')
+            commit, digest = build.build_ipa(self.root, self.ipa, 'universal', **options)
             self.assertEqual(run.call_args_list[0].args[0][:4], ['flutter', 'build', 'ios', '--release'])
             self.assertEqual(commit, 'abc123')
             self.assertEqual(build.sha256(self.ipa), digest)
             self.info['UIDeviceFamily'] = [2]
             rejected = self.root / 'wrong-family.ipa'
             with self.assertRaisesRegex(RuntimeError, 'UIDeviceFamily'):
-                build.build_ipa(self.root, rejected, 'universal')
+                build.build_ipa(self.root, rejected, 'universal', **options)
             self.assertFalse(rejected.exists())
 
 
