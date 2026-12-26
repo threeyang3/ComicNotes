@@ -4,13 +4,15 @@
 
 ## 阅读漫画，留下自己的注脚。
 
-漫笺是一款漫画书库、阅读器与画面笔记工具，支持 **macOS、iPadOS、Android 和 Windows**（Android 适配手机与平板）。
+漫笺是一款漫画书库、阅读器与画面笔记工具，支持 **macOS、Windows、iPhone、iPad 和 Android 手机与平板**。
 
-[Android 手机和平板指南](docs/guide/android-tablet-testing.md) · [源码构建指南](docs/development.md) · [Windows 桌面说明](docs/guide/windows-desktop-preview.md) · [贡献指南](CONTRIBUTING.md)
+[平台功能对照](docs/guide/features.md#平台功能对照) · [iPhone 与 iPad 指南](docs/guide/ipad-private-testing.md) · [Android 手机和平板指南](docs/guide/android-tablet-testing.md) · [源码构建指南](docs/development.md) · [Windows 桌面说明](docs/guide/windows-desktop-preview.md) · [贡献指南](CONTRIBUTING.md)
 
 把文件夹和网盘中的漫画按系列收纳、管理和阅读，用聚合目录跨卷找章节。整理书目与版别，记下喜欢的分镜，再从笔记回到原页。也可以用 MCP 从 Agent 查询和管理本机书库。
 
-**漫笺 1.0.3（`1.0.3+61`）已发布，新增完整日语界面（日本語）与日语维基百科出版/元数据来源；macOS（Universal）、Windows（x64）与 Android（arm64）的安装包分平台发布，可在 [GitHub Releases](https://github.com/threeyang3/ComicNotes/releases) 获取，也可按 [开发与构建说明](docs/development.md) 从源码自行构建。** [更新日志](CHANGELOG.md) · [安全政策](SECURITY.md)
+**公开版本**为 [Mac 1.0.3](https://github.com/threeyang3/ComicNotes/releases/tag/v1.0.3) 与 [Windows、Android、iPhone 和 iPad 1.0.2](https://github.com/threeyang3/ComicNotes/releases/tag/v1.0.2)。iPhone 和 iPad 共用未签名的 IPA，需要自行签名。
+
+下文包含 `1.0.4+62` 测试构建的功能，尚未公开发布。安装前请核对[发行说明与校验和](https://github.com/threeyang3/ComicNotes/releases)。[更新日志](CHANGELOG.md) · [安全政策](SECURITY.md)
 
 [在线说明网站](https://manjian.threeyang.top/) · [下载与安装](docs/guide/getting-started.md) · [完整说明目录](docs/README.md) · [当前开发状态](docs/project-status.md) · [日语阅读辅助](docs/guide/japanese-translation.md) · [MCP 接入](docs/manjian-agent.md)
 
@@ -30,9 +32,10 @@
 | 读到一格好画面，想先留住再慢慢写 | 收藏画面、写笔记或点批注，保留回到原页的出处 |
 | 笔记越来越多，希望真正回顾起来 | 图库与列表、标签、待整理状态、保存筛选，以及跨分页连续回顾 |
 | 在 Obsidian 或 Eagle 中整理自己的资料 | 导出图片与文字，主动追加到作品随记，并保留回到原页的链接 |
-| 想读日文原版漫画或轻小说，同时顺手查词记生词 | 按需框选/整页 OCR 与对照翻译（Apple 翻译 / DeepL / AI 翻译），支持人工修订、短语解释与本机生词本 |
+| 想读日文原版漫画或轻小说，同时顺手查词记生词 | 按需框选/整页 OCR 与对照翻译（按平台提供 Apple 或 Google 本机翻译，也可配置 DeepL 或 AI 服务），支持人工修订、短语解释与本机生词本 |
 | 习惯使用日语界面与日语书目资料 | 设置中一键切换简体中文 / 日本語（含 macOS 原生菜单与设置窗口），新增元数据时自动按界面语言选用日文维基百科与 openBD / NDL 封面，不覆盖已有资料 |
-| 想在 Codex 里查书库或批量整理卷册 | 启用本机 MCP，查询作品、版本、进度和笔记，预览导入或整理计划 |
+| 想在线追更或在另一台设备续读 | [在线漫画](docs/guide/features.md#在线漫画与自定义书源)可按作品搜索、收藏与翻章。测试版还可通过受邀的漫笺账号接续在线阅读记录 |
+| 想在 Codex 里查书库或批量整理卷册 | 在 Mac 或 Windows 启用本机 MCP，查询作品、版本、进度和笔记，预览导入或整理计划 |
 
 ## 按系列整理和阅读
 
@@ -77,10 +80,10 @@
 | 出口 | 适合的用法 |
 | --- | --- |
 | Markdown 与原图快照 | 一次性导出 Markdown、PNG 与清单，便于归档 |
-| 增量导出到 Obsidian | 同一目录只导出新笔记，保留已有文件和外部编辑 |
-| 追加到作品随记 | 先预览，再向选定 Markdown 文件追加新摘录 |
+| 增量导出到 Obsidian（桌面、iPhone、iPad） | 同一目录只导出新笔记，保留已有文件和外部编辑 |
+| 追加到作品随记（桌面、iPhone、iPad） | 先预览，再向选定 Markdown 文件追加新摘录 |
 | 独立 HTML 图文快照 | 图片内嵌，离线阅读或浏览器打印 |
-| Eagle | 导入当前打开的素材库，同库重复导入跳过已有条目 |
+| Eagle（Mac 和 Windows） | 导入当前打开的素材库，同库重复导入跳过已有条目 |
 | 复制摘录图片 | 在 macOS 中直接粘贴到正在使用的软件 |
 
 Markdown、作品随记、HTML 和 Eagle 的结果保留稳定的 `manjian://` 来源链接；直接复制仅复制摘录图片，链接需另行复制。**从外部回看某一页，默认不覆盖正常阅读进度；选择“继续阅读”后才恢复记录。** 作品改名不改变链接中的身份。链接本身不传输漫画，目标设备仍需可用书目与来源。
@@ -89,7 +92,7 @@ Markdown、作品随记、HTML 和 Eagle 的结果保留稳定的 `manjian://` �
 
 ## 通过 MCP 操作书库
 
-在 Mac 的「设置 → 数据 → 自动化 → Agent 接入」启用本机接入，按提示配置 Codex 等 MCP 客户端。可以查作品和文件版本、读写笔记或卷册资料、预览网盘入库、查询任务进度，也可以打开漫笺中的原生操作窗口。适配器使用当前资料库及已连接的来源账号。
+在 Mac 或 Windows 的「设置 → 数据 → 自动化 → Agent 接入」启用本机接入，按提示配置 Codex 等 MCP 客户端。可以查作品和文件版本、读写笔记或卷册资料、预览网盘入库、查询任务进度，也可以打开漫笺中的原生操作窗口。适配器使用当前资料库及已连接的来源账号。
 
 [查看 MCP 安装与使用](docs/manjian-agent.md)
 
@@ -109,11 +112,11 @@ Markdown、作品随记、HTML 和 Eagle 的结果保留稳定的 `manjian://` �
 
 ## 从一本本地漫画开始
 
-1. 从 [GitHub Releases](https://github.com/threeyang3/ComicNotes/releases) 下载对应平台的安装包（macOS Universal DMG / Windows x64 Setup / Android arm64 APK）。首次打开及覆盖升级步骤见[安装指南](docs/guide/getting-started.md)。
+1. 从 [GitHub Releases](https://github.com/threeyang3/ComicNotes/releases) 下载对应平台的安装包（macOS Universal DMG / Windows x64 Setup / Android arm64 APK / iOS 和 iPadOS 通用未签名 IPA）。首次打开及覆盖升级步骤见[安装指南](docs/guide/getting-started.md)。
 2. 打开「导入漫画」，选择「导入本地文件…」或「导入本地文件夹…」。本地阅读不需要网盘账号。
 3. 打开一卷，收藏一格画面，再到侧栏「笔记」查看、补充感想或导出。
 
-| 格式 | macOS 当前支持范围 |
+| 格式 | 当前支持范围 |
 | --- | --- |
 | CBZ | ZIP 容器中的漫画图片 |
 | PDF | 原生页面渲染；不处理 DRM |
@@ -122,9 +125,9 @@ Markdown、作品随记、HTML 和 Eagle 的结果保留稳定的 `manjian://` �
 
 Mac 可单卷或[按计划批量整理](docs/guide/editorial-workflow.md#整理计划与续跑)并导出带配套侧车的 CBZ、PDF、EPUB。书库「＋」另有 [CBR 转 CBZ 与 Kindle 书目编辑](docs/guide/metadata-and-chapters.md#独立的本地文件工具)。
 
-Mac 主要在 Apple Silicon 上验收，工程最低系统声明为 macOS 12.0。较旧系统和 Intel 兼容性以随包说明为准。iPad 私有测试包面向 iPadOS 15 及以上的 arm64 iPad，需要签名后安装。iPad 与 Mac 共用书库、阅读和笔记工作区，iPad 支持 CBZ、PDF、图片 EPUB 和经典图片 MOBI。主分支已可从「文件」直接读取原位置的漫画。[iPad 安装与平台差异](docs/guide/getting-started.md#ipados-私有测试)
+Mac 最低支持 macOS 12，Windows 需要 Windows 10 / 11 x64，Android 需要 8.0 以上 ARM64 设备。iPhone 与 iPad 需要 iOS / iPadOS 15 或更新版本，可按文件提供器授权选择复制或直读原件。[签名安装与平台差异](docs/guide/ipad-private-testing.md)
 
-文字 EPUB 是新增源码能力，需使用包含此变更的 Mac／iPad 构建。字体、行距、页边距、分页／滚动、主题、目录和文字书签可在独立阅读界面调整。精确文字位置与书签目前保存在本机；原生编译、实机体验与安装包增量见[验收状态](docs/validation/epub-reflow-20261118.md)。
+文字 EPUB 可调整字体、行距、页边距、分页或滚动方式，支持目录与文字书签。使用坚果云或 iCloud Drive 完整同步时，可接续精确文字位置、书签和文字笔记。[文字 EPUB 指南](docs/guide/epub-reading.md)
 
 轻小说模块提供系列书架、卷册译本与文字笔记。日文 EPUB 可在「文字与排版」中按需开启阅读辅助，直接选字翻译、查询词句、加入生词本并返回原文；它复用漫画的翻译服务、提示词、密钥与词句资料。[轻小说模块](docs/guide/light-novel-module.md) · [日语阅读辅助](docs/guide/japanese-translation.md#epub-轻小说日语阅读辅助)
 
@@ -132,7 +135,7 @@ Mac 主要在 Apple Silicon 上验收，工程最低系统声明为 macOS 12.0�
 
 应用程序与资料目录分开存放。正常覆盖同一身份的应用包，通常不会覆盖资料库；**测试阶段仍应在升级前备份，保留旧包，并按随包说明操作**。签名或应用身份变化可能影响资料路径及 Keychain 访问，不能把换包写成无条件无风险。
 
-选择 iCloud Drive 或坚果云同步书库、阅读位置、图文笔记与截图。iCloud Drive 需要在各设备授权同一专用文件夹，两种同步方式在同一设备上互斥。漫画原文件需各设备分别导入、连接来源或下载。开发版还支持同步个人评分、短评与细粒度阅读时长，详见[同步方式对比](docs/guide/data-and-sync.md#如何选择同步方式)。
+各平台均可用坚果云同步书库、进度、图文笔记和截图。Mac、iPhone 与 iPad 也可选择 iCloud Drive。测试版的漫笺账号支持按需同步进度、书库与个人资料，原漫画与摘录图片不会随账号上传。各设备需分别导入原件、连接来源或下载。[同步方式对比](docs/guide/data-and-sync.md#如何选择同步方式)
 
 完整资料库备份用于同机、相同资料路径恢复；笔记独立备份可带走笔记、图片、出处与回收站，恢复到另一份资料库。两者都不包含 Keychain 凭据。详细范围见[数据、同步与备份](docs/guide/data-and-sync.md)。
 
@@ -140,7 +143,7 @@ Mac 主要在 Apple Silicon 上验收，工程最低系统声明为 macOS 12.0�
 
 | 想了解什么 | 从这里开始 |
 | --- | --- |
-| Mac 与 iPad 安装、首次使用、覆盖更新 | [开始使用](docs/guide/getting-started.md) |
+| 各平台安装、首次使用、覆盖更新 | [开始使用](docs/guide/getting-started.md) |
 | 书库整理、阅读模式、批量操作 | [书库与阅读](docs/guide/library-and-reading.md) |
 | EPUB 字体重排、目录、文字位置与书签 | [EPUB 文字阅读](docs/guide/epub-reading.md) |
 | 漫画与轻小说的日语翻译、词句学习及生词本 | [日语阅读辅助](docs/guide/japanese-translation.md) |

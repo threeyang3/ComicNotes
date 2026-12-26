@@ -1,10 +1,8 @@
 # 漫笺静态说明网站
 
-[漫笺公开说明网站](https://threeyang.top/ComicNotes/)由 GitHub Pages 从 `gh-pages` 分支的根目录发布。
+[漫笺说明网站](https://manjian.threeyang.top/)与[应用内帮助链接的 GitHub Pages 站点](https://threeyang.top/ComicNotes/)使用同一份静态产物。页面包括产品首页、说明目录和 19 篇指南，具体路由见 `build.mjs` 的 `pages`。[截图清单](../docs/screenshots.md)记录实拍环境和示例素材。
 
-首页介绍系列书库与阅读、画面笔记、聚合目录、卷册元数据和本机 MCP。说明中心、当前开发状态及使用指南从 `docs/` 生成，共 18 个静态页面，具体路由以 `build.mjs` 的 `pages` 为准。读者可以点击首页实拍图查看原尺寸。[截图清单](../docs/screenshots.md)记录实拍环境和示例素材。
-
-本分支文档于 2026-11-19 接续更新，基线与变更范围见[当前开发状态](../docs/project-status.md)。本地构建和链接检查不代表已部署网站已同步。首页引导读者先查看安装说明；macOS 与 iPad 的私有测试包由维护者分发，具体功能以各包的说明为准。
+首页与指南共用[平台功能对照](../docs/guide/features.md#平台功能对照)。表中第一列名为「功能」，其余列按设备排列，脚本根据列标题生成筛选按钮。关闭 JavaScript 后仍可横向滚动查看全部列。首页测试构建号来自 `apps/comicnotes/pubspec.yaml`，公开下载需按 GitHub Releases 实际附件单独核对，版本变化时同步更新安装指南、首页和对照表。
 
 ## 构建与检查
 
@@ -17,7 +15,7 @@ node website/build.mjs
 node website/check.mjs
 ```
 
-产物位于 `website/dist/`，含首页、说明中心、当前开发状态和指南，共 18 页。构建会重建该目录，Git 忽略生成文件。
+产物位于 `website/dist/`，含首页、说明中心、当前开发状态和指南，共 21 页。构建会重建该目录，Git 忽略生成文件。
 
 可在本地用 Python 启动静态预览。
 
@@ -25,7 +23,7 @@ node website/check.mjs
 python3 -m http.server 8080 --bind 127.0.0.1 --directory website/dist
 ```
 
-打开[首页预览](http://127.0.0.1:8080/)和[说明中心](http://127.0.0.1:8080/guide/)。页面使用相对链接，也可以挂在域名子目录下。关闭 JavaScript 后，仍可阅读产品介绍和各篇指南。JavaScript 提供实拍切换、细节筛选、移动导航与按标题和摘要检索指南。
+打开[首页预览](http://127.0.0.1:8080/)和[说明中心](http://127.0.0.1:8080/guide/)。页面使用相对链接，也可以挂在域名子目录下。关闭 JavaScript 后，仍可阅读产品介绍和各篇指南。JavaScript 提供平台对照、实拍切换、细节筛选、移动导航与按标题和摘要检索指南。
 
 ## 文件职责
 
@@ -33,9 +31,9 @@ python3 -m http.server 8080 --bind 127.0.0.1 --directory website/dist
 | --- | --- |
 | `index.html` | 产品首页、功能介绍与应用实拍 |
 | `styles.css` | 桌面/手机布局、指南排版、可见焦点、减少动态效果及打印样式 |
-| `site.js` | 实拍切换、细节筛选、移动导航与指南主题检索 |
+| `site.js` | 平台对照、实拍切换、细节筛选、移动导航与指南主题检索 |
 | `build.mjs` | 从 Markdown 生成指南页、处理相对链接并复制配图 |
-| `check.mjs` | 检查静态页内部链接、资源、锚点、重复 ID 与基础元数据 |
+| `check.mjs` | 检查平台对照、公开安装包、静态页内部链接、资源、锚点、重复 ID 与基础元数据 |
 | `assets/` | 应用图标与原创示例漫画 |
 | `vendor/marked.mjs` | 构建期 Markdown 解析；不作为浏览器脚本分发 |
 | `vendor/marked.LICENSE.md` | Marked MIT 许可原文 |
@@ -55,7 +53,7 @@ python3 -m http.server 8080 --bind 127.0.0.1 --directory website/dist
 
 将 `website/dist/` 内所有文件作为站点根目录部署。各指南以 `.html` 静态页面提供。
 
-ChatGPT Sites 使用单独的站点 checkout，`.openai/hosting.json` 的 `static.directory` 指向 `dist`。部署时把静态产物复制到该 checkout 的 `dist/`，保留既有站点身份及访问设置。
+主站使用仓库根目录的 `wrangler.jsonc`，发布前先做 dry-run，核对目标为 `manjian-docs`。GitHub Pages 从 `gh-pages` 分支根目录提供同一份产物，保留 `.nojekyll`。账户服务有独立的配置和发布流程。
 
 ## 验证范围
 

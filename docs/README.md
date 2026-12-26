@@ -2,29 +2,30 @@
 
 按系列管理和阅读漫画、用聚合目录跨卷找章节、整理卷册元数据、留下可回源的笔记，或从 Codex 通过 MCP 查询与管理本机书库。
 
-[在线说明网站](https://threeyang.top/ComicNotes/) · [项目首页](../README.md) · [功能地图](guide/features.md) · [当前开发状态](project-status.md) · [静态网站源码](../website/README.md)
+[在线说明网站](https://manjian.threeyang.top/) · [备用站](https://threeyang.top/ComicNotes/) · [项目首页](../README.md) · [功能地图](guide/features.md) · [当前开发状态](project-status.md) · [静态网站源码](../website/README.md)
 
-> 本说明描述源码能力。代码基线、集成与验收进度统一见[当前开发状态](project-status.md)；安装、授权和设备支持范围以对应 Release 的提交及随包说明为准。历史截图与检查记录保留各自日期。
+> 公开下载有 [Mac 1.0.3](https://github.com/threeyang3/ComicNotes/releases/tag/v1.0.3) 和 [Windows、iPhone、iPad、Android 1.0.2](https://github.com/threeyang3/ComicNotes/releases/tag/v1.0.2)。iPhone 与 iPad 共用一份未签名 IPA。五个平台的 **1.0.4+62** 仍为测试构建。请先核对[平台功能对照](guide/features.md#平台功能对照)和[当前开发状态](project-status.md)。
 
 ## 使用指南
 
 | 你想做什么 | 说明 |
 | --- | --- |
-| 在 Mac 或 iPad 安装测试版，开始读第一本漫画 | [开始使用](guide/getting-started.md) |
-| 在 Android 手机或平板安装预览版，导入文件并了解平台差异 | [Android 手机和平板预览](guide/android-tablet-testing.md) |
-| 在 Windows 安装预览版、导入漫画并了解平台差异 | [Windows 桌面预览](guide/windows-desktop-preview.md) |
+| 选择安装包，在 Mac 或其他设备开始读第一本漫画 | [开始使用](guide/getting-started.md) |
+| 在 iPhone 与 iPad 签名安装、从「文件」导入漫画 | [iPhone 与 iPad](guide/ipad-private-testing.md) · [通用 IPA](release/IPADOS.md) |
+| 在 Android 手机或平板安装 APK、导入文件 | [Android 手机和平板](guide/android-tablet-testing.md) |
+| 在 Windows 安装、导入漫画和检查 WebView2 | [Windows 桌面版](guide/windows-desktop-preview.md) |
+| 在包子漫画、拷贝国内或拷贝海外找书、选章和续读 | [在线漫画与自定义书源](guide/features.md#在线漫画与自定义书源) |
 | 了解漫笺的重点与已实现能力 | [功能地图](guide/features.md) |
 | 整理系列、卷册、版本与封面，调整阅读方式 | [书库与阅读](guide/library-and-reading.md) |
 | 阅读文字 EPUB，调整排版并保存文字书签 | [EPUB 文字阅读与重排](guide/epub-reading.md) |
 | 搜索已经打开的章节和主动识别的页面文字 | [本机正文搜索](guide/content-search.md) |
 | 启用轻小说系列书架、区分译本、保存摘录与文字笔记 | [轻小说可选模块](guide/light-novel-module.md) |
 | 为漫画或 EPUB 日语正文翻译、查词、收藏生词及返回原文 | [日语阅读辅助](guide/japanese-translation.md) |
-| 在已加载章节和主动识别的页面原文中搜索，查看收录范围 | [正文搜索](guide/content-search.md) |
 | 使用完整封面与横向卷册详情，按本地题材与年份浏览馆藏 | [媒体库与沉浸详情](guide/media-library-and-cinematic-detail.md) |
 | 按版别浏览聚合目录、管理卷册元数据和章节 | [聚合目录与卷册元数据](guide/metadata-and-chapters.md) |
 | 收藏画面、整理笔记，导出到自己的资料库 | [画面笔记与导出](guide/notes-and-export.md) |
-| 在 Codex 查询系列、编辑笔记或批量整理资料 | [MCP 与 Agent 接入](manjian-agent.md) |
-| 连接网盘、整册下载、使用 iCloud Drive 或坚果云同步与备份 | [数据与同步](guide/data-and-sync.md) |
+| 在 Mac 或 Windows 上用 Codex 查询系列、编辑笔记或批量整理资料 | [MCP 与 Agent 接入](manjian-agent.md) |
+| 连接网盘、整册下载、选择漫笺账号或文件夹同步、备份资料库 | [数据与同步](guide/data-and-sync.md) |
 | 浏览 OPDS 目录、保留外部收藏、按需阅读或明确加入馆藏 | [在线书库（OPDS）](guide/online-catalogs.md) |
 | 查格式、升级、来源失联和平台限制 | [常见问题](guide/faq.md) |
 
@@ -33,7 +34,6 @@
 | 专题 | 文档 |
 | --- | --- |
 | 本地文件、目录扫描与命名 | [本地导入与整理](local-import-and-organization.md) |
-| iPad 触控、文件访问和个人设备签名 | [iPad 私有测试](guide/ipad-private-testing.md) |
 | 阅读时长与个人评价 | [统计与评价](reading-stats-and-personal-reviews.md) |
 | 在 macOS 把书库中的一卷漫画发送到 Kindle | [发送漫画到 Kindle](guide/kindle-delivery.md) |
 | 网盘接续与授权边界 | [夸克跨设备](quark-cross-device.md) · [网盘授权验证](validation/cloud-auth-ipad.md) |
@@ -43,6 +43,7 @@
 
 ## 开发与维护
 
+- [三站在线阅读实测](validation/web-comics-connections-20261226.md)记录 Mac 上选章、首图和连续翻章的测量结果及设备范围。
 - [开发说明](development.md)：源码运行、目录分工与必要验证。
 - [当前功能与开发状态](project-status.md)：统一区分实现、自动检查、主分支集成、实机验收和发行。
 - [2026-11-19 个人资料、正文索引与阅读版本](improvements-20261119-personal-data.md)：评价、阅读时间、生词与人工纠正的同步、冲突和恢复保护，按需本机正文检索，以及优先台版的阅读首页。

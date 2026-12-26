@@ -3,71 +3,93 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width,initial-scale=1">
-  <meta name="theme-color" content="#f7f5f0">
-  <meta name="description" content="漫笺 1.0 是面向 macOS、Windows 与 Android 的漫画书库、阅读器与画面笔记工具。按系列与版别管理收藏，作可回源的画面笔记，按需日语 OCR 与三引擎翻译，并通过本机 MCP 接入 AI Agent。">
+  <meta name="theme-color" content="#fafbfd">
+  <meta name="description" content="漫笺支持 macOS、Windows、iPhone、iPad 和 Android。查看各平台安装包、在线漫画、画面摘录、日语翻译、同步与导出功能。">
   <meta property="og:title" content="漫笺 1.0 · 阅读漫画，留下自己的注脚">
-  <meta property="og:description" content="macOS / Windows / Android 跨平台漫画书库与画面笔记工具：系列版别管理、画面摘录回源、日语 OCR 与三引擎翻译、聚合目录与本机 MCP。">
+  <meta property="og:description" content="漫笺支持 macOS、Windows、iPhone、iPad 和 Android。查看各平台安装包、在线漫画、画面摘录、日语翻译、同步与导出功能。">
   <meta property="og:type" content="website">
   <title>漫笺 1.0 · 阅读漫画，留下自己的注脚</title>
   <link rel="icon" href="assets/app-icon.png">
   <link rel="stylesheet" href="styles.css">
+  <script>
+    (function(){try{var t=localStorage.getItem('manjian-theme');if(t==='dark'||t==='light')document.documentElement.setAttribute('data-theme',t);}catch(e){}})();
+  </script>
   <script defer src="site.js"></script>
 </head>
-<body>
+<body class="home-page">
 <a class="skip-link" href="#main">跳到正文</a>
 
 <header class="site-header">
   <div class="container header-inner">
     <a class="brand" href="index.html" aria-label="漫笺首页">
-      <img src="assets/app-icon.png" alt="" width="40" height="40">
-      <span>漫笺 <small>MANJIAN 1.0</small></span>
+      <img src="assets/app-icon.png" alt="" width="34" height="34">
+      <span>漫笺 <small>MANJIAN</small></span>
     </a>
     <button class="nav-toggle" aria-expanded="false" aria-controls="site-nav" hidden>菜单</button>
     <nav class="site-nav" id="site-nav" aria-label="主导航">
       <a href="#highlights">核心亮点</a>
       <a href="#library">沉浸书库</a>
-      <a href="#reader">阅读与笔记</a>
-      <a href="#power">翻译与生态</a>
+      <a href="#reader">阅读笔记</a>
+      <a href="#power">翻译与 MCP</a>
       <a href="guide/index.html">使用指南</a>
-      <a class="nav-cta" href="#downloads">下载漫笺 <span aria-hidden="true">↓</span></a>
+      <button type="button" class="theme-toggle" id="theme-toggle" aria-label="切换浅色或深色暗房主题" title="切换浅色 / 暗房风格">
+        <span class="theme-icon" aria-hidden="true">◐</span>
+        <span class="theme-label">暗房</span>
+      </button>
+      <a class="nav-cta" href="#downloads">下载漫笺 <span class="arrow-down" aria-hidden="true">↓</span></a>
     </nav>
   </div>
+  <div class="scroll-progress" aria-hidden="true"><span class="scroll-progress-bar"></span></div>
 </header>
 
 <main id="main">
-  <!-- LAYER 1: WARM IVORY HERO WITH REAL FRIEREN & LIBRARY SHOWCASE -->
+  <!-- LAYER 1: PRECISION INSTRUMENT HERO WITH INTERACTIVE PARTICLE FIELD -->
   <section class="hero-wrap">
+    <canvas class="hero-canvas" id="hero-canvas" aria-hidden="true"></canvas>
+    <div class="hero-grid-bg" aria-hidden="true"></div>
     <div class="hero container">
       <div class="hero-copy">
         <a class="eyebrow" href="#downloads">
           <span class="status-dot" aria-hidden="true"></span>
-          <span>漫笺正式版</span>
-          <span class="eyebrow-sep" aria-hidden="true">·</span>
-          <span>macOS / Windows / Android</span>
+          <span class="mono-tag">{{BUILD}} 测试</span>
+          <span class="eyebrow-sep" aria-hidden="true">/</span>
+          <span>Mac · Windows · iPhone · iPad · Android</span>
         </a>
-        <h1>读进故事。<br><span>留下自己的注脚。</span></h1>
-        <p class="hero-description">专为重度漫画读者打造的系列书库、双页阅读器与画面笔记工作台。</p>
-        <p class="hero-secondary">按系列与版别整理本地与网盘漫画，阅读时顺手圈下喜欢的分镜或查一句日文，让每一条摘录都能一键回到原页。</p>
+        <h1>读进故事。<br><span class="spec-text">留下自己的注脚。</span></h1>
+        <p class="hero-description">把电脑、手机和平板上的漫画、阅读进度与画面笔记放在一起。</p>
+        <p class="hero-secondary">用电脑按系列和版别整理藏书，在手机上接着读。想记住某一格，就在平板上框选画面，写下感想。点开笔记，随时回到原页。</p>
         <div class="actions">
-          <a class="button primary" href="#downloads">下载正式版 <span aria-hidden="true">↓</span></a>
-          <a class="button ghost" href="#highlights">先看 4 大核心亮点 <span aria-hidden="true">↓</span></a>
+          <a class="button primary-spec" href="#downloads">查看各平台下载 <span aria-hidden="true">↓</span></a>
+          <a class="button ghost-dark" href="#platforms">对照平台功能 <span aria-hidden="true">↓</span></a>
         </div>
         <ul class="hero-metrics" aria-label="核心规格">
-          <li><strong>4 大格式</strong><span>CBZ · PDF · EPUB · MOBI</span></li>
-          <li><strong>3 端覆盖</strong><span>macOS · Windows · Android</span></li>
-          <li><strong>数据归你</strong><span>本地 SQLite · 开放导出</span></li>
+          <li>
+            <span class="metric-code"><em data-count="4" data-pad="2">04</em> FORMATS</span>
+            <strong>CBZ · PDF · EPUB · MOBI</strong>
+            <span>漫画、画集与文字轻小说</span>
+          </li>
+          <li>
+            <span class="metric-code"><em data-count="5" data-pad="2">05</em> PLATFORMS</span>
+            <strong>电脑 · 手机 · 平板</strong>
+            <span>坚果云 · 账号同步测试中</span>
+          </li>
+          <li>
+            <span class="metric-code"><em data-count="100" data-suffix="%">100%</em> LOCAL-FIRST</span>
+            <strong>SQLite · 开放导出</strong>
+            <span>桌面支持 Eagle 与 MCP</span>
+          </li>
         </ul>
       </div>
 
       <div class="hero-product">
-        <div class="preview-tabs" role="tablist" aria-label="漫笺 1.0 真实界面切换">
-          <button role="tab" id="tab-frieren-detail" aria-controls="panel-frieren-detail" aria-selected="true" tabindex="0">作品详情</button>
-          <button role="tab" id="tab-frieren-reader" aria-controls="panel-frieren-reader" aria-selected="false" tabindex="-1">双页阅读</button>
-          <button role="tab" id="tab-translation" aria-controls="panel-translation" aria-selected="false" tabindex="-1">日语翻译</button>
-          <button role="tab" id="tab-library-wall" aria-controls="panel-library-wall" aria-selected="false" tabindex="-1">漫画库全景</button>
-          <button role="tab" id="tab-notes" aria-controls="panel-notes" aria-selected="false" tabindex="-1">画面笔记</button>
+        <div class="preview-tabs" role="tablist" aria-label="漫笺 1.0 真实界面切换" data-autoplay="5200">
+          <button role="tab" id="tab-frieren-detail" aria-controls="panel-frieren-detail" aria-selected="true" tabindex="0"><span>作品详情</span><i class="tab-prog" aria-hidden="true"></i></button>
+          <button role="tab" id="tab-frieren-reader" aria-controls="panel-frieren-reader" aria-selected="false" tabindex="-1"><span>双页阅读</span><i class="tab-prog" aria-hidden="true"></i></button>
+          <button role="tab" id="tab-translation" aria-controls="panel-translation" aria-selected="false" tabindex="-1"><span>页内译文</span><i class="tab-prog" aria-hidden="true"></i></button>
+          <button role="tab" id="tab-library-wall" aria-controls="panel-library-wall" aria-selected="false" tabindex="-1"><span>海报墙</span><i class="tab-prog" aria-hidden="true"></i></button>
+          <button role="tab" id="tab-notes" aria-controls="panel-notes" aria-selected="false" tabindex="-1"><span>画面笔记</span><i class="tab-prog" aria-hidden="true"></i></button>
         </div>
-        <div class="preview-stage">
+        <div class="preview-stage vf-frame" data-scan>
           <div class="preview-panel" id="panel-frieren-detail" role="tabpanel" aria-labelledby="tab-frieren-detail">
             <a class="screenshot-link" href="assets/frieren-detail-real.jpg">
               <img src="assets/frieren-detail-real.jpg" alt="放大查看《葬送的芙莉莲》台版 14 卷作品详情页、版别标签与元数据" width="2160" height="1260" fetchpriority="high">
@@ -94,78 +116,101 @@
             </a>
           </div>
         </div>
-        <p class="preview-caption">漫笺 1.0 macOS 真实书库实拍（以《葬送的芙莉莲》东立台版演示）· 点击画面放大预览</p>
+        <p class="preview-caption"><span class="mono-dim">CAPTURE · macOS 1.0</span> — 《葬送的芙莉莲》东立台版实拍 · 点击画面可放大查看原图</p>
       </div>
     </div>
   </section>
 
-  <!-- LAYER 2: HIGH-CONTRAST DEEP INK BENTO — THE 4 KILLER HIGHLIGHTS -->
+  <!-- LAYER 2: CHARCOAL ALTERNATE BAND — 01 CORE ARCHITECTURE BENTO -->
   <section class="highlights-band" id="highlights">
     <div class="container">
       <div class="band-head dark-head">
         <div>
-          <span class="kicker gold-kicker">WHY MANJIAN · 核心亮点</span>
-          <h2>不止是“能打开漫画”，<br>而是整套收藏、阅读与思考系统。</h2>
+          <span class="kicker-num"><i class="kicker-bar" aria-hidden="true"></i>01 OVERVIEW · 核心亮点</span>
+          <h2>整理不同版本，<br>重读喜欢的画面。</h2>
         </div>
-        <p>普通阅读器只管翻页；漫笺把<strong>版别秩序</strong>、<strong>画面摘录回源</strong>、<strong>日语翻译学习</strong>与<strong>开放数据生态</strong>融为一体。</p>
+        <p>同一卷的不同译本放在一起，笔记保留出处。碰到生词，框选对白就能查词。追连载时，直接从上次的章节继续读。</p>
       </div>
 
-      <div class="bento-grid">
-        <article class="bento-card bento-wide">
+      <div class="bento-grid" data-stagger>
+        <article class="bento-card bento-wide vf-card" data-reveal data-tilt>
           <div class="bento-top">
             <span class="bento-num">01</span>
-            <span class="bento-tag">系列 × 卷册 × 版别</span>
+            <span class="bento-tag"><i class="mod-dot dot-blue" aria-hidden="true"></i>系列 × 卷册 × 版别</span>
           </div>
           <h3>同一部作品，全卷册、多版别井井有条</h3>
           <p>按「系列 → 卷册 → 文件版别 → 存储副本」四层建模。同一卷可并存东立台版、日版单行本与多源副本；本地文件与网盘副本共享阅读位置，配合<strong>跨卷聚合目录</strong>，几十卷里点一下直达想重温的那一话。</p>
-          <a class="bento-link" href="#library">看《葬送的芙莉莲》实拍效果 ↓</a>
+          <div class="mini-viz viz-volumes" aria-hidden="true">
+            <span style="--h:72%;--d:0s"></span><span style="--h:88%;--d:.12s"></span><span style="--h:64%;--d:.24s"></span>
+            <span style="--h:94%;--d:.36s"></span><span style="--h:80%;--d:.48s"></span><span style="--h:76%;--d:.6s"></span>
+            <span style="--h:96%;--d:.72s"></span><span style="--h:68%;--d:.84s"></span><span style="--h:84%;--d:.96s"></span>
+            <span style="--h:90%;--d:1.08s"></span><span style="--h:74%;--d:1.2s"></span><span style="--h:86%;--d:1.32s"></span>
+            <i class="viz-label">VOL.01 — VOL.14 · 东立台版 · 0 GAPS</i>
+          </div>
+          <a class="bento-link" href="#library">看《葬送的芙莉莲》实拍效果 <span aria-hidden="true">↓</span></a>
         </article>
 
-        <article class="bento-card">
+        <article class="bento-card vf-card" data-reveal data-tilt>
           <div class="bento-top">
             <span class="bento-num">02</span>
-            <span class="bento-tag">画面摘录 &amp; 回源</span>
+            <span class="bento-tag"><i class="mod-dot dot-gold" aria-hidden="true"></i>画面摘录 &amp; 回源</span>
           </div>
           <h3>圈下一格分镜，永久保留回到原页的入口</h3>
-          <p>阅读时随时框选画面、打点批注或写感想。摘录原图独立持久保存；导出至 <strong>Obsidian、Eagle、Markdown 或离线 HTML</strong> 时自带稳定 <code>manjian://</code> 链接，点一下回原页且不破坏当前阅读进度。</p>
-          <a class="bento-link" href="#reader">看阅读与画面笔记 ↓</a>
+          <p>阅读时框选画面、打点批注或写感想。导出 <strong>Markdown 与原图</strong> 或独立 HTML 快照，保留 <code>manjian://</code> 回源链接，方便从笔记重读原页。</p>
+          <div class="mini-viz viz-crop" aria-hidden="true">
+            <span class="crop-box"><i></i></span>
+            <i class="viz-label">manjian://note/p14 · PINNED</i>
+          </div>
+          <a class="bento-link" href="#reader">看阅读与画面笔记 <span aria-hidden="true">↓</span></a>
         </article>
 
-        <article class="bento-card">
+        <article class="bento-card vf-card" data-reveal data-tilt>
           <div class="bento-top">
             <span class="bento-num">03</span>
-            <span class="bento-tag">日语 OCR × 三引擎翻译</span>
+            <span class="bento-tag"><i class="mod-dot dot-cyan" aria-hidden="true"></i>日语 OCR × 按需翻译</span>
           </div>
           <h3>读原版漫画与轻小说，卡壳时顺手查一句</h3>
-          <p>漫画框选/整页 OCR 与文字 EPUB 选词共用一套配置，支持 <strong>Apple 系统翻译、DeepL 与 OpenAI 兼容 AI</strong>（自动过滤推理模型 <code>&lt;think&gt;</code>、限流退避、短语解释 LRU 缓存），一键收入本机生词本。</p>
-          <a class="bento-link" href="#power">看翻译与学习工作流 ↓</a>
+          <p>在漫画上框选对白，或在文字 EPUB 里选词，查看译文并加入生词本。可配置 <strong>DeepL 或 AI 翻译</strong>，符合条件的 Apple 和 Android 设备还可以下载语言包，在本机翻译。</p>
+          <div class="mini-viz viz-ocr" aria-hidden="true">
+            <span class="ocr-chip">葬送のフリーレン</span>
+            <span class="ocr-arrow">→</span>
+            <span class="ocr-chip ocr-out" data-ocr-cycle>葬送的芙莉莲</span>
+          </div>
+          <a class="bento-link" href="#power">体验页内译文对比滑块 <span aria-hidden="true">↓</span></a>
         </article>
 
-        <article class="bento-card bento-wide">
+        <article class="bento-card bento-wide vf-card" data-reveal data-tilt>
           <div class="bento-top">
             <span class="bento-num">04</span>
-            <span class="bento-tag">多端协同 × 网盘 × 本机 MCP</span>
+            <span class="bento-tag"><i class="mod-dot dot-mint" aria-hidden="true"></i>在线漫画与跨设备续读</span>
           </div>
-          <h3>macOS / Windows / Android 三端互通，还能让 AI 帮你管书库</h3>
-          <p>直连坚果云、WebDAV、OneDrive、百度、115、夸克网盘并支持整册离线；通过 iCloud Drive 或坚果云同步进度、笔记、评分与生词。在 Mac 开启<strong>本机 MCP</strong> 后，Codex 等 Agent 可直接查询和整理你的书库。</p>
-          <a class="bento-link" href="#downloads">选择平台并下载安装包 ↓</a>
+          <h3>在路上追新话，回家接着读藏书</h3>
+          <p>在包子漫画、拷贝漫画等书源搜索作品、选章、收藏，翻到末页可接读下一章。自己的藏书可以从网盘整册下载，用坚果云同步进度，测试版还可选漫笺账号。Apple 设备间也可选 iCloud Drive。</p>
+          <div class="mini-viz viz-sync" aria-hidden="true">
+            <span class="sync-node">搜索作品</span>
+            <span class="sync-wire"><i></i></span>
+            <span class="sync-node">选章阅读</span>
+            <span class="sync-wire"><i></i></span>
+            <span class="sync-node sync-accent">收藏与续读</span>
+          </div>
+          <a class="bento-link" href="guide/features.html#在线漫画与自定义书源">查看在线漫画指南 <span aria-hidden="true">↗</span></a>
         </article>
       </div>
     </div>
   </section>
 
-  <!-- LAYER 3: CRISP WHITE BAND — REAL LIBRARY & FRIEREN SERIES DETAIL -->
+  <!-- LAYER 3: WARM EDITORIAL WHITE BAND — 02 LIBRARY & EDITIONS (Plan B Contrast Relief) -->
   <section class="chapter-white" id="library">
     <div class="container">
       <div class="band-head">
         <div>
-          <span class="kicker">CHAPTER 01 · 沉浸书库与版别管理</span>
+          <span class="kicker-num kicker-light"><i class="kicker-bar" aria-hidden="true"></i>02 LIBRARY &amp; EDITIONS · 沉浸书库</span>
           <h2>从完整漫画海报墙，<br>走进一部作品的完整档案。</h2>
         </div>
         <p>导入时自动识别卷号、出版社与电子/扫描版别；结合 Bangumi、维基百科与萌娘百科补齐作者、连载状态、题材标签与日版出版参考。</p>
       </div>
 
-      <figure class="spotlight-frame">
+      <figure class="spotlight-frame vf-frame-light" data-reveal data-scan>
         <a class="screenshot-link" href="assets/frieren-detail-real.jpg">
           <img src="assets/frieren-detail-real.jpg" alt="放大查看《葬送的芙莉莲》台版作品详情页：14 卷正篇、东立台版标签与聚合目录" width="2160" height="1260" loading="lazy">
         </a>
@@ -188,31 +233,43 @@
       </div>
 
       <div class="chapter-pills">
-        <div><strong>批量封面裁剪 &amp; 卷名预览</strong><span>左半/右半/居中一键批量整理，绝不改动原漫画文件与原文件名。</span></div>
-        <div><strong>跨卷聚合目录</strong><span>在详情页一键展开全系列目录，按版别切换，点章节直达指定卷册原页。</span></div>
-        <div><strong>本地与网盘统一登记</strong><span>同一文件无论在网盘还是已下载到本机，始终延续同一份阅读进度与笔记。</span></div>
+        <div>
+          <span class="pill-idx">02.1</span>
+          <strong>批量封面裁剪 &amp; 卷名预览</strong>
+          <span>左半/右半/居中一键批量整理，绝不改动原漫画文件与原文件名。</span>
+        </div>
+        <div>
+          <span class="pill-idx">02.2</span>
+          <strong>跨卷聚合目录</strong>
+          <span>在详情页一键展开全系列目录，按版别切换，点章节直达指定卷册原页。</span>
+        </div>
+        <div>
+          <span class="pill-idx">02.3</span>
+          <strong>本地与网盘统一登记</strong>
+          <span>同一文件无论在网盘还是已下载到本机，始终延续同一份阅读进度与笔记。</span>
+        </div>
       </div>
 
       <div class="chapter-links">
-        <a class="text-link" href="guide/library-and-reading.html">书库与阅读指南 ↗</a>
-        <a class="text-link" href="guide/metadata-and-chapters.html">聚合目录与元数据 ↗</a>
-        <a class="text-link" href="guide/media-library-and-cinematic-detail.html">媒体库与沉浸详情 ↗</a>
+        <a class="text-link" href="guide/library-and-reading.html">书库与阅读指南 <span class="arrow-ne" aria-hidden="true">↗</span></a>
+        <a class="text-link" href="guide/metadata-and-chapters.html">聚合目录与元数据 <span class="arrow-ne" aria-hidden="true">↗</span></a>
+        <a class="text-link" href="guide/media-library-and-cinematic-detail.html">媒体库与沉浸详情 <span class="arrow-ne" aria-hidden="true">↗</span></a>
       </div>
     </div>
   </section>
 
-  <!-- LAYER 4: DARK CINEMA BAND — REAL FRIEREN DOUBLE-PAGE READER & ANNOTATIONS -->
+  <!-- LAYER 4: VOID BLACK CINEMA BAND — 03 READER & ANNOTATIONS -->
   <section class="chapter-cinema" id="reader">
     <div class="container">
       <div class="band-head dark-head">
         <div>
-          <span class="kicker gold-kicker">CHAPTER 02 · 沉浸阅读与画面笔记</span>
+          <span class="kicker-num"><i class="kicker-bar" aria-hidden="true"></i>03 READER &amp; ANNOTATIONS · 沉浸阅读与笔记</span>
           <h2>像翻实体单行本一样顺手，<br>随时把动人的一格留下来。</h2>
         </div>
         <p>日漫右至左双页、独立封面、宽页分半、连续滚动与悬浮玻璃控制栏。读到喜欢的画面，按下快捷键即可框选收藏、打点批注或记下读后感。</p>
       </div>
 
-      <figure class="cinema-hero">
+      <figure class="cinema-hero vf-frame" data-reveal data-scan>
         <a class="screenshot-link" href="assets/frieren-reader-real.jpg">
           <img src="assets/frieren-reader-real.jpg" alt="放大查看《葬送的芙莉莲》台版第 1 卷双页阅读与悬浮玻璃控制栏" width="2160" height="1260" loading="lazy">
         </a>
@@ -220,13 +277,13 @@
       </figure>
 
       <div class="cinema-split">
-        <figure class="cinema-sub">
+        <figure class="cinema-sub vf-card">
           <a class="screenshot-link" href="assets/reader-annotation-real.jpg">
             <img src="assets/reader-annotation-real.jpg" alt="放大查看《葬送的芙莉莲》阅读器中的画面选区与笔记编辑侧栏" width="2160" height="1260" loading="lazy">
           </a>
           <figcaption>《葬送的芙莉莲》画面框选、点批注与实时感想编辑</figcaption>
         </figure>
-        <figure class="cinema-sub">
+        <figure class="cinema-sub vf-card">
           <a class="screenshot-link" href="assets/notes-workspace-real.jpg">
             <img src="assets/notes-workspace-real.jpg" alt="放大查看独立笔记工作区中的真实漫画摘录与详情侧栏" width="2160" height="1260" loading="lazy">
           </a>
@@ -236,76 +293,194 @@
 
       <div class="cinema-points">
         <div>
+          <span class="mono-num">03.1</span>
           <h3>先收藏，读完再整理</h3>
           <p>「收藏画面」直接留图与出处，不打断剧情节奏；稍后在笔记工作区慢慢补充标题、感想和标签。</p>
         </div>
         <div>
-          <h3>导出到 Obsidian 与 Eagle</h3>
-          <p>增量追加到作品随记，保留你的外部编辑；导入 Eagle 自动去重。全部附带 <code>manjian://</code> 回源链接。</p>
+          <span class="mono-num">03.2</span>
+          <h3>把画面带回自己的笔记库</h3>
+          <p>Mac、Windows、iPhone 和 iPad 可增量写入 Obsidian。桌面端还能导入 Eagle。Android 可导出 Markdown 与原图，或保存 HTML 快照。</p>
         </div>
         <div>
+          <span class="mono-num">03.3</span>
           <h3>原漫画失联，笔记仍在</h3>
           <p>摘录画面以独立持久图片保存；误删笔记进入持久回收站，清理必须由你明确确认。</p>
         </div>
       </div>
 
       <div class="chapter-links dark-links">
-        <a class="text-link" href="guide/notes-and-export.html">查看画面笔记与多出口导出指南 ↗</a>
+        <a class="text-link" href="guide/notes-and-export.html">查看画面笔记与多出口导出指南 <span class="arrow-ne" aria-hidden="true">↗</span></a>
       </div>
     </div>
   </section>
 
-  <!-- LAYER 5: WARM EDITORIAL BAND — TRANSLATION, METADATA & MCP POWER TOOLS -->
-  <section class="chapter-paper" id="power">
+  <!-- LAYER 5: CHARCOAL LAB BAND — 04 INTERACTIVE TRANSLATION SLIDER + MCP STACKED DECK -->
+  <section class="chapter-lab" id="power">
     <div class="container">
-      <div class="band-head">
+      <div class="band-head dark-head">
         <div>
-          <span class="kicker">CHAPTER 03 · 进阶生产力</span>
-          <h2>日语翻译、书目校订与本机 MCP，<br>把好工具做到细节里。</h2>
+          <span class="kicker-num"><i class="kicker-bar" aria-hidden="true"></i>04 TRANSLATION &amp; AGENT MCP · 进阶实验室</span>
+          <h2>页内译文气泡与本机 MCP，<br>把好工具做到细节里。</h2>
         </div>
         <p>面向原版漫画读者、收藏控与 AI 工作流用户的深度能力——平时安静藏在后台，需要时一步直达。</p>
       </div>
 
-      <div class="dual-showcase" style="margin-top: 0; margin-bottom: 24px;">
-        <figure class="sub-frame">
-          <a class="screenshot-link" href="assets/jp-translation-overlay-real.jpg">
-            <img src="assets/jp-translation-overlay-real.jpg" alt="放大查看日文漫画页内译文气泡（仅译文纯净模式，角标默认悬停浮现）" width="1800" height="1050" loading="lazy">
-          </a>
-          <figcaption><strong>页内贴合气泡 · 纯净译文模式</strong> · 严格贴合原日文对白框与自适应缩字，角标支持悬停浮现 / 常驻 / 隐藏，不遮挡人物与分镜</figcaption>
-        </figure>
-        <figure class="sub-frame">
-          <a class="screenshot-link" href="assets/jp-translation-bilingual-real.jpg">
-            <img src="assets/jp-translation-bilingual-real.jpg" alt="放大查看日文漫画双语对照模式与单气泡独立折叠效果" width="1800" height="1050" loading="lazy">
-          </a>
-          <figcaption><strong>双语对照 &amp; 单气泡独立显隐</strong> · 同气泡内自动缩放排版日汉双语，点击任意气泡可单独折叠为角落小序号露出原字</figcaption>
-        </figure>
+      <!-- INTERACTIVE SPLIT-SCREEN COMPARE SLIDER -->
+      <div class="lab-block">
+        <div class="lab-block-head">
+          <div>
+            <span class="lab-badge"><i class="mod-dot dot-cyan" aria-hidden="true"></i>LIVE COMPARE · 拖动对比译文模式</span>
+            <h3>页内贴合气泡，切换纯净译文与双语对照</h3>
+          </div>
+          <div class="compare-presets" role="group" aria-label="快捷切换对比比例">
+            <button type="button" data-compare-pos="88">纯净译文</button>
+            <button type="button" data-compare-pos="50" class="is-active">50 / 50 对比</button>
+            <button type="button" data-compare-pos="12">双语对照</button>
+          </div>
+        </div>
+
+        <div class="compare-stage vf-frame" data-compare style="--pos: 50%;">
+          <div class="compare-viewport">
+            <img class="compare-img compare-after" src="assets/jp-translation-bilingual-real.jpg" alt="日文漫画双语对照模式与单气泡独立折叠效果" width="1800" height="1050" loading="lazy">
+            <div class="compare-before-wrap">
+              <img class="compare-img compare-before" src="assets/jp-translation-overlay-real.jpg" alt="日文漫画页内译文气泡纯净译文模式" width="1800" height="1050" loading="lazy">
+            </div>
+            <span class="compare-pill compare-pill-left">纯净译文模式</span>
+            <span class="compare-pill compare-pill-right">双语对照 · 单气泡折叠</span>
+            <div class="compare-divider" aria-hidden="true">
+              <span class="compare-knob">⇄</span>
+            </div>
+            <input class="compare-range" type="range" min="4" max="96" value="50" aria-label="左右拖动对比纯净译文模式与双语对照模式">
+          </div>
+          <div class="compare-foot">
+            <span>对照原字和译文，点开气泡核对识别结果。用 Apple 翻译或 Google 本机翻译前请先核对系统支持，也可配置 DeepL 或 AI 服务。</span>
+            <a class="text-link dark-accent-link" href="guide/japanese-translation.html">了解日语阅读辅助 <span class="arrow-ne" aria-hidden="true">↗</span></a>
+          </div>
+        </div>
       </div>
 
-      <div class="power-grid">
-        <article class="power-card power-accent">
-          <span class="power-badge">1.0 重点增强 · 弹窗 + 页内气泡</span>
-          <h3>日语 OCR、三引擎翻译与生词本</h3>
-          <p>支持<strong>本地文件、已入库网盘文件、OPDS 与文字 EPUB</strong>。既可在弹窗内逐条校对、修订与查词，也可开启<strong>页内译文气泡</strong>（一键显隐、仅译文/双语对照、单气泡独立折叠、角标悬停/常驻/隐藏）。支持 <strong>Apple 系统翻译 / DeepL / OpenAI 兼容 AI</strong> 与本机生词本联动。</p>
-          <a class="text-link" href="guide/japanese-translation.html">了解日语阅读辅助与翻译弹窗 ↗</a>
-        </article>
+      <!-- INTERACTIVE STACKED MCP TERMINAL DECK -->
+      <div class="lab-block" id="mcp-showcase">
+        <div class="lab-block-head">
+          <div>
+            <span class="lab-badge"><i class="mod-dot dot-mint" aria-hidden="true"></i>MANJIAN-MCP · 本机 AGENT 协同</span>
+            <h3>在 Mac 和 Windows 上用 Codex 查询、整理书库</h3>
+          </div>
+          <div class="mcp-tabs" role="tablist" aria-label="本机 MCP 使用场景切换">
+            <button role="tab" id="mcp-tab-series" aria-controls="mcp-panel-series" aria-selected="true" tabindex="0">01 查系列与版别</button>
+            <button role="tab" id="mcp-tab-notes" aria-controls="mcp-panel-notes" aria-selected="false" tabindex="-1">02 待整理笔记</button>
+            <button role="tab" id="mcp-tab-import" aria-controls="mcp-panel-import" aria-selected="false" tabindex="-1">03 预览网盘入库</button>
+          </div>
+        </div>
 
-        <article class="power-card">
-          <span class="power-badge">AI Agent 协同</span>
-          <h3>本机 MCP 接入 Codex</h3>
-          <p>在 Mac 启用「Agent 接入」后，Codex 等 MCP 客户端可查询作品、版别、进度和待整理笔记，预览网盘入库计划，或直接唤起漫笺原生整理窗口。</p>
-          <blockquote class="mini-prompt">「查一下《葬送的芙莉莲》各卷版别与阅读进度，并列出待整理的画面笔记。」</blockquote>
-          <a class="text-link" href="guide/manjian-agent.html">查看 MCP 配置指南 ↗</a>
-        </article>
+        <div class="mcp-deck vf-frame">
+          <!-- Panel 1 -->
+          <div class="mcp-panel" id="mcp-panel-series" role="tabpanel" aria-labelledby="mcp-tab-series">
+            <div class="mcp-terminal">
+              <div class="term-bar">
+                <span class="term-dots" aria-hidden="true"><i></i><i></i><i></i></span>
+                <span class="term-title">codex · manjian-mcp (stdio)</span>
+                <span class="term-status">CONNECTED</span>
+              </div>
+              <div class="term-body">
+                <div class="term-line"><span class="term-prompt">❯</span> 查一下《葬送的芙莉莲》各卷版别与阅读进度，看看有没有缺卷。</div>
+                <div class="term-call">
+                  <span class="term-tool">CALL</span> <code>manjian_search_series</code> <span class="term-arg">{ query: "葬送的芙莉莲" }</span>
+                </div>
+                <div class="term-call">
+                  <span class="term-tool">CALL</span> <code>manjian_get_series_detail</code> <span class="term-arg">{ seriesId: "ser_frieren_01" }</span>
+                </div>
+                <div class="term-reply">已核对本地 SQLite 书库：收录 <strong>14 卷</strong>（东立台版电子版），无普通卷号缺口；第 1 卷读至 <code>P.18 / 192</code>，全部已缓存至本机。</div>
+              </div>
+            </div>
+            <div class="mcp-output">
+              <div class="output-head">
+                <span>STRUCTURED RESULT</span>
+                <span class="output-badge">14 VOLS · NO GAPS</span>
+              </div>
+              <dl class="output-kv">
+                <div><dt>Series</dt><dd>葬送的芙莉莲（山田钟人 / 阿部司）</dd></div>
+                <div><dt>Edition</dt><dd>东立出版社 · 繁体中文 · 电子版</dd></div>
+                <div><dt>Coverage</dt><dd>Vol.01 – Vol.14（本机可读 14 / 14）</dd></div>
+                <div><dt>Progress</dt><dd>Vol.01 · Page 18 / 192（9.4%）</dd></div>
+              </dl>
+              <a class="text-link dark-accent-link" href="guide/manjian-agent.html">查看本机 MCP 配置与工具清单 <span class="arrow-ne" aria-hidden="true">↗</span></a>
+            </div>
+          </div>
+
+          <!-- Panel 2 -->
+          <div class="mcp-panel" id="mcp-panel-notes" role="tabpanel" aria-labelledby="mcp-tab-notes" hidden>
+            <div class="mcp-terminal">
+              <div class="term-bar">
+                <span class="term-dots" aria-hidden="true"><i></i><i></i><i></i></span>
+                <span class="term-title">codex · manjian-mcp (stdio)</span>
+                <span class="term-status">CONNECTED</span>
+              </div>
+              <div class="term-body">
+                <div class="term-line"><span class="term-prompt">❯</span> 列出最近待整理的画面笔记，按作品归类并附上回源链接。</div>
+                <div class="term-call">
+                  <span class="term-tool">CALL</span> <code>manjian_list_notes</code> <span class="term-arg">{ status: "inbox", limit: 12 }</span>
+                </div>
+                <div class="term-reply">找到 <strong>7 条</strong>「待整理」画面摘录，横跨 3 部作品。均包含独立持久 PNG 快照与 <code>manjian://open/note/...</code> 原页链接，可直接整理或导出到 Obsidian。</div>
+              </div>
+            </div>
+            <div class="mcp-output">
+              <div class="output-head">
+                <span>INBOX NOTES</span>
+                <span class="output-badge">7 ITEMS · READY</span>
+              </div>
+              <dl class="output-kv">
+                <div><dt>葬送的芙莉莲</dt><dd>3 条画面摘录 · Vol.01 P.14 / P.29 / P.44</dd></div>
+                <div><dt>地。－关于地球的运动</dt><dd>2 条点批注 · Vol.03 P.88 / P.112</dd></div>
+                <div><dt>薰香花朵凛然绽放</dt><dd>2 条待补标签 · Vol.02 P.61 / P.75</dd></div>
+                <div><dt>Deep Link</dt><dd><code>manjian://note/nt_8f21a</code>（不覆盖进度）</dd></div>
+              </dl>
+              <a class="text-link dark-accent-link" href="guide/notes-and-export.html">了解画面笔记与 Obsidian 导出 <span class="arrow-ne" aria-hidden="true">↗</span></a>
+            </div>
+          </div>
+
+          <!-- Panel 3 -->
+          <div class="mcp-panel" id="mcp-panel-import" role="tabpanel" aria-labelledby="mcp-tab-import" hidden>
+            <div class="mcp-terminal">
+              <div class="term-bar">
+                <span class="term-dots" aria-hidden="true"><i></i><i></i><i></i></span>
+                <span class="term-title">codex · manjian-mcp (stdio)</span>
+                <span class="term-status">DRY-RUN SAFE</span>
+              </div>
+              <div class="term-body">
+                <div class="term-line"><span class="term-prompt">❯</span> 预览一下坚果云 /Manga/Frieren 目录的导入计划，先不要写入。</div>
+                <div class="term-call">
+                  <span class="term-tool">CALL</span> <code>manjian_preview_import</code> <span class="term-arg">{ source: "jianguoyun:/Manga/Frieren" }</span>
+                </div>
+                <div class="term-reply">已生成只读导入预览：识别到 <strong>2 卷新增</strong>（Vol.15、番外），自动推断版别「东立 · 台 · 电」。需你在漫笺原生窗口确认后才会落盘。</div>
+              </div>
+            </div>
+            <div class="mcp-output">
+              <div class="output-head">
+                <span>IMPORT PREVIEW</span>
+                <span class="output-badge">READ-ONLY PLAN</span>
+              </div>
+              <dl class="output-kv">
+                <div><dt>Matched</dt><dd>归入已有系列「葬送的芙莉莲」</dd></div>
+                <div><dt>New Files</dt><dd>Vol.15.cbz · 公式设定集.cbz</dd></div>
+                <div><dt>Edition Guess</dt><dd>东立出版社 · 繁体中文 · 电子版</dd></div>
+                <div><dt>Safety</dt><dd>原文件只读，确认前不改库</dd></div>
+              </dl>
+              <a class="text-link dark-accent-link" href="guide/manjian-agent.html">了解安全边界与写入确认机制 <span class="arrow-ne" aria-hidden="true">↗</span></a>
+            </div>
+          </div>
+        </div>
       </div>
 
-      <div class="dual-showcase compact-dual">
-        <figure class="sub-frame">
+      <div class="cinema-split compact-dual">
+        <figure class="cinema-sub vf-card">
           <a class="screenshot-link" href="assets/chapter-directory-real.jpg">
             <img src="assets/chapter-directory-real.jpg" alt="放大查看《葬送的芙莉莲》跨卷聚合目录中按卷排列的章节与起始页" width="2160" height="1260" loading="lazy">
           </a>
           <figcaption><strong>跨卷聚合目录</strong> · 按卷浏览《葬送的芙莉莲》全系列章节，点击直达原页</figcaption>
         </figure>
-        <figure class="sub-frame">
+        <figure class="cinema-sub vf-card">
           <a class="screenshot-link" href="assets/metadata-management-real.jpg">
             <img src="assets/metadata-management-real.jpg" alt="放大查看《葬送的芙莉莲》第 1 卷元数据管理窗口与多源字段核对" width="2160" height="1260" loading="lazy">
           </a>
@@ -315,139 +490,165 @@
     </div>
   </section>
 
-  <!-- LAYER 6: COOL SLATE-BLUE BAND — 3-PLATFORM DOWNLOADS -->
+  <!-- LAYER 6: CRISP WARM PAPER BAND — 05 DOWNLOADS & PLATFORMS (Plan B Bright Contrast) -->
   <section class="downloads-band" id="downloads">
     <div class="container">
       <div class="band-head">
         <div>
-          <span class="kicker">RELEASE · macOS 1.0.3+61 / Win &amp; Android 1.0.0+58</span>
-          <h2>一套书库，三端同行。</h2>
+          <span class="kicker-num kicker-light"><i class="kicker-bar" aria-hidden="true"></i>05 DOWNLOADS · 公开版本</span>
+          <h2>选择你的设备</h2>
         </div>
-        <p>macOS 最新 1.0.3 通用版已包含完整日语界面（日本語）、日文维基百科出版/元数据来源、一键补全元数据与页内译文气泡；Windows 与 Android 稳定版为 1.0.0，支持 iCloud Drive / 坚果云跨设备接续。直接覆盖安装即可保留全部资料。</p>
+        <p>Mac 可下载 1.0.3，其他平台可下载 1.0.2。下方功能表还包含 {{BUILD}} 测试构建的更新，这一版尚未公开发布。升级前请先备份书库。</p>
       </div>
 
-      <div class="download-grid">
-        <article class="download-card is-featured">
+      <div class="download-grid" data-stagger>
+        <article class="download-card is-featured" data-reveal data-tilt>
           <div class="download-head">
             <span class="platform-tag">macOS · v1.0.3</span>
-            <span class="build-badge">Universal</span>
+            <span class="build-badge">Universal · +61</span>
           </div>
           <h3>Apple Silicon &amp; Intel 通用版</h3>
-          <p>支持 macOS 12.0+，最新 1.0.3 新增完整日语界面与日文维基百科元数据/出版来源，并包含页内译文气泡、系统 OCR / Apple 翻译、液态玻璃与本机 MCP。</p>
+          <p>适用于 macOS 12 及以上。支持日语界面、日文维基百科书目来源与页内译文气泡。使用 Apple 本机翻译需要 macOS 15 或更新版本。</p>
           <div class="download-actions">
-            <a class="button primary" href="https://github.com/threeyang3/ComicNotes/releases/download/v1.0.3/Manjian-1.0.3+61-macOS-universal.dmg">下载 macOS 1.0.3 DMG <span aria-hidden="true">↓</span></a>
-            <a class="text-link" href="guide/getting-started.html#在-mac-安装并首次打开">首次打开说明 ↗</a>
+            <a class="button primary" href="https://github.com/threeyang3/ComicNotes/releases/download/v1.0.3/Manjian-1.0.3%2B61-macOS-universal.dmg">下载 macOS 1.0.3 DMG <span aria-hidden="true">↓</span></a>
+            <a class="text-link" href="guide/getting-started.html#在-mac-安装并首次打开">首次打开说明 <span class="arrow-ne" aria-hidden="true">↗</span></a>
           </div>
         </article>
 
-        <article class="download-card">
+        <article class="download-card" data-reveal data-tilt>
           <div class="download-head">
-            <span class="platform-tag">Windows · v1.0.0</span>
-            <span class="build-badge">x64 Setup · 19 MB</span>
+            <span class="platform-tag">Windows · v1.0.2</span>
+            <span class="build-badge">x64 Setup · +60</span>
           </div>
           <h3>Windows 10 / 11 桌面版</h3>
-          <p>原生 Win32 + WebView2 桌面工作区，内置系统 PDF 与 OCR、DPAPI 凭据保护，支持从旧预览版直接覆盖升级。</p>
+          <p>适合用鼠标和键盘整理书库、跨卷阅读。网站阅读与文字 EPUB 依赖 WebView2，识别日文需安装相应的系统 OCR 组件。</p>
           <div class="download-actions">
-            <a class="button primary" href="https://github.com/threeyang3/ComicNotes/releases/download/v1.0.0/Manjian-1.0.0+58-windows-x64-setup.exe">下载 EXE 安装程序 <span aria-hidden="true">↓</span></a>
-            <a class="text-link" href="guide/windows-desktop-preview.html">Windows 使用说明 ↗</a>
+            <a class="button primary" href="https://github.com/threeyang3/ComicNotes/releases/download/v1.0.2/Manjian-1.0.2%2B60-windows-x64-setup.exe">下载 EXE 安装程序 <span aria-hidden="true">↓</span></a>
+            <a class="text-link" href="guide/windows-desktop-preview.html">Windows 使用说明 <span class="arrow-ne" aria-hidden="true">↗</span></a>
           </div>
         </article>
 
-        <article class="download-card">
+        <article class="download-card" data-reveal data-tilt>
           <div class="download-head">
-            <span class="platform-tag">Android · v1.0.0</span>
-            <span class="build-badge">arm64 APK · 114 MB</span>
+            <span class="platform-tag">Android · v1.0.2</span>
+            <span class="build-badge">arm64 APK · +60</span>
           </div>
           <h3>Android 手机与平板版</h3>
-          <p>支持 Android 8.0+ ARM64 手机与大屏平板，完整继承书库、阅读器、画面笔记、文字 EPUB 与日语翻译。</p>
+          <p>适用于 Android 8.0 及以上的 ARM64 设备。从系统文件选择器导入漫画，在手机上续读，或用平板阅读与摘录。覆盖安装需签名兼容。</p>
           <div class="download-actions">
-            <a class="button primary" href="https://github.com/threeyang3/ComicNotes/releases/download/v1.0.0/Manjian-1.0.0+58-android-arm64.apk">下载 ARM64 APK <span aria-hidden="true">↓</span></a>
-            <a class="text-link" href="guide/android-tablet-testing.html">Android 使用说明 ↗</a>
+            <a class="button primary" href="https://github.com/threeyang3/ComicNotes/releases/download/v1.0.2/Manjian-1.0.2%2B60-android-arm64.apk">下载 ARM64 APK <span aria-hidden="true">↓</span></a>
+            <a class="text-link" href="guide/android-tablet-testing.html">Android 使用说明 <span class="arrow-ne" aria-hidden="true">↗</span></a>
+          </div>
+        </article>
+
+        <article class="download-card" data-reveal data-tilt>
+          <div class="download-head">
+            <span class="platform-tag">iPhone + iPad · v1.0.2</span>
+            <span class="build-badge">arm64 IPA · +60</span>
+          </div>
+          <h3>iOS / iPadOS 通用版</h3>
+          <p>适用于 iOS 或 iPadOS 15 及以上。iPhone 使用底栏导航，iPad 可分栏阅读。两者共用未签名 IPA，需自行签名后安装。</p>
+          <div class="download-actions">
+            <a class="button primary" href="https://github.com/threeyang3/ComicNotes/releases/download/v1.0.2/Manjian-1.0.2%2B60-iOS-iPadOS-arm64-unsigned.ipa">下载未签名 IPA <span aria-hidden="true">↓</span></a>
+            <a class="text-link" href="guide/ipad-private-testing.html">iPhone 与 iPad 签名安装说明 <span class="arrow-ne" aria-hidden="true">↗</span></a>
           </div>
         </article>
       </div>
 
-      <div class="platform-matrix">
+      <div class="release-rail" data-rail aria-label="漫笺 1.0 版本演进轨道">
+        <div class="rail-track" aria-hidden="true"><span class="rail-fill"></span></div>
+        <ol class="rail-steps">
+          <li class="rail-step" data-rail-step="0.15">
+            <span class="rail-node" aria-hidden="true"></span>
+            <span class="rail-ver">v1.0.0+58</span>
+            <strong>桌面与 Android 首发</strong>
+            <p>在 Mac、Windows 和 Android 上管理系列和版本，做画面笔记并返回原页。</p>
+          </li>
+          <li class="rail-step" data-rail-step="0.48">
+            <span class="rail-node" aria-hidden="true"></span>
+            <span class="rail-ver">v1.0.2+60</span>
+            <strong>iPhone 与 iPad 共用安装包</strong>
+            <p>随其他平台一同发布。补全本地跨卷续读、书目批量匹配和章节目录录入功能。</p>
+          </li>
+          <li class="rail-step is-current" data-rail-step="0.78">
+            <span class="rail-node" aria-hidden="true"></span>
+            <span class="rail-ver">v1.0.3+61 · macOS</span>
+            <strong>完整日语界面与日文书目</strong>
+            <p>支持简体中文 / 日本語一键切换，接入日文维基百科与 openBD / NDL 出版元数据。</p>
+          </li>
+          <li class="rail-step is-future" data-rail-step="0.98">
+            <span class="rail-node" aria-hidden="true"></span>
+            <span class="rail-ver">v{{BUILD}} · 测试</span>
+            <strong>同步与在线阅读</strong>
+            <p>电脑、手机和平板使用同一版代码构建。账号同步、在线追更与弱网重试可在测试版体验。</p>
+          </li>
+        </ol>
+
+        <!-- Test build highlights -->
+        <div class="decode-gate" data-decode-gate>
+          <div class="decode-bar">
+            <div class="decode-matrix" aria-hidden="true">
+              <span>0x10</span><span>SYNC</span><span>MCP2</span><span>JPUI</span><span>CLOUD</span><span>CFDO</span>
+            </div>
+            <button type="button" class="decode-btn" id="decode-btn" aria-expanded="false" aria-controls="decode-reveal">
+              <span class="decode-btn-dot" aria-hidden="true"></span>
+              <span class="decode-btn-text">展开测试版更新</span>
+            </button>
+          </div>
+          <div class="decode-beam" aria-hidden="true"></div>
+          <div class="decode-reveal vf-frame" id="decode-reveal" hidden>
+            <div class="decode-reveal-head">
+              <span class="mono-tag">{{BUILD}} · 测试版</span>
+              <h4 class="decode-title" data-decode-title="{{BUILD}} 的阅读与同步更新">0x4D 0x41 0x4E 0x4A 0x49 0x41 0x4E</h4>
+            </div>
+            <div class="decode-cards">
+              <div>
+                <span class="mono-num">01</span>
+                <strong>可选的漫笺账号</strong>
+                <p>邀请注册后可单独同步进度，也可选择同步书库与个人资料。原漫画和摘录图片不会随账号上传。</p>
+              </div>
+              <div>
+                <span class="mono-num">02</span>
+                <strong>连续翻章与重试</strong>
+                <p>包子漫画和拷贝漫画可提前准备相邻图片。切章遇到慢响应时，保留当前画面，失败后可原地重试。</p>
+              </div>
+              <div>
+                <span class="mono-num">03</span>
+                <strong>大书库增量同步</strong>
+                <p>首次合并分批写入，后续同步优先处理变动的书目，减少少量编辑后重复处理整座书库的时间。</p>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <div class="platform-matrix" id="platforms">
         <div class="matrix-head">
-          <h3>各平台功能与版本差异</h3>
-          <p>核心书库、阅读器、画面笔记、跨端同步与 DeepL / AI 翻译三端共用同一套代码；部分系统原生能力及最新开发特性按平台与发包节奏存在差异：</p>
+          <h3>平台功能对照</h3>
+          <p>功能按 {{BUILD}} 测试构建列出。「—」表示该设备没有此入口。公开版请核对上方下载卡片和对应发行说明。</p>
         </div>
-        <div class="table-wrap">
-          <table>
-            <thead>
-              <tr>
-                <th>能力 / 特性</th>
-                <th>macOS</th>
-                <th>Windows</th>
-                <th>Android</th>
-                <th>iPadOS（私有）</th>
-              </tr>
-            </thead>
-            <tbody>
-              <tr>
-                <td><strong>系列书库、多网盘、离线与跨端同步</strong></td>
-                <td>完整支持</td>
-                <td>完整支持</td>
-                <td>完整支持</td>
-                <td>支持（PDF/整册下载受限）</td>
-              </tr>
-              <tr>
-                <td><strong>阅读器、画面笔记与开放导出</strong></td>
-                <td>完整支持（含 Eagle / 复制原图）</td>
-                <td>完整支持（含 Eagle）</td>
-                <td>支持（隐藏 Eagle 入口）</td>
-                <td>支持（Files 导出，无 Eagle）</td>
-              </tr>
-              <tr>
-                <td><strong>日语 OCR 与翻译引擎</strong></td>
-                <td>Apple 翻译 + DeepL + AI</td>
-                <td>系统 OCR + DeepL + AI</td>
-                <td>端侧 OCR + DeepL + AI</td>
-                <td>Apple 翻译 + DeepL + AI</td>
-              </tr>
-              <tr>
-                <td><strong>日语界面（日本語）与日文元数据/出版来源</strong></td>
-                <td><strong>已发布（v1.0.3+61）</strong></td>
-                <td>主分支已合入（待打包）</td>
-                <td>主分支已合入（待打包）</td>
-                <td>主分支已合入（待重新签名）</td>
-              </tr>
-              <tr>
-                <td><strong>页内译文气泡（双语 / 单气泡折叠）</strong></td>
-                <td><strong>已发布（v1.0.1+59+）</strong></td>
-                <td>v1.0.0 暂未包含（主分支已合入，待打包）</td>
-                <td>v1.0.0 暂未包含（主分支已合入，待打包）</td>
-                <td>主分支已合入（待重新签名）</td>
-              </tr>
-              <tr>
-                <td><strong>本机 MCP 接入与液态玻璃外观</strong></td>
-                <td>支持（macOS 26+ 支持液态玻璃）</td>
-                <td>暂不支持</td>
-                <td>暂不支持</td>
-                <td>暂不支持</td>
-              </tr>
-            </tbody>
-          </table>
-        </div>
+        <!-- PLATFORM_TABLE -->
+        <a class="text-link" href="guide/features.html#平台功能对照">查看完整功能地图与限制 ↗</a>
       </div>
 
       <div class="download-meta">
-        <span>另提供 iPadOS 私有签名包（<a href="guide/getting-started.html#ipados-私有测试">查看说明</a>）· 支持本地整库备份与独立笔记备份</span>
+        <span>准备升级？先看<a href="guide/getting-started.html">安装与备份说明</a>，再核对相应版本的校验和。</span>
         <span class="meta-links">
-          <a href="https://github.com/threeyang3/ComicNotes/releases/tag/v1.0.3" target="_blank" rel="noopener noreferrer">GitHub Release v1.0.3 (macOS) ↗</a>
-          <a href="https://github.com/threeyang3/ComicNotes/releases/tag/v1.0.0" target="_blank" rel="noopener noreferrer">v1.0.0 (全平台) ↗</a>
-          <a href="https://github.com/threeyang3/ComicNotes/releases/download/v1.0.0/SHA256SUMS.txt" target="_blank" rel="noopener noreferrer">v1.0.0 校验和 ↗</a>
+          <a href="https://github.com/threeyang3/ComicNotes/releases/tag/v1.0.3" target="_blank" rel="noopener noreferrer">v1.0.3 (macOS) ↗</a>
+          <a href="https://github.com/threeyang3/ComicNotes/releases/download/v1.0.3/SHA256SUMS.txt">v1.0.3 校验和 ↗</a>
+          <a href="https://github.com/threeyang3/ComicNotes/releases/tag/v1.0.2" target="_blank" rel="noopener noreferrer">v1.0.2 (含移动端) ↗</a>
+          <a href="https://github.com/threeyang3/ComicNotes/releases/download/v1.0.2/SHA256SUMS.txt" target="_blank" rel="noopener noreferrer">v1.0.2 校验和 ↗</a>
         </span>
       </div>
     </div>
   </section>
 
-  <!-- LAYER 7: CRISP WHITE — DETAILS FILTER, GUIDES & FAQ -->
+  <!-- LAYER 7: DETAILS FILTER, GUIDES & FAQ -->
   <section class="chapter-white detail-band" id="details">
     <div class="container">
       <div class="band-head">
         <div>
-          <span class="kicker">CRAFT &amp; RELIABILITY · 日常里的打磨</span>
+          <span class="kicker-num kicker-light"><i class="kicker-bar" aria-hidden="true"></i>06 CRAFT &amp; RELIABILITY · 日常里的打磨</span>
           <h2>好用，藏在一次次真实迭代里。</h2>
         </div>
         <div class="detail-filters" aria-label="按场景筛选细节">
@@ -464,7 +665,7 @@
         <article data-category="library"><h3>欲读清单尊重你的安排</h3><p>由你主动加入和移除；开始阅读或读完，作品都不会被擅自移走。</p></article>
         <article data-category="reader"><h3>进度条拖动先看一眼</h3><p>缩略图单独缓存，快速拖动时合并过时请求，优先保证正文可见页清晰加载。</p></article>
         <article data-category="reader"><h3>翻译未配置，一步直达</h3><p>弹窗内直接进入 DeepL 或 AI 配置，识别为空一键重试，支持 <code>Cmd/Ctrl+Enter</code> 保存修订。</p></article>
-        <article data-category="reader"><h3>OPDS 与多站点在线阅读</h3><p>支持 OPDS 外部书库、国内/海外多站点浏览与按需阅读，外部记录与本地馆藏分离。</p></article>
+        <article data-category="reader"><h3>OPDS 与多站点在线阅读</h3><p>在 OPDS 目录浏览藏书，或从在线书源搜索、选章、收藏与续读。在线记录和本地馆藏分开保存。</p></article>
         <article data-category="notes"><h3>清空间，不丢阅读痕迹</h3><p>移除本机下载不连带删除书目、进度、笔记和摘录图片；下载队列重启后保留。</p></article>
         <article data-category="notes"><h3>启动异常有自救入口</h3><p>1.0 新增启动失败重试与「取消待执行恢复并保留原资料」按钮，设置页一键复制诊断版本。</p></article>
         <article data-category="notes"><h3>笔记回收站防止误删</h3><p>删除笔记进入持久回收站并支持独立备份，到期清理必须由你明确确认。</p></article>
@@ -476,43 +677,46 @@
     <div class="container">
       <div class="band-head">
         <div>
-          <span class="kicker">DOCS &amp; FAQ · 文档与常见疑问</span>
+          <span class="kicker-num kicker-light"><i class="kicker-bar" aria-hidden="true"></i>07 DOCS &amp; FAQ · 文档与常见疑问</span>
           <h2>按你想做的事，快速找到答案。</h2>
         </div>
-        <a class="text-link" href="guide/index.html">进入完整说明中心（18 篇指南） ↗</a>
+        <a class="text-link" href="guide/index.html">进入完整说明中心（{{GUIDES}} 篇指南） <span class="arrow-ne" aria-hidden="true">↗</span></a>
       </div>
 
       <div class="guide-grid">
-        <a href="guide/getting-started.html"><h3>开始使用与安装</h3><p>三端安装包下载、首次打开、导入第一本漫画与覆盖升级。</p><b aria-hidden="true">↗</b></a>
+        <a href="guide/getting-started.html"><h3>开始使用与安装</h3><p>按设备下载安装，了解 iPhone 和 iPad 签名、首次打开与升级。</p><b aria-hidden="true">↗</b></a>
         <a href="guide/library-and-reading.html"><h3>书库与阅读</h3><p>系列版别、批量整理封面卷名与阅读器翻页设置。</p><b aria-hidden="true">↗</b></a>
-        <a href="guide/japanese-translation.html"><h3>日语阅读辅助</h3><p>OCR 框选识别、三引擎翻译、AI 短语解释与生词本。</p><b aria-hidden="true">↗</b></a>
+        <a href="guide/japanese-translation.html"><h3>日语阅读辅助</h3><p>OCR 框选识别、按需翻译、AI 短语解释与生词本。</p><b aria-hidden="true">↗</b></a>
         <a href="guide/notes-and-export.html"><h3>笔记与导出</h3><p>画面摘录、点批注、连续回顾与 Obsidian / Eagle 导出。</p><b aria-hidden="true">↗</b></a>
-        <a href="guide/data-and-sync.html"><h3>网盘、同步与备份</h3><p>多网盘直连、离线下载、iCloud Drive / 坚果云同步与整库备份。</p><b aria-hidden="true">↗</b></a>
-        <a href="guide/manjian-agent.html"><h3>本机 MCP 接入</h3><p>连接 Codex 等 Agent，用漫笺工具查询与整理书库。</p><b aria-hidden="true">↗</b></a>
+        <a href="guide/data-and-sync.html"><h3>网盘、同步与备份</h3><p>漫笺账号、网盘离线下载、坚果云、iCloud Drive 与整库备份。</p><b aria-hidden="true">↗</b></a>
+        <a href="guide/features.html#平台功能对照"><h3>平台功能对照</h3><p>按设备对照系统要求、在线漫画、翻译、导出和同步方式。</p><b aria-hidden="true">↗</b></a>
+        <a href="guide/features.html#在线漫画与自定义书源"><h3>在线漫画与续读</h3><p>选择书源、搜索作品、查找章节、收藏并从上次读到的地方继续。</p><b aria-hidden="true">↗</b></a>
+        <a href="guide/ipad-private-testing.html"><h3>iPhone 与 iPad</h3><p>通用 IPA 签名安装、文件授权、手机导航和 iPad 局域网传书。</p><b aria-hidden="true">↗</b></a>
+        <a href="guide/manjian-agent.html"><h3>本机 MCP 接入</h3><p>在 Mac 和 Windows 上连接 Codex，查询与整理书库。</p><b aria-hidden="true">↗</b></a>
       </div>
 
       <div class="faq-split">
         <div class="faq-intro">
           <h3>常见疑问</h3>
           <p>正式版持续迭代，使用体验与数据边界全部透明说明。</p>
-          <a class="text-link" href="guide/faq.html">查看全部常见问题 ↗</a>
+          <a class="text-link" href="guide/faq.html">查看全部常见问题 <span class="arrow-ne" aria-hidden="true">↗</span></a>
         </div>
         <div class="faq-list">
           <details>
             <summary>从旧版 Beta / 预览版升级到正式版会丢数据吗？</summary>
-            <p>不会。macOS、Windows 和 Android 均严格沿用原应用标识与数据目录，直接覆盖安装即可保留书库、阅读进度、笔记和已保存凭据。稳妥起见，仍建议先在「设置 → 数据 → 备份与恢复」做一次备份。</p>
+            <p>建议先在「设置 → 数据 → 备份与恢复」做一次备份。安装时沿用原应用标识、签名和资料目录。遇到签名不兼容或提示卸载时，先保留旧版和资料。</p>
           </details>
           <details>
             <summary>没有网盘账号或翻译 API，能不能正常使用？</summary>
-            <p>完全可以。本地导入、阅读、画面笔记、导出与离线阅读都不需要任何账号；macOS / iPad 上还可直接使用系统自带 Apple 翻译，网盘与外部翻译服务均为按需开启。</p>
+            <p>可以。本地导入、阅读、做笔记和导出都无需漫笺账号。网盘、账号同步和外部翻译服务按需配置。</p>
           </details>
           <details>
-            <summary>如何在 macOS、Windows 和 Android 之间接着读？</summary>
-            <p>开启 iCloud Drive 或坚果云同步，即可在设备间同步书目、阅读进度、图文笔记、截图、个人评分短评与生词本；原漫画文件在各设备分别导入或从同一网盘读取。</p>
+            <summary>如何在电脑、手机和平板之间接着读？</summary>
+            <p>在 {{BUILD}} 测试版中，可用受邀的漫笺账号同步进度，或另外同步书库与个人资料。需要同步摘录图片时，各平台可选坚果云，Apple 设备之间还可选 iCloud Drive。各台设备需分别导入同版原件或连接同一网盘。<a href="guide/data-and-sync.html">查看同步范围</a></p>
           </details>
           <details>
             <summary>遇到问题怎么快速反馈？</summary>
-            <p>打开「设置 → 关于」点击版本号即可一键复制版本与系统信息（如 <code>漫笺 1.0.0 (58)</code>），附带复现步骤提交到 GitHub Issues 即可。</p>
+            <p>打开「设置 → 关于」点击版本号即可一键复制版本与系统信息（如 <code>漫笺 1.0.3 (61)</code>），附带复现步骤提交到 GitHub Issues 即可。</p>
           </details>
         </div>
       </div>
@@ -520,11 +724,11 @@
   </section>
 </main>
 
-<footer class="site-footer">
+<footer class="site-footer home-footer">
   <div class="container footer-inner">
     <a class="brand" href="index.html">
-      <img src="assets/app-icon.png" alt="" width="36" height="36">
-      <span>漫笺 <small>MANJIAN 1.0</small></span>
+      <img src="assets/app-icon.png" alt="" width="34" height="34">
+      <span>漫笺 <small>MANJIAN</small></span>
     </a>
     <p>阅读漫画，留下自己的注脚。</p>
     <div>
@@ -536,8 +740,8 @@
     </div>
   </div>
   <div class="container footer-meta">
-    <span>漫笺 1.0.3（1.0.3+61）· 核对于 2026-12-10</span>
-    <span>macOS 真实书库实拍（《葬送的芙莉莲》东立台版演示）· macOS / Windows / Android</span>
+    <span>功能说明按 {{BUILD}} 测试构建核对 · 2026-12-26</span>
+    <span>实拍来自 macOS 演示书库 · Mac / Windows / iPhone / iPad / Android</span>
   </div>
 </footer>
 </body>

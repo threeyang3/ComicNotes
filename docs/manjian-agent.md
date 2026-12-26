@@ -2,7 +2,9 @@
 
 [说明目录](README.md) · [书库与阅读](guide/library-and-reading.md) · [聚合目录与卷册元数据](guide/metadata-and-chapters.md)
 
-在 Mac 上启用漫笺的本机 MCP，可以让 Codex 查询作品、卷册、文件版本、阅读位置和笔记，或按你的指令导入漫画、更新笔记、核对卷册资料。账号授权、文件选择和恢复书库等操作可用 `open_workflow` 打开漫笺窗口继续。
+Mac 和 Windows 均可启用漫笺的本机 MCP，让 Codex 查询作品、卷册、文件版本、阅读位置和笔记，或按你的指令导入漫画、更新笔记、核对卷册资料。账号授权、文件选择和恢复书库等操作可用 `open_workflow` 打开漫笺窗口继续。
+
+本文按 `1.0.4+62` 桌面本地构建及配套适配器说明。公开版请核对「设置 → 关于」和 `get_library_info` 返回的接口版本。iPhone、iPad 和 Android 不提供本机 Agent 入口。[平台功能对照](guide/features.md#平台功能对照)
 
 完成配置后，可先让 Codex 查找一部已经入库的作品并列出它的版别和卷册。读写操作使用同一个运行中的漫画书库，凭据由你在设置里授予。[在 Codex 中启用漫笺](#在-codex-中启用)
 
@@ -34,12 +36,12 @@
 {"workflow":"kindleSend","documentId":"document-from-get-document"}
 ```
 
-`dispatched: true` 表示漫笺已接收打开请求。账号授权、系统文件选择、备份恢复及原文件删除可在窗口内完成。笔记截图取自阅读器。凭据由系统钥匙串及应用管理。
+`dispatched: true` 表示漫笺已接收打开请求。账号授权、系统文件选择、备份恢复及原文件删除可在窗口内完成。笔记截图取自阅读器。漫笺在 Mac 上使用系统钥匙串，在 Windows 上使用当前用户的 DPAPI 保护凭据。
 
 ## 直接操作本机文件
 
 - `get_local_import_inbox` 返回本机导入目录。把漫画文件复制到该目录，再用 `import_local_files` 传入明确的文件名。漫笺读取内嵌资料和文件名，使用与界面导入相同的卷号、语言版别和入库规则。
-- `scan_volume_chapters` 可检查最多 20 册本机漫画。EPUB 优先读取原生目录，CBZ 和 PDF 可传 `ocrLanguage` 扫描印刷目录。返回的 `pageIndex` 从 0 起算，无法确定时为空。先核对候选，再用 `get_editorial`、`list_document_pages` 和 `save_editorial` 保存已确认的页锚点。随后用 `export_volume` 的 `nativeCopy` 格式导出含原生目录的副本和匹配侧车。导出使用漫笺已有原页及摘要校验。
+- `scan_volume_chapters` 可检查最多 20 册本机漫画。EPUB 优先读取原生目录，CBZ 和 PDF 可传 `ocrLanguage` 扫描印刷目录。Windows 需安装对应的 OCR 语言组件。返回的 `pageIndex` 从 0 起算，无法确定时为空。先核对候选，再用 `get_editorial`、`list_document_pages` 和 `save_editorial` 保存已确认的页锚点。Mac 可用 `export_volume` 的 `nativeCopy` 格式导出含原生目录的副本和匹配侧车。Windows 请用 `editorialJson` 或 `mangaTag` 导出资料。
 - `export_volume` 也支持 `editorialJson`、`mangaTag` 和 `kindleEpub`。Kindle 文件默认采用 Paperwhite 3／4 尺寸，单册 EPUB 上限为 49,999,999 字节，可按邮件附件限额调低 `byteLimit`。收到明确发送请求后，把已完成的导出任务 ID 传给 `send_kindle_epub`。发件和收件地址取自漫笺已配置的账号。成功状态表示 SMTP 接受了附件，Kindle 到达和转换由设备端确认。
 - `export_annotations` 按笔记 ID 导出 Markdown 或独立 HTML。`create_backup` 支持 `notes` 和 `library` 两种范围，返回备份文件夹及清单路径。
 
@@ -47,18 +49,25 @@
 
 ## 在 Codex 中启用
 
-1. 从本仓库构建或运行包含「Agent 接入」的漫笺。使用 Node.js 20.3 或更高版本，从仓库根目录安装适配器依赖。
+1. 运行包含「Agent 接入」的桌面版漫笺。准备配套的 `tools/manjian_mcp` 适配器与 Node.js 20.3 或更高版本，从仓库根目录安装依赖。Mac 终端使用以下命令。
 
    ```sh
    npm ci --prefix tools/manjian_mcp --omit=dev
    command -v node
    ```
 
+   Windows PowerShell 使用以下命令。
+
+   ```powershell
+   npm.cmd ci --prefix tools/manjian_mcp --omit=dev
+   (Get-Command node.exe).Source
+   ```
+
 2. 在漫笺打开「设置 → 数据 → 自动化 → Agent 接入」，开启「允许本机 Agent 接入」。输入或选择本仓库中 `tools/manjian_mcp/server.mjs` 的绝对路径。如果 Codex 由桌面应用启动，可填写上一步显示的 Node 绝对路径。
-3. 点击「复制 Codex 配置」。把复制的两段合并进本机 `~/.codex/config.toml`。初次接入追加两段。若已有 `[mcp_servers.manjian]` 配置，更新对应项并保留其他服务器及全局设置。复制的配置含本机访问凭据，保存在本机配置文件中。
+3. 点击「复制 Codex 配置」。将两段配置合并到本机的 Codex 配置文件。默认路径在 Mac 为 `~/.codex/config.toml`，在 Windows 为 `%USERPROFILE%\.codex\config.toml`。已有 `[mcp_servers.manjian]` 时更新对应项，保留其他服务器及全局设置。配置含本机访问凭据，请勿公开分享。
 4. 保持漫笺运行，重启 Codex 会话以载入配置。让客户端调用 `manjian` 的 `get_library_info`。应返回 `connected: true`、接口版本和资料库 ID。漫笺设置页会显示监听地址和最近一次鉴权请求的时间。
 
-配置示例中的路径及凭据由设置页填入。[Codex 官方 MCP 配置](https://developers.openai.com/codex/mcp/)
+下面以 Mac 路径为例。Windows 请直接使用设置页生成的配置，保留其中的路径转义。[Codex 官方 MCP 配置](https://developers.openai.com/codex/mcp/)
 
 ```toml
 [mcp_servers.manjian]
