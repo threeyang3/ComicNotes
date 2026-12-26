@@ -4,22 +4,31 @@
 
 更新于 2026-12-26。查看[平台功能对照](guide/features.md#平台功能对照)，或访问[漫笺说明网站](https://manjian.threeyang.top/)和[备用站](https://threeyang.top/ComicNotes/)。
 
-## 公开下载与测试构建
+## 1.0.4 正式版下载与安装条件
 
 | 平台 | 最新公开包 | 安装条件 |
 | --- | --- | --- |
-| Mac | [1.0.3+61 DMG](https://github.com/threeyang3/ComicNotes/releases/tag/v1.0.3) | macOS 12 及以上，Intel 或 Apple 芯片 |
-| Windows | [1.0.2+60 EXE](https://github.com/threeyang3/ComicNotes/releases/tag/v1.0.2) | Windows 10 或 11 x64，在线漫画与文字 EPUB 需要 WebView2 |
-| iPhone、iPad | [1.0.2+60 通用 IPA](https://github.com/threeyang3/ComicNotes/releases/tag/v1.0.2) | iOS 或 iPadOS 15 及以上，下载后需自行签名和配置设备 |
-| Android 手机、平板 | [1.0.2+60 APK](https://github.com/threeyang3/ComicNotes/releases/tag/v1.0.2) | Android 8 及以上，ARM64 |
+| Mac | [1.0.4+63 通用 DMG](https://github.com/threeyang3/ComicNotes/releases/tag/v1.0.4) | macOS 12 及以上，Intel 或 Apple 芯片。Ad Hoc 签名，未经 Apple 公证 |
+| Windows | [1.0.4+63 EXE](https://github.com/threeyang3/ComicNotes/releases/tag/v1.0.4) | Windows 10 或 11 x64。安装程序未签名，在线漫画与文字 EPUB 需要 WebView2 |
+| iPhone、iPad | [1.0.4+63 通用 IPA](https://github.com/threeyang3/ComicNotes/releases/tag/v1.0.4) | iOS 或 iPadOS 15 及以上，arm64。IPA 未签名，需自行签名并配置设备 |
+| Android 手机、平板 | [1.0.4+63 APK](https://github.com/threeyang3/ComicNotes/releases/tag/v1.0.4) | Android 8 及以上，ARM64。`versionCode=2063`，沿用构建 62 的开发签名 |
 
-五个平台已从同一份源码生成 **1.0.4+62 测试构建**，尚未公开发布。Mac 测试包未经公证，Windows 安装器和通用 IPA 未签名，Android APK 使用测试签名。Windows 在线阅读器的集成标题栏和窄窗口导航在这批构建之后加入源码。
+五个平台的正式版统一为 **1.0.4（构建 63）**。若「设置 → 通用 → 关于」显示构建 62，使用的是之前的测试包。安装前请按发行页的 `SHA256SUMS.txt` 核对安装包。从测试包切换时请先备份，保留原应用和资料。[安装与升级指南](guide/getting-started.md)
+
+**Android 升级提醒。** GitHub 上的 1.0.0 和 1.0.2 APK 未通过 `apksigner` 验证，无法据此确认它们与本版的签名兼容性。升级前请在原设备核对已装应用的签名，出现冲突时请保留原应用和资料。[Android 安装说明](guide/android-tablet-testing.md#安装并导入第一本漫画)
+
+Windows 在线漫画使用集成标题栏，保留拖动区和系统窗口按钮。窗口变窄后仍可收起、展开侧栏或通过图标切换页面。[Windows 桌面指南](guide/windows-desktop-preview.md#在线漫画与跨设备续读) · [窗口布局测试](../apps/comicnotes/test/windows_library_chrome_test.dart)
 
 ## 2026-12-26 开发与验收
 
+- [1.0.4 正式版](https://github.com/threeyang3/ComicNotes/releases/tag/v1.0.4)以主分支 [6be80528](https://github.com/threeyang3/ComicNotes/commit/6be805287d084783a5dda507ac1820458f723db5) 构建。四个安装包覆盖五个平台。已比对 GitHub 附件与本地文件的长度及 SHA-256。[构建清单](https://github.com/threeyang3/ComicNotes/releases/download/v1.0.4/release-manifest.json) · [校验值](https://github.com/threeyang3/ComicNotes/releases/download/v1.0.4/SHA256SUMS.txt)
+- [发行检查](https://github.com/threeyang3/ComicNotes/actions/runs/51929948729)通过了 2,904 项应用测试。另有 25 项依赖本机环境或测试开关，在 Mac 单独补测通过，覆盖 QuickJS、RAR 和模拟授权。Windows 构建机另跑 48 项界面和阅读回归。模拟旧库在两种 SQLite 日志模式下中断升级后均能恢复重开。
+- 在 iOS 27 模拟器使用合成书库。iPhone 验证了导入、宽页分割和重开续读，iPad 验证了整册下载、退出、断开账号和离线续读。未向日常设备安装。
+- Mac 的 11 个原生二进制均含 arm64 和 x86_64，DMG 挂载与签名完整性验证通过。未公证的应用没有通过本机 Gatekeeper 评估。Intel、最低系统、真实下载首装、跨版本钥匙串、网盘续期、移动真机和 Windows 安装程序未实机验收。随包许可文本已核对，其他待核查项见[发行与验收](release/README.md)。
+
 - [PR #155](https://github.com/threeyang3/ComicNotes/pull/155) 已合入主分支，包含大书库分批写入与后台合并、在线漫画首图和换章调度、隐私空间、笔记删除及资料库恢复修复。[合并前检查](https://github.com/threeyang3/ComicNotes/actions/runs/51909361118)通过。合并本身不部署账号服务或发布安装包。
 - 自动测试覆盖 iPhone、iPad、Android 手机、Android 平板和 Windows 布局的在线入口与返回操作。三站实测使用 Mac 上的无窗口 WebKit，两版各 9 组均读到第三章。包子漫画连续翻两章的中位耗时缩短了 1.61 秒，首图却多等了 0.43 秒。完整样本与网络波动见[三站实测记录](validation/web-comics-connections-20261226.md)。
-- 上述结果尚未覆盖这批测试包在各平台的真机安装、实际账号同步和逐站连续阅读。升级前请备份，并先更新参与同步的所有设备。旧客户端无法合并含永久删除记录的 V5 账号笔记清单，详见[同步与备份格式](sync-format.md)。
+- 上述验证没有覆盖 1.0.4 正式版在所有设备上的安装、实际账号同步和逐站连续阅读。升级前请备份，所有参与同步的设备升级后再合并。旧客户端无法合并含永久删除记录的 V5 账号笔记清单，详见[同步与备份格式](sync-format.md)。
 
 ## 功能状态
 
@@ -27,11 +36,11 @@
 | --- | --- | --- |
 | 应用内帮助 | 在「设置 → 帮助」中搜索随包提供的离线使用说明，或打开说明网站 | [快速上手](guide/getting-started.md)介绍各平台安装和导入方式，在线说明可直接访问 |
 | 书库与作品详情 | 原有主页、媒体库、全部、经典详情和四页工作区继续保留；网格／列表选择在重启后保留；阅读首页按一个版本显示，默认优先台版，手动选择持久保存 | [媒体库与详情](guide/media-library-and-cinematic-detail.md)；阅读首页的继续、卷册和目录使用同一版本，资源页独立保留全部文件及多标签筛选；不同文件进度保持独立 |
-| 网盘漫画阅读 | 为正在阅读的页面保留请求名额，合并 115、夸克和 OneDrive 的重复目录请求 | [网盘与下载](guide/data-and-sync.md#连接自己的网盘)列出各来源的授权、读取方式和限制 |
+| 网盘漫画阅读 | 为正在阅读的页面保留请求名额。跨平台可连接坚果云、WebDAV 或 OneDrive，Apple 设备还可用夸克 | 正式版不提供百度、115 的私测网页快捷授权。各来源的授权、读取方式和限制见[网盘与下载](guide/data-and-sync.md#连接自己的网盘) |
 | 在线漫画 | 在包子漫画、拷贝国内和拷贝海外搜索、选章、收藏与续读，连续翻章时复用阅读器 | [在线漫画与自定义书源](guide/features.md#在线漫画与自定义书源)介绍站点差异。账号只同步可核对身份的收藏与阅读记录，排除脚本和临时地址 |
-| 漫笺账号 | 可单独同步进度，或同步书库、笔记文字与个人资料。新设备分批写入，已有大书库在后台合并修改 | [书库同步](guide/data-and-sync.md#同步书库与个人资料)在服务端支持时按变更传输，否则使用完整快照。原件与笔记图片留在本机 |
+| 漫笺账号 | 注册需要邀请码。可单独同步进度，或同步书库、笔记文字与个人资料。新设备分批写入，已有大书库在后台合并修改 | [书库同步](guide/data-and-sync.md#同步书库与个人资料)在服务端支持时按变更传输，否则使用完整快照。原件与笔记图片留在本机 |
 | 文字 EPUB | 支持重排、字体与主题、语义位置、文字书签、脚注和插图 | [EPUB 指南](guide/epub-reading.md)介绍排版和定位。使用系统网页组件，Windows 需要 WebView2 |
-| EPUB 与轻小说同步 | 文件夹同步支持精确位置、文字书签和轻小说文字笔记 | [同步方式](guide/data-and-sync.md#如何选择同步方式)包括全平台的坚果云和 Apple 设备上的 iCloud Drive。漫笺账号的 EPUB 进度定位到章节 |
+| EPUB 与轻小说同步 | 文件夹同步和漫笺账号的「同步书库与个人资料…」都可接续精确文字位置、文字书签和轻小说文字笔记 | 漫笺账号单独同步进度时仅定位到章节。坚果云适用于所有平台，iCloud Drive 限 Apple 设备。[同步方式](guide/data-and-sync.md#如何选择同步方式) |
 | 轻小说可选模块 | 区分译本，保存摘录与文字笔记 | [轻小说指南](guide/light-novel-module.md)列出本机设置和同步范围 |
 | 在线书库 | 浏览 OPDS 目录，收藏外部条目或选定作品加入馆藏 | [在线书库指南](guide/online-catalogs.md)说明外部记录与本地馆藏的区别 |
 | 日语阅读辅助 | 漫画 OCR／译文、正文查词、共享服务设置与生词本保留；新个人资料文件同步明确保存的生词和人工纠正 | [阅读辅助指南](guide/japanese-translation.md)；按需触发，机器缓存／提供方配置／密钥不传输；旧 hash-only 修订需精确绑定后才加入 |

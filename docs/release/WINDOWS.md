@@ -1,12 +1,16 @@
 # 漫笺 Windows 安装包
 
-Windows 10 和 Windows 11 x64 用户可从 [GitHub Releases 1.0.2](https://github.com/threeyang3/ComicNotes/releases/tag/v1.0.2) 下载 `Manjian-1.0.2+60-windows-x64-setup.exe`。安装后从开始菜单打开「漫笺」。安装器为当前用户安装，默认程序目录是 `%LOCALAPPDATA%\Programs\Manjian`。选择同一个目录再次安装即可更新。关闭漫笺窗口后再安装更新或卸载。
+Windows 10 和 Windows 11 x64 用户可从 [GitHub Releases 1.0.4](https://github.com/threeyang3/ComicNotes/releases/tag/v1.0.4) 下载 `Manjian-1.0.4+63-windows-x64-setup.exe`。安装程序未做 Authenticode 签名。在安装包所在目录运行以下 PowerShell 命令，将输出与同一发行页 `SHA256SUMS.txt` 中该文件的记录核对。
+
+```powershell
+Get-FileHash -Algorithm SHA256 -LiteralPath '.\Manjian-1.0.4+63-windows-x64-setup.exe'
+```
+
+确认一致后运行安装程序，从开始菜单打开「漫笺」。安装器为当前用户安装，默认程序目录是 `%LOCALAPPDATA%\Programs\Manjian`。更新前先备份，关闭漫笺后选择同一个目录安装。卸载前也请先关闭漫笺。
 
 可在 Windows「设置 → 应用 → 已安装的应用」卸载「漫笺 (Manjian)」。安装和卸载保留程序目录之外的书库、登录凭据及 WebView2 用户配置。在线漫画网站和文字 EPUB 需要 Windows 上的 Microsoft Edge WebView2 Evergreen Runtime。 [阅读与资料说明](../guide/windows-desktop-preview.md)
 
-`1.0.4+62` 测试安装包尚未公开发布。在线阅读器的集成标题栏和窄窗口导航在此之后加入源码，详见[当前开发状态](../project-status.md)。
-
-预览安装器未做 Authenticode 签名。下载后可用 `Get-FileHash -Algorithm SHA256` 对照该版本提供的校验值。
+1.0.4 的在线漫画将返回、标题和常用操作合入窗口标题栏，右侧保留系统窗口按钮。窗口变窄时可以收起侧栏或用图标切换页面。详见[Windows 使用指南](../guide/windows-desktop-preview.md#在线漫画与跨设备续读)与[当前开发状态](../project-status.md)。
 
 ## 维护者构建
 

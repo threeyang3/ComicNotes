@@ -2,13 +2,13 @@
 
 [平台功能对照](features.md#平台功能对照) · [安装与更新](getting-started.md) · [数据与同步](data-and-sync.md)
 
-Windows 10 / 11 x64 用户可下载 [1.0.2 正式版](https://github.com/threeyang3/ComicNotes/releases/tag/v1.0.2)。下文按 `1.0.4+62` 同源本地构建介绍功能，该构建尚未公开发布。使用 1.0.2 时请以对应发行说明为准。
+Windows 10 / 11 x64 用户可下载 [漫笺 1.0.4 正式版](https://github.com/threeyang3/ComicNotes/releases/tag/v1.0.4)（`1.0.4+63`）。在线漫画与文字 EPUB 需要 Microsoft Edge WebView2 Evergreen Runtime。
 
 Windows 版沿用桌面书库、侧栏、作品详情和阅读工具栏。文件选择、窗口按钮和全屏由 Windows 处理。界面使用 Windows 自带的 Segoe UI 和微软雅黑 UI。
 
 ## 安装并开始阅读
 
-1. 下载 `Manjian-1.0.2+60-windows-x64-setup.exe`，核对 `SHA256SUMS.txt` 后安装，从开始菜单打开「漫笺」。若使用历史[预览 4](https://github.com/threeyang3/ComicNotes/releases/tag/v0.1.0-windows-preview.4) 的便携 ZIP，请先解压完整目录再双击 `manjian.exe`。[安装、更新和卸载](../release/WINDOWS.md)
+1. 下载 `Manjian-1.0.4+63-windows-x64-setup.exe`。安装程序未做 Authenticode 签名，先[核对校验值](../release/WINDOWS.md)再安装。从开始菜单打开「漫笺」。若仍用历史[预览 4](https://github.com/threeyang3/ComicNotes/releases/tag/v0.1.0-windows-preview.4) 的便携 ZIP，请先解压完整目录再双击 `manjian.exe`。
 2. 点击窗口顶部「导入漫画」，选择「导入本地文件…」或「导入本地文件夹…」。支持 CBZ、PDF、图片或可重排文字 EPUB，以及无 DRM 的经典图片 MOBI。选「复制到漫笺」会保存离线副本，选「直接读取原文件」需保持原路径可访问。
 3. 打开一卷，用方向键或 Page Up / Page Down 翻页。在「添加笔记」中保存书签、画面或点批注，之后可从侧栏「笔记」回到原页。右键漫画页可导出原页 PNG 或添加笔记。
 4. 使用 Ctrl+O 导入、Ctrl+F 搜索、Ctrl+, 打开设置。「设置 → 通用」可以切换深浅色、皮肤、侧栏和书库布局。
@@ -21,9 +21,11 @@ Windows 版沿用桌面书库、侧栏、作品详情和阅读工具栏。文件
 
 ## 在线漫画与跨设备续读
 
-在 `1.0.4+62` 的「导入漫画 → 漫画网站…」里，选包子漫画或拷贝漫画（国内、海外），搜索作品后点章节。阅读器会预读相邻页，翻过末页可接读下一章。网站阅读和文字 EPUB 都需要 WebView2。自有 OPDS 目录请使用[在线书库](online-catalogs.md)。
+从侧栏进入「在线漫画」，或在「导入漫画 → 漫画网站…」中选择包子漫画或拷贝漫画（国内、海外），搜索作品后点章节。阅读器会预读相邻页，翻过末页可接读下一章。自有 OPDS 目录请使用[在线书库](online-catalogs.md)。
 
-跨设备同步笔记和截图可用坚果云。每台设备需自行授权网盘来源，原漫画需另行连接或下载。`1.0.4+62` 测试构建还支持漫笺账号，注册需邀请码。可单独同步进度，或在「同步书库与个人资料…」手动合并、开启自动同步。
+在线漫画的返回按钮、页面标题和常用操作与窗口标题栏合为一行。拖动中间的空白区可移动窗口，右侧保留最小化、最大化和关闭按钮。窗口变窄时，长标题会自动省略。回到书库可用顶栏的「收起侧栏」「展开侧栏」调整空间，侧栏仅显示图标时仍可切换到阅读统计、网盘来源和设置。
+
+跨设备同步笔记和截图可用坚果云。每台设备需自行授权网盘来源，原漫画需另行连接或下载。漫笺账号注册需邀请码，可单独同步进度，或在「同步书库与个人资料…」手动合并、开启自动同步。
 
 ## 近期更新
 
@@ -46,7 +48,7 @@ Windows 版沿用桌面书库、侧栏、作品详情和阅读工具栏。文件
 | 场景 | Windows 桌面版 |
 | --- | --- |
 | 窗口与设置 | 使用紧凑工具栏、圆角菜单和实色面板。Windows 11 的原生标题栏跟随漫笺皮肤，系统高对比度启用后使用系统配色。窗口按钮与系统文件对话框由 Windows 管理。 |
-| 同步与授权 | 支持漫笺账号和坚果云同步。可连接 WebDAV，OneDrive 可在默认浏览器中打开设备授权页。iCloud Drive 直接同步仅在 Apple 设备提供。 |
+| 同步与授权 | 支持漫笺账号和坚果云同步。可连接 WebDAV，OneDrive 可在默认浏览器中打开设备授权页。iCloud Drive 同步和夸克应用内网页登录仅在 Apple 设备提供。正式版不含百度和 115 的私测快捷授权。 |
 | 编辑原书目录 | 可在书库中编辑章节、导出外挂资料。将目录写入新的 PDF、CBZ 或 EPUB 副本需使用 Mac。 |
 | Kindle | 可转换并发送漫画。使用 QQ 邮箱的 SMTP 授权码和 Amazon 提供的 Kindle 收件地址。[Kindle 设置](kindle-delivery.md) |
 | 本机 Agent | 可在「设置 → 数据 → 自动化」开启，查询书库、处理导入与导出。Codex MCP 适配器另需 Node.js 20.3 及以上。[Agent 接入](../manjian-agent.md) |

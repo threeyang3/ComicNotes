@@ -2,11 +2,11 @@
 
 [说明目录](README.md) · [项目首页](../README.md)
 
-用户安装请先看[开始使用](guide/getting-started.md)。本页面向具有仓库权限的开发者与维护者。
+安装应用请先看[开始使用](guide/getting-started.md)。本页面向从源码运行或维护漫笺的开发者。1.0.4（`1.0.4+63`）使用 GitHub Releases 自分发，各端签名和实际验证范围见[发行与验收](release/README.md)。
 
 ## 从源码运行
 
-仓库当前锁定的验证环境为 Flutter **3.44.9**（Dart **3.12.2**），macOS 原生开发另需 Xcode 与 CocoaPods。工具链版本见[质量工作流](../.github/workflows/comicnotes-quality.yml)。
+仓库当前锁定的验证环境为 Flutter **3.44.9**（Dart **3.12.2**），macOS 原生开发另需 Xcode 与 CocoaPods。工具链版本见[平台检查工作流](../.github/workflows/comicnotes-checks.yml)。
 
 ```sh
 git clone https://github.com/threeyang3/ComicNotes.git
@@ -20,7 +20,7 @@ flutter run -d macos
 
 ### 识别同版本的不同构建
 
-在「设置 → 通用 → 关于」查看当前版本，点「复制信息」可一并取得系统版本。macOS 发布工具、本机 Release 检查和 iPad 预览打包工具会写入 `MANJIAN_VERSION`、`MANJIAN_BUILD` 和 `MANJIAN_REVISION`。界面最多显示 10 位 Git 提交号。维护者本机构建若包含未提交的应用源码、包或依赖清单改动，还会显示「本地修改」。该标记不能区分同一提交上不同的未提交内容。
+在「设置 → 通用 → 关于」查看当前版本，点「复制信息」可一并取得系统版本。macOS 发布工具、本机 Release 检查和 iPhone / iPad 通用包构建工具会写入 `MANJIAN_VERSION`、`MANJIAN_BUILD` 和 `MANJIAN_REVISION`。界面最多显示 10 位 Git 提交号。维护者本机构建若包含未提交的应用源码、包或依赖清单改动，还会显示「本地修改」。该标记不能区分同一提交上不同的未提交内容。
 
 直接使用 Flutter 时，可在干净的工作区加上 `--dart-define=MANJIAN_REVISION="$(git rev-parse HEAD)"`。自定义 `--build-name` 或 `--build-number` 时，也要把相同的值传给 `--dart-define=MANJIAN_VERSION=…` 和 `--dart-define=MANJIAN_BUILD=…`。未提供提交号时仅显示版本和构建号，不读取运行设备上的 Git 仓库。
 
@@ -39,32 +39,40 @@ bash tools/install_manjian_local.sh --release
 
 脚本通过系统原子交换替换整个应用包。校验通过后清理旧包，不另存副本，也不启动应用。校验失败时自动换回原包。如果回滚本身失败，保留 `/Applications/.manjian-replace/` 中的原包并报告路径。再次安装前先核对恢复目录，切勿直接删除。日常包存在时，旧 Debug 安装入口会停止，避免再生成 `Manjian-Test.app`。
 
-### iPhone 预览
+### iPhone 与 iPad
 
-iPhone 和 iPad 共用 iOS Runner，维护者可生成[两端通用的未签名 IPA](release/IPADOS.md)。iPhone 使用底部的「在读」「书库」「网盘」「笔记」「设置」标签，阅读与网盘来源沿用现有资料模型。系统版本下限为 iOS 15，连接真机时需配置签名。
+iPhone 和 iPad 共用 iOS Runner，最低要求为 iOS 15 或 iPadOS 15。iPhone 底部导航包括「在读」「书库」「网盘」「笔记」和「设置」。iPad 可用侧栏和窄窗导航抽屉。真机安装需要签名。
+
+在 `apps/comicnotes` 下选择自己的设备。以下命令沿用正式版的网盘授权范围，请先将 `IPHONE_DEVICE_ID` 和 `IPHONE_SIMULATOR_ID` 替换为 `flutter devices` 列出的真机与模拟器标识。
 
 ```sh
-cd apps/comicnotes
-flutter run -d <iphone-device-id> --dart-define=MANJIAN_IPAD_PRIVATE_TEST=true
-flutter test -d <iphone-simulator-id> --dart-define=MANJIAN_IPAD_PRIVATE_TEST=true integration_test/iphone_workspace_smoke_test.dart
+flutter devices
+flutter run -d "IPHONE_DEVICE_ID"
+flutter test -d "IPHONE_SIMULATOR_ID" integration_test/iphone_workspace_smoke_test.dart
 ```
+
+正式版打包从仓库根目录执行[通用 IPA 构建与核对](release/IPADOS.md#构建与核对)，使用 `--channel release --device-family universal`。两端共用未签名 IPA，安装前另行签名。私测专用的 `MANJIAN_IPAD_PRIVATE_TEST` 和 `MANJIAN_CLOUD_AUTH_PREVIEW` 在正式版均关闭。
 
 ### Android 构建
 
 使用同一 Flutter SDK、JDK 17、Android SDK 平台 36 和 Flutter 声明的 NDK。Android 最低系统为 API 26。已有 Android 设备或模拟器可用于调试，横屏和窄窗都需要验收。Windows 可用 `ANDROID_HOME`、`GRADLE_USER_HOME` 和 `PUB_CACHE` 将 SDK 与缓存放在空间充足的磁盘。
 
-Windows 上建议将工程与 `PUB_CACHE` 放在同一盘符。当前 Kotlin 增量编译遇到跨盘符路径错误时，可在 `GRADLE_USER_HOME` 下的 `gradle.properties` 中设置 `kotlin.incremental=false`，再重试本地构建。
+Windows 上建议将工程与 `PUB_CACHE` 放在同一盘符。当前 Kotlin 增量编译遇到跨盘符路径错误时，可在 `GRADLE_USER_HOME` 下的 `gradle.properties` 中设置 `kotlin.incremental=false`，再重试本地构建。下列命令在仓库根目录开始，使用 `flutter devices` 列出的目标设备标识替换 `ANDROID_DEVICE_ID`。
 
 ```sh
 flutter pub get
 cd apps/comicnotes
 flutter devices
-flutter run -d <android-device-id>
-flutter test integration_test/android_document_smoke_test.dart -d <android-device-id>
+flutter run -d "ANDROID_DEVICE_ID"
+flutter test integration_test/android_document_smoke_test.dart -d "ANDROID_DEVICE_ID"
 flutter build apk --release --target-platform android-arm64 --split-per-abi
 ```
 
-沿用应用清单中的共享版本名和构建号。ARM64 分包会在构建号上加 2000，例如 `1.0.4+62` 对应 Android `versionCode=2062`。正式发布需要单独配置签名。测试用 APK 可用本机开发密钥签名，升级安装须继续使用同一签名。交付前通过 Android SDK 的 `apksigner verify --print-certs` 核对签名和证书指纹。Android Runner 位于 `apps/comicnotes/android`，文档桥接位于 `packages/comicnotes_editorial_native/android`。模拟器的测试资料使用一次性路径，完成后移除测试样本和临时包。[Android 预览指南](guide/android-tablet-testing.md)
+ARM64 分包的 Android `versionCode` 为共享构建号加 2000。漫笺 `1.0.4+63` 对应 `versionCode=2063`，沿用构建 62 的开发签名。仓库不提供签名密钥。交付前请对**最终签名后的 APK** 运行 Android SDK 的 `apksigner verify --print-certs <APK路径>`，核对签名和证书指纹。构建命令成功不代表签名已通过验证。
+
+1.0.0 和 1.0.2 的发布 APK 未通过 `apksigner` 验证，不能据此确认已安装应用与 1.0.4 的签名兼容。实机升级前先备份，核对原机包名与签名，遇到冲突时保留原应用和资料。[Android 安装指南](guide/android-tablet-testing.md)
+
+Android Runner 位于 `apps/comicnotes/android`，原生文档桥接位于 `packages/comicnotes_editorial_native/android`。模拟器验收使用一次性路径，完成后移除测试样本和临时包。
 
 发布构建保留默认的依赖解析步骤，以便 Flutter 重新生成适用于发布模式的插件注册代码。产物位于 `apps/comicnotes/build/app/outputs/flutter-apk/app-arm64-v8a-release.apk`。仓库的常规质量检查覆盖 Dart 与桥接资源，Android 原生构建和设备验收使用上面的本地命令。
 
@@ -79,7 +87,7 @@ flutter run -d windows
 flutter build windows --release
 ```
 
-把 `apps/comicnotes/build/windows/x64/runner/Release` 中的应用文件放在一起分发。第一次编译下载 SQLite 源码和 WebView2 SDK。文字 EPUB 运行时使用系统安装的 WebView2，漫画 OCR 使用系统已安装的语言能力。使用独立临时资料库验收时，从仓库根运行 `powershell -ExecutionPolicy Bypass -File tools/run_manjian_windows_acceptance.ps1`。[Windows 桌面预览指南](guide/windows-desktop-preview.md)
+保留 `apps/comicnotes/build/windows/x64/runner/Release` 下完整的运行文件，按 [Windows 安装包说明](release/WINDOWS.md)打包。1.0.4 安装程序未做 Authenticode 签名。首次编译会下载 SQLite 源码和 WebView2 SDK。在线漫画与文字 EPUB 使用系统安装的 WebView2，OCR 需要相应语言组件。从仓库根目录运行 `powershell -ExecutionPolicy Bypass -File tools/run_manjian_windows_acceptance.ps1` 可用独立临时资料库验收。[Windows 桌面指南](guide/windows-desktop-preview.md)
 
 ## 代码分工
 
@@ -125,7 +133,7 @@ bash tools/check_comicnotes.sh --macos
 
 验收数据使用专用临时目录，遵守 [AGENTS.md](../AGENTS.md)。真机才能验证的授权、签名、安装升级与 UI 行为要单独记录，不用模拟结果替代。
 
-**纯文档和静态网站更新不需要重新跑 Flutter 全量测试或 macOS 构建。** 网站执行 `node website/build.mjs`，再检查内部链接、图片、窄屏与主要交互即可。草稿 PR 会跳过原有 quality jobs，可避免文档迭代消耗托管 CI 配额。没有为网站新增自动工作流。
+纯文档和静态网站更新通常只需相关检查。改动说明网站及其输入时，在仓库根目录依次执行 `node --check website/site.js`、`node website/build.mjs` 与 `node website/check.mjs`，另行核对窄屏与主要交互。[质量工作流](../.github/workflows/comicnotes-quality.yml)按[变更路径](../tools/ci_quality.py)选择检查，站点检查覆盖指南、静态资源和相关输入。正式发布后按[网站维护说明](../website/README.md)同步记录实际安装包和体积。
 
 ## 维护能力与历史证据
 
@@ -135,4 +143,13 @@ bash tools/check_comicnotes.sh --macos
 3. 历史验收保留原日期，不把旧阶段的“未完成”当作最新结论，也不把方案提前写成实现。
 4. 生成网站并检查，随文档一次提交；静态产物不进入应用包。
 
-主分支已经包含资料库启动保护、数据库升级恢复点以及 macOS 和 iPad 私有测试打包工具。签名、构建、测试包与公开发布验收见[发行说明](release/README.md)。
+## macOS 正式包与发行验收
+
+macOS 正式包使用 Ad Hoc 签名，未经 Apple 公证。从干净的仓库根目录读取清单版本，再生成通用 DMG。请为每个新候选使用对应的新构建号，正式版不启用私测 OpenList 快捷授权。
+
+```sh
+version=$(awk '/^version:/ {print $2}' apps/comicnotes/pubspec.yaml)
+python3 tools/release/build_macos_beta.py --channel release --arch universal --version "$version"
+```
+
+该脚本只生成本地产物与校验清单。发布到 GitHub Releases、在真实设备上全新安装与覆盖升级、验证跨构建凭据，以及核查许可与资源来源，都需分别记录。[发行与验收](release/README.md)保留历史测试证据和待核查事项。

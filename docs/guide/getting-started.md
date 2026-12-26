@@ -4,21 +4,21 @@
 
 漫笺将漫画书库、阅读和画面笔记放在同一个地方。第一次使用，可以先导入一本本地漫画，读几页、收藏一个画面，再去笔记工作区找到它。这个过程不需要连接网盘、Bangumi 或其他账号。
 
-已经安装漫笺时，在「设置 → 关于」查看版本和构建号。在「设置 → 帮助」打开「应用内使用说明」，可离线搜索操作步骤，也可以打开「说明网站」查看图文指南。
+已经安装漫笺时，在「设置 → 通用 → 关于」查看版本和构建号。在「设置 → 帮助」打开「应用内使用说明」，可离线搜索操作步骤，也可以打开「说明网站」查看图文指南。
 
 ## 获取正式版
 
-下载前先按设备找到对应版本。各平台分开发行，[GitHub Releases](https://github.com/threeyang3/ComicNotes/releases) 中最新一条记录可能只有 Mac 安装包。请核对文件名和校验和。
+从 [GitHub Releases 1.0.4](https://github.com/threeyang3/ComicNotes/releases/tag/v1.0.4) 下载对应设备的安装包。五个平台的版本号均为 `1.0.4+63`。安装前请核对文件名，并与同一发行页的 `SHA256SUMS.txt` 比对校验值。
 
-| 设备 | 系统要求 | 可获取的版本 |
+| 设备 | 系统要求 | 安装包 |
 | --- | --- | --- |
-| Mac | macOS 12 及以上，Apple Silicon 或 Intel | [1.0.3](https://github.com/threeyang3/ComicNotes/releases/tag/v1.0.3) · `*-macOS-universal.dmg` |
-| Windows 电脑 | Windows 10 / 11 x64 | [1.0.2](https://github.com/threeyang3/ComicNotes/releases/tag/v1.0.2) · `*-windows-x64-setup.exe` · [安装指南](windows-desktop-preview.md) |
-| Android 手机与平板 | Android 8.0 及以上，ARM64 | [1.0.2](https://github.com/threeyang3/ComicNotes/releases/tag/v1.0.2) · `*-android-arm64.apk` · [安装指南](android-tablet-testing.md) |
-| iPhone | iOS 15 及以上，arm64 | [1.0.2](https://github.com/threeyang3/ComicNotes/releases/tag/v1.0.2) · 与 iPad 共用未签名 IPA · [签名安装](#在-iphone-与-ipad-安装) |
-| iPad | iPadOS 15 及以上，arm64 | [1.0.2](https://github.com/threeyang3/ComicNotes/releases/tag/v1.0.2) · 与 iPhone 共用未签名 IPA · [签名安装](#在-iphone-与-ipad-安装) |
+| Mac | macOS 12 及以上，Apple Silicon 或 Intel | `Manjian-1.0.4+63-macOS-universal.dmg` · [首次打开](#在-mac-安装并首次打开) |
+| Windows 电脑 | Windows 10 / 11 x64 | `Manjian-1.0.4+63-windows-x64-setup.exe` · [安装指南](windows-desktop-preview.md) |
+| Android 手机与平板 | Android 8.0 及以上，ARM64 | `Manjian-1.0.4+63-android-arm64.apk` · [安装指南](android-tablet-testing.md) |
+| iPhone | iOS 15 及以上，arm64 | 与 iPad 共用未签名 IPA · [签名安装](#在-iphone-与-ipad-安装) |
+| iPad | iPadOS 15 及以上，arm64 | 与 iPhone 共用未签名 IPA · [签名安装](#在-iphone-与-ipad-安装) |
 
-**下文功能对应 `1.0.4+62` 同源本地构建，尚未公开发布。** 使用上表中的安装包时，请以对应发行说明为准。按设备查看[平台功能对照](features.md#平台功能对照)。
+**升级前请先备份资料，参与同步的设备都升级后再合并。** 旧版无法合并含永久删除记录的 V5 账号笔记清单。[覆盖更新步骤](#覆盖安装新版会不会覆盖我的数据) · [平台功能对照](features.md#平台功能对照)
 
 ## 在 Mac 安装并首次打开
 
@@ -31,12 +31,12 @@
 
 ## 在 Windows 与 Android 安装和升级
 
-- **Windows** 用户先退出漫笺，再运行 `*-windows-x64-setup.exe`。安装程序沿用原 `AppId`，升级时选原安装目录，书库、进度、笔记与应用程序分开存放。
-- **Android** 用户下载 `*-android-arm64.apk`，首次侧载按提示允许当前来源安装。只有包名与签名均兼容才能覆盖更新，签名不符时先保留旧版和资料。
+- **Windows** 安装程序未做 Authenticode 签名。先[核对校验值](../release/WINDOWS.md)，再退出漫笺并运行安装程序。升级时选原安装目录，书库、进度和笔记与应用程序分开存放。
+- **Android** 用户下载 `*-android-arm64.apk`，首次侧载时按系统提示允许当前来源安装。本版沿用构建 62 的开发签名。若从 1.0.0 或 1.0.2 升级，请先[备份并核对原机签名](android-tablet-testing.md#安装并导入第一本漫画)，无法确认时保留原应用和资料。
 
 ## 在 iPhone 与 iPad 安装
 
-从 [1.0.2 发行页](https://github.com/threeyang3/ComicNotes/releases/tag/v1.0.2) 下载 `Manjian-1.0.2+60-iOS-iPadOS-arm64-unsigned.ipa`，核对 `SHA256SUMS.txt`。通用 IPA 需要个人 Apple 开发签名和匹配设备的描述文件，签名后再安装。按设备提示开启开发者模式并信任开发者证书。[签名安装步骤](../release/IPADOS.md)
+从 [1.0.4 发行页](https://github.com/threeyang3/ComicNotes/releases/tag/v1.0.4) 下载 `Manjian-1.0.4+63-iOS-iPadOS-arm64-unsigned.ipa`，核对 `SHA256SUMS.txt`。通用 IPA 需要个人 Apple 开发签名和匹配设备的描述文件，签名后再安装。按设备提示开启开发者模式并信任开发者证书。[签名安装步骤](../release/IPADOS.md#安装)
 
 两种设备都可以从「文件」选漫画。文件提供器允许授权时，可选择「直接读取原文件」保留原位置。要稳定离线阅读，先下载原件或选「复制到漫笺」。iPad 还可通过局域网从电脑接收漫画。[iPhone 与 iPad 操作指南](ipad-private-testing.md)
 
@@ -85,17 +85,17 @@ macOS 26 或更新版本可在「设置 → 通用 → 外观与启动」开启 
 根据需要选择服务。本地阅读和笔记无需登录。换设备前，先备份重要资料，并确认两端版本都支持想同步的内容。
 
 - **漫画文件放在网盘**时，在「设置 → 账号 → 管理网盘账号…」添加来源，导入后按需读取或整册下载。每台设备都需要单独授权。
-- **跨设备续读**在 `1.0.4+62` 测试构建中还可用[漫笺账号](data-and-sync.md#漫笺账号)，注册需邀请码。登录后可单独开启进度同步，也可进入「同步书库与个人资料…」手动合并、启用自动同步。账号不上传漫画原件和笔记截图。
+- **跨设备续读**可以用[漫笺账号](data-and-sync.md#漫笺账号)，注册需邀请码。登录后可单独开启进度同步，也可进入「同步书库与个人资料…」手动合并、启用自动同步。账号不上传漫画原件和笔记截图。
 - **连同笔记截图一起同步**可选坚果云。Mac、iPhone 和 iPad 还可选 iCloud Drive。两种文件夹同步在同一设备上择一启用。
 - **恢复某个时点的书库**请创建完整资料库备份，并保留原设备与原资料路径。单独带走笔记可用独立笔记备份。
 
-百度、115、夸克、OneDrive 和 WebDAV 的授权条件并不相同。请先查看[数据、网盘与同步](data-and-sync.md)，尤其是你收到的测试包是否启用了百度／115 快捷授权。
+全平台可连接坚果云、WebDAV 或 OneDrive。Apple 设备还可在应用内登录夸克。正式版不提供百度和 115 的私测网页快捷授权，Mac 可使用本机单独配置的百度应用授权。[查看各网盘连接条件](data-and-sync.md#连接自己的网盘)
 
 ## 覆盖安装新版，会不会覆盖我的数据？
 
-**应用程序与个人资料分开存放。** 正常替换 `.app` 只替换程序；在沿用相同应用身份和资料路径的前提下，新版会读取原书库。书库数据库、受管漫画、已下载副本和笔记图片位于应用资料目录，不在安装包里面。
+**应用程序与个人资料分开存放。** 沿用相同应用身份和资料路径时，新版会读取原书库。书库数据库、受管漫画、默认目录中的下载副本和笔记图片位于应用资料目录。外部原件和自选下载目录请另行备份。
 
-测试阶段仍应按以下顺序更新：
+为保留原资料，建议按以下顺序更新。
 
 1. 在「设置 → 数据 → 备份与恢复」创建一份资料库备份。重要笔记也可以单独导出或备份。
 2. 完成或取消正在传输的任务，保存当前笔记，完全退出所有漫笺实例。
@@ -118,13 +118,13 @@ Apple 设备签名身份变化后，系统可能重新询问钥匙串访问权�
 
 ## 提交一次有用的反馈
 
-在「设置 → 关于」点击版本号即可复制应用版本与系统信息（例如 `漫笺 1.0.2 (60)`）。反馈时附上该信息、文件格式和来源、预期结果、实际现象及最短复现步骤。截图请遮挡账号、个人路径和登录凭据。若遇到启动恢复异常，可先在启动界面点击「重新尝试」或「取消待执行恢复并保留原资料」。
+在「设置 → 通用 → 关于」的「当前版本」旁点「复制信息」，即可复制应用版本与系统信息（例如 `漫笺 1.0.4 (63)`）。反馈时附上该信息、文件格式和来源、预期结果、实际现象及最短复现步骤。截图请遮挡账号、个人路径和登录凭据。若遇到启动恢复异常，可先在启动界面点击「重新尝试」或「取消待执行恢复并保留原资料」。
 
 ---
 
 ### 文档依据
 
-安装版本按各平台发行记录核对，操作说明对应漫笺 `1.0.4+62` 本地构建。安装包自身的发布说明优先。
+安装与操作说明对应[漫笺 1.0.4 正式版](https://github.com/threeyang3/ComicNotes/releases/tag/v1.0.4)（`1.0.4+63`）。使用旧版时请参考对应版本的发行说明。
 
 - [应用初始化与资料路径](../../apps/comicnotes/lib/app/app_dependencies.dart)、[应用身份](../../apps/comicnotes/macos/Runner/Configs/AppInfo.xcconfig)
 - [资料库备份实现](../../apps/comicnotes/lib/features/backup/library_backup.dart)、[平台格式边界](../../apps/comicnotes/lib/features/documents/document_capabilities.dart)

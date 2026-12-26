@@ -7,9 +7,24 @@ const here = path.dirname(fileURLToPath(import.meta.url));
 const root = path.dirname(here);
 const out = path.join(here, 'dist');
 const repoUrl = 'https://github.com/threeyang3/ComicNotes/blob/main/';
-const manifest = await readFile(path.join(root, 'apps/comicnotes/pubspec.yaml'), 'utf8');
-const build = manifest.match(/^version:\s*(\d+\.\d+\.\d+\+\d+)\s*$/m)?.[1];
-if (!build) throw new Error('Missing Manjian build number');
+// Keep the public downloads pinned even when main moves to the next development build.
+const release = JSON.parse(await readFile(path.join(here, 'release.json'), 'utf8'));
+const { build, assets } = release;
+if (!/^\d+\.\d+\.\d+\+[1-9]\d*$/.test(build)) throw new Error('Invalid published build');
+const [version, number] = build.split('+');
+const releases = 'https://github.com/threeyang3/ComicNotes/releases';
+const fields = { BUILD: build, VERSION: version, NUMBER: number, RELEASE: `${releases}/tag/v${version}` };
+for (const [key, suffix] of Object.entries({
+  MAC: 'macOS-universal.dmg', WINDOWS: 'windows-x64-setup.exe',
+  ANDROID: 'android-arm64.apk', IOS: 'iOS-iPadOS-arm64-unsigned.ipa',
+  SUMS: 'SHA256SUMS.txt', MANIFEST: 'release-manifest.json',
+})) {
+  const name = ['SUMS', 'MANIFEST'].includes(key) ? suffix : `Manjian-${build}-${suffix}`;
+  const asset = assets.find(item => item.name === name);
+  if (!asset || !Number.isSafeInteger(asset.size) || asset.size < 1) throw new Error(`Missing release asset: ${name}`);
+  fields[key] = `${releases}/download/v${version}/${encodeURIComponent(name)}`;
+  fields[key + '_SIZE'] = `${(asset.size / 1_000_000).toFixed(1)} MB`;
+}
 const pages = [
   { slug: 'getting-started', title: '开始使用', summary: 'macOS、Windows、iPhone、iPad、Android 公开版本下载、签名与覆盖更新。' },
   { slug: 'features', title: '平台功能对照与功能地图', summary: '按设备查看阅读、在线漫画、翻译、同步、导出与桌面书库管理的差异。' },
@@ -90,7 +105,7 @@ function shell({ title, description, current, body, headings = [] }) {
   const toc = headings.length ? `<nav class="guide-toc" aria-label="本页目录"><strong>本页内容</strong><ul>${headings.map(h => `<li><a href="#${escape(h.id)}">${escape(h.text)}</a></li>`).join('')}</ul></nav>` : '';
   return `<!doctype html>
 <html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="theme-color" content="#fafbfd"><meta name="description" content="${escape(description)}"><title>${escape(title)} · 漫笺说明中心</title><link rel="icon" href="../assets/app-icon.png"><link rel="stylesheet" href="../styles.css"><script>(function(){try{var t=localStorage.getItem('manjian-theme');if(t==='dark'||t==='light')document.documentElement.setAttribute('data-theme',t);}catch(e){}})();</script><script defer src="../site.js"></script></head>
-<body><a class="skip-link" href="#main">跳到正文</a><header class="site-header"><div class="container header-inner"><a class="brand" href="../index.html" aria-label="漫笺首页"><img src="../assets/app-icon.png" alt="" width="34" height="34"><span>漫笺 <small>MANJIAN · 使用指南</small></span></a><button class="nav-toggle" aria-expanded="false" aria-controls="site-nav" hidden>菜单</button><nav id="site-nav" class="site-nav" aria-label="主导航"><a href="../index.html#highlights">核心亮点</a><a href="../index.html#library">沉浸书库</a><a href="../index.html#reader">阅读笔记</a><a href="../index.html#power">翻译与 MCP</a><a href="index.html">使用指南</a><button type="button" class="theme-toggle" id="theme-toggle" aria-label="切换浅色或深色暗房主题" title="切换浅色 / 暗房风格"><span class="theme-icon" aria-hidden="true">◐</span><span class="theme-label">暗房</span></button><a class="nav-cta" href="../index.html#downloads">下载漫笺 ↓</a></nav></div><div class="scroll-progress" aria-hidden="true"><span class="scroll-progress-bar"></span></div></header>
+<body><a class="skip-link" href="#main">跳到正文</a><header class="site-header"><div class="container header-inner"><a class="brand" href="../index.html" aria-label="漫笺首页"><img src="../assets/app-icon.png" alt="" width="34" height="34"><span>漫笺 <small>MANJIAN · ${version}</small></span></a><button class="nav-toggle" aria-expanded="false" aria-controls="site-nav" hidden>菜单</button><nav id="site-nav" class="site-nav" aria-label="主导航"><a href="../index.html#highlights">核心亮点</a><a href="../index.html#library">沉浸书库</a><a href="../index.html#reader">阅读笔记</a><a href="../index.html#power">翻译与 MCP</a><a href="index.html">使用指南</a><button type="button" class="theme-toggle" id="theme-toggle" aria-label="切换浅色或深色暗房主题" title="切换浅色 / 暗房风格"><span class="theme-icon" aria-hidden="true">◐</span><span class="theme-label">暗房</span></button><a class="nav-cta" href="../index.html#downloads">下载漫笺 ↓</a></nav></div><div class="scroll-progress" aria-hidden="true"><span class="scroll-progress-bar"></span></div></header>
 <main class="container guide-layout" id="main"><aside class="guide-sidebar"><h2>漫笺说明中心</h2><nav aria-label="使用指南"><a href="index.html"${current === 'index' ? ' aria-current="page"' : ''}>说明目录</a>${nav}</nav><p class="sidebar-note">漫笺使用指南<br>Mac · Windows · iPhone · iPad · Android</p></aside><article class="prose"><div class="breadcrumb">MANJIAN / 使用指南</div>${body.replace(/(<h1[^>]*>[\s\S]*?<\/h1>)/, '$1' + toc)}<div class="guide-end"><a href="index.html">← 返回说明中心</a><a href="../index.html">返回漫笺首页 ↗</a></div></article></main>
 <footer class="site-footer"><div class="container footer-meta"><span>漫笺 · 阅读漫画，留下自己的注脚。</span><span>macOS · Windows · iOS · iPadOS · Android · 资料库操作前建议先备份</span></div></footer></body></html>`;
 }
@@ -115,9 +130,10 @@ for (const page of pages) {
 }
 if (!comparison) throw new Error('Missing platform table in docs/guide/features.md');
 const home = await readFile(path.join(here, 'index.html'), 'utf8');
-await writeFile(path.join(out, 'index.html'), home.replaceAll('{{BUILD}}', build)
+await writeFile(path.join(out, 'index.html'), home
   .replaceAll('{{GUIDES}}', String(pages.length))
+  .replace(/\{\{([A-Z_]+)\}\}/g, (token, key) => fields[key] ?? token)
   .replace('<!-- PLATFORM_TABLE -->', () => comparison));
-const indexBody = `<h1>按你想做的事，找到答案。</h1><p>先看<a href="features.html#平台功能对照">平台功能对照</a>，或直接查看<a href="getting-started.html">各平台公开下载版本</a>。指南包含 ${build} 测试构建的功能。</p><div class="guide-search"><label for="guide-search">查找指南</label><input type="search" id="guide-search" placeholder="例如：iPhone、Windows、Android、在线漫画、翻译、备份" autocomplete="off" aria-describedby="guide-search-status"><p class="guide-search-status" id="guide-search-status" aria-live="polite">按主题、关键词查找指南</p></div><div class="guide-entry-list">${pages.map(p => `<section class="guide-entry" data-guide-entry><h2><a href="${p.slug}.html">${p.title} ↗</a></h2><p>${p.summary}</p></section>`).join('')}</div><blockquote><p>iPhone 和 iPad 共用一个未签名 IPA。安装前请看<a href="ipad-private-testing.html">签名和文件授权说明</a>。</p></blockquote><p class="guide-note">各平台的功能以对应安装包的发行说明为准。实拍图使用演示书库，关系图和流程图各有图注。</p>`;
+const indexBody = `<h1>按你想做的事，找到答案。</h1><p>先看<a href="features.html#平台功能对照">平台功能对照</a>，或直接查看<a href="getting-started.html">各平台公开下载版本</a>。本指南对应漫笺 ${build} 正式版。</p><div class="guide-search"><label for="guide-search">查找指南</label><input type="search" id="guide-search" placeholder="例如：iPhone、Windows、Android、在线漫画、翻译、备份" autocomplete="off" aria-describedby="guide-search-status"><p class="guide-search-status" id="guide-search-status" aria-live="polite">按主题、关键词查找指南</p></div><div class="guide-entry-list">${pages.map(p => `<section class="guide-entry" data-guide-entry><h2><a href="${p.slug}.html">${p.title} ↗</a></h2><p>${p.summary}</p></section>`).join('')}</div><blockquote><p>iPhone 和 iPad 共用一个未签名 IPA。安装前请看<a href="ipad-private-testing.html">签名和文件授权说明</a>。</p></blockquote><p class="guide-note">各平台的功能以对应安装包的发行说明为准。实拍图使用演示书库，关系图和流程图各有图注。</p>`;
 await writeFile(path.join(out, 'guide/index.html'), shell({ title: '说明目录', description: '漫笺使用指南，涵盖安装、系列书库、画面笔记、聚合目录、元数据、本机 MCP 和同步备份。', current: 'index', body: indexBody }));
 console.log(`Built ${pages.length + 2} static pages in ${path.relative(root, out)}. No network or app build required.`);
