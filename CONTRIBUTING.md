@@ -52,7 +52,7 @@ bash tools/check_comicnotes.sh
 ```
 
 ### 测试数据规范
-- 验收与测试**不得**读写正式日常应用支持目录；请使用内存数据库或 `Directory.systemTemp.createTemp` 建立独立临时工作区，并注册 `addTearDown` 在退出时完整清理。
+- [验收数据隔离与清理要求](AGENTS.md)适用于所有测试。Dart 单进程测试可使用内存数据库，或用 `Directory.systemTemp.createTemp` 建立工作区并立即注册 `addTearDown`。命令行流程可用退出钩子。等效实现也应在失败或可捕获的中断时清理数据。
 - 请勿在仓库、Issue 或 PR 中提交任何受版权保护的商业漫画样本、真实账号凭据、Token 或个人绝对路径。
 
 ## 4. Pull Request 建议

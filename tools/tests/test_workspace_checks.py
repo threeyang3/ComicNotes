@@ -84,6 +84,25 @@ if os.environ.get('CHECK_TEST_FAIL') == pathlib.Path(sys.argv[0]).name + ' ' + s
             return []
         return [json.loads(line) for line in self.log.read_text().splitlines()]
 
+    def write_graph(self, dependencies):
+        graph = self.root / ".dart_tool/package_graph.json"
+        graph.parent.mkdir(exist_ok=True)
+        graph.write_text(json.dumps({
+            "roots": list(dependencies),
+            "packages": [
+                {"name": name, "dependencies": deps, "devDependencies": dev}
+                for name, (deps, dev) in dependencies.items()
+            ],
+        }))
+        return graph
+
+    def ci_suites(self, *args):
+        if self.log.exists():
+            self.log.unlink()
+        result = self.check("--ci-workspace", *args)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        return [Path(c["cwd"]).name for c in self.commands() if c["args"][0] == "test"]
+
     def test_list_discovers_new_members_and_classifies_runners_without_sdk(self):
         self.member("packages/catalogs", "comicnotes_catalogs")
         self.member("packages/translation", "comicnotes_translation")
@@ -143,8 +162,54 @@ if os.environ.get('CHECK_TEST_FAIL') == pathlib.Path(sys.argv[0]).name + ' ' + s
         tests = [call for call in calls if call["args"][0] == "test"]
         self.assertEqual(len(tests), 2)
 
+    def test_ci_separates_only_main_app_tests_and_keeps_workspace_checks(self):
+        self.member("apps/other", "other", flutter=True)
+        self.member("packages/native", "comicnotes_editorial_native", flutter=True)
+        self.assertEqual(self.ci_suites(), ["base", "native", "other"])
+        calls = self.commands()
+        self.assertEqual(sum(c["args"] == ["pub", "get"] for c in calls), 1)
+        self.assertEqual(sum(c["tool"] == "node" for c in calls), 2)
+        self.assertEqual(calls[-1]["args"], ["diff", "--check"])
+
+    def test_ci_walks_reverse_dependencies_including_dev_dependencies(self):
+        self.member("packages/native", "comicnotes_editorial_native", flutter=True)
+        self.member("packages/service", "service")
+        self.member("packages/unrelated", "unrelated")
+        self.write_graph({
+            "base": ([], []),
+            "service": (["base"], []),
+            "comicnotes_editorial_native": ([], ["service"]),
+            "comicnotes": (["unrelated", "comicnotes_editorial_native"], []),
+            "unrelated": ([], []),
+        })
+        self.assertEqual(self.ci_suites("--changed-packages", "apps/comicnotes,packages/base"),
+                         ["base", "native", "service"])
+        calls = self.commands()
+        self.assertEqual(sum(c["tool"] == "node" for c in calls), 2)
+        formatted = next(c["args"] for c in calls if c["args"][0] == "format")
+        analyzed = next(c["args"] for c in calls if c["args"][0] == "analyze")
+        for path in ("apps/comicnotes", "packages/unrelated"):
+            self.assertIn(path + "/test", formatted)
+            self.assertIn(path, analyzed)
+        self.assertEqual(self.ci_suites("--changed-packages", "packages/unrelated"), ["unrelated"])
+        self.assertFalse(any(c["tool"] == "node" for c in self.commands()))
+        self.assertEqual(self.ci_suites("--changed-packages", "apps/comicnotes"), [])
+
+    def test_ci_falls_back_to_all_package_tests_when_scope_is_uncertain(self):
+        self.assertEqual(self.ci_suites("--changed-packages", "apps/comicnotes"), ["base"])
+        graph = self.write_graph({"comicnotes": ([], []), "base": ([], [])})
+        self.assertEqual(self.ci_suites("--changed-packages", "packages/deleted"), ["base"])
+        graph.write_text("not json")
+        self.assertEqual(self.ci_suites("--changed-packages", "apps/comicnotes"), ["base"])
+        self.write_graph({"comicnotes": ([], [])})
+        self.assertEqual(self.ci_suites("--changed-packages", "apps/comicnotes"), ["base"])
+        self.write_graph({"comicnotes": ([], []), "base": ([], ["missing"])})
+        self.assertEqual(self.ci_suites("--changed-packages", "apps/comicnotes"), ["base"])
+
     def test_invalid_options_fail_before_any_sdk_command(self):
         for args in (("--typo",), ("--package", "missing"), ("--package",),
+                     ("--ci-workspace", "--package", "base"), ("--ci-workspace", "--macos"),
+                     ("--ci-workspace", "--list"), ("--changed-packages", "packages/base"),
                      ("--package", "base", "--macos")):
             with self.subTest(args=args):
                 result = self.check(*args)
