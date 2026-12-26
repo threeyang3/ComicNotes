@@ -155,11 +155,11 @@
             <span class="bento-num">02</span>
             <span class="bento-tag"><i class="mod-dot dot-gold" aria-hidden="true"></i>画面摘录 &amp; 回源</span>
           </div>
-          <h3>圈下一格分镜，永久保留回到原页的入口</h3>
+          <h3>圈下一格分镜，从笔记回到原页</h3>
           <p>阅读时框选画面、打点批注或写感想。导出 <strong>Markdown 与原图</strong> 或独立 HTML 快照，保留 <code>manjian://</code> 回源链接，方便从笔记重读原页。</p>
           <div class="mini-viz viz-crop" aria-hidden="true">
             <span class="crop-box"><i></i></span>
-            <i class="viz-label">manjian://note/p14 · PINNED</i>
+            <i class="viz-label">第 14 页 · 画面摘录</i>
           </div>
           <a class="bento-link" href="#reader">看阅读与画面笔记 <span aria-hidden="true">↓</span></a>
         </article>
@@ -364,13 +364,13 @@
       <div class="lab-block" id="mcp-showcase">
         <div class="lab-block-head">
           <div>
-            <span class="lab-badge"><i class="mod-dot dot-mint" aria-hidden="true"></i>MANJIAN-MCP · 本机 AGENT 协同</span>
-            <h3>在 Mac 和 Windows 上用 Codex 查询、整理书库</h3>
+            <span class="lab-badge"><i class="mod-dot dot-mint" aria-hidden="true"></i>本机 MCP · 只读示例 · 网页不会连接你的书库</span>
+            <h3>在 Mac 和 Windows 上用 Codex 查书、找笔记</h3>
           </div>
           <div class="mcp-tabs" role="tablist" aria-label="本机 MCP 使用场景切换">
-            <button role="tab" id="mcp-tab-series" aria-controls="mcp-panel-series" aria-selected="true" tabindex="0">01 查系列与版别</button>
-            <button role="tab" id="mcp-tab-notes" aria-controls="mcp-panel-notes" aria-selected="false" tabindex="-1">02 待整理笔记</button>
-            <button role="tab" id="mcp-tab-import" aria-controls="mcp-panel-import" aria-selected="false" tabindex="-1">03 预览网盘入库</button>
+            <button role="tab" id="mcp-tab-series" aria-controls="mcp-panel-series" aria-selected="true" tabindex="0">01 查系列</button>
+            <button role="tab" id="mcp-tab-notes" aria-controls="mcp-panel-notes" aria-selected="false" tabindex="-1">02 找笔记</button>
+            <button role="tab" id="mcp-tab-import" aria-controls="mcp-panel-import" aria-selected="false" tabindex="-1">03 看网盘</button>
           </div>
         </div>
 
@@ -380,32 +380,32 @@
             <div class="mcp-terminal">
               <div class="term-bar">
                 <span class="term-dots" aria-hidden="true"><i></i><i></i><i></i></span>
-                <span class="term-title">codex · manjian-mcp (stdio)</span>
-                <span class="term-status">CONNECTED</span>
+                <span class="term-title">codex · manjian (stdio)</span>
+                <span class="term-status">示例</span>
               </div>
               <div class="term-body">
-                <div class="term-line"><span class="term-prompt">❯</span> 查一下《葬送的芙莉莲》各卷版别与阅读进度，看看有没有缺卷。</div>
+                <div class="term-line"><span class="term-prompt">❯</span> 查查《海边来信》普通版收了哪几卷，中间有没有缺卷？</div>
                 <div class="term-call">
-                  <span class="term-tool">CALL</span> <code>manjian_search_series</code> <span class="term-arg">{ query: "葬送的芙莉莲" }</span>
+                  <span class="term-tool">CALL</span> <code>search_library</code> <span class="term-arg">{"query": "海边来信"}</span>
                 </div>
                 <div class="term-call">
-                  <span class="term-tool">CALL</span> <code>manjian_get_series_detail</code> <span class="term-arg">{ seriesId: "ser_frieren_01" }</span>
+                  <span class="term-tool">CALL</span> <code>get_series</code> <span class="term-arg">{"seriesId": "s1"}</span>
                 </div>
-                <div class="term-reply">已核对本地 SQLite 书库：收录 <strong>14 卷</strong>（东立台版电子版），无普通卷号缺口；第 1 卷读至 <code>P.18 / 192</code>，全部已缓存至本机。</div>
+                <div class="term-reply">用搜索结果中的 <code>seriesId</code> 查到普通版已收第 1、2、4、5 卷。按这个版别的卷号看，中间缺<strong>第 3 卷</strong>。</div>
               </div>
             </div>
             <div class="mcp-output">
               <div class="output-head">
-                <span>STRUCTURED RESULT</span>
-                <span class="output-badge">14 VOLS · NO GAPS</span>
+                <span>系列与版别</span>
+                <span class="output-badge">缺 1 卷</span>
               </div>
               <dl class="output-kv">
-                <div><dt>Series</dt><dd>葬送的芙莉莲（山田钟人 / 阿部司）</dd></div>
-                <div><dt>Edition</dt><dd>东立出版社 · 繁体中文 · 电子版</dd></div>
-                <div><dt>Coverage</dt><dd>Vol.01 – Vol.14（本机可读 14 / 14）</dd></div>
-                <div><dt>Progress</dt><dd>Vol.01 · Page 18 / 192（9.4%）</dd></div>
+                <div><dt>作品</dt><dd>海边来信 · 普通版</dd></div>
+                <div><dt>系列 ID</dt><dd><code>s1</code></dd></div>
+                <div><dt>收录情况</dt><dd>已入库 4 卷，本机可读 3 卷</dd></div>
+                <div><dt>卷号缺口</dt><dd>第 3 卷</dd></div>
               </dl>
-              <a class="text-link dark-accent-link" href="guide/manjian-agent.html">查看本机 MCP 配置与工具清单 <span class="arrow-ne" aria-hidden="true">↗</span></a>
+              <a class="text-link dark-accent-link" href="guide/manjian-agent.html#在-codex-中启用">在 Codex 中启用本机 MCP <span class="arrow-ne" aria-hidden="true">↗</span></a>
             </div>
           </div>
 
@@ -414,27 +414,27 @@
             <div class="mcp-terminal">
               <div class="term-bar">
                 <span class="term-dots" aria-hidden="true"><i></i><i></i><i></i></span>
-                <span class="term-title">codex · manjian-mcp (stdio)</span>
-                <span class="term-status">CONNECTED</span>
+                <span class="term-title">codex · manjian (stdio)</span>
+                <span class="term-status">示例</span>
               </div>
               <div class="term-body">
-                <div class="term-line"><span class="term-prompt">❯</span> 列出最近待整理的画面笔记，按作品归类并附上回源链接。</div>
+                <div class="term-line"><span class="term-prompt">❯</span> 找一条最近更新的待整理画面笔记，附上回到原页的链接。</div>
                 <div class="term-call">
-                  <span class="term-tool">CALL</span> <code>manjian_list_notes</code> <span class="term-arg">{ status: "inbox", limit: 12 }</span>
+                  <span class="term-tool">CALL</span> <code>search_annotations</code> <span class="term-arg">{"reviewStatus": "inbox", "kind": "region", "sort": "updatedAt", "limit": 1}</span>
                 </div>
-                <div class="term-reply">找到 <strong>7 条</strong>「待整理」画面摘录，横跨 3 部作品。均包含独立持久 PNG 快照与 <code>manjian://open/note/...</code> 原页链接，可直接整理或导出到 Obsidian。</div>
+                <div class="term-reply">找到一条画面摘录<strong>「海边的信箱」</strong>。用结果中的 <code>link</code> 可回到原页查阅，保留正常阅读进度。图片仍在漫笺中。</div>
               </div>
             </div>
             <div class="mcp-output">
               <div class="output-head">
-                <span>INBOX NOTES</span>
-                <span class="output-badge">7 ITEMS · READY</span>
+                <span>画面笔记</span>
+                <span class="output-badge">待整理</span>
               </div>
               <dl class="output-kv">
-                <div><dt>葬送的芙莉莲</dt><dd>3 条画面摘录 · Vol.01 P.14 / P.29 / P.44</dd></div>
-                <div><dt>地。－关于地球的运动</dt><dd>2 条点批注 · Vol.03 P.88 / P.112</dd></div>
-                <div><dt>薰香花朵凛然绽放</dt><dd>2 条待补标签 · Vol.02 P.61 / P.75</dd></div>
-                <div><dt>Deep Link</dt><dd><code>manjian://note/nt_8f21a</code>（不覆盖进度）</dd></div>
+                <div><dt>标题</dt><dd>海边的信箱</dd></div>
+                <div><dt>文档与笔记 ID</dt><dd><code>d1</code> · <code>n1</code></dd></div>
+                <div><dt>原页</dt><dd>第 14 页 · 页面 ID <code>p14</code></dd></div>
+                <div><dt>回源链接示例</dt><dd><code>manjian://note?v=1<wbr>&amp;document=d1<wbr>&amp;annotation=n1<wbr>&amp;page=p14</code></dd></div>
               </dl>
               <a class="text-link dark-accent-link" href="guide/notes-and-export.html">了解画面笔记与 Obsidian 导出 <span class="arrow-ne" aria-hidden="true">↗</span></a>
             </div>
@@ -445,29 +445,32 @@
             <div class="mcp-terminal">
               <div class="term-bar">
                 <span class="term-dots" aria-hidden="true"><i></i><i></i><i></i></span>
-                <span class="term-title">codex · manjian-mcp (stdio)</span>
-                <span class="term-status">DRY-RUN SAFE</span>
+                <span class="term-title">codex · manjian (stdio)</span>
+                <span class="term-status">示例</span>
               </div>
               <div class="term-body">
-                <div class="term-line"><span class="term-prompt">❯</span> 预览一下坚果云 /Manga/Frieren 目录的导入计划，先不要写入。</div>
+                <div class="term-line"><span class="term-prompt">❯</span> 看看已连接的坚果云根目录里有哪些文件，只列前两项。</div>
                 <div class="term-call">
-                  <span class="term-tool">CALL</span> <code>manjian_preview_import</code> <span class="term-arg">{ source: "jianguoyun:/Manga/Frieren" }</span>
+                  <span class="term-tool">CALL</span> <code>list_sources</code> <span class="term-arg">{}</span>
                 </div>
-                <div class="term-reply">已生成只读导入预览：识别到 <strong>2 卷新增</strong>（Vol.15、番外），自动推断版别「东立 · 台 · 电」。需你在漫笺原生窗口确认后才会落盘。</div>
+                <div class="term-call">
+                  <span class="term-tool">CALL</span> <code>browse_source</code> <span class="term-arg">{"sourceId": "src1", "accountId": "a1", "limit": 2}</span>
+                </div>
+                <div class="term-reply">用同一条连接记录的 <code>sourceId</code> 和 <code>accountId</code> 浏览根目录。前两项是一个文件夹和一本漫画。只列目录，未导入或下载漫画。</div>
               </div>
             </div>
             <div class="mcp-output">
               <div class="output-head">
-                <span>IMPORT PREVIEW</span>
-                <span class="output-badge">READ-ONLY PLAN</span>
+                <span>坚果云根目录</span>
+                <span class="output-badge">前 2 项</span>
               </div>
               <dl class="output-kv">
-                <div><dt>Matched</dt><dd>归入已有系列「葬送的芙莉莲」</dd></div>
-                <div><dt>New Files</dt><dd>Vol.15.cbz · 公式设定集.cbz</dd></div>
-                <div><dt>Edition Guess</dt><dd>东立出版社 · 繁体中文 · 电子版</dd></div>
-                <div><dt>Safety</dt><dd>原文件只读，确认前不改库</dd></div>
+                <div><dt>来源与账号 ID</dt><dd><code>src1</code> · <code>a1</code></dd></div>
+                <div><dt>文件夹</dt><dd>漫画</dd></div>
+                <div><dt>文件</dt><dd>海边来信 03.cbz</dd></div>
+                <div><dt>下一页</dt><dd>用返回的 <code>nextOffset</code> 继续浏览</dd></div>
               </dl>
-              <a class="text-link dark-accent-link" href="guide/manjian-agent.html">了解安全边界与写入确认机制 <span class="arrow-ne" aria-hidden="true">↗</span></a>
+              <a class="text-link dark-accent-link" href="guide/manjian-agent.html#可用工具">查看网盘浏览与导入工具 <span class="arrow-ne" aria-hidden="true">↗</span></a>
             </div>
           </div>
         </div>
@@ -588,7 +591,7 @@
         <div class="decode-gate" data-decode-gate>
           <div class="decode-bar">
             <div class="decode-matrix" aria-hidden="true">
-              <span>0x10</span><span>SYNC</span><span>MCP2</span><span>JPUI</span><span>CLOUD</span><span>CFDO</span>
+              <span>0x10</span><span>SYNC</span><span>MCP</span><span>JPUI</span><span>CLOUD</span><span>CFDO</span>
             </div>
             <button type="button" class="decode-btn" id="decode-btn" aria-expanded="false" aria-controls="decode-reveal">
               <span class="decode-btn-dot" aria-hidden="true"></span>
@@ -692,7 +695,7 @@
         <a href="guide/features.html#平台功能对照"><h3>平台功能对照</h3><p>按设备对照系统要求、在线漫画、翻译、导出和同步方式。</p><b aria-hidden="true">↗</b></a>
         <a href="guide/features.html#在线漫画与自定义书源"><h3>在线漫画与续读</h3><p>选择书源、搜索作品、查找章节、收藏并从上次读到的地方继续。</p><b aria-hidden="true">↗</b></a>
         <a href="guide/ipad-private-testing.html"><h3>iPhone 与 iPad</h3><p>通用 IPA 签名安装、文件授权、手机导航和 iPad 局域网传书。</p><b aria-hidden="true">↗</b></a>
-        <a href="guide/manjian-agent.html"><h3>本机 MCP 接入</h3><p>在 Mac 和 Windows 上连接 Codex，查询与整理书库。</p><b aria-hidden="true">↗</b></a>
+        <a href="guide/manjian-agent.html"><h3>本机 MCP 接入</h3><p>Mac 和 Windows 可查书库、导出资料。将目录写入漫画新副本需用 Mac。</p><b aria-hidden="true">↗</b></a>
       </div>
 
       <div class="faq-split">

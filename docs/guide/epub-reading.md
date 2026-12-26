@@ -2,7 +2,7 @@
 
 [说明目录](../README.md) · [书库与阅读](library-and-reading.md) · [数据与同步](data-and-sync.md)
 
-可重排文字 EPUB 自 macOS Beta 8 和 iPad Beta 3 起提供。文字书籍使用独立的阅读界面，图片漫画 EPUB 使用漫画阅读器。 [私有 GitHub Releases](https://github.com/threeyang3/ComicNotes/releases) · [文字 EPUB 验收记录](../validation/epub-reflow-20261118.md)
+Mac、Windows、iPhone、iPad 和 Android 手机与平板都能阅读可重排的文字 EPUB。打开后会进入文字阅读界面，图片漫画 EPUB 则使用漫画阅读器。[平台功能对照](features.md#平台功能对照) · [下载安装](getting-started.md) · [早期文字 EPUB 验收记录](../validation/epub-reflow-20261118.md)
 
 ## 打开与调整正文
 
@@ -31,7 +31,10 @@
 
 查阅模式不覆盖日常续读位置；选择「继续阅读」后才开始记录新的位置。普通退出和应用进入后台时保存最近的位置。加载失败可在阅读界面重试。
 
-文字位置、排版设置和文字书签保存在本机资料库中，纳入完整资料库备份。升级时会接续原阅读偏好中的 EPUB 资料。翻页更新单册的正文位置，离开前会等待最后一次保存。启用完整 iCloud Drive／坚果云同步后，可交换精确 CFI、文字书签和轻小说文字笔记，排版设置仍各设备独立。文字阅读资料使用独立的版本化同步文件。书库中的节索引不能代替精确 CFI。它们仍不属于独立漫画图片笔记备份。
+文字位置、排版设置和文字书签保存在本机资料库中，纳入完整资料库备份。升级时会接续原阅读偏好中的 EPUB 资料。翻页更新单册的正文位置，离开前会等待最后一次保存。独立的漫画图片笔记备份不包含这些资料。
+
+- 各平台可用坚果云完整同步精确文字位置（CFI）、书签和轻小说文字笔记。Apple 设备间也可选 iCloud Drive。这两种方式用独立的阅读资料文件交换记录，各台设备可保留自己的排版。
+- 在 `1.0.4+62` 测试构建中，[漫笺账号](data-and-sync.md#漫笺账号)的进度同步只定位到章节。要同步文字位置、书签和文字笔记，请另选「同步书库与个人资料…」。
 
 书签和文字笔记发生并发修改时，各版本会保留在同步设置的「检查 EPUB 书签与文字笔记冲突…」中；删除与旧清单重放也按版本处理。原书暂不可读或文件版本不符时不会跳到同名文件。[范围、兼容和失败处理](data-and-sync.md#文字-epub-与轻小说笔记) · [当前集成状态](../project-status.md)
 
@@ -43,13 +46,13 @@
 
 弹注支持 EPUB 的 `epub:type="noteref"`／`footnote`、`doc-noteref`／`doc-footnote` 语义及多看常见结构，包含同章与跨 XHTML 的注释。样本中的重复注释 ID 会优先解析为注释容器，避免误选同名无关元素。注释资源仍受本书 manifest、会话来源和内容清理规则限制；弹层不导航章节、不写阅读进度。
 
-弹注和插图弹层可用关闭按钮、遮罩或 Escape 退出。插图页面在分页时限制可视高度、保留比例；正文中的小型注释图标不会被当成整页插图放大。复杂 CSS 与真实分栏效果仍以 Mac／iPad 验收为准。
+弹注和插图弹层可用关闭按钮、遮罩或 Escape 退出。插图页面在分页时限制可视高度、保留比例；正文中的小型注释图标不会被当成整页插图放大。复杂样式和分栏效果随系统排版引擎、屏幕宽度与原书结构而变化。
 
 ## 日语正文翻译与词句学习
 
 打开「文字与排版」，在底部开启「日语阅读辅助」，关闭面板后选择正文，点击「翻译 / 查词」或「加入生词本」。辅助开关只属于本次打开的书籍，默认关闭；开启、选字和打开查询窗口都不会自动请求翻译。
 
-EPUB 直接使用可选正文，不经过图片 OCR。普通翻译、DeepL 翻译和 AI 翻译复用漫画模块已有的服务、模型、提示词和 Keychain 密钥。当前默认服务的按钮优先显示，也可以明确选择其他服务执行单次翻译。AI 讲解提供读音、辞书形、词性、语法、语境和例句。现有设置和自定义提示词继续生效；在另一卷中修改设置后，下一次查询会读取最新配置。
+EPUB 直接使用可选正文，不经过图片 OCR。漫画与文字 EPUB 共用翻译配置。Apple 设备可按系统版本使用 Apple 翻译，Android 可下载 Google 本机翻译语言包。Windows 可配置 DeepL 或 AI 服务，其他平台也支持这两种在线方式。当前默认服务的按钮优先显示，也可以明确选择其他服务执行单次翻译。AI 讲解提供读音、辞书形、词性、语法、语境和例句。现有设置和自定义提示词继续生效；在另一卷中修改设置后，下一次查询会读取最新配置。
 
 基础翻译与共用生词本不依赖轻小说模块。开启轻小说模块后，查询结果还可通过「存为文字笔记」带入编辑器，查看和修改译文、讲解、标签后保存。取消保存保留查询结果；关闭未保存的查询不会自动收藏。
 
@@ -59,7 +62,7 @@ EPUB 直接使用可选正文，不经过图片 OCR。普通翻译、DeepL 翻�
 
 ## 本地、网盘与体积
 
-正文显示复用苹果系统的 WKWebView，排版脚本为随应用打包的 EPUB.js 0.3.93。没有打包 Chromium、额外中文字体或第二套 ZIP 解压库，也不从 CDN 下载阅读脚本。
+Mac、iPhone 和 iPad 用系统 WKWebView 显示正文，Windows 依赖 WebView2，Android 使用系统 WebView。排版脚本 EPUB.js 0.3.93 随应用提供，打开本地书籍无需另行下载脚本。
 
 书籍仍由漫笺现有随机访问数据源、ZIP 索引与缓存读取，按需提供章节、样式、图片和字体。文字文件首次识别时会读取前面的正文资源，直到遇到文字内容；不会为生成全书页码遍历正文。图片漫画的既有页面标识、指纹和批注路径保持兼容。
 
@@ -72,7 +75,7 @@ EPUB.js 主脚本的未压缩文件大小约 224 KB；这不是安装包增量�
 - 支持 EPUB 2／3 的可重排 XHTML 正文、书内 CSS、图片和支持的字体资源；支持标准 IDPF 字体混淆。
 - 固定版式的文字／复杂混排 EPUB 会给出明确提示，不自动转换为重排。纯图片漫画继续由图片阅读器处理。
 - 不支持 DRM、书内脚本、交互表单、远程嵌入资源、音视频和任意网页跳转。书内脚注／链接限于本书允许的资源。
-- 本阶段不含全文索引、朗读、整章／整书自动翻译和双语排版。所选正文的日语翻译与词句学习由共用阅读辅助提供，文字高亮与批注由可选轻小说模块提供。复杂竖排、公式和特殊 CSS 需要具体样书验收，不能视为完整排版兼容承诺。
+- 可手动开启[正文搜索](content-search.md)，逐步收录已打开的章节。阅读器不自动索引整本书，也不提供朗读、整章或整书自动翻译及双语排版。所选正文的日语翻译与词句学习由共用阅读辅助提供，文字高亮与批注由可选轻小说模块提供。复杂竖排、公式和特殊 CSS 需要具体样书验收，不能视为完整排版兼容承诺。
 - 「整理章节与资料」可修改书目。Mac 上可从「章节 → 编辑目录并另存 EPUB…」[按正文节和元素 ID 整理目录](metadata-and-chapters.md#手工建立与调整)，原书进度保持不变。漫画固定页码、页面 OCR、漫画外挂资料的前两页图片核验和漫画 Kindle 图片转换不应用于文字书。
 
 ## 实现入口
@@ -82,5 +85,5 @@ EPUB.js 主脚本的未压缩文件大小约 224 KB；这不是安装包增量�
 - [位置、设置和书签](../../apps/comicnotes/lib/features/reader/epub_reader_state.dart)
 - [轻小说模块与文字笔记](../../apps/comicnotes/lib/features/light_novel/)
 - [EPUB 日语阅读辅助](../../apps/comicnotes/lib/features/reader/epub_reader_study.dart)
-- [WKWebView 桥接](../../packages/comicnotes_editorial_native/darwin/Classes/ComicNotesEpubView.swift)
+- [Apple WKWebView](../../packages/comicnotes_editorial_native/darwin/Classes/ComicNotesEpubView.swift) · [Windows WebView2](../../packages/comicnotes_editorial_native/windows/epub_service.cpp) · [Android WebView](../../packages/comicnotes_editorial_native/android/src/main/java/com/manjian/editorial/AndroidEpubView.java)
 - [排版脚本与第三方许可](../../packages/comicnotes_editorial_native/assets/epub/)

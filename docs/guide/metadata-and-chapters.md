@@ -141,7 +141,7 @@
 
 本轮限制如下：
 
-- 仅 macOS 支持 CBZ 新副本。iPad 提供库内整理、OCR 和 JSON 系统分享，不提供 CBZ 写出。
+- 只有 Mac 可以把目录写入新的 CBZ、PDF 或 EPUB 文件。Windows、iPhone、iPad 和 Android 可以在书库内整理并用 OCR 核对文字。要生成新漫画文件，请在 Mac 上打开原件并核对目录。[平台功能对照](features.md#平台功能对照)
 - 仅支持小于 4 GiB 的普通 ZIP32 CBZ，以及 stored/deflate 压缩。ZIP64、加密、多磁盘、重复资源路径、符号链接或不受支持的归档结构会被拒绝。
 - ComicInfo 必须是有效 UTF-8 XML，最多 1 MiB；含 DTD、实体声明或自定义根命名空间的文件不进行写回。
 - 最多 4096 个章节。ComicInfo 的期号（Number）、系列分期（Volume）分别编辑。单行本卷号记录在书库与侧车里，单改卷号不会重写期号。还可写入译者、出版品牌、题材和标签。ComicInfo 的 Web 只接受单个链接。

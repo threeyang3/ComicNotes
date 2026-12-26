@@ -1346,6 +1346,9 @@ dialog.lightbox::backdrop { background: rgba(15, 23, 42, 0.78); backdrop-filter:
 [data-platform-compare].single-platform th:first-child { width: 46%; }
 @media (max-width: 600px) {
   .platform-matrix { padding: 18px 14px; }
+  .mcp-tabs { width: 100%; display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); }
+  .mcp-tabs button { min-height: 44px; padding-inline: 2px; }
+  .output-kv dd { overflow-wrap: anywhere; }
   .platform-picker { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); }
   .platform-picker button { padding-inline: 4px; min-height: 44px; }
   .eyebrow { flex-wrap: wrap; border-radius: 16px; gap: 3px 8px; }
