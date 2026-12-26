@@ -499,12 +499,12 @@ if (decodeGate && decodeBtn && decodePanel) {
     const isOpen = decodeBtn.getAttribute('aria-expanded') === 'true';
     if (isOpen) {
       decodeBtn.setAttribute('aria-expanded', 'false');
-      if (btnText) btnText.textContent = '展开测试版更新';
+      if (btnText) btnText.textContent = '展开本版更新';
       decodeGate.classList.remove('is-beaming', 'is-decoded');
       decodePanel.hidden = true;
     } else {
       decodeBtn.setAttribute('aria-expanded', 'true');
-      if (btnText) btnText.textContent = '收起测试版更新';
+      if (btnText) btnText.textContent = '收起本版更新';
       decodePanel.hidden = false;
       decodeGate.classList.remove('is-beaming', 'is-decoded');
       void decodeGate.offsetWidth;
