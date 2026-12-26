@@ -1,7 +1,7 @@
 <!doctype html>
-<html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="theme-color" content="#f6f5f0"><meta name="description" content="网盘账号、离线下载、iCloud Drive 与坚果云同步、资料文件夹、完整备份及笔记恢复。"><title>数据与同步 · 漫笺说明中心</title><link rel="icon" href="../assets/app-icon.png"><link rel="stylesheet" href="../styles.css"><script defer src="../site.js"></script></head>
-<body><a class="skip-link" href="#main">跳到正文</a><header class="site-header"><div class="container header-inner"><a class="brand" href="../index.html" aria-label="漫笺首页"><img src="../assets/app-icon.png" alt="" width="40" height="40"><span>漫笺 <small>MANJIAN 1.0</small></span></a><button class="nav-toggle" aria-expanded="false" aria-controls="site-nav" hidden>菜单</button><nav id="site-nav" class="site-nav" aria-label="主导航"><a href="../index.html#highlights">核心亮点</a><a href="../index.html#library">沉浸书库</a><a href="../index.html#reader">阅读与笔记</a><a href="../index.html#power">翻译与生态</a><a href="index.html">使用指南</a><a class="nav-cta" href="../index.html#downloads">下载 1.0.0 ↓</a></nav></div></header>
-<main class="container guide-layout" id="main"><aside class="guide-sidebar"><h2>漫笺说明中心</h2><nav aria-label="使用指南"><a href="index.html">说明目录</a><a href="getting-started.html">开始使用</a><a href="windows-desktop-preview.html">Windows 桌面说明</a><a href="android-tablet-testing.html">Android 手机与平板</a><a href="library-and-reading.html">书库与阅读</a><a href="media-library-and-cinematic-detail.html">媒体库与作品详情</a><a href="epub-reading.html">文字 EPUB 阅读</a><a href="light-novel-module.html">轻小说模块</a><a href="japanese-translation.html">日语阅读辅助</a><a href="content-search.html">正文搜索</a><a href="online-catalogs.html">在线书库</a><a href="notes-and-export.html">笔记与导出</a><a href="data-and-sync.html" aria-current="page">数据与同步</a><a href="metadata-and-chapters.html">聚合目录与卷册元数据</a><a href="manjian-agent.html">本机 MCP</a><a href="features.html">功能地图</a><a href="project-status.html">当前开发状态</a><a href="third-party-notices.html">第三方许可与来源</a><a href="faq.html">常见问题</a></nav><p class="sidebar-note">漫笺 1.0.0（1.0.0+58）<br>核对于 2026-12-08<br>macOS · Windows · Android</p></aside><article class="prose"><div class="breadcrumb">MANJIAN 1.0 / 使用指南</div><h1 id="数据网盘与同步">数据、网盘与同步</h1><nav class="guide-toc" aria-label="本页目录"><strong>本页内容</strong><ul><li><a href="#先分清四类资料">先分清四类资料</a></li><li><a href="#连接自己的网盘">连接自己的网盘</a></li><li><a href="#在线阅读与整册离线">在线阅读与整册离线</a></li><li><a href="#icloud-drive-同步">iCloud Drive 同步</a></li><li><a href="#坚果云同步">坚果云同步</a></li><li><a href="#同步范围与冲突">同步范围与冲突</a></li><li><a href="#资料文件夹">资料文件夹</a></li><li><a href="#备份保留可以恢复的一个时点">备份：保留可以恢复的一个时点</a></li></ul></nav>
+<html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="theme-color" content="#fafbfd"><meta name="description" content="漫笺账号、网盘离线下载、坚果云同步与 Apple 设备上的 iCloud Drive、资料文件夹、完整备份及笔记恢复。"><title>数据与同步 · 漫笺说明中心</title><link rel="icon" href="../assets/app-icon.png"><link rel="stylesheet" href="../styles.css"><script>(function(){try{var t=localStorage.getItem('manjian-theme');if(t==='dark'||t==='light')document.documentElement.setAttribute('data-theme',t);}catch(e){}})();</script><script defer src="../site.js"></script></head>
+<body><a class="skip-link" href="#main">跳到正文</a><header class="site-header"><div class="container header-inner"><a class="brand" href="../index.html" aria-label="漫笺首页"><img src="../assets/app-icon.png" alt="" width="34" height="34"><span>漫笺 <small>MANJIAN · 使用指南</small></span></a><button class="nav-toggle" aria-expanded="false" aria-controls="site-nav" hidden>菜单</button><nav id="site-nav" class="site-nav" aria-label="主导航"><a href="../index.html#highlights">核心亮点</a><a href="../index.html#library">沉浸书库</a><a href="../index.html#reader">阅读笔记</a><a href="../index.html#power">翻译与 MCP</a><a href="index.html">使用指南</a><button type="button" class="theme-toggle" id="theme-toggle" aria-label="切换浅色或深色暗房主题" title="切换浅色 / 暗房风格"><span class="theme-icon" aria-hidden="true">◐</span><span class="theme-label">暗房</span></button><a class="nav-cta" href="../index.html#downloads">下载漫笺 ↓</a></nav></div><div class="scroll-progress" aria-hidden="true"><span class="scroll-progress-bar"></span></div></header>
+<main class="container guide-layout" id="main"><aside class="guide-sidebar"><h2>漫笺说明中心</h2><nav aria-label="使用指南"><a href="index.html">说明目录</a><a href="getting-started.html">开始使用</a><a href="features.html">平台功能对照与功能地图</a><a href="ipad-private-testing.html">iPhone 与 iPad</a><a href="windows-desktop-preview.html">Windows 桌面说明</a><a href="android-tablet-testing.html">Android 手机与平板</a><a href="library-and-reading.html">书库与阅读</a><a href="media-library-and-cinematic-detail.html">媒体库与作品详情</a><a href="epub-reading.html">文字 EPUB 阅读</a><a href="light-novel-module.html">轻小说模块</a><a href="japanese-translation.html">日语阅读辅助</a><a href="content-search.html">正文搜索</a><a href="online-catalogs.html">在线书库</a><a href="notes-and-export.html">笔记与导出</a><a href="data-and-sync.html" aria-current="page">数据与同步</a><a href="metadata-and-chapters.html">聚合目录与卷册元数据</a><a href="manjian-agent.html">本机 MCP</a><a href="project-status.html">当前开发状态</a><a href="third-party-notices.html">第三方许可与来源</a><a href="faq.html">常见问题</a></nav><p class="sidebar-note">漫笺使用指南<br>Mac · Windows · iPhone · iPad · Android</p></aside><article class="prose"><div class="breadcrumb">MANJIAN / 使用指南</div><h1 id="数据网盘与同步">数据、网盘与同步</h1><nav class="guide-toc" aria-label="本页目录"><strong>本页内容</strong><ul><li><a href="#先分清四类资料">先分清四类资料</a></li><li><a href="#连接自己的网盘">连接自己的网盘</a></li><li><a href="#在线阅读与整册离线">在线阅读与整册离线</a></li><li><a href="#如何选择同步方式">如何选择同步方式</a></li><li><a href="#漫笺账号">漫笺账号</a></li><li><a href="#icloud-drive-同步">iCloud Drive 同步</a></li><li><a href="#坚果云同步">坚果云同步</a></li><li><a href="#同步范围与冲突">同步范围与冲突</a></li><li><a href="#资料文件夹">资料文件夹</a></li><li><a href="#备份保留可以恢复的一个时点">备份：保留可以恢复的一个时点</a></li></ul></nav>
 <p><a href="index.html">说明目录</a> · <a href="getting-started.html">快速上手</a> · <a href="notes-and-export.html">笔记与导出</a> · <a href="faq.html">常见问题</a></p>
 <p>漫笺把「书库里有这本漫画」「这个设备能打开文件」和「已经留下的阅读记录」分开保存。于是，移除本机下载可以腾出空间，书库与笔记仍然保留；更换设备后，也可以先看到自己的整理结果，再连接文件来源。</p>
 <p><img src="../assets/cloud-offline.svg" alt="网盘来源、整册下载与书库记录的关系示意"></p>
@@ -23,7 +23,7 @@
 <tr>
 <td>书库与阅读记录</td>
 <td>系列、卷册、版本、书架、备注、阅读位置</td>
-<td>保存在本机资料库；其中支持的记录可通过 iCloud Drive 或坚果云同步</td>
+<td>保存在本机资料库；其中支持的记录可通过漫笺账号、iCloud Drive 或坚果云同步</td>
 </tr>
 <tr>
 <td>笔记与持久图片</td>
@@ -32,14 +32,15 @@
 </tr>
 <tr>
 <td>登录信息与缓存</td>
-<td>网盘凭据、临时下载地址、封面小图、远程阅读缓存</td>
-<td>登录信息留在本机钥匙串；缓存可重建，不代替离线下载</td>
+<td>网盘凭据、漫笺会话、临时下载地址、封面小图、远程阅读缓存</td>
+<td>网盘凭据和漫笺会话令牌留在系统凭据库。缓存可重建</td>
 </tr>
 </tbody></table>
 </div>
 <p>漫画文件存在于网盘，并不意味着它已经进入漫笺书库。书目已经同步到另一台设备，也不意味着那台设备已经下载了整本漫画。</p>
 <h2 id="连接自己的网盘">连接自己的网盘</h2>
-<p>从「设置 → 账号 → 管理网盘账号…」打开对应标签页。连接成功后，从顶部工具栏打开「网盘来源」并选择账号，浏览目录、选择支持的漫画，再确认导入。</p>
+<p>在 <code>1.0.4+62</code> 同源测试构建中，从「设置 → 账号 → 管理网盘账号…」打开对应标签页。连接成功后，从工具栏打开「网盘来源」，手机可点底部「网盘」。选择账号和漫画，再确认导入。</p>
+<p>跨平台使用时，可优先选择坚果云、通用 WebDAV 或 OneDrive。Windows 和 Android 没有接入下表中的百度／115 网页快捷授权与夸克应用内网页登录。各端功能见<a href="features.html#%E5%B9%B3%E5%8F%B0%E5%8A%9F%E8%83%BD%E5%AF%B9%E7%85%A7">平台功能对照</a>。</p>
 <div class="table-wrap"><table>
 <thead>
 <tr>
@@ -65,7 +66,7 @@
 </tr>
 <tr>
 <td>百度网盘</td>
-<td>个人配置授权，或已启用的网页快捷授权</td>
+<td>Mac 个人配置授权，或已启用的网页快捷授权</td>
 <td>快捷授权取决于所用构建；本地文件上传还需要该授权方式具备相应写入能力</td>
 </tr>
 <tr>
@@ -76,11 +77,11 @@
 <tr>
 <td>夸克网盘</td>
 <td>应用内网页登录，会话保存到本机</td>
-<td>普通 Mac／iPad 工程默认提供入口，分发者可关闭；会话失效后在本设备重新登录</td>
+<td>Mac、iPhone 和 iPad 支持，分发者可关闭。会话失效后在本设备重新登录</td>
 </tr>
 </tbody></table>
 </div>
-<p><strong>百度／115 的快捷授权目前有构建条件。</strong> 主线中的普通构建、启用快捷授权的本机 Debug 构建，以及隔离网盘试用版具有不同入口。不要因为仓库里存在某个提供方，就认为任意测试包都能免配置连接。快捷授权经 OpenList 的授权服务完成，登录仍在网盘官方页面进行；不需要在本机部署 OpenList。服务能否用于面向公众的发行，属于单独的分发确认范围。<a href="https://github.com/threeyang3/ComicNotes/blob/main/docs/validation/cloud-auth-ipad.md">授权流程与验收范围</a></p>
+<p><strong>百度／115 的快捷授权取决于安装包。</strong> 在 Mac、iPhone 和 iPad 上，请先检查账号面板是否提供对应入口。快捷授权经 OpenList 的授权服务完成，登录仍在网盘官方页面进行；不需要在本机部署 OpenList。服务能否用于面向公众的发行，属于单独的分发确认范围。<a href="https://github.com/threeyang3/ComicNotes/blob/main/docs/validation/cloud-auth-ipad.md">授权流程与验收范围</a></p>
 <p>坚果云、通用 WebDAV、OneDrive 的连接与读取已具备实现，真实账号联调记录仍有限。遇到连接或读取问题时，请保留具体错误与格式信息反馈，不必通过反复删除书库来重试。</p>
 <h3 id="重新授权继续使用原来的书目">重新授权，继续使用原来的书目</h3>
 <p>来源过期时，在原连接上更新授权。漫笺会核对账号身份；确认是同一来源后，可以沿用原书目、进度和笔记。另一个账号应当添加为独立连接，避免把同名文件当成原来的版本。</p>
@@ -93,7 +94,7 @@
 <li>在「文件 → 已下载」打开「下载队列」，核对顺序，开始或继续队列。</li>
 <li>等任务完成，再从「文件 → 已下载」打开验证。</li>
 </ol>
-<p>队列支持调序、停止后续任务、取消当前项与重试。重启后保留顺序和来源，等待你点击「继续队列」再传输。当前一次处理一项；iPad 试用版下载时需保持前台。</p>
+<p>队列支持调序、停止后续任务、取消当前项与重试。重启后保留顺序和来源，等待你点击「继续队列」再传输。当前一次处理一项。手机和平板下载时，建议将漫笺保持在前台，避免系统暂停传输。</p>
 <p>恢复网络或在原账号上完成重新授权后，队列会为可处理的网络失败显示「重试网络任务（数量）」。点击后一次重新排队，仍使用每项原来选定的来源；阅读时继续让阅读优先。已取消、内容校验失败、版本变化、磁盘或目录异常的任务仍需逐项处理。按钮不会选择另一个账号来代替失联来源，保存队列失败也不会先开始传输。</p>
 <p><strong>断点接续有明确条件。</strong> 分段来源必须提供本次打开时核对的强文件版本，并保证后续读取固定到该版本。网络离线、超时或正常关闭应用时，可以保留已落盘且有检查点的部分；继续前会重新核对来源、原账号及授权代次、文件版本、文档和页表身份，并读取本机片段校验。通过后从检查点继续，未落盘的尾部重新读取。重新授权、断开连接、文件版本变化、片段损坏或检查点失效时，不复用旧片段。下载完成后仍执行完整校验，才登记为可读副本。</p>
 <p>OneDrive、WebDAV、坚果云等分段路径是否能够接续，取决于该文件实际提供的版本证据。当前百度、夸克、115 使用的整文件下载路径没有这套版本绑定的接续能力，重试仍从头开始。明确取消或移除队列任务会清理未完成片段；「停止后续任务」仍让当前项完成后再停。</p>
@@ -131,9 +132,112 @@
 </tbody></table>
 </div>
 <p>空间占用可在「设置 → 数据 → 文件与存储 → 空间占用与缓存」查看。要恢复原来的阅读出处，优先给已有条目重新关联可核对的原文件，或使用来源修复流程。</p>
+<h2 id="如何选择同步方式">如何选择同步方式</h2>
+<p>在同源测试构建中，Mac、Windows、iPhone、iPad 和 Android 都可用漫笺账号或坚果云同步。若希望在 Windows 或 Android 上一并看到笔记图片，请选坚果云。只用 Apple 设备时，也可选 iCloud Drive。</p>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th>比较项</th>
+<th>漫笺账号</th>
+<th>坚果云</th>
+<th>iCloud Drive</th>
+</tr>
+</thead>
+<tbody><tr>
+<td>存放位置</td>
+<td>漫笺的 Cloudflare 账号服务</td>
+<td>你的坚果云同步目录</td>
+<td>你的 iCloud Drive 文件夹</td>
+</tr>
+<tr>
+<td>使用条件</td>
+<td>各端安装支持该功能的版本并登录同一账号</td>
+<td>各端连接同一账号并选择同一目录</td>
+<td>Mac、iPhone 或 iPad 分别授权同一文件夹</td>
+</tr>
+<tr>
+<td>书库、进度、文字笔记、评分和阅读时长</td>
+<td>支持</td>
+<td>支持</td>
+<td>支持</td>
+</tr>
+<tr>
+<td>阅读与外观偏好</td>
+<td>支持部分设置</td>
+<td>主要保留在本机</td>
+<td>主要保留在本机</td>
+</tr>
+<tr>
+<td>日语生词、人工识别与翻译纠正、章节目录、系列网页书签</td>
+<td>支持</td>
+<td>支持</td>
+<td>支持</td>
+</tr>
+<tr>
+<td>自定义封面、可验证的网盘来源引用</td>
+<td>支持，封面单独计量</td>
+<td>支持</td>
+<td>支持</td>
+</tr>
+<tr>
+<td>笔记图片</td>
+<td>只传页码和选区等参数</td>
+<td>支持图片</td>
+<td>支持图片</td>
+</tr>
+<tr>
+<td>隐私空间隐藏状态</td>
+<td>不同步</td>
+<td>支持</td>
+<td>支持</td>
+</tr>
+<tr>
+<td>容量</td>
+<td>资料压缩后 3 MiB，封面共 24 MiB，进度另计</td>
+<td>受网盘空间、流量和应用限制</td>
+<td>受 iCloud 空间和应用限制</td>
+</tr>
+</tbody></table>
+</div>
+<p>只想接续阅读时，可以仅开启漫笺账号的进度同步。经常保存截图或需要同步隐私空间时，优先选择文件夹同步。坚果云与 iCloud Drive 在同一设备上只能启用一个。漫笺账号开关独立，若同时开启，重叠资料可能在多个存储位置间传播。三种方式均不复制漫画原件，重要资料请另做备份。</p>
+<h2 id="漫笺账号">漫笺账号</h2>
+<p>漫笺账号已支持邮箱验证，注册仍需一次性邀请码。未登录也可以使用本地书库。漫笺账号与网盘、Bangumi 及隐私空间的 PIN 相互独立。</p>
+<ol>
+<li>打开「设置 → 数据 → 同步与迁移 → 管理漫笺账号…」，选择「注册新账号」。填入邀请码、用户名和密码。用户名不区分大小写，密码为 12 至 128 个字符。请用密码管理器保存。可以选择「使用邮箱注册」，输入邮箱地址并验证，也可以稍后再绑定邮箱。</li>
+<li>在第一台设备点「立即同步」。在第二台设备导入同一版本的书，使用相同的账号登录，再点「立即同步」。默认手动同步，单独登录不会上传进度。</li>
+<li>想自动接续时，在每台需要的设备打开「自动同步阅读进度」。前台阅读时会合并短时间内的多次翻页，约 20 秒后同步。有待发送的进度时，关闭阅读器会提前尝试同步。空闲时每 10 分钟检查更新。切到后台后暂停自动检查，重新回到前台时补查。自动同步已启用的设备在启动时离线或遇到临时网络故障，会在前台逐步延长重试间隔。会话过期需要重新登录。</li>
+</ol>
+<p>登录后打开「账号安全与登录设备」，可以查看各次登录的平台、登录时间和到期时间。旧版本的登录可能显示为「未知设备」。如果看到陌生记录，选中对应记录的「退出此设备…」并确认。该会话将无法继续同步，本地书库和阅读记录仍会保留。</p>
+<p><strong>邮箱绑定与密码找回</strong></p>
+<ul>
+<li><strong>绑定或更换邮箱</strong>：登录后打开「账号安全与登录设备」，输入当前密码和新邮箱收到的验证码。完成后，其他设备会退出登录。</li>
+<li><strong>邮箱登录</strong>：绑定后可以用邮箱和密码登录，也可以选择「验证码登录」。验证码由 Brevo 发送，10 分钟内有效，同一邮箱每 60 秒可请求一次。</li>
+<li><strong>忘记密码</strong>：选择「忘记密码？」，用已绑定的邮箱接收验证码并重设密码。重设后，所有设备都需要重新登录。未绑定邮箱的账号无法通过邮件找回密码。</li>
+</ul>
+<p>Cloudflare 上的账号服务保存用户名、密码的加盐校验值、会话摘要、平台类型及登录失败计数等必要记录。验证成功后会保存绑定的邮箱，发码时 Brevo 会收到收件地址和含验证码的邮件内容。设备只在系统凭据库中保存会话令牌、自动同步选择及用于判断偏好变化的摘要。会话最长有效 30 天。「退出本机登录」仅影响本机。删除账号需要重新输入密码，会删除服务中的账号、绑定信息、进度、书库与个人资料并撤销全部会话，设备里的书库和进度会保留。</p>
+<p>每条云端进度仅含该账号下的版本标识、页码、读完状态和更新时间。<strong>进度同步不上传书名、路径、原件、封面、笔记、图片附件或网盘凭据。</strong> 按整份文件或归档内容指纹匹配同一版的 CBZ、PDF、EPUB 和 MOBI。没有可靠指纹、重复版本、在线目录及本机私密作品会跳过。将作品移入隐私空间可停止这台设备后续同步，之前上传的进度仍会保留。隐私设置须在各设备分别确认。</p>
+<p>以较新的进度为准，重读时可以回到较早的页码。每个账号最多保留 20,000 条。账号之间的云端记录独立，同一台设备的本机书库仍然共用，切换账号后请先确认这份书库是否适合与新账号同步。文字 EPUB 的账号进度只定位到章节。如果另一台设备更新了章节，本机打开时从更新后的章节开始。同一章节内仍可沿用本机保存的精确位置。</p>
+<h3 id="同步书库与个人资料">同步书库与个人资料</h3>
+<p>在「管理漫笺账号…」中选「同步书库与个人资料…」。首次确认会把本机资料和偏好上传到当前账号。另一台设备登录后也要执行一次，选「合并并采用云端偏好」。要用本机的设置更新云端，可切换到「合并并上传本机偏好」。两种选择都会双向合并书库。</p>
+<p>这次更新扩大了资料同步范围。原来只同意同步较少资料的设备，需要重新确认。请先将各端更新到支持新版资料的构建，旧版无法读取新版书库。想让资料自动更新，请在每台设备的这个页面分别打开「自动同步书库与个人资料」。该开关默认关闭，与「自动同步阅读进度」相互独立。只登录或点击「立即同步」不会启用它。退出登录后需重新开启。</p>
+<p>开启时立即合并。应用在前台时，书库、笔记、评分等变更通常在约 2 分钟后合并，空闲时约每 15 分钟检查一次。切到后台会暂停，回到前台后补查。需要马上换设备时，可在两端依次手动合并。自动同步会比较上次成功同步的偏好，本机修改过就上传整组偏好，否则采用云端偏好。两端都改过时，后上传的一组可能覆盖先前的选择。</p>
+<p>第一次合并或重新登录后，漫笺会完整核对书库。新设备首次接收大量书目时，漫笺可以在后台分批写入。已有大书库批量修改书名、卷名或书架后，漫笺也会在后台核对双方的改动，只写回有变化的记录。合并期间可以继续浏览书架，完成后书架会刷新。请保持应用在前台。如果中途修改书库或切换隐私空间导致合并中止，待操作完成后可重新同步。</p>
+<p>之后只改笔记或进度时，可以复用上次核对过的书目。账号服务支持增量传输时，双方无变化只需核对书库版本，少量改动通常只传差异。遇到书目、隐私范围或来源变化时会重新核对。旧服务仍传输整份快照，封面始终单独核对。</p>
+<ul>
+<li>同步书名、书架、欲读、阅读历史和时长、评分、短评、纯文字笔记与标签、备注，以及文字 EPUB 的阅读位置、书签和文字笔记。阅读偏好包括默认设置和单部作品设置，个性化设置包括主题、书库布局与封面显示方式。</li>
+<li>在线收藏与历史只同步能用安全标识匹配的条目。包子漫画和拷贝漫画的国内、海外站点分别保存收藏、取消收藏、页码和分屏位置。新设备从站点和章节标识恢复阅读。在线目录独有的书目、章节临时地址、书源脚本和原件不传输。</li>
+<li>同步章节目录、系列网页书签、日语生词、人工识别和翻译纠正。只传能绑定到相应版本的纠正，不传机器识别及翻译缓存。网页书签会记录网址，请勿收藏含私密信息的链接。</li>
+<li>可同步百度网盘、OneDrive、坚果云和 WebDAV 支持的账号配置，包括显示名、账号标识、服务地址或授权配置标识。支持的百度、OneDrive、115 和夸克文件引用包含稳定文件标识。不会传输登录凭据，新设备仍需授权并核对来源。</li>
+<li><strong>笔记图片留在本机。</strong> 漫笺账号只传原页标识、页码、选区坐标、文字和标签等。另一台设备需能打开同版文件，才可能重新裁取图片。双页摘录、缺少对应原页等情况可能无法还原。移除本地副本或删除书库记录前，请在笔记页导出并确认图片可打开。要同步图片本身，可用下方的文件夹同步。</li>
+<li><strong>自定义封面单独同步。</strong> 单张最多 1 MiB，每个账号最多 512 张、共 24 MiB。同一账号内按内容去重，每轮最多传输 40 张，大批量时可再次同步。移除或更换封面并同步后，未被引用的云端封面可回收。书库合并成功时会先记录偏好。封面超限或传输中断后，请保留本机封面。下次同步只补传缺少的封面，期间修改的偏好仍按本机新选择参与自动同步。同步面板会显示本次登录后最近合并的资料与封面用量。</li>
+<li>同一版本在两台设备分别导入时，漫笺会核对格式、完整内容指纹、总页数和可用的原页信息。匹配到多份副本时，先保留原关联。旧笔记若已带本机截图，遇到页码关联冲突时请保留截图并核对原页。</li>
+<li>永久删除公开笔记可以传到其他设备。私密状态下删除的笔记不会通过漫笺账号发送删除记录。早期版本有些删除记录缺少书目归属，漫笺会保留本机笔记并暂停该条笔记的账号同步。请先更新各端，再开启书库同步。</li>
+<li>私密作品不上传。改为私密不会清除已上传的资料，与云端书目重叠时会暂停合并。书架名称和手写文字可能包含个人信息，请先检查内容和登录账号。云端保存压缩资料，未提供端到端加密。</li>
+<li>每个账号保存一份最新资料，压缩后最多 3 MiB，解压后最多 16 MiB。各账号上限共享全站可用空间，并非预留容量。超限时请使用文件夹同步。若其他设备已更新云端，本次提交不会覆盖新版，已合并到本机的内容可能保留，请核对后重新同步。删除同步书目可能移除另一端仅从云端恢复的条目，原件仍保留。</li>
+</ul>
 <h2 id="icloud-drive-同步">iCloud Drive 同步</h2>
 <ol>
-<li>在 Mac 与 iPad 的 iCloud Drive 中准备同一个专用文件夹。</li>
+<li>在需要同步的 Mac、iPhone 或 iPad 上，确认能访问 iCloud Drive 中同一个专用文件夹。</li>
 <li>分别打开「设置 → 数据 → 同步与迁移 → 管理 iCloud Drive 同步…」，点击「选择 iCloud Drive 文件夹…」并授权该文件夹。若当前启用了坚果云同步，先完成当前同步并停用，再选择 iCloud Drive。</li>
 <li>点击「立即同步」，核对最后成功时间，再到另一台设备打开作品或检查笔记。等待 iCloud Drive 下载同步文件时，稍后重试。</li>
 </ol>
@@ -142,6 +246,7 @@
 <p>在各设备连接同一坚果云账号，进入「设置 → 数据 → 同步与迁移 → 管理坚果云同步…」，选择同一个可写目录。漫笺在其中使用 <code>Manjian Sync</code> 子目录。同步启用且连接就绪时，设置页还会直接显示「立刻同步」，不必再次打开管理面板；同步进行中时该入口暂时不可用。新设备同步到来源记录后，仍需在本机授权对应网盘。</p>
 <p>如果设备都已升级，请先让各设备在兼容模式下上传完本机改动，再逐台点「迁移到增量同步」。漫笺使用当前账号和目录，读取兼容资料并发布首份增量基准，完成后才切换。迁移期间原目录保留。切换完成的设备之间继续互通，仍使用兼容模式的设备只同步原目录。首次建立基准会有整份清单的传输，之后的小改动通常只传差异，本机重启后也可复用已缓存的基准。</p>
 <h2 id="同步范围与冲突">同步范围与冲突</h2>
+<p>下表适用于坚果云和 iCloud Drive 文件夹同步。</p>
 <div class="table-wrap"><table>
 <thead>
 <tr>
@@ -225,17 +330,17 @@
 <p>点批注使用扩展后的笔记格式。共用同一同步目录的设备需要先更新到支持点批注的构建。<a href="notes-and-export.html#4-%E6%8C%89%E7%94%A8%E9%80%94%E6%8A%8A%E7%AC%94%E8%AE%B0%E5%B8%A6%E5%88%B0%E5%88%AB%E5%A4%84">点批注兼容范围</a></p>
 <h3 id="夸克的跨设备接续">夸克的跨设备接续</h3>
 <p>两台设备分别登录同一夸克账号，再通过坚果云接续书库和阅读资料。部分来源还需要在原设备设置六位「连接密码」，供接收设备认领同一来源；它不是夸克账号密码，Cookie 也不会被复制到另一台设备。</p>
-<p>同名账号或文件不构成身份依据。核验不一致时，保持原记录并重新确认连接。iPad 的真实网盘登录与跨设备同步仍有待真机验收。<a href="https://github.com/threeyang3/ComicNotes/blob/main/docs/quark-cross-device.md">夸克接续说明</a></p>
+<p>同名账号或文件不构成身份依据。核验不一致时，保持原记录并重新确认连接。iPhone 和 iPad 的真实网盘登录与跨设备同步仍有待真机验收。<a href="https://github.com/threeyang3/ComicNotes/blob/main/docs/quark-cross-device.md">夸克接续说明</a></p>
 <h2 id="资料文件夹">资料文件夹</h2>
-<p>在 Mac 或 iPad 打开「设置 → 数据 → 文件与存储 → 管理资料文件夹…」。</p>
+<p>在 Mac、Windows、iPhone 或 iPad 打开「设置 → 数据 → 文件与存储 → 管理资料文件夹…」。Android 使用应用内目录，想在外部查看笔记可<a href="notes-and-export.html">导出 Markdown 与原图</a>。</p>
 <ul>
-<li>选择复制导入的漫画保存在本机的 <code>documents/</code>，新下载默认保存在 <code>offline/</code>。iPad 选择「直接读取原文件」时，漫画留在「文件」中的原位置。访问授权只保存在当前 iPad。</li>
+<li>选择复制导入的漫画保存在本机的 <code>documents/</code>，新下载默认保存在 <code>offline/</code>。iPhone 和 iPad 选择「直接读取原文件」时，漫画留在「文件」中的原位置。访问授权只保存在当前设备。</li>
 <li>可为新下载选择其他文件夹。更换位置或恢复默认后，已有下载继续使用原先的目录和授权。外接存储不可用时，可连接原存储或重新选择原文件夹。完整资料库备份包含默认目录中的下载。自选目录中的文件留在所选位置。</li>
 <li>每条笔记持续保存为标准 Markdown，原始 PNG 保存在同一笔记目录的 <code>assets/</code>。漫笺会保留检测到的外部 Markdown 编辑和已删除笔记的现有便携文件。外部编辑留在 Markdown 文件里。</li>
 <li>本机可读资料位于应用资料目录下的 <code>portable-library/</code>。启用 iCloud Drive 后，所选目录也会写入 <code>阅读/</code>、<code>书库/</code>、<code>漫笺笔记/</code>。阅读和书库按设备分别写入 JSON。可以选择 Obsidian 的库文件夹作为本机笔记的保存位置。</li>
 <li>书库 JSON 也保留只有书目信息的卷册。已脱离卷册的旧阅读进度仍保留文档标识、页码和更新时间。</li>
 </ul>
-<p>可读文件由漫笺的数据库与同步记录生成。各设备的系统钥匙串保存账号登录凭据。</p>
+<p>可读文件由漫笺的数据库与同步记录生成。账号登录凭据保存在各设备的系统凭据库中。</p>
 <h2 id="备份保留可以恢复的一个时点">备份：保留可以恢复的一个时点</h2>
 <p>同步会传播编辑，也可能传播你明确执行的删除。备份则保留某个时点的副本；这两种用途需要同时考虑。</p>
 <p><img src="../assets/data-portability.svg" alt="完整资料库备份与便携笔记的关系示意"></p>
@@ -251,7 +356,7 @@
 <tbody><tr>
 <td>完整资料库备份</td>
 <td>更新前留存、在原设备恢复</td>
-<td>数据库、受管漫画、默认目录中的离线副本、持久笔记图片、选定封面，以及已列入备份的设置；同机、同资料路径恢复</td>
+<td>数据库、受管漫画、默认目录中的离线副本、持久笔记图片、选定封面、在线漫画记录和部分设置。限同机、同资料路径恢复</td>
 </tr>
 <tr>
 <td>独立笔记备份</td>
@@ -265,9 +370,10 @@
 </tr>
 </tbody></table>
 </div>
-<p>完整资料库备份入口在「设置 → 数据 → 备份与恢复」。备份通过 SQLite 的备份接口保存已提交数据，并生成文件校验清单；恢复先校验和暂存，下次启动前替换资料目录，同时保留恢复前的旧目录。</p>
-<p><strong>当前完整备份有明确范围。</strong> 主线完整备份 V3 已纳入坚果云同步配置 <code>nutstore-sync.json</code>（包含设备标识）和自动化启用标记 <code>agent-enabled</code>。默认离线目录中的完整漫画仍纳入备份，<code>offline/staging/</code> 中的未完成片段与检查点排除。钥匙串密码／Token、外部原文件、系统文件授权和可重建缓存由各设备保留。iPad 直接读取的漫画在备份里只有书库记录，在另一台设备恢复后可重新选择同一版本的原文件。旧版 V1/V2 备份可能缺少前述两项设置。<a href="https://github.com/threeyang3/ComicNotes/blob/main/docs/release/DATA-SAFETY.md">发行数据保护说明</a></p>
-<p>独立笔记备份在笔记工作区的「笔记管理」中。恢复时，相同内容跳过；遇到冲突会报告并保留当前内容，不用同名作品自动替换来源绑定。详细操作见<a href="notes-and-export.html">笔记与导出</a>。</p>
+<p>完整资料库备份入口在「设置 → 数据 → 备份与恢复」。备份保存数据库已提交的数据，并生成文件校验清单。恢复时先校验和暂存，下次启动时替换资料目录，再读取偏好和缓存限额。恢复前的资料保留在原资料目录同级、名称以 <code>Manjian-before-restore-</code> 开头的文件夹里。</p>
+<p><strong>在线漫画。</strong> 本次改进后，已有在线漫画库的设备创建 V5 或 V6 备份，保存可识别的阅读历史、分屏进度、收藏及取消收藏记录、日漫标记和下载章节关联。章节、封面等链接、书源脚本和书源设置均排除。书源用网址、带签名的链接等作为作品或章节标识时，对应记录也会跳过。恢复后请重新导入自定义书源。V1 至 V4 备份没有在线漫画记录，用这些备份恢复时，现有在线漫画记录只保留在上述恢复前副本中。</p>
+<p><strong>设置和文件。</strong> 从 V3 开始，备份包含坚果云同步配置 <code>nutstore-sync.json</code>（含设备标识）和自动化启用标记 <code>agent-enabled</code>。V4、V6 还包含隐私空间设置。默认离线目录中的完整漫画纳入备份，<code>offline/staging/</code> 中的未完成片段与检查点排除。系统凭据库中的密码和令牌、外部原文件、系统文件授权和可重建缓存不随备份恢复。直接读取的外部漫画只备份书库记录，需要时可重新选择同一版本的原文件。<a href="https://github.com/threeyang3/ComicNotes/blob/main/docs/release/DATA-SAFETY.md">发行数据保护说明</a></p>
+<p>独立笔记备份在笔记工作区的「笔记管理」中。恢复时，相同内容会跳过，内容不同或已在目标库永久删除的笔记会列为冲突，保留当前内容或删除决定。其他笔记仍可恢复，同名作品不会自动替换来源绑定。详细操作见<a href="notes-and-export.html">笔记与导出</a>。</p>
 <h3 id="升级与迁移的实际边界">升级与迁移的实际边界</h3>
 <p>覆盖更新使用原应用身份和资料路径，个人数据独立于 <code>.app</code>。同步格式、备份格式与数据库结构分别演进；升级后的数据库不保证可由旧程序打开。要降级，应使用升级前备份，并按对应版本的同步规则恢复。</p>
 <p>把笔记带到新设备，优先使用独立笔记备份；把整个日常书库迁往另一台 Mac，当前的整库恢复入口不是通用跨机迁移工具。需要完整迁移时，应先确认原文件、网盘登录和权限的接续方式，再按维护者给出的路径处理。</p>
@@ -281,4 +387,4 @@
 <li><a href="https://github.com/threeyang3/ComicNotes/blob/main/apps/comicnotes/lib/features/backup/library_backup.dart">完整备份实现及白名单</a>、<a href="https://github.com/threeyang3/ComicNotes/blob/main/apps/comicnotes/lib/features/notes/note_backup.dart">独立笔记备份</a></li>
 </ul>
 <div class="guide-end"><a href="index.html">← 返回说明中心</a><a href="../index.html">返回漫笺首页 ↗</a></div></article></main>
-<footer class="site-footer"><div class="container footer-meta"><span>漫笺 1.0.0 · 阅读漫画，留下自己的注脚。</span><span>macOS Universal · Windows x64 · Android arm64 · 资料库操作前建议先备份</span></div></footer></body></html>
+<footer class="site-footer"><div class="container footer-meta"><span>漫笺 · 阅读漫画，留下自己的注脚。</span><span>macOS · Windows · iOS · iPadOS · Android · 资料库操作前建议先备份</span></div></footer></body></html>

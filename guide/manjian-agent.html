@@ -1,9 +1,10 @@
 <!doctype html>
-<html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="theme-color" content="#f6f5f0"><meta name="description" content="让 Codex 连接漫笺，查询书库和笔记，预览导入，整理卷册与目录。"><title>本机 MCP · 漫笺说明中心</title><link rel="icon" href="../assets/app-icon.png"><link rel="stylesheet" href="../styles.css"><script defer src="../site.js"></script></head>
-<body><a class="skip-link" href="#main">跳到正文</a><header class="site-header"><div class="container header-inner"><a class="brand" href="../index.html" aria-label="漫笺首页"><img src="../assets/app-icon.png" alt="" width="40" height="40"><span>漫笺 <small>MANJIAN 1.0</small></span></a><button class="nav-toggle" aria-expanded="false" aria-controls="site-nav" hidden>菜单</button><nav id="site-nav" class="site-nav" aria-label="主导航"><a href="../index.html#highlights">核心亮点</a><a href="../index.html#library">沉浸书库</a><a href="../index.html#reader">阅读与笔记</a><a href="../index.html#power">翻译与生态</a><a href="index.html">使用指南</a><a class="nav-cta" href="../index.html#downloads">下载 1.0.0 ↓</a></nav></div></header>
-<main class="container guide-layout" id="main"><aside class="guide-sidebar"><h2>漫笺说明中心</h2><nav aria-label="使用指南"><a href="index.html">说明目录</a><a href="getting-started.html">开始使用</a><a href="windows-desktop-preview.html">Windows 桌面说明</a><a href="android-tablet-testing.html">Android 手机与平板</a><a href="library-and-reading.html">书库与阅读</a><a href="media-library-and-cinematic-detail.html">媒体库与作品详情</a><a href="epub-reading.html">文字 EPUB 阅读</a><a href="light-novel-module.html">轻小说模块</a><a href="japanese-translation.html">日语阅读辅助</a><a href="content-search.html">正文搜索</a><a href="online-catalogs.html">在线书库</a><a href="notes-and-export.html">笔记与导出</a><a href="data-and-sync.html">数据与同步</a><a href="metadata-and-chapters.html">聚合目录与卷册元数据</a><a href="manjian-agent.html" aria-current="page">本机 MCP</a><a href="features.html">功能地图</a><a href="project-status.html">当前开发状态</a><a href="third-party-notices.html">第三方许可与来源</a><a href="faq.html">常见问题</a></nav><p class="sidebar-note">漫笺 1.0.0（1.0.0+58）<br>核对于 2026-12-08<br>macOS · Windows · Android</p></aside><article class="prose"><div class="breadcrumb">MANJIAN 1.0 / 使用指南</div><h1 id="用-mcp-操作漫笺">用 MCP 操作漫笺</h1><nav class="guide-toc" aria-label="本页目录"><strong>本页内容</strong><ul><li><a href="#可用工具">可用工具</a></li><li><a href="#直接操作本机文件">直接操作本机文件</a></li><li><a href="#在-codex-中启用">在 Codex 中启用</a></li><li><a href="#从百度网盘导入指定漫画">从百度网盘导入指定漫画</a></li><li><a href="#接口与参数">接口与参数</a></li></ul></nav>
+<html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="theme-color" content="#fafbfd"><meta name="description" content="在 Mac 或 Windows 上让 Codex 连接漫笺，查询书库和笔记，预览导入，整理卷册与目录。"><title>本机 MCP · 漫笺说明中心</title><link rel="icon" href="../assets/app-icon.png"><link rel="stylesheet" href="../styles.css"><script>(function(){try{var t=localStorage.getItem('manjian-theme');if(t==='dark'||t==='light')document.documentElement.setAttribute('data-theme',t);}catch(e){}})();</script><script defer src="../site.js"></script></head>
+<body><a class="skip-link" href="#main">跳到正文</a><header class="site-header"><div class="container header-inner"><a class="brand" href="../index.html" aria-label="漫笺首页"><img src="../assets/app-icon.png" alt="" width="34" height="34"><span>漫笺 <small>MANJIAN · 使用指南</small></span></a><button class="nav-toggle" aria-expanded="false" aria-controls="site-nav" hidden>菜单</button><nav id="site-nav" class="site-nav" aria-label="主导航"><a href="../index.html#highlights">核心亮点</a><a href="../index.html#library">沉浸书库</a><a href="../index.html#reader">阅读笔记</a><a href="../index.html#power">翻译与 MCP</a><a href="index.html">使用指南</a><button type="button" class="theme-toggle" id="theme-toggle" aria-label="切换浅色或深色暗房主题" title="切换浅色 / 暗房风格"><span class="theme-icon" aria-hidden="true">◐</span><span class="theme-label">暗房</span></button><a class="nav-cta" href="../index.html#downloads">下载漫笺 ↓</a></nav></div><div class="scroll-progress" aria-hidden="true"><span class="scroll-progress-bar"></span></div></header>
+<main class="container guide-layout" id="main"><aside class="guide-sidebar"><h2>漫笺说明中心</h2><nav aria-label="使用指南"><a href="index.html">说明目录</a><a href="getting-started.html">开始使用</a><a href="features.html">平台功能对照与功能地图</a><a href="ipad-private-testing.html">iPhone 与 iPad</a><a href="windows-desktop-preview.html">Windows 桌面说明</a><a href="android-tablet-testing.html">Android 手机与平板</a><a href="library-and-reading.html">书库与阅读</a><a href="media-library-and-cinematic-detail.html">媒体库与作品详情</a><a href="epub-reading.html">文字 EPUB 阅读</a><a href="light-novel-module.html">轻小说模块</a><a href="japanese-translation.html">日语阅读辅助</a><a href="content-search.html">正文搜索</a><a href="online-catalogs.html">在线书库</a><a href="notes-and-export.html">笔记与导出</a><a href="data-and-sync.html">数据与同步</a><a href="metadata-and-chapters.html">聚合目录与卷册元数据</a><a href="manjian-agent.html" aria-current="page">本机 MCP</a><a href="project-status.html">当前开发状态</a><a href="third-party-notices.html">第三方许可与来源</a><a href="faq.html">常见问题</a></nav><p class="sidebar-note">漫笺使用指南<br>Mac · Windows · iPhone · iPad · Android</p></aside><article class="prose"><div class="breadcrumb">MANJIAN / 使用指南</div><h1 id="用-mcp-操作漫笺">用 MCP 操作漫笺</h1><nav class="guide-toc" aria-label="本页目录"><strong>本页内容</strong><ul><li><a href="#可用工具">可用工具</a></li><li><a href="#直接操作本机文件">直接操作本机文件</a></li><li><a href="#在-codex-中启用">在 Codex 中启用</a></li><li><a href="#从百度网盘导入指定漫画">从百度网盘导入指定漫画</a></li><li><a href="#接口与参数">接口与参数</a></li></ul></nav>
 <p><a href="index.html">说明目录</a> · <a href="library-and-reading.html">书库与阅读</a> · <a href="metadata-and-chapters.html">聚合目录与卷册元数据</a></p>
-<p>在 Mac 上启用漫笺的本机 MCP，可以让 Codex 查询作品、卷册、文件版本、阅读位置和笔记，或按你的指令导入漫画、更新笔记、核对卷册资料。账号授权、文件选择和恢复书库等操作可用 <code>open_workflow</code> 打开漫笺窗口继续。</p>
+<p>Mac 和 Windows 均可启用漫笺的本机 MCP，让 Codex 查询作品、卷册、文件版本、阅读位置和笔记，或按你的指令导入漫画、更新笔记、核对卷册资料。账号授权、文件选择和恢复书库等操作可用 <code>open_workflow</code> 打开漫笺窗口继续。</p>
+<p>本文按 <code>1.0.4+62</code> 桌面本地构建及配套适配器说明。公开版请核对「设置 → 关于」和 <code>get_library_info</code> 返回的接口版本。iPhone、iPad 和 Android 不提供本机 Agent 入口。<a href="features.html#%E5%B9%B3%E5%8F%B0%E5%8A%9F%E8%83%BD%E5%AF%B9%E7%85%A7">平台功能对照</a></p>
 <p>完成配置后，可先让 Codex 查找一部已经入库的作品并列出它的版别和卷册。读写操作使用同一个运行中的漫画书库，凭据由你在设置里授予。<a href="#%E5%9C%A8-codex-%E4%B8%AD%E5%90%AF%E7%94%A8">在 Codex 中启用漫笺</a></p>
 <h2 id="可用工具">可用工具</h2>
 <p>当前主分支的适配器提供 51 个工具，应用接口报告 <code>capabilityVersion: 5</code>。更新适配器后请重新载入客户端。已有调用可以继续使用原来的工具名。</p>
@@ -72,30 +73,34 @@
 <p>例如，要求漫笺打开指定卷册的 Kindle 发送窗口。</p>
 <pre><code class="language-json">{&quot;workflow&quot;:&quot;kindleSend&quot;,&quot;documentId&quot;:&quot;document-from-get-document&quot;}
 </code></pre>
-<p><code>dispatched: true</code> 表示漫笺已接收打开请求。账号授权、系统文件选择、备份恢复及原文件删除可在窗口内完成。笔记截图取自阅读器。凭据由系统钥匙串及应用管理。</p>
+<p><code>dispatched: true</code> 表示漫笺已接收打开请求。账号授权、系统文件选择、备份恢复及原文件删除可在窗口内完成。笔记截图取自阅读器。漫笺在 Mac 上使用系统钥匙串，在 Windows 上使用当前用户的 DPAPI 保护凭据。</p>
 <h2 id="直接操作本机文件">直接操作本机文件</h2>
 <ul>
 <li><code>get_local_import_inbox</code> 返回本机导入目录。把漫画文件复制到该目录，再用 <code>import_local_files</code> 传入明确的文件名。漫笺读取内嵌资料和文件名，使用与界面导入相同的卷号、语言版别和入库规则。</li>
-<li><code>scan_volume_chapters</code> 可检查最多 20 册本机漫画。EPUB 优先读取原生目录，CBZ 和 PDF 可传 <code>ocrLanguage</code> 扫描印刷目录。返回的 <code>pageIndex</code> 从 0 起算，无法确定时为空。先核对候选，再用 <code>get_editorial</code>、<code>list_document_pages</code> 和 <code>save_editorial</code> 保存已确认的页锚点。随后用 <code>export_volume</code> 的 <code>nativeCopy</code> 格式导出含原生目录的副本和匹配侧车。导出使用漫笺已有原页及摘要校验。</li>
+<li><code>scan_volume_chapters</code> 可检查最多 20 册本机漫画。EPUB 优先读取原生目录，CBZ 和 PDF 可传 <code>ocrLanguage</code> 扫描印刷目录。Windows 需安装对应的 OCR 语言组件。返回的 <code>pageIndex</code> 从 0 起算，无法确定时为空。先核对候选，再用 <code>get_editorial</code>、<code>list_document_pages</code> 和 <code>save_editorial</code> 保存已确认的页锚点。Mac 可用 <code>export_volume</code> 的 <code>nativeCopy</code> 格式导出含原生目录的副本和匹配侧车。Windows 请用 <code>editorialJson</code> 或 <code>mangaTag</code> 导出资料。</li>
 <li><code>export_volume</code> 也支持 <code>editorialJson</code>、<code>mangaTag</code> 和 <code>kindleEpub</code>。Kindle 文件默认采用 Paperwhite 3／4 尺寸，单册 EPUB 上限为 49,999,999 字节，可按邮件附件限额调低 <code>byteLimit</code>。收到明确发送请求后，把已完成的导出任务 ID 传给 <code>send_kindle_epub</code>。发件和收件地址取自漫笺已配置的账号。成功状态表示 SMTP 接受了附件，Kindle 到达和转换由设备端确认。</li>
 <li><code>export_annotations</code> 按笔记 ID 导出 Markdown 或独立 HTML。<code>create_backup</code> 支持 <code>notes</code> 和 <code>library</code> 两种范围，返回备份文件夹及清单路径。</li>
 </ul>
 <p>长操作返回 <code>jobId</code>。用 <code>get_job</code> 查看进度、结果、失败原因和本地输出路径。进程内保留最近 50 个文件任务，生成的文件留在本机导出目录。支持取消的任务可以调用 <code>cancel_job</code>。云端导入仍使用原有持久任务。</p>
 <h2 id="在-codex-中启用">在 Codex 中启用</h2>
 <ol>
-<li><p>从本仓库构建或运行包含「Agent 接入」的漫笺。使用 Node.js 20.3 或更高版本，从仓库根目录安装适配器依赖。</p>
+<li><p>运行包含「Agent 接入」的桌面版漫笺。准备配套的 <code>tools/manjian_mcp</code> 适配器与 Node.js 20.3 或更高版本，从仓库根目录安装依赖。Mac 终端使用以下命令。</p>
 <pre><code class="language-sh">npm ci --prefix tools/manjian_mcp --omit=dev
 command -v node
+</code></pre>
+<p>Windows PowerShell 使用以下命令。</p>
+<pre><code class="language-powershell">npm.cmd ci --prefix tools/manjian_mcp --omit=dev
+(Get-Command node.exe).Source
 </code></pre>
 </li>
 <li><p>在漫笺打开「设置 → 数据 → 自动化 → Agent 接入」，开启「允许本机 Agent 接入」。输入或选择本仓库中 <code>tools/manjian_mcp/server.mjs</code> 的绝对路径。如果 Codex 由桌面应用启动，可填写上一步显示的 Node 绝对路径。</p>
 </li>
-<li><p>点击「复制 Codex 配置」。把复制的两段合并进本机 <code>~/.codex/config.toml</code>。初次接入追加两段。若已有 <code>[mcp_servers.manjian]</code> 配置，更新对应项并保留其他服务器及全局设置。复制的配置含本机访问凭据，保存在本机配置文件中。</p>
+<li><p>点击「复制 Codex 配置」。将两段配置合并到本机的 Codex 配置文件。默认路径在 Mac 为 <code>~/.codex/config.toml</code>，在 Windows 为 <code>%USERPROFILE%\.codex\config.toml</code>。已有 <code>[mcp_servers.manjian]</code> 时更新对应项，保留其他服务器及全局设置。配置含本机访问凭据，请勿公开分享。</p>
 </li>
 <li><p>保持漫笺运行，重启 Codex 会话以载入配置。让客户端调用 <code>manjian</code> 的 <code>get_library_info</code>。应返回 <code>connected: true</code>、接口版本和资料库 ID。漫笺设置页会显示监听地址和最近一次鉴权请求的时间。</p>
 </li>
 </ol>
-<p>配置示例中的路径及凭据由设置页填入。<a href="https://developers.openai.com/codex/mcp/">Codex 官方 MCP 配置</a></p>
+<p>下面以 Mac 路径为例。Windows 请直接使用设置页生成的配置，保留其中的路径转义。<a href="https://developers.openai.com/codex/mcp/">Codex 官方 MCP 配置</a></p>
 <pre><code class="language-toml">[mcp_servers.manjian]
 command = &quot;/absolute/path/to/node&quot;
 args = [&quot;/absolute/path/to/ComicNotes/tools/manjian_mcp/server.mjs&quot;]
@@ -273,4 +278,4 @@ MANJIAN_AGENT_TOKEN = &quot;PASTE_FROM_MANJIAN_SETTINGS&quot;
 <p>旧登记缺少可核对的版本证据时返回 <code>existing_version_unverified</code>，保留原有条目供核对。撤销入库会先检查整批新增条目的后续依赖，有任一冲突时可从 <code>details.documentId</code> 找到该条目。</p>
 <p>凭据授权覆盖当前资料库的查询和编辑，包含完整笔记和短评、阅读进度，以及用已连接账号浏览网盘、下载和同步。请将凭据交给你信任的本机客户端。Agent 凭据保存在本机 Keychain。应用设置可暂停监听，轮换凭据可撤销客户端后续访问。网页书签会按用户保存的原网址返回。来源密码、网盘令牌和临时下载地址由应用内部管理。</p>
 <div class="guide-end"><a href="index.html">← 返回说明中心</a><a href="../index.html">返回漫笺首页 ↗</a></div></article></main>
-<footer class="site-footer"><div class="container footer-meta"><span>漫笺 1.0.0 · 阅读漫画，留下自己的注脚。</span><span>macOS Universal · Windows x64 · Android arm64 · 资料库操作前建议先备份</span></div></footer></body></html>
+<footer class="site-footer"><div class="container footer-meta"><span>漫笺 · 阅读漫画，留下自己的注脚。</span><span>macOS · Windows · iOS · iPadOS · Android · 资料库操作前建议先备份</span></div></footer></body></html>

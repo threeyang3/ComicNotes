@@ -1,10 +1,170 @@
 <!doctype html>
-<html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="theme-color" content="#f6f5f0"><meta name="description" content="分别查看源码能力、主分支集成、自动检查、实机验收与发行状态。"><title>当前开发状态 · 漫笺说明中心</title><link rel="icon" href="../assets/app-icon.png"><link rel="stylesheet" href="../styles.css"><script defer src="../site.js"></script></head>
-<body><a class="skip-link" href="#main">跳到正文</a><header class="site-header"><div class="container header-inner"><a class="brand" href="../index.html" aria-label="漫笺首页"><img src="../assets/app-icon.png" alt="" width="40" height="40"><span>漫笺 <small>MANJIAN 1.0</small></span></a><button class="nav-toggle" aria-expanded="false" aria-controls="site-nav" hidden>菜单</button><nav id="site-nav" class="site-nav" aria-label="主导航"><a href="../index.html#highlights">核心亮点</a><a href="../index.html#library">沉浸书库</a><a href="../index.html#reader">阅读与笔记</a><a href="../index.html#power">翻译与生态</a><a href="index.html">使用指南</a><a class="nav-cta" href="../index.html#downloads">下载 1.0.0 ↓</a></nav></div></header>
-<main class="container guide-layout" id="main"><aside class="guide-sidebar"><h2>漫笺说明中心</h2><nav aria-label="使用指南"><a href="index.html">说明目录</a><a href="getting-started.html">开始使用</a><a href="windows-desktop-preview.html">Windows 桌面说明</a><a href="android-tablet-testing.html">Android 手机与平板</a><a href="library-and-reading.html">书库与阅读</a><a href="media-library-and-cinematic-detail.html">媒体库与作品详情</a><a href="epub-reading.html">文字 EPUB 阅读</a><a href="light-novel-module.html">轻小说模块</a><a href="japanese-translation.html">日语阅读辅助</a><a href="content-search.html">正文搜索</a><a href="online-catalogs.html">在线书库</a><a href="notes-and-export.html">笔记与导出</a><a href="data-and-sync.html">数据与同步</a><a href="metadata-and-chapters.html">聚合目录与卷册元数据</a><a href="manjian-agent.html">本机 MCP</a><a href="features.html">功能地图</a><a href="project-status.html" aria-current="page">当前开发状态</a><a href="third-party-notices.html">第三方许可与来源</a><a href="faq.html">常见问题</a></nav><p class="sidebar-note">漫笺 1.0.0（1.0.0+58）<br>核对于 2026-12-08<br>macOS · Windows · Android</p></aside><article class="prose"><div class="breadcrumb">MANJIAN 1.0 / 使用指南</div><h1 id="当前功能与开发状态">当前功能与开发状态</h1><nav class="guide-toc" aria-label="本页目录"><strong>本页内容</strong><ul><li><a href="#android-平板预览">Android 平板预览</a></li><li><a href="#windows-桌面预览">Windows 桌面预览</a></li><li><a href="#2026-11-19-开发范围">2026-11-19 开发范围</a></li><li><a href="#功能状态">功能状态</a></li><li><a href="#状态如何认定">状态如何认定</a></li><li><a href="#维护规则">维护规则</a></li></ul></nav>
+<html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="theme-color" content="#fafbfd"><meta name="description" content="分别查看源码能力、主分支集成、自动检查、实机验收与发行状态。"><title>当前开发状态 · 漫笺说明中心</title><link rel="icon" href="../assets/app-icon.png"><link rel="stylesheet" href="../styles.css"><script>(function(){try{var t=localStorage.getItem('manjian-theme');if(t==='dark'||t==='light')document.documentElement.setAttribute('data-theme',t);}catch(e){}})();</script><script defer src="../site.js"></script></head>
+<body><a class="skip-link" href="#main">跳到正文</a><header class="site-header"><div class="container header-inner"><a class="brand" href="../index.html" aria-label="漫笺首页"><img src="../assets/app-icon.png" alt="" width="34" height="34"><span>漫笺 <small>MANJIAN · 使用指南</small></span></a><button class="nav-toggle" aria-expanded="false" aria-controls="site-nav" hidden>菜单</button><nav id="site-nav" class="site-nav" aria-label="主导航"><a href="../index.html#highlights">核心亮点</a><a href="../index.html#library">沉浸书库</a><a href="../index.html#reader">阅读笔记</a><a href="../index.html#power">翻译与 MCP</a><a href="index.html">使用指南</a><button type="button" class="theme-toggle" id="theme-toggle" aria-label="切换浅色或深色暗房主题" title="切换浅色 / 暗房风格"><span class="theme-icon" aria-hidden="true">◐</span><span class="theme-label">暗房</span></button><a class="nav-cta" href="../index.html#downloads">下载漫笺 ↓</a></nav></div><div class="scroll-progress" aria-hidden="true"><span class="scroll-progress-bar"></span></div></header>
+<main class="container guide-layout" id="main"><aside class="guide-sidebar"><h2>漫笺说明中心</h2><nav aria-label="使用指南"><a href="index.html">说明目录</a><a href="getting-started.html">开始使用</a><a href="features.html">平台功能对照与功能地图</a><a href="ipad-private-testing.html">iPhone 与 iPad</a><a href="windows-desktop-preview.html">Windows 桌面说明</a><a href="android-tablet-testing.html">Android 手机与平板</a><a href="library-and-reading.html">书库与阅读</a><a href="media-library-and-cinematic-detail.html">媒体库与作品详情</a><a href="epub-reading.html">文字 EPUB 阅读</a><a href="light-novel-module.html">轻小说模块</a><a href="japanese-translation.html">日语阅读辅助</a><a href="content-search.html">正文搜索</a><a href="online-catalogs.html">在线书库</a><a href="notes-and-export.html">笔记与导出</a><a href="data-and-sync.html">数据与同步</a><a href="metadata-and-chapters.html">聚合目录与卷册元数据</a><a href="manjian-agent.html">本机 MCP</a><a href="project-status.html" aria-current="page">当前开发状态</a><a href="third-party-notices.html">第三方许可与来源</a><a href="faq.html">常见问题</a></nav><p class="sidebar-note">漫笺使用指南<br>Mac · Windows · iPhone · iPad · Android</p></aside><article class="prose"><div class="breadcrumb">MANJIAN / 使用指南</div><h1 id="当前功能与开发状态">当前功能与开发状态</h1><nav class="guide-toc" aria-label="本页目录"><strong>本页内容</strong><ul><li><a href="#公开下载与测试构建">公开下载与测试构建</a></li><li><a href="#2026-12-26-开发与验收">2026-12-26 开发与验收</a></li><li><a href="#功能状态">功能状态</a></li><li><a href="#维护规则">维护规则</a></li><li><a href="#2026-12-13-源码改进未发行">2026-12-13 源码改进（未发行）</a></li><li><a href="#2026-12-12-源码改进未发行">2026-12-12 源码改进（未发行）</a></li><li><a href="#100-版本重点pr-132-pr-133">1.0.0 版本重点（PR #132 &amp; PR #133）</a></li><li><a href="#android-平板预览">Android 平板预览</a></li><li><a href="#windows-桌面预览">Windows 桌面预览</a></li><li><a href="#2026-11-19-开发范围">2026-11-19 开发范围</a></li></ul></nav>
 <p><a href="index.html">说明目录</a> · <a href="features.html">功能地图</a> · <a href="https://github.com/threeyang3/ComicNotes/blob/main/docs/development.md">开发说明</a> · <a href="https://github.com/threeyang3/ComicNotes/blob/main/docs/improvements-20261119.md">首轮改进</a> · <a href="https://github.com/threeyang3/ComicNotes/blob/main/docs/improvements-20261119-followup.md">接续改进</a> · <a href="https://github.com/threeyang3/ComicNotes/blob/main/docs/improvements-20261119-personal-data.md">个人资料、正文索引与阅读版本</a></p>
-<p>更新日期：<strong>2026-12-08（北京时间）</strong>。当前已正式发布 <strong>漫笺 1.0.0（<code>1.0.0+58</code>）</strong>，基于 <code>main</code> 提交 <a href="https://github.com/threeyang3/ComicNotes/commit/628b5af9"><code>628b5af</code></a>，在 <a href="https://github.com/threeyang3/ComicNotes/releases/tag/v1.0.0">GitHub Releases v1.0.0</a> 提供 <strong>macOS（Universal DMG）</strong>、<strong>Windows（x64 Setup EXE）</strong> 与 <strong>Android（arm64 APK）</strong> 三端安装包。</p>
-<h3 id="100-版本重点pr-132-pr-133">1.0.0 版本重点（PR #132 &amp; PR #133）</h3>
+<p>更新于 2026-12-26。查看<a href="features.html#%E5%B9%B3%E5%8F%B0%E5%8A%9F%E8%83%BD%E5%AF%B9%E7%85%A7">平台功能对照</a>，或访问<a href="https://manjian.threeyang.top/">漫笺说明网站</a>和<a href="https://threeyang.top/ComicNotes/">备用站</a>。</p>
+<h2 id="公开下载与测试构建">公开下载与测试构建</h2>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th>平台</th>
+<th>最新公开包</th>
+<th>安装条件</th>
+</tr>
+</thead>
+<tbody><tr>
+<td>Mac</td>
+<td><a href="https://github.com/threeyang3/ComicNotes/releases/tag/v1.0.3">1.0.3+61 DMG</a></td>
+<td>macOS 12 及以上，Intel 或 Apple 芯片</td>
+</tr>
+<tr>
+<td>Windows</td>
+<td><a href="https://github.com/threeyang3/ComicNotes/releases/tag/v1.0.2">1.0.2+60 EXE</a></td>
+<td>Windows 10 或 11 x64，在线漫画与文字 EPUB 需要 WebView2</td>
+</tr>
+<tr>
+<td>iPhone、iPad</td>
+<td><a href="https://github.com/threeyang3/ComicNotes/releases/tag/v1.0.2">1.0.2+60 通用 IPA</a></td>
+<td>iOS 或 iPadOS 15 及以上，下载后需自行签名和配置设备</td>
+</tr>
+<tr>
+<td>Android 手机、平板</td>
+<td><a href="https://github.com/threeyang3/ComicNotes/releases/tag/v1.0.2">1.0.2+60 APK</a></td>
+<td>Android 8 及以上，ARM64</td>
+</tr>
+</tbody></table>
+</div>
+<p>五个平台已从同一份源码生成 <strong>1.0.4+62 测试构建</strong>，尚未公开发布。Mac 测试包未经公证，Windows 安装器和通用 IPA 未签名，Android APK 使用测试签名。Windows 在线阅读器的集成标题栏和窄窗口导航在这批构建之后加入源码。</p>
+<h2 id="2026-12-26-开发与验收">2026-12-26 开发与验收</h2>
+<ul>
+<li><a href="https://github.com/threeyang3/ComicNotes/pull/155">PR #155</a> 已合入主分支，包含大书库分批写入与后台合并、在线漫画首图和换章调度、隐私空间、笔记删除及资料库恢复修复。<a href="https://github.com/threeyang3/ComicNotes/actions/runs/51909361118">合并前检查</a>通过。合并本身不部署账号服务或发布安装包。</li>
+<li>自动测试覆盖 iPhone、iPad、Android 手机、Android 平板和 Windows 布局的在线入口与返回操作。三站实测使用 Mac 上的无窗口 WebKit，两版各 9 组均读到第三章。包子漫画连续翻两章的中位耗时缩短了 1.61 秒，首图却多等了 0.43 秒。完整样本与网络波动见<a href="https://github.com/threeyang3/ComicNotes/blob/main/docs/validation/web-comics-connections-20261226.md">三站实测记录</a>。</li>
+<li>上述结果尚未覆盖这批测试包在各平台的真机安装、实际账号同步和逐站连续阅读。升级前请备份，并先更新参与同步的所有设备。旧客户端无法合并含永久删除记录的 V5 账号笔记清单，详见<a href="https://github.com/threeyang3/ComicNotes/blob/main/docs/sync-format.md">同步与备份格式</a>。</li>
+</ul>
+<h2 id="功能状态">功能状态</h2>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th>领域</th>
+<th>当前源码能力</th>
+<th>使用条件与范围</th>
+</tr>
+</thead>
+<tbody><tr>
+<td>应用内帮助</td>
+<td>在「设置 → 帮助」中搜索随包提供的离线使用说明，或打开说明网站</td>
+<td><a href="getting-started.html">快速上手</a>介绍各平台安装和导入方式，在线说明可直接访问</td>
+</tr>
+<tr>
+<td>书库与作品详情</td>
+<td>原有主页、媒体库、全部、经典详情和四页工作区继续保留；网格／列表选择在重启后保留；阅读首页按一个版本显示，默认优先台版，手动选择持久保存</td>
+<td><a href="media-library-and-cinematic-detail.html">媒体库与详情</a>；阅读首页的继续、卷册和目录使用同一版本，资源页独立保留全部文件及多标签筛选；不同文件进度保持独立</td>
+</tr>
+<tr>
+<td>网盘漫画阅读</td>
+<td>为正在阅读的页面保留请求名额，合并 115、夸克和 OneDrive 的重复目录请求</td>
+<td><a href="data-and-sync.html#%E8%BF%9E%E6%8E%A5%E8%87%AA%E5%B7%B1%E7%9A%84%E7%BD%91%E7%9B%98">网盘与下载</a>列出各来源的授权、读取方式和限制</td>
+</tr>
+<tr>
+<td>在线漫画</td>
+<td>在包子漫画、拷贝国内和拷贝海外搜索、选章、收藏与续读，连续翻章时复用阅读器</td>
+<td><a href="features.html#%E5%9C%A8%E7%BA%BF%E6%BC%AB%E7%94%BB%E4%B8%8E%E8%87%AA%E5%AE%9A%E4%B9%89%E4%B9%A6%E6%BA%90">在线漫画与自定义书源</a>介绍站点差异。账号只同步可核对身份的收藏与阅读记录，排除脚本和临时地址</td>
+</tr>
+<tr>
+<td>漫笺账号</td>
+<td>可单独同步进度，或同步书库、笔记文字与个人资料。新设备分批写入，已有大书库在后台合并修改</td>
+<td><a href="data-and-sync.html#%E5%90%8C%E6%AD%A5%E4%B9%A6%E5%BA%93%E4%B8%8E%E4%B8%AA%E4%BA%BA%E8%B5%84%E6%96%99">书库同步</a>在服务端支持时按变更传输，否则使用完整快照。原件与笔记图片留在本机</td>
+</tr>
+<tr>
+<td>文字 EPUB</td>
+<td>支持重排、字体与主题、语义位置、文字书签、脚注和插图</td>
+<td><a href="epub-reading.html">EPUB 指南</a>介绍排版和定位。使用系统网页组件，Windows 需要 WebView2</td>
+</tr>
+<tr>
+<td>EPUB 与轻小说同步</td>
+<td>文件夹同步支持精确位置、文字书签和轻小说文字笔记</td>
+<td><a href="data-and-sync.html#%E5%A6%82%E4%BD%95%E9%80%89%E6%8B%A9%E5%90%8C%E6%AD%A5%E6%96%B9%E5%BC%8F">同步方式</a>包括全平台的坚果云和 Apple 设备上的 iCloud Drive。漫笺账号的 EPUB 进度定位到章节</td>
+</tr>
+<tr>
+<td>轻小说可选模块</td>
+<td>区分译本，保存摘录与文字笔记</td>
+<td><a href="light-novel-module.html">轻小说指南</a>列出本机设置和同步范围</td>
+</tr>
+<tr>
+<td>在线书库</td>
+<td>浏览 OPDS 目录，收藏外部条目或选定作品加入馆藏</td>
+<td><a href="online-catalogs.html">在线书库指南</a>说明外部记录与本地馆藏的区别</td>
+</tr>
+<tr>
+<td>日语阅读辅助</td>
+<td>漫画 OCR／译文、正文查词、共享服务设置与生词本保留；新个人资料文件同步明确保存的生词和人工纠正</td>
+<td><a href="japanese-translation.html">阅读辅助指南</a>；按需触发，机器缓存／提供方配置／密钥不传输；旧 hash-only 修订需精确绑定后才加入</td>
+</tr>
+<tr>
+<td>个人评价与阅读时间</td>
+<td>同步评分／短评及会话检查点；冲突候选可核对选择，旧草稿受保护，同会话不重复计时</td>
+<td><a href="https://github.com/threeyang3/ComicNotes/blob/main/docs/reading-stats-and-personal-reviews.md#%E4%BF%9D%E5%AD%98%E4%B8%8E%E5%90%8C%E6%AD%A5">统计与评价</a>；保留原目标身份，不按同名系列或卷册合并；第三方来源候选仍在本机</td>
+</tr>
+<tr>
+<td>正文搜索</td>
+<td>手动开启本机索引，收录已打开 EPUB 章节和主动 OCR 的页面；可暂停、清空、查看覆盖</td>
+<td><a href="content-search.html">正文搜索</a>；最多 2,000 单元／8 MiB 正文，不补抓远端或自动 OCR；结果按精确来源版本核对跳转</td>
+</tr>
+<tr>
+<td>离线下载</td>
+<td>原有顺序、停止、取消及批量网络重试保留；有强版本证据的分段来源可以保留并验证断点，重启后等待明确继续</td>
+<td><a href="data-and-sync.html#%E5%9C%A8%E7%BA%BF%E9%98%85%E8%AF%BB%E4%B8%8E%E6%95%B4%E5%86%8C%E7%A6%BB%E7%BA%BF">数据与同步</a>；绑定原账号及授权代次、文档身份和源文件版本；百度／夸克／115 当前整文件路径仍从头下载；未完成片段有 8 项／512 MiB／7 天上限</td>
+</tr>
+<tr>
+<td>笔记工作区与文件操作</td>
+<td>画面摘录、文字笔记、Markdown 和 HTML 导出</td>
+<td><a href="notes-and-export.html">笔记与导出</a>列出各端文件操作。Eagle 和<a href="manjian-agent.html">本机 MCP</a>限 Mac 与 Windows</td>
+</tr>
+<tr>
+<td>完整资料库备份</td>
+<td>SQLite schema 45。按是否含在线漫画库和隐私空间配置写入 V3–V6，支持读取 V1–V6</td>
+<td><a href="https://github.com/threeyang3/ComicNotes/blob/main/docs/sync-format.md#%E5%AE%8C%E6%95%B4%E8%B5%84%E6%96%99%E5%BA%93%E5%A4%87%E4%BB%BD-v3v6">备份格式</a>中 V5 和 V6 包含在线漫画记录，旧版程序无法读取。备份排除书源脚本、缓存和临时链接</td>
+</tr>
+<tr>
+<td>工作区检查</td>
+<td>可按受影响的包验证和复用已解析的依赖</td>
+<td><a href="https://github.com/threeyang3/ComicNotes/blob/main/tools/README-checks.md">检查入口</a>列出命令与适用范围，设备验收需单独执行</td>
+</tr>
+<tr>
+<td>第三方许可</td>
+<td>在设置中查看打包依赖许可、随包第三方声明与图标来源</td>
+<td><a href="third-party-notices.html">第三方说明</a>；源码许可、品牌素材与项目自身授权分别核对，不把来源链接当作再分发授权</td>
+</tr>
+</tbody></table>
+</div>
+<h2 id="维护规则">维护规则</h2>
+<p>每次改变功能或数据范围，同时更新本文件、使用指南及检查记录。区分源码实现、自动检查、主分支合并、实机验收和公开发行。涉及同步、资料保存或来源身份时，写清兼容范围和失败后的保留行为。</p>
+<hr>
+<p>以下保留各轮开发与验收记录。版本、预览范围和未发行状态均以记录当时为准。</p>
+<h2 id="2026-12-13-源码改进未发行">2026-12-13 源码改进（未发行）</h2>
+<ul>
+<li>主页把最近加入放在续读区下方，未读统计按阅读版别去重。作品详情先显示续读操作与进度，区分「继续阅读」「阅读下一卷」和「重新阅读」。手动添加书目会避开同名隐私作品。</li>
+<li>阅读器显示短暂的缩放比例，缩小后保留有效的平移范围。桌面阅读设置列出当前生效的快捷键。双页切换时等待两页就绪，目标页出错会让出重试界面。</li>
+<li>下载校验依次显示文件校验字节、逐页检查数量和来源复核状态。同步设置显示最近成功时间，漫笺账号按批次显示未确认进度，坚果云和 iCloud Drive 显示上次核对发现的冲突与缺失附件。两个服务均可处理笔记和书库整理冲突。</li>
+<li>「关于」和复制的诊断信息共用版本与构建号。通过<a href="https://github.com/threeyang3/ComicNotes/blob/main/docs/development.md#%E8%AF%86%E5%88%AB%E5%90%8C%E7%89%88%E6%9C%AC%E7%9A%84%E4%B8%8D%E5%90%8C%E6%9E%84%E5%BB%BA">带提交号的构建</a>还能区分源码提交和本机改动。</li>
+<li>目录损坏时允许重试读取，保留原记录，其他目录仍可恢复。自动入库和批量确认减少重复读取。</li>
+<li>书库管理视图切换排序时复用已提交的馆藏数据。全局搜索连续输入时缩小候选范围，隐私设置和同步别名变更会更新笔记可见范围。</li>
+<li>阅读器首次打开失败后，重试成功可正常记录进度。翻页时给正文保留读取名额，已命中磁盘缓存的内容无需等待相邻网盘请求。离线续传减少临时内存分配，兼容原断点摘要。详见<a href="https://github.com/threeyang3/ComicNotes/blob/main/docs/performance-analysis.zh.md">性能与回归记录</a>。</li>
+<li>维护者 Mac 支持<a href="https://github.com/threeyang3/ComicNotes/blob/main/docs/development.md#%E7%BB%B4%E6%8A%A4%E8%80%85-mac-%E7%9A%84%E5%8E%9F%E4%BD%8D%E6%9B%BF%E6%8D%A2">原位替换</a>，支持只检查构建和替换失败回滚。</li>
+</ul>
+<h2 id="2026-12-12-源码改进未发行">2026-12-12 源码改进（未发行）</h2>
+<ul>
+<li>主页「继续阅读」展开后保留读完当前卷、可以接读下一卷的作品。文字 EPUB 续读会核对本机精确位置和书库进度的更新时间。</li>
+<li>阅读统计支持从年份、月份逐级查看当天明细。年度活动新增阅读天数、最长连续阅读、阅读日平均时长和最长阅读日入口。</li>
+<li>启用漫笺账号自动同步后，关闭阅读器会尝试提前同步待发进度。离线启动后可以在前台自动重试恢复登录。</li>
+<li>媒体库会在连续输入搜索词时合并查询，切换筛选条件会立刻按最新输入刷新。书库分批读取标签，按系列排序时复用入库时间。单本书架归属统一核对可见作品的关联和排除记录，移除多作品共用文件时保留其他卷册。</li>
+<li><a href="library-and-reading.html#%E6%B5%8F%E8%A7%88%E5%92%8C%E7%AE%A1%E7%90%86%E9%A6%86%E8%97%8F">全局搜索</a>按组翻页，突出命中文字并保留笔记上下文。首次打开或切换资料库时，确认可见范围后才显示笔记。正文索引异常单独提示。</li>
+<li>目录扫描只在同作品、同卷号内比较候选文件的版别。修复日语界面下中断扫描的恢复，扫描结果随界面语言切换。</li>
+<li>连续阅读随页面卸载释放定位键。打开 ZIP 容器时复用尾部已读字节，在线目录按页阅读会取消无人等待的请求。</li>
+</ul>
+<p>本轮沿用原有数据库结构、文档身份和阅读进度格式。自动检查和样本范围见<a href="https://github.com/threeyang3/ComicNotes/blob/main/docs/performance-analysis.zh.md">性能与验证记录</a>。</p>
+<h2 id="100-版本重点pr-132-pr-133">1.0.0 版本重点（PR #132 &amp; PR #133）</h2>
 <ul>
 <li><strong>正式版体验与启动保护</strong>：新增「设置 → 关于」版本号展示与一键复制诊断信息；启动异常页提供「重新尝试」与安全的「取消待执行恢复并保留原资料」自救入口；统一三端安装包命名与 <code>User-Agent</code> 至 <code>1.0.0</code>。</li>
 <li><strong>日语翻译与学习体验升级</strong>：翻译引擎支持单次超时隔离、<code>Retry-After</code> 退避、过滤推理模型 <code>&lt;think&gt;</code> 内容与截断检测；弹窗内新增未配置直达入口、OCR 失败一键重试、批量复制全部原文/译文、<code>Cmd/Ctrl+Enter</code> 快捷保存、API 密钥显隐切换、AI 短语解释 LRU 缓存及生词本防抖优化。</li>
@@ -29,132 +189,6 @@
 </ul>
 <h2 id="2026-11-19-开发范围">2026-11-19 开发范围</h2>
 <p>本轮推进工程检查、远程读取效率、现有设备间的阅读资料同步、书库结构、下载恢复入口、第三方许可和文档维护；接续改进增加前台读取名额、封面校验复用、有条件的下载断点接续、持久显示偏好、笔记选择修正和现有 iPad 文件流程。第三轮继续完成个人评分／短评／阅读时间、生词与人工翻译纠正同步，增加手动开启的本机正文索引，并让系列阅读首页默认优先台版、一次显示一个版本。</p>
-<p>当前正式发布为 <strong>漫笺 1.0.0（<code>1.0.0+58</code>）</strong>（macOS Universal / Windows x64 / Android arm64），iPadOS 保持私有签名包。各平台安装包与校验和见 <a href="https://github.com/threeyang3/ComicNotes/releases">GitHub Releases</a>。</p>
 <p>macOS Beta 12 修正书库与作品详情全屏时的顶栏留白。系统菜单栏和窗口按钮展开时，内容随之下移，顶栏操作仍可点击。记录文件来源时复用 SQLite 写入语句，减少导入和同步中重复准备语句的开销。</p>
-<h2 id="功能状态">功能状态</h2>
-<div class="table-wrap"><table>
-<thead>
-<tr>
-<th>领域</th>
-<th>代码中的能力与本轮变化</th>
-<th>依据与明确边界</th>
-</tr>
-</thead>
-<tbody><tr>
-<td>应用内帮助</td>
-<td>Mac 与 iPad 均可在「设置 → 帮助」搜索离线使用说明，或在系统浏览器打开说明网站</td>
-<td><a href="getting-started.html">快速上手</a>；应用内正文随包提供，说明网站需要有访问权限的 ChatGPT 账号</td>
-</tr>
-<tr>
-<td>书库与作品详情</td>
-<td>原有主页、媒体库、全部、经典详情和四页工作区继续保留；网格／列表选择在重启后保留；阅读首页按一个版本显示，默认优先台版，手动选择持久保存</td>
-<td><a href="media-library-and-cinematic-detail.html">媒体库与详情</a>；阅读首页的继续、卷册和目录使用同一版本，资源页独立保留全部文件及多标签筛选；不同文件进度保持独立</td>
-</tr>
-<tr>
-<td>远程漫画阅读</td>
-<td>强版本磁盘分段缓存继续使用；115、夸克、OneDrive 合并正在进行的重复目录请求；阅读并发为正文保留名额；未变化的缩略图复用有界校验结果；PDF 并发关闭等待完整释放</td>
-<td><a href="https://github.com/threeyang3/ComicNotes/blob/main/docs/improvements-20261119-followup.md#%E9%98%85%E8%AF%BB%E4%B8%8E%E5%B0%81%E9%9D%A2">接续性能改进</a>；不把目录结果做成长期缓存，不增加页面读取并发或远程阅读缓存预算，网络实测暂缓</td>
-</tr>
-<tr>
-<td>文字 EPUB</td>
-<td>原生 WebKit 重排、字体与主题、语义位置、文字书签、脚注、插图和阅读辅助</td>
-<td><a href="epub-reading.html">EPUB 指南</a>；排版偏好属于本机设置，视口页数不能代替 CFI</td>
-</tr>
-<tr>
-<td>EPUB 与轻小说同步</td>
-<td>在完整 iCloud Drive／坚果云同步中增加精确位置、文字书签和轻小说文字笔记的独立版本化同步文件；保留删除记录及并发候选</td>
-<td><a href="data-and-sync.html">数据与同步</a>；通过文档 ID 与精确文件指纹约束出处，旧版进度同步清单不增加新字段</td>
-</tr>
-<tr>
-<td>轻小说可选模块</td>
-<td>作品分类、译本描述、摘录及文字笔记保留；本轮同步文字笔记，启用状态仍由各设备选择</td>
-<td><a href="light-novel-module.html">轻小说指南</a>；分类、译本说明与模块设置仍按指南列出的本机范围管理</td>
-</tr>
-<tr>
-<td>在线书库</td>
-<td>OPDS 浏览、外部收藏和显式加入馆藏已有实现</td>
-<td><a href="online-catalogs.html">在线书库指南</a>；外部记录继续与本地馆藏分开，OPDS 文档不进入本轮阅读资料同步</td>
-</tr>
-<tr>
-<td>日语阅读辅助</td>
-<td>漫画 OCR／译文、正文查词、共享服务设置与生词本保留；新个人资料文件同步明确保存的生词和人工纠正</td>
-<td><a href="japanese-translation.html">阅读辅助指南</a>；按需触发，机器缓存／提供方配置／密钥不传输；旧 hash-only 修订需精确绑定后才加入</td>
-</tr>
-<tr>
-<td>个人评价与阅读时间</td>
-<td>同步评分／短评及会话检查点；冲突候选可核对选择，旧草稿受保护，同会话不重复计时</td>
-<td><a href="https://github.com/threeyang3/ComicNotes/blob/main/docs/reading-stats-and-personal-reviews.md#%E4%BF%9D%E5%AD%98%E4%B8%8E%E5%90%8C%E6%AD%A5">统计与评价</a>；保留原目标身份，不按同名系列或卷册合并；第三方来源候选仍在本机</td>
-</tr>
-<tr>
-<td>正文搜索</td>
-<td>手动开启本机索引，收录已打开 EPUB 章节和主动 OCR 的页面；可暂停、清空、查看覆盖</td>
-<td><a href="content-search.html">正文搜索</a>；最多 2,000 单元／8 MiB 正文，不补抓远端或自动 OCR；结果按精确来源版本核对跳转</td>
-</tr>
-<tr>
-<td>离线下载</td>
-<td>原有顺序、停止、取消及批量网络重试保留；有强版本证据的分段来源可以保留并验证断点，重启后等待明确继续</td>
-<td><a href="data-and-sync.html#%E5%9C%A8%E7%BA%BF%E9%98%85%E8%AF%BB%E4%B8%8E%E6%95%B4%E5%86%8C%E7%A6%BB%E7%BA%BF">数据与同步</a>；绑定原账号及授权代次、文档身份和源文件版本；百度／夸克／115 当前整文件路径仍从头下载；未完成片段有 8 项／512 MiB／7 天上限</td>
-</tr>
-<tr>
-<td>笔记工作区与文件操作</td>
-<td>刷新后清除失效的多选并保留有效跨页选择和草稿；现有 iPad 独立笔记备份走 Files，恢复、增量导出与随记发布持有目录授权到结束</td>
-<td><a href="notes-and-export.html">笔记与导出</a>；Eagle 仍是电脑端能力，iPad 隐藏入口；Files 原生提供器行为尚未实机验收</td>
-</tr>
-<tr>
-<td>完整资料库备份</td>
-<td>保留默认完整下载和 schema 40 个人资料版本；恢复暂存副本轮换个人写入标识，排除未完成下载及正文索引</td>
-<td><a href="data-and-sync.html">备份范围</a>；原备份和运行资料保持不变，旧备份沿原迁移流程恢复，备份格式仍为 V3</td>
-</tr>
-<tr>
-<td>工作区检查</td>
-<td>自动发现全部 17 个成员，覆盖此前遗漏的目录、翻译和 iPad 包；支持按包复核和复用依赖解析</td>
-<td><a href="https://github.com/threeyang3/ComicNotes/blob/main/tools/README-checks.md">检查入口</a>；正常检查不运行设备验收，原生 macOS 流程仍需明确指定</td>
-</tr>
-<tr>
-<td>第三方许可</td>
-<td>在设置中查看打包依赖许可、随包第三方声明与图标来源</td>
-<td><a href="third-party-notices.html">第三方说明</a>；源码许可、品牌素材与项目自身授权分别核对，不把来源链接当作再分发授权</td>
-</tr>
-</tbody></table>
-</div>
-<h2 id="状态如何认定">状态如何认定</h2>
-<div class="table-wrap"><table>
-<thead>
-<tr>
-<th>状态</th>
-<th>所需证据</th>
-<th>本轮处理</th>
-</tr>
-</thead>
-<tbody><tr>
-<td>已实现</td>
-<td>可调用的代码、实际流程与数据持久化路径</td>
-<td>本轮各项代码及对应用户指南</td>
-</tr>
-<tr>
-<td>已做自动检查</td>
-<td>针对变更的真实测试／静态分析输出</td>
-<td><a href="https://github.com/threeyang3/ComicNotes/blob/main/docs/improvements-20261119.md">首轮记录</a>、<a href="https://github.com/threeyang3/ComicNotes/blob/main/docs/improvements-20261119-followup.md">接续记录</a>与<a href="https://github.com/threeyang3/ComicNotes/blob/main/docs/improvements-20261119-personal-data.md">个人资料记录</a>，分别记录实际执行结果</td>
-</tr>
-<tr>
-<td>已集成主分支</td>
-<td>GitHub 中该 PR 已合并，且改动存在于主分支</td>
-<td>合并前保持 Draft 状态，不用测试通过代替合并</td>
-</tr>
-<tr>
-<td>已完成实机验收</td>
-<td>对应提交、设备、真实账号／样本和隔离工作区的证据</td>
-<td><strong>本轮暂缓</strong></td>
-</tr>
-<tr>
-<td>已发行</td>
-<td>对应标签、安装包、签名及发行记录</td>
-<td><strong>本轮暂缓</strong>；没有新安装包</td>
-</tr>
-</tbody></table>
-</div>
-<h2 id="维护规则">维护规则</h2>
-<p>每次改变能力或数据范围，同时更新本文件、相应使用指南及开发检查记录。历史验收文档保留原日期和范围；新结果另列，不覆盖旧证据。涉及同步、持久资料或来源身份时，在说明中写清兼容范围和失败后的保留行为。</p>
-<p>后续实机验收与多平台工作重新开始时，单独列明范围；它们不阻塞本轮已授权的源码改进，也不能被离线夹具或组件测试替代。</p>
 <div class="guide-end"><a href="index.html">← 返回说明中心</a><a href="../index.html">返回漫笺首页 ↗</a></div></article></main>
-<footer class="site-footer"><div class="container footer-meta"><span>漫笺 1.0.0 · 阅读漫画，留下自己的注脚。</span><span>macOS Universal · Windows x64 · Android arm64 · 资料库操作前建议先备份</span></div></footer></body></html>
+<footer class="site-footer"><div class="container footer-meta"><span>漫笺 · 阅读漫画，留下自己的注脚。</span><span>macOS · Windows · iOS · iPadOS · Android · 资料库操作前建议先备份</span></div></footer></body></html>

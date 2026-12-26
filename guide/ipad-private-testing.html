@@ -1,0 +1,88 @@
+<!doctype html>
+<html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="theme-color" content="#fafbfd"><meta name="description" content="iOS / iPadOS 通用 IPA 签名、文件授权、手机底栏与平板分栏、局域网接收。"><title>iPhone 与 iPad · 漫笺说明中心</title><link rel="icon" href="../assets/app-icon.png"><link rel="stylesheet" href="../styles.css"><script>(function(){try{var t=localStorage.getItem('manjian-theme');if(t==='dark'||t==='light')document.documentElement.setAttribute('data-theme',t);}catch(e){}})();</script><script defer src="../site.js"></script></head>
+<body><a class="skip-link" href="#main">跳到正文</a><header class="site-header"><div class="container header-inner"><a class="brand" href="../index.html" aria-label="漫笺首页"><img src="../assets/app-icon.png" alt="" width="34" height="34"><span>漫笺 <small>MANJIAN · 使用指南</small></span></a><button class="nav-toggle" aria-expanded="false" aria-controls="site-nav" hidden>菜单</button><nav id="site-nav" class="site-nav" aria-label="主导航"><a href="../index.html#highlights">核心亮点</a><a href="../index.html#library">沉浸书库</a><a href="../index.html#reader">阅读笔记</a><a href="../index.html#power">翻译与 MCP</a><a href="index.html">使用指南</a><button type="button" class="theme-toggle" id="theme-toggle" aria-label="切换浅色或深色暗房主题" title="切换浅色 / 暗房风格"><span class="theme-icon" aria-hidden="true">◐</span><span class="theme-label">暗房</span></button><a class="nav-cta" href="../index.html#downloads">下载漫笺 ↓</a></nav></div><div class="scroll-progress" aria-hidden="true"><span class="scroll-progress-bar"></span></div></header>
+<main class="container guide-layout" id="main"><aside class="guide-sidebar"><h2>漫笺说明中心</h2><nav aria-label="使用指南"><a href="index.html">说明目录</a><a href="getting-started.html">开始使用</a><a href="features.html">平台功能对照与功能地图</a><a href="ipad-private-testing.html" aria-current="page">iPhone 与 iPad</a><a href="windows-desktop-preview.html">Windows 桌面说明</a><a href="android-tablet-testing.html">Android 手机与平板</a><a href="library-and-reading.html">书库与阅读</a><a href="media-library-and-cinematic-detail.html">媒体库与作品详情</a><a href="epub-reading.html">文字 EPUB 阅读</a><a href="light-novel-module.html">轻小说模块</a><a href="japanese-translation.html">日语阅读辅助</a><a href="content-search.html">正文搜索</a><a href="online-catalogs.html">在线书库</a><a href="notes-and-export.html">笔记与导出</a><a href="data-and-sync.html">数据与同步</a><a href="metadata-and-chapters.html">聚合目录与卷册元数据</a><a href="manjian-agent.html">本机 MCP</a><a href="project-status.html">当前开发状态</a><a href="third-party-notices.html">第三方许可与来源</a><a href="faq.html">常见问题</a></nav><p class="sidebar-note">漫笺使用指南<br>Mac · Windows · iPhone · iPad · Android</p></aside><article class="prose"><div class="breadcrumb">MANJIAN / 使用指南</div><h1 id="漫笺-iphone-与-ipad-版">漫笺 iPhone 与 iPad 版</h1><nav class="guide-toc" aria-label="本页目录"><strong>本页内容</strong><ul><li><a href="#先在手机或平板上读一本">先在手机或平板上读一本</a></li><li><a href="#iphone-功能范围">iPhone 功能范围</a></li><li><a href="#ipad-功能范围">iPad 功能范围</a></li><li><a href="#核心变化">核心变化</a></li><li><a href="#网盘">网盘</a></li><li><a href="#同步备份与笔记导出">同步、备份与笔记导出</a></li><li><a href="#ipad-原生操作">iPad 原生操作</a></li><li><a href="#本机检查和运行">本机检查和运行</a></li><li><a href="#平台限制">平台限制</a></li><li><a href="#真机验收重点">真机验收重点</a></li></ul></nav>
+<p><a href="features.html#%E5%B9%B3%E5%8F%B0%E5%8A%9F%E8%83%BD%E5%AF%B9%E7%85%A7">平台功能对照</a> · <a href="getting-started.html">安装与更新</a> · <a href="https://github.com/threeyang3/ComicNotes/blob/main/docs/release/IPADOS.md">签名安装步骤</a></p>
+<p><strong>先核对设备和版本。</strong> iOS 15 或 iPadOS 15 及以上的 arm64 设备可使用 <a href="https://github.com/threeyang3/ComicNotes/releases/tag/v1.0.2">1.0.2 正式版</a>。两种设备共用 <code>Manjian-1.0.2+60-iOS-iPadOS-arm64-unsigned.ipa</code>。核对 <code>SHA256SUMS.txt</code> 后，用自己的 Apple 开发签名和匹配设备的描述文件签名，再安装到设备上。按系统提示开启开发者模式并信任开发者证书。</p>
+<p>历史 iPad Beta 5（<code>0.1.0+22</code>）是仅供 iPad 的未签名 IPA。下文按 <code>1.0.4+62</code> 同源本地构建介绍功能，该构建尚未公开发布。使用 1.0.2 时请以对应发行说明为准。</p>
+<h2 id="先在手机或平板上读一本">先在手机或平板上读一本</h2>
+<ol>
+<li>从页面顶部的「导入漫画」打开「文件」，选择一本 CBZ、PDF、图片 EPUB、可重排文字 EPUB 或无 DRM 的经典图片 MOBI。需要密码的 PDF 请先解锁。</li>
+<li>文件提供器允许保留授权时，可选「直接读取原文件」。原件留在原位置，授权只在这台设备有效。需要离线阅读时，可在「文件」中提前下载原件，或选「复制到漫笺」保存本机副本。</li>
+<li>打开作品并选择卷册。轻点画面中央显示工具栏，在「添加笔记」中选「收藏画面」并框选一处。回到「笔记」，点「回到漫画」核对原页。</li>
+</ol>
+<p>在 <code>1.0.4+62</code> 中，打开「导入漫画 → 漫画网站…」，选择包子漫画或拷贝漫画（国内、海外），搜索作品并选章。图片按需加载，翻过末页可接读下一章。自有 OPDS 目录请使用<a href="online-catalogs.html">在线书库</a>。</p>
+<h2 id="iphone-功能范围">iPhone 功能范围</h2>
+<p>底部导航可切换「在读」「书库」「网盘」「笔记」和「设置」。从「在读」继续上次阅读，或用顶栏搜索、导入。从「书库」打开「书库分类」切换分区与书架。传书可用「文件」或网盘，「从电脑接收…」入口仅在 iPad 提供。</p>
+<h2 id="ipad-功能范围">iPad 功能范围</h2>
+<ul>
+<li>宽窗用侧栏切换书库、网盘和笔记，分屏变窄时可从顶栏打开导航抽屉。局域网传书可从「＋ → 从电脑接收…」开始。</li>
+<li>作品详情可查看已有作者、简介、标签、版本、出版参考与网页书签，链接可直接打开原文。</li>
+<li>页漫支持触控翻页、双指缩放，以及在默认比例下拉关闭阅读器。屏幕旋转或分屏时，导航随可用宽度调整。</li>
+</ul>
+<p><img src="../assets/ipad-reader-real.jpg" alt="平板横屏阅读器显示《葬送的芙莉莲》的阅读工具栏与进度条"></p>
+<p><em>iPadOS 模拟器中的阅读器，画面上的蓝点为点批注。</em></p>
+<h2 id="核心变化">核心变化</h2>
+<p>iPhone 与 iPad 都支持系列和单本阅读、搜索、书架、阅读统计、书签、图文笔记、点批注、系统分享及回到原页。iPad 还可在宽窗查看卷册资料和章节。早期设备与验证范围见<a href="https://github.com/threeyang3/ComicNotes/blob/main/docs/validation/ipad-workspace-20261113.md">iPad 工作区验证</a>。</p>
+<p>在沉浸式「阅读首页」，宽窗口的返回键并入作品侧栏，窄窗口的返回键与页签同排。更多菜单固定在作品背景的右上角。</p>
+<p>iPad 窗口窄于 760 逻辑像素时，侧栏会变为导航抽屉。旋转或分屏时书库和已保存的侧栏偏好保持不变。</p>
+<p>搜索、导航和导入并入工作区的页面工具栏。全局搜索始终在工具栏最左边，窄分屏中可通过导航按钮打开抽屉。依赖悬停的卷册信息操作和封面标题在触摸设备上保持可见。原有长按菜单、笔记多选、外接鼠标和键盘交互继续复用公共实现。</p>
+<p>iOS 26 或 iPadOS 26 及以上可在「设置 → 通用 → 外观与启动」打开「液态玻璃」。支持的工具栏和进度控件会采用系统材质。关闭开关、打开系统的「降低透明度」或使用高对比度时，控件会使用实色背景。</p>
+<p>漫画可在本机识别文字。Apple 系统翻译需要 iOS 18 或 iPadOS 18 及以上，并需备好对应语言包。也可以自行配置 DeepL 或在线 AI 服务。<a href="japanese-translation.html">日语阅读辅助</a></p>
+<h2 id="网盘">网盘</h2>
+<p>在「设置 → 账号 → 管理网盘账号…」连接来源，导入后可按需读取，或从支持的网盘整册下载。下载期间请保持漫笺在前台。百度和 115 快捷网页授权取决于构建选项，夸克使用应用内网页登录。实际授权、限流和离线可用性取决于账号、设备和服务端。</p>
+<p>iPhone 和 iPad 的私测发行脚本均启用以下选项。</p>
+<pre><code class="language-sh">--dart-define=MANJIAN_IPAD_PRIVATE_TEST=true
+</code></pre>
+<p><code>MANJIAN_CLOUD_AUTH_PREVIEW</code> 和 <code>MANJIAN_QUARK_EXPERIMENT</code> 用于历史隔离工作区，私测构建请保持关闭。凭据不随资料库备份复制。</p>
+<h2 id="同步备份与笔记导出">同步、备份与笔记导出</h2>
+<ul>
+<li><strong>跨设备续读</strong>在 <code>1.0.4+62</code> 测试构建中还可用漫笺账号，注册需邀请码。在每台设备的「同步书库与个人资料…」手动合并或开启自动同步。仅登录或开启进度同步不会自动传递整份书库。使用新版同步前先确认各端版本兼容。</li>
+<li><strong>连同笔记截图一起同步</strong>可选 iCloud Drive 或坚果云，同一设备择一。与 Windows 或 Android 交换截图时选坚果云。网盘授权和漫画原件需在各端分别准备。<a href="data-and-sync.html#%E5%A6%82%E4%BD%95%E9%80%89%E6%8B%A9%E5%90%8C%E6%AD%A5%E6%96%B9%E5%BC%8F">同步设置</a></li>
+<li><strong>导出笔记</strong>可通过「文件」保存 Markdown 与原图或 HTML 图文快照。增量导出到 Obsidian 和追加到作品随记，需要文件提供器允许读写目标目录。<a href="notes-and-export.html">笔记与导出</a></li>
+<li><strong>带走笔记</strong>可在「笔记」中选「独立备份全部笔记」，通过「文件」保存。恢复时选择笔记备份目录，确认后合并新笔记并保留冲突中的已有内容。</li>
+<li><strong>完整资料库备份</strong>先在临时目录生成，再通过「文件」导出。完整恢复只适用于原设备、原应用资料路径。直接读取的外部漫画仍需自行保留，避免为测试卸载原应用或删除原书库。</li>
+</ul>
+<h2 id="ipad-原生操作">iPad 原生操作</h2>
+<ul>
+<li>从「文件」也可选择文件夹导入。直接读取的原件移动后，可重新选择同一版本的文件。<a href="https://github.com/threeyang3/ComicNotes/blob/main/docs/local-import-and-organization.md#%E6%96%87%E4%BB%B6%E5%A4%B9%E6%89%AB%E6%8F%8F%E4%B8%8E%E5%AF%BC%E5%85%A5">本地文件导入</a></li>
+<li>从电脑传书时，让两台设备连接同一局域网。在 iPad 点「＋ → 从电脑接收…」，用电脑浏览器打开显示的网址并上传漫画。回到 iPad 点「检查并导入」确认入库，漫画会保存在 iPad 上，可离线阅读。</li>
+<li>可将图片复制到系统剪贴板，或通过系统分享面板发送阅读器中的图片与文字。</li>
+<li>保存到相册只请求添加权限，拒绝授权时可改用分享。</li>
+<li>从笔记打开来源链接，可回到对应文档和页面。</li>
+<li>「默认打开方式」显示「文件」导入指导。</li>
+</ul>
+<h2 id="本机检查和运行">本机检查和运行</h2>
+<p>在独立工作树中，先检查，再针对自己的明确设备安装。脚本不提交代码、不使用 GitHub Actions、不改 Bundle ID、开发团队、钥匙串或商店配置。</p>
+<pre><code class="language-sh"># Foundation 协议检查，可单独运行
+bash tools/check_ipad_workspace.sh policy
+
+# 依赖、定向 Flutter 测试、静态分析
+bash tools/check_ipad_workspace.sh check
+
+# 上述检查后，用 Xcode SDK 编译模拟器版本
+bash tools/check_ipad_workspace.sh simulator
+
+# 在一次性 iPad 模拟器运行跨进程验收
+bash tools/run_manjian_ipad_restart.sh com.apple.CoreSimulator.SimDeviceType.iPad-Pro-13-inch-M5-12GB com.apple.CoreSimulator.SimRuntime.iOS-27-0
+bash tools/run_manjian_ipad_restart.sh --interrupt com.apple.CoreSimulator.SimDeviceType.iPad-Pro-13-inch-M5-12GB com.apple.CoreSimulator.SimRuntime.iOS-27-0
+
+# 在一次性 iPad 模拟器验收图文笔记、重启回源、系统文件导出、手势与 Mac 同步资料
+bash tools/run_manjian_ipad_reading.sh
+
+# 检查真机目标是否可编译（不签名、不安装）
+bash tools/check_ipad_workspace.sh device-build
+
+# 已在 Xcode 配置个人签名后，指定自己的 iPad
+flutter devices
+bash tools/run_ipad_private.sh &lt;你的iPad设备ID&gt;
+</code></pre>
+<p>这里保留的是 iPad 专项测试流程，早期记录使用 Flutter 3.44.9。<a href="https://github.com/threeyang3/ComicNotes/blob/main/docs/validation/ipad-workspace-20261113.md">iPad 工作区验证</a>只对应当时的测试设备与构建。当前通用 IPA 的构建与签名请参阅<a href="https://github.com/threeyang3/ComicNotes/blob/main/docs/release/IPADOS.md">iPhone 与 iPad 私有测试发行</a>。</p>
+<h2 id="平台限制">平台限制</h2>
+<p>两种设备均以触控阅读和笔记为主。Apple Pencil 自由手写暂不可用。本机 Agent / MCP 和 Eagle 需要 Mac 或 Windows。将章节嵌入新的 CBZ、PDF 或 EPUB 副本需使用 Mac。</p>
+<p>历史 iPad Beta 3 已提供「文件」中的独立笔记备份与恢复，并改进 Obsidian 增量导出和作品随记的目录授权。实际读写取决于所选文件提供器授予的权限。<a href="https://github.com/threeyang3/ComicNotes/blob/main/docs/improvements-20261119-followup.md#%E7%8E%B0%E6%9C%89-ipad-%E6%96%87%E4%BB%B6%E6%B5%81%E7%A8%8B">接续改进记录</a></p>
+<h2 id="真机验收重点">真机验收重点</h2>
+<p>以下是真机检查清单。请使用隔离测试书库与本次专用样本，分别在 iPhone、iPad 上导入 CBZ、PDF 和图片 EPUB，建立笔记与章节，检查旋转、软键盘输入和 iPad 分屏。搜索、筛选、修改书架和资料后重开。对网盘检查读取、换卷、取消、离线恢复和切后台。从 Mac 同步后核对文档、页面与个人记录。</p>
+<p>系统操作需覆盖分享取消后立即重试、相册拒绝授权、文件提供器取消、存储不足、备份校验失败，以及冷/热启动链接。发布性能结论前记录真实首帧时间和峰值内存，不能用源代码接线替代实测。</p>
+<div class="guide-end"><a href="index.html">← 返回说明中心</a><a href="../index.html">返回漫笺首页 ↗</a></div></article></main>
+<footer class="site-footer"><div class="container footer-meta"><span>漫笺 · 阅读漫画，留下自己的注脚。</span><span>macOS · Windows · iOS · iPadOS · Android · 资料库操作前建议先备份</span></div></footer></body></html>
