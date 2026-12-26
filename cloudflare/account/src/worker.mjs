@@ -169,7 +169,7 @@ export class AccountDirectory extends DurableObject {
     this.sql.exec(accountSchema);
     this.sql.exec(progressSchema);
     this.accounts = new Accounts(ctx.storage, JSON.parse(env.INVITE_HASHES ?? '{}'),
-      new EmailCodes(ctx, env));
+      new EmailCodes(ctx, env), env.LOCAL_INVITE_KEY);
   }
 
   async fetch(request) {

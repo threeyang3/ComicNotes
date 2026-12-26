@@ -4,6 +4,13 @@ All notable changes to **Manjian (漫笺 / ComicNotes)** will be documented in t
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [Unreleased]
+
+- Added a shared platform comparison, iPhone and iPad installation steps, and per-platform release links to the documentation site.
+- Integrated window controls into the Windows online reader, including narrow windows and nested navigation.
+- Added an optional maintainer tool for issuing single-use invitations locally.
+- Split application tests into two CI jobs and added static site validation for changes to the site and its inputs.
+
 ## [1.0.3] - 2026-12-10
 
 ### Added

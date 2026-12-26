@@ -8,6 +8,7 @@ cd "$(dirname "$0")/.."
 python3 - "$@" <<'PY'
 import argparse
 import glob
+import json
 from pathlib import Path
 import re
 import shlex
@@ -83,6 +84,39 @@ def discover(root):
     return members
 
 
+def affected_packages(members, changed_paths):
+    """Only narrow test selection when pub's resolved graph accounts for every member."""
+    by_path = {path: name for name, path, _ in members}
+    names = set(by_path.values())
+    if not changed_paths:
+        return names
+    try:
+        affected = {by_path[path] for path in changed_paths.split(",")}
+        graph = json.loads((ROOT / ".dart_tool/package_graph.json").read_text())
+        roots = set(graph["roots"])
+        packages = {p["name"]: p for p in graph["packages"]}
+        if len(packages) != len(graph["packages"]) or not names <= roots <= packages.keys():
+            raise ValueError("inconsistent workspace packages")
+        downstream = {name: set() for name in packages}
+        for name, package in packages.items():
+            fields = ("dependencies", "devDependencies") if name in roots else ("dependencies",)
+            for key in fields:
+                if not isinstance(package[key], list):
+                    raise ValueError(f"invalid {key} for {name}")
+                for dependency in package[key]:
+                    downstream[dependency].add(name)
+    except (KeyError, OSError, TypeError, ValueError) as error:
+        print(f"Cannot determine affected packages ({error}); testing all packages.", flush=True)
+        return names
+
+    pending = list(affected)
+    while pending:
+        for dependent in downstream[pending.pop()] - affected:
+            affected.add(dependent)
+            pending.append(dependent)
+    return names & affected
+
+
 def run(command, cwd):
     print(f"+ ({cwd.relative_to(ROOT)}) {shlex.join(command)}", flush=True)
     subprocess.run(command, cwd=cwd, check=True)
@@ -96,10 +130,18 @@ parser.add_argument("--package", action="append", default=[], metavar="NAME_OR_P
 parser.add_argument("--no-pub", action="store_true", help="reuse an already resolved workspace")
 parser.add_argument("--list", action="store_true", help="print selected members and runners without invoking an SDK")
 parser.add_argument("--macos", action="store_true", help="also run native macOS smoke tests and a Debug build")
+parser.add_argument("--ci-workspace", action="store_true",
+                    help="run workspace checks alongside separate apps/comicnotes test jobs")
+parser.add_argument("--changed-packages", metavar="PATHS",
+                    help="CI only: test comma-separated member paths and their dependents")
 args = parser.parse_args()
 
 try:
     members = discover(ROOT)
+    if args.ci_workspace and (args.package or args.list or args.macos):
+        parser.error("--ci-workspace cannot be combined with --package, --list or --macos")
+    if args.changed_packages is not None and not args.ci_workspace:
+        parser.error("--changed-packages requires --ci-workspace")
     if args.macos and args.package:
         parser.error("--macos requires the full workspace; omit --package")
     if args.package:
@@ -144,6 +186,12 @@ try:
     if format_paths:
         run(["dart", "format", "--output=none", "--set-exit-if-changed", *format_paths], ROOT)
     run(["flutter", "analyze", "--no-pub", *(path for _, path, _ in members)], ROOT)
+    if args.ci_workspace:
+        affected = affected_packages(members, args.changed_packages)
+        members = [m for m in members if m[0] in affected and m[1] != "apps/comicnotes"]
+        print("CI package tests:", ", ".join(m[0] for m in members) or "(none)", flush=True)
+        if "comicnotes_editorial_native" not in affected:
+            javascript_checks = []
     for name, path, runner in members:
         tests = ROOT / path / "test"
         if next(tests.rglob("*_test.dart"), None) is None:

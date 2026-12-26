@@ -1,0 +1,147 @@
+name: ComicNotes validation jobs
+
+on:
+  workflow_call:
+    inputs:
+      linux:
+        type: string
+        required: true
+      macos:
+        type: boolean
+        required: true
+      packages:
+        type: string
+        required: true
+      fingerprint:
+        type: string
+        required: true
+      pr_head:
+        type: string
+        required: true
+
+permissions:
+  contents: read
+
+jobs:
+  reuse:
+    if: github.event_name == 'push' && inputs.pr_head != ''
+    runs-on: ${{ vars.COMICNOTES_QUALITY_RUNNER && format('{0}-linux', vars.COMICNOTES_QUALITY_RUNNER) || 'ubuntu-latest' }}
+    permissions:
+      contents: read
+      actions: read
+    outputs:
+      verified: ${{ steps.pr.outputs.verified }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          sparse-checkout: tools/ci_quality.py
+          sparse-checkout-cone-mode: false
+      - id: pr
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR_HEAD: ${{ inputs.pr_head }}
+          FINGERPRINT: ${{ inputs.fingerprint }}
+          LINUX: ${{ inputs.linux }}
+          MACOS: ${{ inputs.macos }}
+        run: python3 tools/ci_quality.py reuse
+
+  linux:
+    needs: reuse
+    if: ${{ !cancelled() && needs.reuse.result != 'failure' && needs.reuse.outputs.verified != 'true' }}
+    name: ${{ matrix.task }}
+    strategy:
+      fail-fast: false
+      matrix:
+        task: ${{ fromJSON(inputs.linux) }}
+    runs-on: ${{ vars.COMICNOTES_QUALITY_RUNNER && format('{0}-linux', vars.COMICNOTES_QUALITY_RUNNER) || 'ubuntu-latest' }}
+    steps:
+      - name: Check out ${{ inputs.fingerprint }}
+        uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        if: matrix.task == 'website'
+        with:
+          node-version: '22'
+      - name: Build and validate the static guide
+        if: matrix.task == 'website'
+        run: |
+          node --check website/site.js
+          node website/build.mjs
+          node website/check.mjs
+      - name: Verify preinstalled Flutter
+        if: matrix.task != 'website' && runner.environment == 'self-hosted'
+        run: |
+          flutter --version --machine | jq -e '.frameworkVersion == "3.44.9"'
+      - uses: subosito/flutter-action@v2
+        if: matrix.task != 'website' && runner.environment == 'github-hosted'
+        with:
+          flutter-version: '3.44.9'
+          cache: true
+      - name: Install the Chinese font for layout tests
+        if: matrix.task != 'website' && runner.environment == 'github-hosted'
+        run: |
+          if [[ ! -r /usr/share/fonts/opentype/noto/NotoSansCJK-Regular.ttc ]]; then
+            sudo apt-get update -qq
+            sudo apt-get install -y --no-install-recommends fonts-noto-cjk
+          fi
+      - name: Verify CI selection and workspace
+        if: matrix.task == 'dart'
+        env:
+          CHANGED_PACKAGES: ${{ inputs.packages }}
+        run: |
+          python3 -B tools/tests/test_ci_quality.py
+          bash tools/check_comicnotes.sh --ci-workspace --changed-packages "$CHANGED_PACKAGES"
+      - name: Run application tests
+        if: startsWith(matrix.task, 'app-')
+        env:
+          TASK: ${{ matrix.task }}
+        run: |
+          flutter pub get
+          python3 tools/ci_quality.py "$TASK"
+
+  macos:
+    needs: reuse
+    if: ${{ !cancelled() && inputs.macos && needs.reuse.result != 'failure' && needs.reuse.outputs.verified != 'true' }}
+    runs-on: ${{ vars.COMICNOTES_QUALITY_RUNNER && format('{0}-macos', vars.COMICNOTES_QUALITY_RUNNER) || 'macos-latest' }}
+    steps:
+      - name: Check out ${{ inputs.fingerprint }}
+        uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Verify preinstalled Flutter
+        if: runner.environment == 'self-hosted'
+        run: |
+          flutter --version --machine | jq -e '.frameworkVersion == "3.44.9"'
+      - uses: subosito/flutter-action@v2
+        if: runner.environment == 'github-hosted'
+        with:
+          flutter-version: '3.44.9'
+          cache: true
+      - uses: actions/cache@v4
+        if: runner.environment == 'github-hosted'
+        with:
+          path: ~/Library/Caches/CocoaPods
+          key: pods-${{ runner.os }}-${{ hashFiles('apps/comicnotes/macos/Podfile*', '**/pubspec.yaml', 'pubspec.lock') }}
+      - name: Compile credential helper (no signing or real credentials)
+        run: |
+          swiftc -D MANJIAN_CREDENTIAL_HELPER -parse-as-library \
+            apps/comicnotes/macos/Runner/ComicNotesKeychain.swift \
+            tools/keychain_helper/main.swift -o "$RUNNER_TEMP/ManjianCredentials"
+          bash -n tools/install_manjian_local.sh
+      - run: flutter pub get
+      - name: Verify 115 restart and daily Baidu authorization regressions
+        run: bash tools/check_cloud_auth_macos.sh
+      - run: flutter build macos --debug
+        working-directory: apps/comicnotes
+      - name: Build universal Profile
+        if: github.event_name == 'workflow_dispatch'
+        run: flutter build macos --profile
+        working-directory: apps/comicnotes
+      - name: Build universal Release
+        if: github.event_name == 'workflow_dispatch'
+        run: flutter build macos --release
+        working-directory: apps/comicnotes
+      - run: flutter test integration_test/keychain_smoke_test.dart -d macos --reporter expanded
+        working-directory: apps/comicnotes

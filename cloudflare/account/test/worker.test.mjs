@@ -1,3 +1,4 @@
+import { mintLocalInvite } from '../src/local_invites.mjs';
 import assert from 'node:assert/strict';
 import { createHash, randomBytes } from 'node:crypto';
 import { createRequire } from 'node:module';
@@ -27,7 +28,7 @@ async function setup(t, codes, bindings = {}) {
     compatibilityFlags: ['nodejs_compat'],
     compatibilityDate: '2026-12-01',
     modules: ['worker.mjs', 'accounts.mjs', 'progress.mjs', 'brevo.mjs', 'email_codes.mjs',
-      'accounts.sql', 'progress.sql', 'catalog.html']
+      'local_invites.mjs', 'accounts.sql', 'progress.sql', 'catalog.html']
       .map(name => ({ path: 'src/' + name, type: name.endsWith('.mjs') ? 'ESModule' : 'Text' })),
     durableObjects: { ACCOUNTS: { className: 'AccountDirectory', useSQLite: true } },
     bindings: { INVITE_HASHES: JSON.stringify(codes), ...bindings },
@@ -413,4 +414,20 @@ test('web shelf is an empty shell, Atom still requires a session', async t => {
   const feed = await mf.dispatchFetch('https://local.invalid/v1/opds/catalog');
   assert.equal(feed.status, 401);
   await feed.body.cancel();
+});
+
+test('new local codes and old invites coexist, and each local code is consumed at most once', async t => {
+  const old = invite();
+  const key = randomBytes(32).toString('hex');
+  const first = mintLocalInvite(key);
+  const second = mintLocalInvite(key);
+  const expired = mintLocalInvite(key, Date.now() - 15 * 86400_000);
+  const { request } = await setup(t, { [hash(old)]: Date.now() + 60000 }, { LOCAL_INVITE_KEY: key });
+  await request('register', 403, { ...identity, invite: expired });
+  await request('register', 403, { ...identity, invite: first.replace(/.$/, c => c === '0' ? '1' : '0') });
+  await request('register', 201, { ...identity, invite: old });
+  await request('register', 409, { ...identity, invite: first });
+  await request('register', 201, { ...identity, username: 'local_one', invite: first });
+  await request('register', 403, { ...identity, username: 'local_other', invite: first });
+  await request('register', 201, { ...identity, username: 'local_two', invite: second });
 });
