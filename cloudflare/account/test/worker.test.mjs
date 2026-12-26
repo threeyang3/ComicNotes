@@ -27,8 +27,8 @@ async function setup(t, codes, bindings = {}) {
     compatibilityFlags: ['nodejs_compat'],
     compatibilityDate: '2026-12-01',
     modules: ['worker.mjs', 'accounts.mjs', 'progress.mjs', 'brevo.mjs', 'email_codes.mjs',
-      'accounts.sql', 'progress.sql']
-      .map(name => ({ path: 'src/' + name, type: name.endsWith('.sql') ? 'Text' : 'ESModule' })),
+      'accounts.sql', 'progress.sql', 'catalog.html']
+      .map(name => ({ path: 'src/' + name, type: name.endsWith('.mjs') ? 'ESModule' : 'Text' })),
     durableObjects: { ACCOUNTS: { className: 'AccountDirectory', useSQLite: true } },
     bindings: { INVITE_HASHES: JSON.stringify(codes), ...bindings },
     // Intercept every outbound request, including tests that expect no mail.
@@ -85,7 +85,7 @@ async function setup(t, codes, bindings = {}) {
   }
   // Age only send history in the test's temporary SQLite database.
   const expireCooldown = () => db.exec('UPDATE email_sends SET sent_at=sent_at-61000');
-  return { request, requestCode, expireCooldown, db };
+  return { request, requestCode, expireCooldown, db, mf };
 }
 
 test('one-use invites, normalized sign-in, scoped sessions, progress and deletion', async t => {
@@ -305,4 +305,23 @@ test('library snapshots isolate users, reject stale writes and cascade on deleti
   assert.equal((await db.exec('SELECT part FROM library_parts')).length, 0);
   assert.equal((await db.exec('SELECT revision FROM library_snapshots')).length, 0);
   await request('library',401,undefined,first.token);
+});
+
+test('web shelf is an empty shell, Atom still requires a session', async t => {
+  const { mf } = await setup(t, []);
+  const page = await mf.dispatchFetch('https://local.invalid/opds');
+  assert.equal(page.status, 200);
+  const html = await page.text();
+  const nonce = /<script nonce="([^"]+)">/.exec(html)[1];
+  assert.ok(!html.includes('__NONCE__'));
+  assert.ok(page.headers.get('content-security-policy').includes("script-src 'nonce-" + nonce + "'"));
+  assert.doesNotMatch(html, /baidupcs|localStorage|innerHTML|opds\/file/);
+  const navigation = await mf.dispatchFetch('https://local.invalid/v1/opds/catalog', {
+    headers: { Accept: 'text/html', 'Sec-Fetch-Dest': 'document' }, redirect: 'manual',
+  });
+  assert.equal(navigation.status, 303);
+  assert.equal(navigation.headers.get('location'), '/opds');
+  const feed = await mf.dispatchFetch('https://local.invalid/v1/opds/catalog');
+  assert.equal(feed.status, 401);
+  await feed.body.cancel();
 });

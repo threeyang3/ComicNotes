@@ -1,0 +1,193 @@
+<!doctype html>
+<html lang="zh-CN">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>云端漫画库 · 漫笺</title>
+<style nonce="__NONCE__">
+:root{color-scheme:light dark;--paper:#f8f6ef;--ink:#202f30;--mute:#606966;--line:#dcdcd1;--tile:#fffef9;--accent:#a53e28}
+@media(prefers-color-scheme:dark){:root{--paper:#161c1c;--ink:#efede5;--mute:#a6b6b3;--line:#344240;--tile:#212928;--accent:#ff9d83}}
+*{box-sizing:border-box} [hidden]{display:none!important}
+body{margin:0;background:var(--paper);color:var(--ink);font:15px/1.6 system-ui,sans-serif}
+main,header{width:min(1160px,92%);margin:auto}
+header,nav,.tools,.line{display:flex;align-items:center;gap:12px;flex-wrap:wrap}
+header{padding:22px 0;border-bottom:1px solid var(--line)}
+strong,h1,h2,.book{font-family:Songti SC,STSong,serif}
+strong{font-size:24px;letter-spacing:4px}
+mark{background:#ae422d;color:#fff;padding:4px 7px;border-radius:5px;font-weight:bold}
+small,label,output,p{color:var(--mute)}small{letter-spacing:2px;font:12px monospace}
+button,input,select{color:inherit;font:inherit;border-radius:9px;padding:10px 14px;background:var(--tile);border:1px solid var(--line);max-width:100%}
+button,select{cursor:pointer}button:hover,select:hover{border-color:var(--accent);color:var(--accent)}
+:focus-visible{outline:3px solid var(--accent);outline-offset:2px}
+#exit,output{margin-left:auto}
+#gate{display:grid;grid-template-columns:1.1fr 1fr;margin:9vh auto;width:min(860px,100%);background:var(--tile);overflow:hidden;border-radius:18px;border:1px solid var(--line)}
+.art,.book{position:relative;isolation:isolate;overflow:hidden;color:#fff9eb;background:#204442}
+.art{padding:48px 32px;display:flex;flex-direction:column;justify-content:space-between}
+.art:before,.book:before{content:"";position:absolute;inset:0;z-index:-1;background:radial-gradient(circle at 73% 48%,#de7454 0 12%,transparent 12.3%),repeating-radial-gradient(ellipse 115% 88% at 86% 131%,transparent 0 8px,#fff6dc66 9px 10px,transparent 11px 14px);clip-path:polygon(0 64%,35% 54%,72% 25%,100% 40%,100% 100%,0 100%)}
+.art small{color:inherit}h1{font-size:clamp(28px,4vw,42px);margin:6px 0 18px;overflow-wrap:anywhere}
+form{padding:clamp(22px,4vw,46px)}label,input,form button{display:block;width:100%}
+form button{background:var(--ink);color:var(--paper);margin-top:24px}form button:hover{color:var(--paper);opacity:.85}
+label{margin-bottom:14px}label input{margin-top:5px}
+nav{margin:22px 0 10px;gap:5px}
+nav button{border:none;background:none;padding:6px;color:var(--mute)}
+.tools input{flex:1;min-width:160px}.tools{gap:8px;margin-bottom:24px}
+#items{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(158px,45%),1fr));gap:24px 16px;padding-bottom:44px}
+#items button{text-align:left;min-width:0;padding:0;border:none;background:none;display:flex;flex-direction:column;gap:5px}
+#items b,#items span{display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;overflow-wrap:anywhere}
+#items span{font-size:13px;color:var(--mute)}
+.book,.folder{width:100%;margin-bottom:6px;box-shadow:0 5px 8px #25312e12;border-radius:4px 10px 10px 4px}
+.book{aspect-ratio:3/4;padding:14% 10%;font-size:20px;box-shadow:inset 5px 0 #0002, inset 7px 0 #fff2}
+.book b{max-height:44%}
+.folder{margin-top:12px;position:relative;padding:18px 14px;background:#e8dfcf;color:#725039;letter-spacing:2px;font:13px monospace}
+.folder:before{content:"";position:absolute;top:-9px;left:0;width:40%;height:12px;background:inherit;border-radius:6px 12px 0 0}
+.folder:after{content:"↗";float:right}
+:nth-child(4n+2)>.book{background:#823e33}:nth-child(4n+3)>.book{background:#3e4863}:nth-child(4n)>.book{background:#745637}
+#items.rows{display:block}#items.rows button{display:grid;grid-template-columns:60px 1fr;gap:0 16px;width:100%;border-bottom:1px solid var(--line);padding:12px 0;border-radius:0;align-items:center}
+.rows .book,.rows .folder{grid-row:1/3;margin:0;font-size:0}.rows .folder:after{font-size:16px}.rows .book{height:70px;width:52px}
+dialog{width:min(460px,90vw);border:0;border-radius:14px;padding:28px;color:var(--ink);background:var(--tile);overflow-wrap:anywhere}dialog::backdrop{background:#08181788}
+#status{color:var(--accent);margin:16px 0}#summary{white-space:pre-line}
+@media(max-width:640px){#gate{grid-template-columns:1fr;margin-top:22px}.art{padding:22px}.art h1{margin:0}.tools input{flex-basis:100%}header small{display:none}.book{font-size:17px}header{padding:12px 0}}
+</style>
+<header><mark>漫</mark><strong>漫笺</strong><small>OPDS / 云端漫画库</small><button id="exit" hidden>退出登录</button></header>
+<main>
+<div id="status" role="status"></div>
+<section id="gate">
+<div class="art"><div><small>MANJIAN / LIBRARY</small><h1>云端漫画库</h1></div></div>
+<form method="post"><h2>登录漫笺</h2><p>在这里查找作品，回到漫笺客户端阅读。</p>
+<label>用户名或邮箱<input id="user" autocomplete="username" required></label>
+<label>密码<input type="password" id="pass" autocomplete="current-password" required></label>
+<button>登录并浏览</button></form></section>
+<section id="shelf" hidden>
+<nav aria-label="目录路径"></nav>
+<div class="line"><h1 id="heading"></h1><output></output></div>
+<div class="tools"><input type="search" placeholder="在当前目录搜索作品、作者" aria-label="筛选当前目录">
+<select aria-label="排序"><option>目录原序</option><option>名称升序</option><option>名称降序</option></select>
+<button id="layout">列表视图</button><button id="refresh">刷新</button></div>
+<div id="items"></div></section>
+<dialog><small>MANJIAN / 作品详情</small><h2></h2><p id="summary"></p><p>请在漫笺的「云端漫画库」中打开本卷阅读。</p><button>关闭</button></dialog>
+</main>
+<script nonce="__NONCE__">
+'use strict';
+const $ = s => document.querySelector(s);
+const search = $('input[type=search]'), items = $('#items'), statusBox = $('#status');
+let token = '', path = [], entries = [], version = 0;
+const root = '/v1/opds/catalog';
+function node(tag, text) {
+  const el = document.createElement(tag);
+  el.textContent = text;
+  return el;
+}
+async function api(url, data) {
+  const headers = token ? {Authorization:'Bearer '+token} : {};
+  if (data) headers['Content-Type'] = 'application/json';
+  const response = await fetch(url, {method:data?'POST':'GET',body:JSON.stringify(data),
+    headers, keepalive:url==='/v1/logout', mode:'same-origin', credentials:'omit',redirect:'error',cache:'no-store',signal:AbortSignal.timeout(30000)});
+  if (!response.ok) throw response.status;
+  return response;
+}
+function reset() {
+  version++;
+  token = '';
+  path = [];
+  entries = [];
+  $('#shelf').hidden = $('#exit').hidden = true;
+  $('#gate').hidden = false;
+  $('form').reset();
+  $('form button').disabled = false;
+  search.value = statusBox.textContent = $('#heading').textContent = $('#summary').textContent = $('dialog h2').textContent = '';
+  items.replaceChildren();
+  $('nav').replaceChildren();
+  $('dialog').close();
+}
+function render() {
+  const order = $('select').selectedIndex;
+  const list = entries.filter(e => (e.title+' '+e.author).toLowerCase().includes(search.value.trim().toLowerCase()));
+  if (order) list.sort((a,b) => (order===1?1:-1)*a.title.localeCompare(b.title,'zh',{numeric:true}));
+  $('output').textContent = list.length+' / '+entries.length+' 项';
+  items.replaceChildren();
+  if (!list.length) items.append(node('p',entries.length?'没有匹配的作品，试试其他关键词。':'此目录暂无条目。'));
+  for (const e of list) {
+    const button = node('button','');
+    const cover = node('div', e.href?'目录':'');
+    cover.className = e.href?'folder':'book';
+    cover.setAttribute('aria-hidden','true');
+    if (!e.href) cover.append(node('b',e.title));
+    button.append(cover,node('b',e.title),node('span',e.author));
+    button.onclick = () => {
+      if (e.href) return browse(e.href,path);
+      $('dialog h2').textContent = e.title;
+      $('#summary').textContent = [e.author,e.summary].filter(Boolean).join('\n');
+      $('dialog').showModal();
+    };
+    items.append(button);
+  }
+}
+async function browse(url,parents) {
+  const id = ++version;
+  statusBox.textContent = '正在加载目录…';
+  try {
+    const xml = await (await api(url)).text();
+    if (id !== version) return;
+    const feed = new DOMParser().parseFromString(xml,'application/xml').documentElement;
+    if (feed.localName !== 'feed') throw 502;
+    const read = (el,sel) => el.querySelector(sel)?.textContent || '';
+    entries = Array.from(feed.querySelectorAll('entry'),el => {
+      const link = el.querySelector('link[rel="subsection"]')?.getAttribute('href');
+      const href = link?.startsWith('/v1/opds/browse?path=') ? link : null;
+      return {href,title:read(el,'title'),author:read(el,'author name'),summary:read(el,'summary') || read(el,'content')};
+    });
+    path = [...parents,{url,title:read(feed,'title')}];
+    $('nav').replaceChildren();
+    path.forEach(({title,url},i) => {
+      if (i===path.length-1) return;
+      const crumb = node('button',title);
+      crumb.onclick = () => browse(url,path.slice(0,i));
+      $('nav').append(crumb,' / ');
+    });
+    $('#heading').textContent = path.at(-1).title;
+    statusBox.textContent = search.value = '';
+    render();
+    window.scrollTo(0,0);
+  } catch (err) {
+    if (id !== version) return;
+    if (err===401) {reset();statusBox.textContent='登录已失效，请重新登录。';return;}
+    statusBox.textContent = err===429?'访问频繁，请稍后再试。':'目录加载失败。';
+    const retry = node('button','重试');
+    retry.onclick = () => browse(url,parents);
+    statusBox.append(retry);
+  }
+}
+$('form').onsubmit = async event => {
+  event.preventDefault();
+  const id = ++version;
+  $('form button').disabled = true;
+  try {
+    const response = api('/v1/login',{username:$('#user').value.trim(),password:$('#pass').value});
+    $('#pass').value = '';
+    const session = await (await response).json();
+    if (id!==version) return;
+    token = session.token;
+    $('#gate').hidden = true;
+    $('#exit').hidden = $('#shelf').hidden = false;
+    await browse(root,[]);
+  } catch (err) {
+    statusBox.textContent = err===429?'尝试频繁，请稍后再试。':err===401||err===400?'请检查用户名和密码。':'登录失败，请稍后再试。';
+  } finally { $('form button').disabled = false; }
+};
+$('#exit').onclick = async () => {
+  const request = api('/v1/logout',{});
+  reset();
+  const id = version;
+  try {await request;} catch {if(version===id) statusBox.textContent='页面已退出，未能确认服务端注销。';}
+};
+window.addEventListener('pagehide', () => {
+  if (token) api('/v1/logout',{}).catch(() => {});
+  reset();
+});
+$('dialog button').onclick = () => $('dialog').close();
+search.oninput = $('select').onchange = render;
+$('#layout').onclick = () => {
+  $('#layout').textContent = items.classList.toggle('rows')?'书架视图':'列表视图';
+};
+$('#refresh').onclick = () => browse(path.at(-1)?.url || root,path.slice(0,-1));
+</script>
+</html>
