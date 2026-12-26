@@ -47,6 +47,18 @@ MANJIAN_TEST_INVITE_FILE=/专用临时目录/单个验收码.txt \
 flutter test --no-pub tool/cloud_account_live_test.dart
 ```
 
+### 维护者本机一键邀请
+
+一键签发只给配置了专用签发密钥的维护者使用。仅新配置
+`LOCAL_INVITE_KEY` 后才生效，不需要改动或读取 `INVITE_HASHES`，没有新增公网管理入口。
+密钥应为独立的 32 字节随机值（64 位小写十六进制），不要复用 Token 或邮件密钥。
+维护者本机把同一密钥保存为仅自己可读写的
+`~/.config/manjian/local-invite-signing-key`（权限 0600）。
+在已验证账户 Worker 版本以及对应密钥生效后，执行
+`node copy-local-invite.mjs` 会把邀请文案复制到 macOS 剪贴板，不显示原码。
+在 Worker 中撤下该专用密钥可让尚未使用的本机签发码失效，不修改旧式邀请码。
+签发码今天起 14 个日历日内到期（UTC），同一码不因再次签发而提前失效。
+
 ## 可选的邮箱验证
 
 默认保留用户名、密码、一次性邀请码注册。设备管理独立于邮件功能。Worker 自行验证账号和管理会话，只有发送验证码时才向 Brevo 提交收件地址、发件人和纯文本邮件。无需调整已有数据库、邀请码或客户端地址。

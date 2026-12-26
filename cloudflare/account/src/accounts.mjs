@@ -1,4 +1,5 @@
 import { Buffer } from 'node:buffer';
+import { localInviteExpiry } from './local_invites.mjs';
 import { validEmail } from './brevo.mjs';
 import { randomBytes, randomUUID, createHash, scryptSync, timingSafeEqual } from 'node:crypto';
 
@@ -50,11 +51,12 @@ function derive(secret, salt) {
 }
 
 export class Accounts {
-  constructor(storage, invites, codes = null) {
+  constructor(storage, invites, codes = null, localInviteKey = null) {
     this.codes = codes;
     this.storage = storage;
     this.sql = storage.sql;
     this.invites = invites;
+    this.localInviteKey = localInviteKey;
   }
 
   first(query, ...values) {
@@ -64,16 +66,16 @@ export class Accounts {
   invitation(value) {
     if (this.codes?.options.inviteRequired === false) {
       if (value !== '') throw new Rejection(400, 'invalid');
-      return 'open';
+      return { key: 'open' };
     }
     const code = typeof value === 'string' ? value.trim().toLowerCase() : '';
     const key = digest(code);
-    const deadline = this.invites?.[key];
+    const deadline = this.invites?.[key] ?? localInviteExpiry(this.localInviteKey, code);
     if (!/^[0-9a-f]{32}$/.test(code) || !Number.isSafeInteger(deadline) ||
         deadline <= Date.now() || this.first('SELECT 1 FROM redeemed WHERE digest=?', key)) {
       throw new Rejection(403, 'invalidInvite');
     }
-    return key;
+    return { key, deadline };
   }
 
   requireEmail() {
@@ -94,7 +96,7 @@ export class Accounts {
     const withEmail = body?.email !== undefined || body?.code !== undefined;
     exactFields(body, withEmail ? [...fields, 'email', 'code'] : fields);
     const [username, secret] = credentials(body);
-    const key = this.invitation(body.invite);
+    const { key, deadline } = this.invitation(body.invite);
     let email;
     if (withEmail) {
       this.requireEmail();
@@ -115,7 +117,7 @@ export class Accounts {
     const hash = derive(secret, salt).toString('hex');
     return this.storage.transactionSync(() => {
       this.sql.exec('DELETE FROM redeemed WHERE expires_at<=?', Date.now());
-      if (key !== 'open') this.sql.exec('INSERT INTO redeemed VALUES (?,?)', key, this.invites[key]);
+      if (key !== 'open') this.sql.exec('INSERT INTO redeemed VALUES (?,?)', key, deadline);
       this.sql.exec('INSERT INTO accounts(id, username, salt, verifier) VALUES (?,?,?,?)',
         id, username, salt, hash);
       if (email) {
@@ -147,7 +149,7 @@ export class Accounts {
     let owner = null;
     let subject;
     if (purpose === 'register') {
-      subject = this.invitation(body.invite);
+      subject = this.invitation(body.invite).key;
     } else if (purpose === 'bind') {
       const user = this.session(header);
       this.verify(user.username, password(body.password));
