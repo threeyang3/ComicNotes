@@ -233,6 +233,11 @@ void main() {
       await tester.pumpAndSettle();
       await tester.tap(start);
       await tester.pumpAndSettle();
+      Finder readerBack() => find.byTooltip(
+        MaterialLocalizations.of(
+          tester.element(find.byType(ComicReaderScreen)),
+        ).backButtonTooltip,
+      );
       final reader = tester.widget<ComicReaderScreen>(
         find.byType(ComicReaderScreen),
       );
@@ -245,7 +250,7 @@ void main() {
       expect(find.text('1b / 3'), findsOne);
       final entry = catalog.entries.single;
       expect(entry.progress!.pageIndex, 0);
-      await tester.pageBack();
+      await tester.tap(readerBack());
       await tester.pumpAndSettle();
       expect(find.byType(ComicReaderScreen), findsNothing);
       await initial.close();
@@ -278,7 +283,7 @@ void main() {
       expect(find.text('2 / 3'), findsOne);
       expect(reopened.catalog.entries.single.progress!.pageIndex, 1);
       expect(tester.takeException(), isNull);
-      await tester.pageBack();
+      await tester.tap(readerBack());
       await tester.pumpAndSettle();
     },
   );
