@@ -1,3 +1,4 @@
+import catalogPage from './catalog.html';
 import { DurableObject } from 'cloudflare:workers';
 import accountSchema from './accounts.sql';
 import progressSchema from './progress.sql';
@@ -110,6 +111,26 @@ export default {
   async fetch(request, env) {
     const url = new URL(request.url);
     if (url.protocol !== 'https:') return reply({ error: 'invalid' }, 400);
+    // Only interactive browser navigation opts into the UI. Keep feed authentication intact.
+    if (request.method === 'GET' && url.pathname === '/v1/opds/catalog' &&
+        !request.headers.has('Authorization') && request.headers.get('Sec-Fetch-Dest') === 'document' &&
+        request.headers.get('Accept')?.includes('text/html')) {
+      return new Response(null, { status: 303, headers: {
+        Location: '/opds', 'Cache-Control': 'no-store', 'Referrer-Policy': 'no-referrer',
+      } });
+    }
+    if (request.method === 'GET' && ['/opds', '/opds/'].includes(url.pathname)) {
+      const nonce = crypto.randomUUID();
+      return new Response(catalogPage.replaceAll('__NONCE__', nonce), {
+        headers: {
+          'Content-Type': 'text/html; charset=utf-8',
+          'Cache-Control': 'no-store',
+          'Referrer-Policy': 'no-referrer',
+          'X-Content-Type-Options': 'nosniff',
+          'Content-Security-Policy': `default-src 'none'; script-src 'nonce-${nonce}'; style-src 'nonce-${nonce}'; connect-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'`,
+        },
+      });
+    }
     if (url.pathname === '/health' && request.method === 'GET') {
       return reply({ api: 1, registration: optionsFor(env).inviteRequired ? 'invite' : 'open' });
     }

@@ -15,7 +15,8 @@ enum OnlineCatalogView { browse, favorites, recent }
 /// Owns one visible browsing session. Neither construction nor saved views
 /// access a server; navigation and search are explicit, cancelable operations.
 class OnlineCatalogController extends ChangeNotifier {
-  OnlineCatalogController(this.service);
+  OnlineCatalogController(this.service, {this.connectionScope});
+  final String? connectionScope;
   final OnlineCatalogService service;
   CatalogBrowserSession? _session;
   CatalogPageAccumulator _pages = CatalogPageAccumulator();
@@ -32,7 +33,9 @@ class OnlineCatalogController extends ChangeNotifier {
   String filter = '';
   final _saved = <CatalogSavedEntry>[];
   bool moreSaved = false;
-  List<CatalogConnection> get connections => service.store.connections;
+  List<CatalogConnection> get connections => service.store.connections
+      .where((c) => connectionScope == null || c.id == connectionScope)
+      .toList();
   List<CatalogSavedEntry> get saved => List.unmodifiable(_saved);
   List<CatalogEntry> get entries => _pages.entries
       .where(
@@ -199,6 +202,7 @@ class OnlineCatalogController extends ChangeNotifier {
     loading = false;
     if (!append) _saved.clear();
     final records = service.store.savedEntries(
+      connectionId: connectionScope,
       favoritesOnly: selected == OnlineCatalogView.favorites,
       recentOnly: selected == OnlineCatalogView.recent,
       limit: 80,
@@ -214,7 +218,7 @@ class OnlineCatalogController extends ChangeNotifier {
       showSaved(view);
       return;
     }
-    if (_session == null && connection != null) {
+    if ((_session == null || feed == null) && connection != null) {
       await select(connection!);
       return;
     }

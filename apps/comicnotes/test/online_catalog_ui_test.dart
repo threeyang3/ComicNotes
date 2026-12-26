@@ -34,6 +34,7 @@ Future<void> _mount(
   WidgetTester tester,
   CatalogTestFixture fixture, {
   bool dark = false,
+  bool builtinCloudOnly = false,
   bool settle = true,
   double scale = 1,
   Size size = const Size(520, 420),
@@ -56,6 +57,7 @@ Future<void> _mount(
         child: child!,
       ),
       home: OnlineCatalogScreen(
+        builtinCloudOnly: builtinCloudOnly,
         service: fixture.service,
         onRead: onRead ?? (_) async {},
         onOpenCollection: onOpenCollection,
@@ -232,6 +234,29 @@ CatalogResource _addVersion(
 }
 
 void main() {
+  testWidgets('cloud shelf never falls back to another connected source', (
+    tester,
+  ) async {
+    final fixture = await _fixture(tester);
+    _seedResource(fixture, disconnect: false);
+    await _mount(
+      tester,
+      fixture,
+      builtinCloudOnly: true,
+      scale: 1.35,
+      size: const Size(375, 700),
+    );
+    expect(find.text('添加连接'), findsNothing);
+    expect(find.byTooltip('连接设置'), findsNothing);
+    expect(find.text('请先登录漫笺账号以访问云端漫画库。'), findsOneWidget);
+    for (final label in ['外部收藏', '最近阅读']) {
+      await tester.tap(find.text(label));
+      await tester.pumpAndSettle();
+      expect(find.text('只有标题的漫画'), findsNothing);
+    }
+    expect(tester.takeException(), isNull);
+  });
+
   testWidgets(
     'recent reading resumes the actual document beyond the newest resource page',
     (tester) async {
@@ -975,6 +1000,23 @@ void main() {
           findsOneWidget,
         );
         expect(find.text('筛选当前目录'), findsOneWidget);
+        await tester.tap(find.byTooltip('切换到画廊视图'));
+        await tester.pumpAndSettle();
+        expect(find.byType(CatalogEntryCover), findsWidgets);
+        await tester.enterText(find.byType(TextField), '杉浦');
+        await tester.pumpAndSettle();
+        expect(
+          find.byKey(const ValueKey('catalog-entry-urn:one')),
+          findsNothing,
+        );
+        expect(
+          find.byKey(const ValueKey('catalog-entry-urn:two')),
+          findsOneWidget,
+        );
+        await tester.tap(find.byTooltip('清除筛选'));
+        await tester.pumpAndSettle();
+        await tester.tap(find.byTooltip('切换到列表视图'));
+        await tester.pumpAndSettle();
         expect(requests, ['/root']);
         expect(tester.takeException(), isNull);
         await tester.tap(find.byKey(const ValueKey('catalog-entry-urn:one')));
