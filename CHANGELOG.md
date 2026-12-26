@@ -4,7 +4,12 @@ All notable changes to **Manjian (漫笺 / ComicNotes)** will be documented in t
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
-## [Unreleased]
+## [1.0.4] - 2026-12-26
+
+- Build 63 covers macOS Universal, Windows x64, Android arm64, and one unsigned iOS / iPadOS arm64 package. The public Apple builds leave private OpenList quick authorization disabled.
+- Added optional invite-based account sync with separate controls for progress and library data, incremental merging for large libraries, and support for compatible online reading records.
+- Improved first-page loading, chapter transitions and recovery from slow image responses. Added built-in online catalogs and OPDS shelf improvements.
+- Improved restore safeguards, private library handling and offline reading. Windows, Android and Apple mobile builds include the Japanese interface and metadata updates.
 
 - Added a shared platform comparison, iPhone and iPad installation steps, and per-platform release links to the documentation site.
 - Integrated window controls into the Windows online reader, including narrow windows and nested navigation.

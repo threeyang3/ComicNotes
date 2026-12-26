@@ -1,4 +1,4 @@
-# 漫笺 iPhone 与 iPad 私有测试发行
+# 漫笺 iPhone 与 iPad 通用包发行
 
 一份通用 IPA 可用于 iOS 15 或 iPadOS 15 及以上的 arm64 真机。两个设备家族共用 `apps/comicnotes/pubspec.yaml` 中的版本和构建号，保留既有应用标识 `com.manjian.preview.ipad`。
 
@@ -9,7 +9,7 @@
 ```sh
 flutter pub get
 version=$(awk '/^version:/ {print $2}' apps/comicnotes/pubspec.yaml)
-python3 tools/release/build_ipad_beta.py --device-family universal \
+python3 tools/release/build_ipad_beta.py --channel release --device-family universal \
   --output "build/deliverables/Manjian-$version-iOS-iPadOS-arm64-unsigned.ipa"
 ```
 
@@ -25,6 +25,4 @@ python3 tools/release/build_ipad_beta.py --device-family universal \
 
 在「设置 → 账号 → 管理网盘账号」添加来源。私有测试包启用百度和 115 的网页快捷授权，夸克使用应用内网页登录。OneDrive 需要可用的 Microsoft 应用客户端 ID。WebDAV 用服务器地址和账号连接，坚果云使用独立账号入口。远程漫画需获得文件访问权限，离线阅读前先下载对应卷册。
 
-两种包均自动传入 `MANJIAN_IPAD_PRIVATE_TEST=true`。请保留这个开关并关闭 `MANJIAN_CLOUD_AUTH_PREVIEW`，以便在常规资料库中使用快捷授权。
-
-网盘服务可用性取决于用户账号与服务端。公开分发前需核对网页授权服务和各网盘的使用范围。 [网盘授权说明](../validation/cloud-auth-ipad.md)
+正式发布使用 `--channel release`，关闭 `MANJIAN_IPAD_PRIVATE_TEST` 和 `MANJIAN_CLOUD_AUTH_PREVIEW`，不提供私测包的百度和 115 网页快捷授权。私有测试如需沿用原有授权入口，使用 `--channel beta`（默认）。两种模式都使用常规资料库。 [网盘授权说明](../validation/cloud-auth-ipad.md)

@@ -10,7 +10,7 @@ const manjianVersion = String.fromEnvironment(
 );
 const manjianBuildNumber = String.fromEnvironment(
   'MANJIAN_BUILD',
-  defaultValue: '62',
+  defaultValue: '63',
 );
 const manjianVersionDisplay = '$manjianVersion ($manjianBuildNumber)';
 

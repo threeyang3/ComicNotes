@@ -105,7 +105,10 @@ def sha256(path):
     return digest.hexdigest()
 
 
-def build_ipa(repo, output, device_family='ipad'):
+def build_ipa(repo, output, device_family='ipad', *, channel='beta'):
+    if channel not in ('beta', 'release'):
+        raise ValueError('Unknown iOS distribution channel.')
+    private_test = 'true' if channel == 'beta' else 'false'
     if sys.platform != 'darwin':
         raise RuntimeError('An iOS Release build requires macOS and Xcode.')
     if output.suffix != '.ipa' or os.path.lexists(output):
@@ -138,7 +141,9 @@ def build_ipa(repo, output, device_family='ipad'):
             [flutter, 'build', 'ios', '--release', '--no-codesign', '--no-pub',
              '--target', 'lib/main.dart', f'--build-name={version}', f'--build-number={build}',
              f'--dart-define=MANJIAN_REVISION={commit}', f'--dart-define=MANJIAN_VERSION={version}',
-             f'--dart-define=MANJIAN_BUILD={build}', '--dart-define=MANJIAN_IPAD_PRIVATE_TEST=true'],
+             f'--dart-define=MANJIAN_BUILD={build}',
+             f'--dart-define=MANJIAN_IPAD_PRIVATE_TEST={private_test}',
+             '--dart-define=MANJIAN_CLOUD_AUTH_PREVIEW=false'],
             cwd=app_root, env=env, check=True,
         )
     if clean_head(repo) != commit:
@@ -167,11 +172,13 @@ def main():
     parser.add_argument('--output', type=Path, required=True, help='New path for the unsigned .ipa')
     parser.add_argument('--device-family', choices=DEVICE_FAMILIES, default='ipad',
                         help='Use universal for iPhone and iPad (default: iPad only)')
+    parser.add_argument('--channel', choices=('beta', 'release'), default='beta',
+                        help='Use release to omit private-test OpenList quick authorization.')
     args = parser.parse_args()
     output = args.output.expanduser().absolute()
     repo = Path(__file__).resolve().parents[2]
     try:
-        commit, digest = build_ipa(repo, output, args.device_family)
+        commit, digest = build_ipa(repo, output, args.device_family, channel=args.channel)
     except (OSError, RuntimeError, ValueError, KeyError, subprocess.CalledProcessError, zipfile.BadZipFile) as error:
         print(f'Could not build iOS IPA: {error}', file=sys.stderr)
         return 1

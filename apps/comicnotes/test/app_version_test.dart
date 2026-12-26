@@ -12,7 +12,7 @@ void main() {
       'MANJIAN_VERSION',
       defaultValue: '1.0.4',
     );
-    const build = String.fromEnvironment('MANJIAN_BUILD', defaultValue: '62');
+    const build = String.fromEnvironment('MANJIAN_BUILD', defaultValue: '63');
     expect(manjianVersionDisplay, '$name ($build)');
     expect(version, manjianVersionInfo(revision: revision));
   });
