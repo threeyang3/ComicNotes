@@ -1,6 +1,6 @@
 import 'dart:typed_data';
 
-import 'package:flutter/foundation.dart' show listEquals;
+import 'package:flutter/foundation.dart' show SynchronousFuture, listEquals;
 import 'package:flutter/widgets.dart';
 
 import 'reader_page_cache.dart';
@@ -74,6 +74,16 @@ class _ReaderPageViewportState extends State<ReaderPageViewport>
 
   Future<List<Uint8List>> _load() {
     final previous = _requests;
+    // Future.wait inserts a waiting frame even for an already decoded
+    // spread. Only publish synchronously when *every* page is resident.
+    final ready = widget.pages.map(widget.cache.cachedPage).nonNulls.toList();
+    if (ready.length == widget.pages.length) {
+      _requests = [];
+      for (final request in previous) {
+        request.dispose();
+      }
+      return SynchronousFuture(ready);
+    }
     // Acquire first so an overlapping spread can adopt the same queued or
     // in-flight page before the old viewport releases its last interest.
     _requests = widget.pages.map(widget.cache.request).toList();

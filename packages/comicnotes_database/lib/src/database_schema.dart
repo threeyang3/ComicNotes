@@ -3,7 +3,7 @@ import 'package:sqlite3/sqlite3.dart';
 import 'schema_v31.dart' as legacy;
 import 'schema_series_browse.dart';
 
-const comicNotesSchemaVersion = 44;
+const comicNotesSchemaVersion = 45;
 
 /// Each committed stage is independently recoverable. No historic record or
 /// whole-file verification proof is deleted by the sampled-evidence upgrade.
@@ -333,6 +333,21 @@ void migrateComicNotesDatabase(Database database) {
     _migrate(database, 44, () {
       database.execute(
         'CREATE INDEX IF NOT EXISTS document_replicas_by_document ON document_replicas(document_id)',
+      );
+    });
+    version = 44;
+  }
+  if (version == 44) {
+    _migrate(database, 45, () {
+      // Folder sync keeps its ID-only tombstones. Never infer a document for
+      // a legacy deletion from a later, possibly private, copy of the note.
+      database.execute(
+        '''CREATE TABLE IF NOT EXISTS account_annotation_deletions (
+        annotation_id TEXT PRIMARY KEY,
+        document_id TEXT,
+        publication_id TEXT,
+        series_id TEXT
+      )''',
       );
     });
   }

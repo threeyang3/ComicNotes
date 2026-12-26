@@ -46,10 +46,46 @@ class WebWorkDirectory<T extends Object> extends StatefulWidget {
 class _WebWorkDirectoryState<T extends Object>
     extends State<WebWorkDirectory<T>> {
   final _filter = TextEditingController();
+  final _fieldKey = GlobalKey();
   final _scroll = ScrollController();
-  final _directoryStart = GlobalKey();
+  late List<T> _matches = widget.chapters;
+  late int _currentIndex = _indexOfCurrent();
+  double? _viewportHeight;
+
+  int _indexOfCurrent() =>
+      widget.current == null ? -1 : widget.chapters.indexOf(widget.current!);
   String _query = '';
   bool _reversed = false;
+  double _directoryOffset = 0;
+
+  @override
+  void didUpdateWidget(WebWorkDirectory<T> oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    // Switching from a long volume to a short one hides the filter.
+    if (widget.chapters.length < 16 && _filter.text.isNotEmpty) {
+      _query = '';
+      _filter.clear();
+    }
+    _matches = _matching(widget.chapters, _query);
+    _currentIndex = _indexOfCurrent();
+  }
+
+  void _locateCurrent(int columns, double extent) {
+    _filter.clear();
+    FocusScope.of(context).unfocus();
+    setState(() {
+      _query = '';
+      _matches = widget.chapters;
+    });
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted || !_scroll.hasClients) return;
+      final i = _currentIndex;
+      if (i < 0) return;
+      final row = (_reversed ? widget.chapters.length - 1 - i : i) ~/ columns;
+      final target = _directoryOffset + row * extent;
+      _scroll.jumpTo(target.clamp(0.0, _scroll.position.maxScrollExtent));
+    });
+  }
 
   @override
   void dispose() {
@@ -58,26 +94,50 @@ class _WebWorkDirectoryState<T extends Object>
     super.dispose();
   }
 
+  List<T> _matching(List<T> candidates, String query) {
+    if (query.isEmpty) return widget.chapters;
+    return candidates
+        .where(
+          (chapter) =>
+              widget.chapterTitle(chapter).toLowerCase().contains(query) ||
+              (widget.chapterSubtitle
+                      ?.call(chapter)
+                      .toLowerCase()
+                      .contains(query) ??
+                  false),
+        )
+        .toList(growable: false);
+  }
+
   void _filterChanged(String value) {
     final query = value.trim().toLowerCase();
     if (query == _query) return;
     _showFirstMatch();
-    setState(() => _query = query);
+    setState(() {
+      // Extending the query can only narrow the existing set. Backspacing
+      // or replacing it must search the whole directory again.
+      _matches = _matching(
+        query.startsWith(_query) ? _matches : widget.chapters,
+        query,
+      );
+      _query = query;
+    });
   }
 
   void _showFirstMatch() {
-    final target = _directoryStart.currentContext;
-    if (target != null) {
-      Scrollable.ensureVisible(
-        target,
-        alignmentPolicy: ScrollPositionAlignmentPolicy.keepVisibleAtStart,
-      );
-    } else if (_scroll.hasClients) {
-      _scroll.jumpTo(0);
-    }
+    if (!mounted || !_scroll.hasClients) return;
+    _scroll.jumpTo(
+      _directoryOffset.clamp(0.0, _scroll.position.maxScrollExtent),
+    );
   }
 
-  Widget _toolbar(int count, bool narrow) {
+  Widget _toolbar(
+    int count,
+    int columns,
+    double extent, {
+    required bool narrow,
+    required bool compact,
+  }) {
     final chapters = widget.chapters;
     final countText = _query.isEmpty
         ? trf('{count} 章', {'count': count})
@@ -93,23 +153,33 @@ class _WebWorkDirectoryState<T extends Object>
         Text(countText, style: Theme.of(context).textTheme.labelMedium),
       ],
     );
-    final sort = chapters.length > 1
-        ? TextButton.icon(
-            onPressed: () {
-              _showFirstMatch();
-              setState(() => _reversed = !_reversed);
-            },
-            icon: Icon(
-              _reversed ? CupertinoIcons.arrow_up : CupertinoIcons.arrow_down,
-              size: 15,
-            ),
-            label: Text(_reversed ? tr('倒序') : tr('正序')),
-          )
-        : null;
+    void reverse() {
+      _showFirstMatch();
+      setState(() => _reversed = !_reversed);
+    }
+
+    final direction = _reversed ? tr('倒序') : tr('正序');
+    final icon = Icon(
+      _reversed ? CupertinoIcons.arrow_up : CupertinoIcons.arrow_down,
+      size: 16,
+    );
+    final sort = chapters.length < 2
+        ? null
+        : compact || (narrow && MediaQuery.textScalerOf(context).scale(14) > 20)
+        ? IconButton(tooltip: direction, onPressed: reverse, icon: icon)
+        : TextButton.icon(
+            onPressed: reverse,
+            icon: icon,
+            label: Text(direction),
+          );
     final search = chapters.length < 16
         ? null
         : TextField(
+            // The same editor moves into the action row when the keyboard
+            // opens. Preserve focus and the composing range during the move.
+            key: _fieldKey,
             controller: _filter,
+            textInputAction: TextInputAction.search,
             onChanged: _filterChanged,
             decoration: InputDecoration(
               isDense: true,
@@ -138,13 +208,19 @@ class _WebWorkDirectoryState<T extends Object>
             Row(
               spacing: CNSpace.xs,
               children: [
-                Expanded(child: heading),
+                Expanded(child: compact ? search! : heading),
                 if (!narrow && search != null)
                   SizedBox(width: 208, child: search),
+                if (search != null && _currentIndex >= 0)
+                  IconButton(
+                    tooltip: tr('定位上次阅读'),
+                    onPressed: () => _locateCurrent(columns, extent),
+                    icon: const Icon(CupertinoIcons.location, size: 18),
+                  ),
                 ?sort,
               ],
             ),
-            if (narrow && search != null) search,
+            if (narrow && !compact && search != null) search,
           ],
         ),
       ),
@@ -153,31 +229,57 @@ class _WebWorkDirectoryState<T extends Object>
 
   @override
   Widget build(BuildContext context) {
-    final chapters = widget.chapters;
-    final matches = _query.isEmpty
-        ? chapters
-        : chapters
-              .where(
-                (c) =>
-                    widget.chapterTitle(c).toLowerCase().contains(_query) ||
-                    (widget.chapterSubtitle
-                            ?.call(c)
-                            .toLowerCase()
-                            .contains(_query) ??
-                        false),
-              )
-              .toList(growable: false);
+    final matches = _matches;
     return LayoutBuilder(
       builder: (context, bounds) {
         final inset = mediaLibraryContentInset(bounds.maxWidth);
         final width = bounds.maxWidth - 2 * inset;
         final gap = CNSpace.xs;
         final columns = ((width + gap) / (225 + gap)).floor().clamp(1, 6);
+        // A fixed row stride lets us seek directly into thousands of
+        // chapters. Reserve two title lines and one optional credit line.
+        final theme = Theme.of(context).textTheme;
+        double line(TextStyle style) =>
+            (MediaQuery.textScalerOf(context).scale(style.fontSize!) *
+                    (style.height ?? 1.4))
+                .ceilToDouble();
+        final extent =
+            2 * line(theme.bodyMedium!) +
+            (widget.chapterSubtitle == null ? 0 : line(theme.labelMedium!)) +
+            2 * CNSpace.xs +
+            gap +
+            4;
         final cellWidth = (width - (columns - 1) * gap) / columns;
+        final narrow = width < 560;
+        final height = _viewportHeight;
+        _viewportHeight = bounds.maxHeight;
+        // A short match list could not scroll to the top before the
+        // keyboard opened. Reposition when the new extent is known.
+        if (narrow &&
+            _query.isNotEmpty &&
+            height != null &&
+            bounds.maxHeight < height) {
+          WidgetsBinding.instance.addPostFrameCallback((_) {
+            if (_query.isNotEmpty) _showFirstMatch();
+          });
+        }
+        final header = PinnedHeaderSliver(
+          child: _toolbar(
+            matches.length,
+            columns,
+            extent,
+            narrow: narrow,
+            compact:
+                narrow &&
+                bounds.maxHeight < 330 &&
+                widget.chapters.length >= 16,
+          ),
+        );
         return Padding(
           padding: EdgeInsets.symmetric(horizontal: inset),
           child: CustomScrollView(
             controller: _scroll,
+            keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
             slivers: [
               SliverPadding(
                 padding: const EdgeInsets.only(
@@ -195,25 +297,30 @@ class _WebWorkDirectoryState<T extends Object>
                     progress: widget.progress,
                     onRead: widget.onRead,
                     favoriteAction: widget.favoriteAction,
-                    narrow: width < 560,
+                    narrow: narrow,
                   ),
                 ),
               ),
               if (widget.groups case final groups?)
                 SliverToBoxAdapter(child: groups),
-              SliverToBoxAdapter(child: SizedBox.shrink(key: _directoryStart)),
-              PinnedHeaderSliver(child: _toolbar(matches.length, width < 500)),
+              SliverLayoutBuilder(
+                builder: (context, constraints) {
+                  _directoryOffset = constraints.precedingScrollExtent;
+                  return header;
+                },
+              ),
               if (matches.isEmpty)
                 SliverToBoxAdapter(child: CNEmptyState(title: tr('没有匹配的章节'))),
               SliverPadding(
                 padding: const EdgeInsets.only(bottom: CNSpace.lg),
-                sliver: SliverList.builder(
+                sliver: SliverFixedExtentList.builder(
+                  itemExtent: extent,
                   itemCount: (matches.length + columns - 1) ~/ columns,
                   itemBuilder: (context, row) => Padding(
                     padding: EdgeInsets.only(bottom: gap),
                     child: Row(
                       spacing: gap,
-                      crossAxisAlignment: CrossAxisAlignment.start,
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
                       children: [
                         for (
                           int i = row * columns;
@@ -270,7 +377,7 @@ class _WebWorkDirectoryState<T extends Object>
                     CupertinoIcons.bookmark_fill,
                     size: 15,
                     color: palette.accent,
-                    semanticLabel: '上次阅读',
+                    semanticLabel: tr('上次阅读'),
                   ),
                 Expanded(
                   child: Column(
@@ -290,7 +397,7 @@ class _WebWorkDirectoryState<T extends Object>
                       if (subtitle.isNotEmpty)
                         Text(
                           subtitle,
-                          maxLines: 2,
+                          maxLines: 1,
                           overflow: TextOverflow.ellipsis,
                           style: Theme.of(context).textTheme.labelMedium,
                         ),
@@ -400,7 +507,9 @@ class _WorkSummary extends StatelessWidget {
                         FilledButton.icon(
                           onPressed: onRead,
                           icon: const Icon(CupertinoIcons.play_fill, size: 15),
-                          label: Text(progress == null ? '开始阅读' : '继续阅读'),
+                          label: Text(
+                            progress == null ? tr('开始阅读') : tr('继续阅读'),
+                          ),
                         ),
                         ?favoriteAction,
                         if (progress case final saved?)
@@ -454,7 +563,7 @@ class _WorkSynopsisState extends State<_WorkSynopsis> {
           if (overflows)
             TextButton(
               onPressed: () => setState(() => _expanded = !_expanded),
-              child: Text(_expanded ? '收起简介' : '展开简介'),
+              child: Text(_expanded ? tr('收起简介') : tr('展开简介')),
             ),
         ],
       );

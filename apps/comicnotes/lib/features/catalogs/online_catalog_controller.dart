@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:collection';
 
 import 'package:comicnotes_catalogs/comicnotes_catalogs.dart';
+import 'package:comicnotes_core/comicnotes_core.dart';
 import 'package:comicnotes_database/comicnotes_database.dart';
 import 'package:comicnotes_sources/comicnotes_sources.dart';
 import 'package:flutter/foundation.dart';
@@ -15,9 +16,15 @@ enum OnlineCatalogView { browse, favorites, recent }
 /// Owns one visible browsing session. Neither construction nor saved views
 /// access a server; navigation and search are explicit, cancelable operations.
 class OnlineCatalogController extends ChangeNotifier {
-  OnlineCatalogController(this.service, {this.connectionScope});
+  OnlineCatalogController(
+    this.service, {
+    this.isSeriesVisible,
+    this.connectionScope,
+  });
   final String? connectionScope;
   final OnlineCatalogService service;
+  final bool Function(SeriesId)? isSeriesVisible;
+  CatalogVisibility get visibility => service.store.visibility(isSeriesVisible);
   CatalogBrowserSession? _session;
   CatalogPageAccumulator _pages = CatalogPageAccumulator();
   final _history = <Uri>[];
@@ -203,6 +210,7 @@ class OnlineCatalogController extends ChangeNotifier {
     if (!append) _saved.clear();
     final records = service.store.savedEntries(
       connectionId: connectionScope,
+      visibility: visibility,
       favoritesOnly: selected == OnlineCatalogView.favorites,
       recentOnly: selected == OnlineCatalogView.recent,
       limit: 80,

@@ -92,7 +92,22 @@ class BaoziCoverFallback extends StatefulWidget {
 
 class _BaoziCoverFallbackState extends State<BaoziCoverFallback> {
   Future<Uri?>? _result;
+  Object get _identity =>
+      (widget.covers, widget.workKey, widget.title, widget.author);
+
+  @override
+  void didUpdateWidget(BaoziCoverFallback oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.covers != widget.covers ||
+        oldWidget.workKey != widget.workKey ||
+        oldWidget.title != widget.title ||
+        oldWidget.author != widget.author) {
+      _result = null;
+    }
+  }
+
   Widget _lookup() => FutureBuilder<Uri?>(
+    key: ValueKey(_identity),
     future: _result ??= widget.covers.lookup(
       widget.workKey,
       widget.title,
@@ -116,6 +131,7 @@ class _BaoziCoverFallbackState extends State<BaoziCoverFallback> {
     return widget.failed
         ? _lookup()
         : DelayedCoverFallback(
+            key: ValueKey(_identity),
             placeholder: widget.placeholder,
             buildFallback: _lookup,
           );

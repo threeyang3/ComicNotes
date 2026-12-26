@@ -43,6 +43,7 @@ Future<Map<int, Uint8List>> prepareVolumeFirstScreen(
   required CancellationToken cancellation,
   List<int> standalonePages = const [],
   Map<int, Uint8List> availablePages = const {},
+  Future<void>? foreground,
 }) async {
   cancellation.throwIfCancelled();
   final pages = _firstScreenPages(
@@ -61,26 +62,38 @@ Future<Map<int, Uint8List>> prepareVolumeFirstScreen(
       : ReaderFit.values.byName(preferences.fit).boxFit;
   final providers = <ImageProvider>[];
   try {
+    Future<MapEntry<int, Uint8List>> prepare(int index) => _preparePage(
+      document,
+      index,
+      readerViewportDecode(
+        slot,
+        devicePixelRatio: devicePixelRatio,
+        fit: fit,
+        rotated:
+            pageRotations[document.pageAt(index).id]?.quarterTurns.isOdd ??
+            false,
+        splitWide:
+            !continuous && !preferences.doublePage && preferences.splitWide,
+      ),
+      cancellation,
+      availablePages[index],
+      providers,
+    );
+    // A speculative spread leaves one connection for the visible chapter.
+    // Once the user turns, start its other half even if page one is slow.
+    // Both paths join the original read and drain before returning ownership.
+    final first = prepare(pages.first);
+    Future<MapEntry<int, Uint8List>> remaining(int index) async {
+      if (foreground != null) {
+        await Future.any<void>([first.then<void>((_) {}), foreground]);
+      }
+      return prepare(index);
+    }
+
     final prepared = await Future.wait([
-      for (final index in pages)
-        _preparePage(
-          document,
-          index,
-          readerViewportDecode(
-            slot,
-            devicePixelRatio: devicePixelRatio,
-            fit: fit,
-            rotated:
-                pageRotations[document.pageAt(index).id]?.quarterTurns.isOdd ??
-                false,
-            splitWide:
-                !continuous && !preferences.doublePage && preferences.splitWide,
-          ),
-          cancellation,
-          availablePages[index],
-          providers,
-        ),
-    ], eagerError: false);
+      first,
+      for (final index in pages.skip(1)) remaining(index),
+    ]);
     cancellation.throwIfCancelled();
     return Map.fromEntries(prepared);
   } catch (_) {
@@ -162,7 +175,7 @@ class PreparedVolumeDocument extends ComicDocument
   PreparedVolumeDocument(this._inner, Map<int, Uint8List> firstScreen) {
     for (final entry in firstScreen.entries) {
       _checkPage(entry.key);
-      _firstScreen[entry.key] = Future.value(entry.value);
+      _ready[entry.key] = entry.value;
     }
   }
 
@@ -178,12 +191,32 @@ class PreparedVolumeDocument extends ComicDocument
       preferences: preferences,
       standalonePages: standalonePages,
     )) {
-      _firstScreen[index] = _startRead(index, () => _inner.readPage(index));
+      final read = _firstScreen[index] = _startRead(
+        index,
+        () => _inner.readPage(index),
+      );
+      read.then((bytes) {
+        if (identical(_firstScreen[index], read)) {
+          _firstScreen.remove(index);
+          _ready[index] = bytes;
+        }
+      }).ignore();
     }
   }
 
   final ComicDocument _inner;
   final _firstScreen = <int, Future<Uint8List>>{};
+  final _ready = <int, Uint8List>{};
+
+  /// Transfer only finished pages. In-flight reads and failures still
+  /// belong to their original future and remain available to the viewport.
+  Map<int, Uint8List> takeInitialPages() {
+    _ensureOpen();
+    final pages = Map<int, Uint8List>.of(_ready);
+    _ready.clear();
+    return pages;
+  }
+
   final _inFlight = <Object, Future<Uint8List>>{};
   static final _coverKey = Object();
   bool _readsStopped = false;
@@ -291,6 +324,8 @@ class PreparedVolumeDocument extends ComicDocument
     _ensureOpen();
     _checkPage(index);
     cancellation?.throwIfCancelled();
+    final cached = _ready.remove(index);
+    if (cached != null) return cached;
     final prepared = _firstScreen.remove(index);
     // Ordinary cancellable reads belong to one caller. A retry must be able
     // to start while the cancelled call still drains. Only a caller-independent
@@ -314,6 +349,7 @@ class PreparedVolumeDocument extends ComicDocument
     if (_readsStopped) return;
     _readsStopped = true;
     _firstScreen.clear();
+    _ready.clear();
     _inner.stopPendingReads();
   }
 

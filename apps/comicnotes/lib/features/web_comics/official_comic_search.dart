@@ -1,17 +1,44 @@
 part of 'official_comic_reader.dart';
 
+// A route owns its small search history. Page one may be reached through
+// the search form (no offset) or the pager (explicit page=1).
+typedef _SearchKey = (String, String, String, int);
+_SearchKey _searchKey(Uri page) => (
+  page.host,
+  page.queryParameters['q'] ?? '',
+  page.queryParameters['q_type'] ?? '',
+  (int.tryParse(page.queryParameters['page'] ?? '') ?? 1).clamp(1, 10000),
+);
+
+final class _SearchPages {
+  final _entries = <_SearchKey, ({Stopwatch age, _HomeContents result})>{};
+
+  _HomeContents? take(Uri url) {
+    final key = _searchKey(url);
+    final page = _entries.remove(key);
+    if (page == null || page.age.elapsed >= const Duration(minutes: 2)) {
+      return null;
+    }
+    _entries[key] = page;
+    return page.result;
+  }
+
+  void save(_HomeContents result) {
+    final key = _searchKey(result.page);
+    _entries.remove(key);
+    if (_entries.length >= 8) _entries.remove(_entries.keys.first);
+    _entries[key] = (age: Stopwatch()..start(), result: result);
+  }
+}
+
 // Use the same anonymous JSON endpoint and page size as the site's search form.
 Future<_HomeContents> _copySearchPage(
   WebComicHttp http,
   Uri page, {
   required OfficialComicSite site,
+  required CancellationToken cancellation,
 }) async {
-  final query = page.queryParameters['q'] ?? '';
-  final type = page.queryParameters['q_type'] ?? '';
-  final number = (int.tryParse(page.queryParameters['page'] ?? '1') ?? 1).clamp(
-    1,
-    10000,
-  );
+  final (_, query, type, number) = _searchKey(page);
   const size = 12;
   final offset = (number - 1) * size;
   final response = await http.read(
@@ -28,6 +55,7 @@ Future<_HomeContents> _copySearchPage(
         )
         .toString(),
     limit: 512 * 1024,
+    cancellation: cancellation,
   );
   if (response.status != 200) {
     throw ComicDocumentException(
@@ -89,9 +117,9 @@ Future<_HomeContents> _copySearchPage(
       ],
       [
         for (final filter in {
-          '': '全部',
-          'name': '名称',
-          'author': '作者',
+          '': tr('全部'),
+          'name': tr('名称'),
+          'author': tr('作者'),
           'local': tr('汉化组'),
         }.entries)
           (

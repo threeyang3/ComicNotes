@@ -63,13 +63,6 @@ final class PersistentRangeCache {
     }
     final release = await acquire?.call() ?? () {};
     try {
-      final current = generation?.call() ?? 0;
-      if (_generation != current) {
-        _entries.clear();
-        _bytes = 0;
-        _ready = false;
-        _generation = current;
-      }
       await _initialize();
       final key = sha256
           .convert(
@@ -91,7 +84,26 @@ final class PersistentRangeCache {
     }
   }
 
+  /// Let a caller overlap the one-time directory scan with remote discovery.
+  /// Does not open any block, reserve a session or require a content identity.
+  Future<void> warmIndex() async {
+    if (_ready && _generation == (generation?.call() ?? 0)) return;
+    final release = await acquire?.call() ?? () {};
+    try {
+      await _initialize();
+    } finally {
+      release();
+    }
+  }
+
   Future<void> _initialize() async {
+    final current = generation?.call() ?? 0;
+    if (_generation != current) {
+      _entries.clear();
+      _bytes = 0;
+      _ready = false;
+      _generation = current;
+    }
     if (_ready) return;
     final pending = _initializing;
     if (pending != null) return pending;

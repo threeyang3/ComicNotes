@@ -2715,14 +2715,18 @@ class NotesGalleryState extends State<NotesGallery> {
           _selected = null;
           _reload();
         });
+        final existing = result.conflicts.toSet()
+          ..removeAll(result.deletionConflicts);
         final restoreLines = [
           trf('新增 {created} 则，跳过 {skipped} 则，冲突 {conflicts} 则。', {
             'created': result.created,
             'skipped': result.skipped,
             'conflicts': result.conflicts.length,
           }),
-          if (result.conflicts.isNotEmpty)
-            trf('保留已有笔记：{ids}', {'ids': result.conflicts.join('、')}),
+          if (existing.isNotEmpty)
+            trf('保留已有笔记：{ids}', {'ids': existing.join('、')}),
+          if (result.deletionConflicts.isNotEmpty)
+            trf('已永久删除，未恢复：{ids}', {'ids': result.deletionConflicts.join('、')}),
           ...result.warnings,
         ];
         await _exportNotice(tr('笔记恢复完成'), restoreLines.join('\n'));

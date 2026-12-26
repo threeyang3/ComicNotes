@@ -4,14 +4,22 @@ import 'dart:isolate';
 import 'dart:math' show max, min;
 
 import 'package:comicnotes_l10n/comicnotes_l10n.dart';
+import 'package:comicnotes_sources/comicnotes_sources.dart'
+    show CancellationToken;
 
 import 'web_comic_http.dart';
 import 'web_source_session.dart';
 
+typedef _WorkKey = (String, String?, String);
+
 /// Anonymous client for https://api.mangadex.org/docs/static/api.yaml.
 /// Work and chapter UUIDs go directly into the existing local reading records.
 /// Delivery URLs belong to one chapter request and never identify a book.
-final class MangaDexSource implements WebSourceSession {
+final class MangaDexSource
+    implements
+        WebChapterImageSession,
+        CancellableWebCatalogSession,
+        CancellableWebChapterSession {
   MangaDexSource({WebComicHttp? http}) : _http = http ?? WebComicHttp();
 
   static const _languages = {
@@ -42,9 +50,21 @@ final class MangaDexSource implements WebSourceSession {
   );
   static final _filename = RegExp(r'^[a-zA-Z0-9_-][a-zA-Z0-9._-]*$');
   final WebComicHttp _http;
+  WebComicHttp? _chapterHttp;
   bool _closed = false;
   String? _language;
   bool _compressed = false;
+
+  @override
+  Object? get catalogSettings => _language;
+
+  // MangaDex@Home commonly sends consecutive chapters to the same host.
+  // Keep its sockets separate from the metadata API and scoped to this route.
+  @override
+  WebComicHttp get chapterHttp {
+    _ensureOpen();
+    return _chapterHttp ??= WebComicHttp(imageOnly: true);
+  }
 
   @override
   Map<String, Object> get metadata => {
@@ -89,15 +109,12 @@ final class MangaDexSource implements WebSourceSession {
         _compressed = choices['image_quality'] == 'Compressed';
         return null;
       case ('search', [String query, int page, ...]) when page > 0:
-        final offset = args.elementAtOrNull(2) ?? (page - 1) * _searchLimit;
-        if (offset is! int || offset < 0 || offset >= _maxResults) {
-          throw FormatException(tr('网站搜索响应无效。'));
-        }
-        return _search(query, offset, _language);
+        return searchWorks(query, page, cursor: args.elementAtOrNull(2));
       case ('details', [String id]) when _uuid.hasMatch(id):
-        return _details(id, _language);
-      case ('chapter', [String _, String chapter]) when _uuid.hasMatch(chapter):
-        return _pages(chapter, _compressed);
+        return workDetails(id);
+      case ('chapter', [String id, String chapter])
+          when _uuid.hasMatch(chapter):
+        return chapterPages(id, chapter);
       case ('image', [String url, ...]):
         return {'url': url, 'headers': const <String, String>{}};
       default:
@@ -109,12 +126,10 @@ final class MangaDexSource implements WebSourceSession {
   void close() {
     if (_closed) return;
     _closed = true;
-    for (final wait in _waiting.entries) {
-      wait.value.cancel();
-      wait.key.complete();
-    }
-    _waiting.clear();
-    _inFlight.clear();
+    _inFlight.cancelAll();
+    _directories.cancelAll();
+    _summaries.clear();
+    _chapterHttp?.close();
     _http.close();
   }
 
@@ -126,27 +141,32 @@ final class MangaDexSource implements WebSourceSession {
   // of a long feed. MangaDex@Home has a separate 40 requests/minute limit.
   final _clock = Stopwatch()..start();
   int _nextRequest = 0, _nextManifest = 0;
-  final _waiting = <Completer<void>, Timer>{};
-  final _inFlight = <Uri, Future<Map>>{};
+  final _inFlight = WebSourceRequests<Uri, Map>();
+  final _directories = WebSourceRequests<_WorkKey, Map>();
+  final _summaries = <_WorkKey, ({int at, Map<String, String> fields})>{};
 
   // Share simultaneous requests only. In particular a later reopen must get
   // fresh delivery URLs even if we have already read this chapter.
-  Future<Map> _get(String path, [Map<String, dynamic>? query]) {
+  Future<Map> _get(
+    String path,
+    CancellationToken? cancellation, [
+    Map<String, dynamic>? query,
+  ]) {
     final uri = Uri.https('api.mangadex.org', path, query);
-    return _inFlight.putIfAbsent(
+    return _inFlight.run(
       uri,
-      () => _fetch(uri).whenComplete(() {
-        _inFlight.remove(uri);
-      }),
+      (token) => _fetch(uri, token),
+      cancellation: cancellation,
     );
   }
 
-  Future<Map> _fetch(Uri uri) async {
+  Future<Map> _fetch(Uri uri, CancellationToken token) async {
     final manifest = uri.path.startsWith('/at-home/');
     // Reserve a slot only on dispatch. A queued manifest must not hold up
     // an unrelated search, or cause a burst after a suspended app resumes.
     while (true) {
       _ensureOpen();
+      token.throwIfCancelled();
       final now = _clock.elapsedMilliseconds;
       final slot = manifest ? max(_nextRequest, _nextManifest) : _nextRequest;
       if (now >= slot) {
@@ -155,14 +175,24 @@ final class MangaDexSource implements WebSourceSession {
         break;
       }
       final wait = Completer<void>();
-      _waiting[wait] = Timer(Duration(milliseconds: slot - now), () {
-        _waiting.remove(wait);
-        wait.complete();
+      final timer = Timer(Duration(milliseconds: slot - now), wait.complete);
+      final unregister = token.onCancel(() {
+        if (!wait.isCompleted) wait.complete();
       });
-      await wait.future;
+      try {
+        await wait.future;
+      } finally {
+        unregister();
+        timer.cancel();
+      }
     }
-    final response = await _http.read(uri.toString(), limit: _maxBytes);
+    final response = await _http.read(
+      uri.toString(),
+      limit: _maxBytes,
+      cancellation: token,
+    );
     _ensureOpen();
+    token.throwIfCancelled();
     if (response.status != 200) {
       throw FormatException(
         trf('网站返回 HTTP {statusCode}。', {'statusCode': response.status}),
@@ -171,6 +201,7 @@ final class MangaDexSource implements WebSourceSession {
     try {
       final json = await _decode(response.bytes);
       _ensureOpen();
+      token.throwIfCancelled();
       if (json is Map && json['result'] == 'ok') return json;
     } on FormatException {
       // Keep malformed responses and temporary delivery tokens out of the UI.
@@ -207,21 +238,47 @@ final class MangaDexSource implements WebSourceSession {
     throw FormatException(feed ? tr('无法读取当前作品目录，请重新打开后重试。') : tr('网站搜索响应无效。'));
   }
 
-  Future<Map> _search(String query, int offset, String? language) async {
+  @override
+  Future<Map> searchWorks(
+    String query,
+    int pageNumber, {
+    Object? cursor,
+    CancellationToken? cancellation,
+    bool refresh = false,
+  }) async {
+    _ensureOpen();
+    final offset = cursor ?? (pageNumber - 1) * _searchLimit;
+    if (pageNumber < 1 ||
+        offset is! int ||
+        offset < 0 ||
+        offset >= _maxResults) {
+      throw FormatException(tr('网站搜索响应无效。'));
+    }
+    final language = _language;
     final limit = min(_searchLimit, _maxResults - offset);
-    final result = await _get('/manga', {
-      'title': query,
+    final browse = query.trim().isEmpty;
+    final result = await _get('/manga', cancellation, {
+      if (browse) ...{
+        'order[followedCount]': 'desc',
+        'hasAvailableChapters': 'true',
+        'contentRating[]': 'safe',
+      } else
+        'title': query,
       'limit': '$limit',
       'offset': '$offset',
       'includes[]': ['author', 'cover_art'],
       'availableTranslatedLanguage[]': ?language,
     });
+    cancellation?.throwIfCancelled();
     final page = _page(result, offset, limit);
     final comics = <Map>[];
     for (final work in page.rows) {
       if (work case {'id': String id, 'attributes': Map attrs}) {
+        // Only explicitly safe results belong on an automatic home screen.
+        if (browse && attrs['contentRating'] != 'safe') continue;
         final title = _localized(attrs['title'], language);
         if (!_uuid.hasMatch(id) || title.isEmpty) continue;
+        _rememberSummary(id, language, attrs, title);
         final cover = _references(work, 'cover_art', 'fileName').firstOrNull;
         comics.add({
           'id': id,
@@ -235,29 +292,115 @@ final class MangaDexSource implements WebSourceSession {
     return {'comics': comics, 'more': page.next != null, 'next': ?page.next};
   }
 
-  Future<Map> _details(String id, String? language) async {
-    final book = (await _get('/manga/$id'))['data'];
+  // A search row can already contain all three fields used by the directory.
+  // Hand them off once, without retaining a raw response or caching the feed.
+  void _rememberSummary(String id, String? language, Map attrs, String title) {
+    final key = (id, language, AppLocale.current.code);
+    _summaries.remove(key);
+    final originalLanguage = _text(attrs['originalLanguage']);
+    if (originalLanguage.isEmpty || attrs['description'] is! Map) return;
+    final description = _localized(attrs['description'], language);
+    if (title.length + description.length + originalLanguage.length > 16384) {
+      return;
+    }
+    // A reader can clear a search and return to the first catalog page.
+    if (_summaries.length >= 2 * _searchLimit) {
+      _summaries.remove(_summaries.keys.first);
+    }
+    _summaries[key] = (
+      at: _clock.elapsedMilliseconds,
+      fields: {
+        'title': title,
+        'description': description,
+        'originalLanguage': originalLanguage,
+      },
+    );
+  }
+
+  @override
+  Future<Map> workDetails(
+    String id, {
+    CancellationToken? cancellation,
+    bool resuming = false,
+  }) {
+    _ensureOpen();
+    if (!_uuid.hasMatch(id)) throw FormatException(tr('不支持此网页操作。'));
+    final key = (id, _language, AppLocale.current.code);
+    // A second opener can arrive after page one finished. Join the entire
+    // paginated operation rather than starting another trip from offset zero.
+    return _directories.run(
+      key,
+      (token) => _loadDirectory(key, token, resuming: resuming),
+      cancellation: cancellation,
+    );
+  }
+
+  Future<Map<String, String>> _metadata(
+    String id,
+    String? language,
+    CancellationToken cancellation,
+  ) async {
+    final book = (await _get('/manga/$id', cancellation))['data'];
     if (book is! Map || book['id'] != id || book['attributes'] is! Map) {
       throw FormatException(tr('网站返回了其他作品。'));
     }
     final attrs = book['attributes'] as Map;
+    return {
+      'title': _localized(attrs['title'], language),
+      'description': _localized(attrs['description'], language),
+      'originalLanguage': _text(attrs['originalLanguage']),
+    };
+  }
+
+  Future<Map> _loadDirectory(
+    _WorkKey key,
+    CancellationToken token, {
+    required bool resuming,
+  }) async {
+    final (id, language, _) = key;
+    Future<Map> feedAt(int offset) => _get('/manga/$id/feed', token, {
+      'limit': '${min(_feedLimit, _maxResults - offset)}',
+      'offset': '$offset',
+      'includes[]': 'scanlation_group',
+      'order[volume]': 'asc',
+      'order[chapter]': 'asc',
+      'includeExternalUrl': '0',
+      'includeFuturePublishAt': '0',
+      'includeEmptyPages': '0',
+      'translatedLanguage[]': ?language,
+    });
+    final summary = _summaries[key];
+    final Map fields;
+    Map? first;
+    if (summary != null &&
+        _clock.elapsedMilliseconds - summary.at <
+            Duration.millisecondsPerMinute) {
+      fields = summary.fields;
+    } else if (resuming || _clock.elapsedMilliseconds < _nextRequest) {
+      // A cold resume also needs a rate-limited chapter manifest. Reuse
+      // the first API connection instead of competing for three slots.
+      fields = await _metadata(id, language, token);
+    } else {
+      // A favorite entry needs both metadata and the first feed
+      // page. The API limiter can dispatch page one while metadata is slow.
+      // Later pages still require a valid work and a validated cursor.
+      final initial = await Future.wait<Map>([
+        _metadata(id, language, token),
+        feedAt(0),
+      ], eagerError: true);
+      fields = initial.first;
+      first = initial.last;
+    }
     final groups = <String, List<Map<String, String>>>{};
     final seen = <String>{};
     final pages = <String>{};
     int offset = 0;
     while (true) {
       final limit = min(_feedLimit, _maxResults - offset);
-      final feed = await _get('/manga/$id/feed', {
-        'limit': '$limit',
-        'offset': '$offset',
-        'includes[]': 'scanlation_group',
-        'order[volume]': 'asc',
-        'order[chapter]': 'asc',
-        'includeExternalUrl': '0',
-        'includeFuturePublishAt': '0',
-        'includeEmptyPages': '0',
-        'translatedLanguage[]': ?language,
-      });
+      final feed = first ?? await feedAt(offset);
+      first = null;
+      _ensureOpen();
+      token.throwIfCancelled();
       final page = _page(feed, offset, limit, feed: true);
       // Detect repeated pages even when offset is absent or echoed back.
       // Only UUIDs enter the fingerprint so its size stays bounded.
@@ -279,10 +422,9 @@ final class MangaDexSource implements WebSourceSession {
       if (page.next == null) break;
       offset = page.next!;
     }
+    if (identical(_summaries[key], summary)) _summaries.remove(key);
     return {
-      'title': _localized(attrs['title'], language),
-      'description': _localized(attrs['description'], language),
-      'originalLanguage': _text(attrs['originalLanguage']),
+      ...fields,
       'chapters': groups.values.expand((rows) => rows).toList(),
     };
   }
@@ -312,10 +454,21 @@ final class MangaDexSource implements WebSourceSession {
     };
   }
 
-  Future<List<String>> _pages(String chapter, bool compressed) async {
-    final result = await _get('/at-home/server/$chapter', {
+  @override
+  Future<List<String>> chapterPages(
+    String comic,
+    String? chapter, {
+    CancellationToken? cancellation,
+  }) async {
+    _ensureOpen();
+    if (chapter == null || !_uuid.hasMatch(chapter)) {
+      throw FormatException(tr('不支持此网页操作。'));
+    }
+    final compressed = _compressed;
+    final result = await _get('/at-home/server/$chapter', cancellation, {
       'forcePort443': 'true',
     });
+    cancellation?.throwIfCancelled();
     if (result case {'baseUrl': String base, 'chapter': Map data}) {
       final uri = Uri.tryParse(base);
       final hash = _text(data['hash']);

@@ -1,6 +1,9 @@
 import 'dart:convert';
 import 'dart:io';
 import 'dart:ui' show Rect;
+import 'package:flutter/material.dart' show ThemeMode;
+import 'package:comicnotes/app/app_dependencies.dart'
+    show openStartupPreferences;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:sqlite3/sqlite3.dart';
 import 'package:comicnotes_database/comicnotes_database.dart';
@@ -8,6 +11,10 @@ import 'package:comicnotes_annotations/comicnotes_annotations.dart';
 import 'package:comicnotes_core/comicnotes_core.dart';
 import 'package:comicnotes_library/comicnotes_library.dart';
 import 'package:comicnotes/features/backup/library_backup.dart';
+import 'package:comicnotes/features/privacy/private_library_store.dart';
+import 'package:comicnotes/features/web_comics/official_comic_site.dart';
+import 'package:comicnotes/features/web_comics/web_comic_document.dart';
+import 'package:comicnotes/features/web_comics/web_comic_store.dart';
 import 'package:comicnotes/features/reader/reader_preferences_store.dart';
 import 'package:comicnotes/features/reader/epub_reader_state.dart';
 import 'package:comicnotes/features/light_novel/light_novel_store.dart';
@@ -144,6 +151,418 @@ void main() {
   }
 
   test(
+    'startup reads restored preferences before constructing caches and saving unrelated fields',
+    () async {
+      final settings = File('${data.path}/app-preferences.json');
+      settings.writeAsStringSync(
+        '{"version":1,"theme":"dark","automaticCacheLimitMiB":512}',
+      );
+      final backup = await service.create(destination.path);
+      await service.prepareRestore(backup);
+      settings.writeAsStringSync('{"version":1,"theme":"light"}');
+      database.dispose();
+      final preferences = await openStartupPreferences(
+        data,
+        applyPendingRestore: true,
+      );
+      database = sqlite3.open('${data.path}/comicnotes.sqlite');
+      try {
+        expect(preferences.value.theme, ThemeMode.dark);
+        expect(preferences.value.automaticCacheLimitMiB, 512);
+        preferences.setLibraryListView(!preferences.value.libraryListView);
+      } finally {
+        preferences.dispose();
+      }
+      final reopened = await openStartupPreferences(
+        data,
+        applyPendingRestore: true,
+      );
+      try {
+        expect(reopened.value.theme, ThemeMode.dark);
+        expect(reopened.value.automaticCacheLimitMiB, 512);
+        expect(service.hasPendingRestore, isFalse);
+      } finally {
+        reopened.dispose();
+      }
+    },
+  );
+
+  test(
+    'web reading, favorites and offline chapter bindings round-trip without credentials or scripts',
+    () async {
+      final path = '${data.path}/web-comics.sqlite';
+      final sensitive = Uri.parse('https://reader.invalid/work?token=secret');
+      const source = 'website:copyManga';
+      final favorite = WebFavorite(
+        source: source,
+        sourceName: 'Site',
+        comic: 'comic',
+        title: 'Title',
+        cover: sensitive,
+        workUrl: sensitive,
+      );
+      final store = WebComicStore(path);
+      try {
+        store
+          ..save({
+            'key': 'custom',
+            'name': 'Site',
+            'version': '2',
+          }, 'secret-script')
+          ..saveSettings('custom', {'authorization': 'secret-cookie'})
+          ..remember(
+            source,
+            'comic',
+            'chapter',
+            'Title',
+            'Chapter',
+            'version',
+            5,
+            half: 1,
+            chapterUrl: sensitive,
+          )
+          ..remember(
+            'custom',
+            'other',
+            null,
+            'Book',
+            sensitive.toString(),
+            '1',
+            6,
+          )
+          ..remember(
+            'custom',
+            sensitive.toString(),
+            null,
+            'unsafe',
+            'Part',
+            '1',
+            7,
+          )
+          ..rememberWebsiteChapter(source, sensitive.toString())
+          ..rememberJapaneseWork(source, 'comic')
+          ..cacheHome('site', 'secret-cache');
+        store.favorites.save(favorite);
+        store.archives.record('doc', 'fingerprint', [
+          (
+            source: source,
+            comic: 'comic',
+            chapter: 'Chapter',
+            chapterStart: 0,
+            start: 0,
+            origin: (
+              episode: 'chapter',
+              version: 'version',
+              pages: 12,
+              url: sensitive,
+            ),
+          ),
+        ]);
+      } finally {
+        store.close();
+      }
+      final backup = await service.create(destination.path);
+      final info = await service.inspect(backup);
+      expect(info['version'], 5);
+      expect(info['files'], contains('web-comics.sqlite'));
+      final webFile = File('$backup/web-comics.sqlite');
+      expect(
+        latin1.decode(webFile.readAsBytesSync()),
+        isNot(contains('secret')),
+      );
+      final live = WebComicStore(path);
+      try {
+        live.remember(
+          source,
+          'comic',
+          'chapter',
+          'Title',
+          'Chapter',
+          'version',
+          8,
+        );
+        live.favorites.remove(favorite);
+      } finally {
+        live.close();
+      }
+      await service.prepareRestore(backup);
+      database.dispose();
+      final previous = await service.applyPendingRestore();
+      database = sqlite3.open('${data.path}/comicnotes.sqlite');
+      final restored = WebComicStore(path);
+      final old = WebComicStore('$previous/web-comics.sqlite');
+      try {
+        expect(old.history().first.page, 8);
+        expect(old.script('custom'), 'secret-script');
+        expect(restored.position(source, 'comic', 'chapter', 'version'), (
+          page: 5,
+          half: 1,
+        ));
+        expect(restored.resume('custom', 'other', null, '1'), 6);
+        expect(restored.history(source: 'custom').single.chapter, isEmpty);
+        expect(restored.history(), hasLength(2));
+        expect(
+          restored.history().every((row) => row.chapterUrl == null),
+          isTrue,
+        );
+        final saved = restored.favorites.entries(limit: 4).single;
+        expect(saved.progress?.page, 5);
+        expect(saved.work.cover, isNull);
+        expect(saved.work.workUrl, isNull);
+        expect(restored.isJapaneseWork(source, 'comic'), isTrue);
+        final part = restored.archives
+            .parts(favorite, 'doc', 'fingerprint')
+            .single;
+        expect(part.origin.episode, 'chapter');
+        expect(part.origin.url, isNull);
+        expect(restored.lastWebsiteChapter(source), isNull);
+        expect(restored.cachedHome('site'), isNull);
+        expect(restored.sources, isEmpty);
+        expect(restored.settings('custom'), isEmpty);
+      } finally {
+        old.close();
+        restored.close();
+      }
+    },
+  );
+
+  test(
+    'all built-in sites can resume a restored chapter and match the downloaded CBZ without stored links',
+    () async {
+      final path = '${data.path}/web-comics.sqlite';
+      const comic = 'series-1';
+      const id = 'ca273fc0-7a05-44f6-a120-761dba578403';
+      final fingerprint = sha256.convert(utf8.encode('CBZ pages')).toString();
+      final original = WebComicStore(path);
+      try {
+        for (final site in OfficialComicSite.values) {
+          final episode = site.isCopyManga ? id : '0_12_2.html';
+          final chapter = site.historyChapter(comic, episode, null)!;
+          final doc = WebComicDocument.website(
+            site.sourceKey,
+            site.workId(chapter),
+            chapter.pathSegments.last,
+            ['https://img.invalid/1.jpg', 'https://img.invalid/2.jpg'],
+            publishedCount: site.isCopyManga ? 2 : null,
+            chapterUrl: chapter,
+          );
+          try {
+            original.remember(
+              doc.source,
+              doc.comic,
+              doc.episode,
+              'Title',
+              'Chapter',
+              doc.fingerprint,
+              1,
+              chapterUrl: chapter,
+            );
+            original.archives.record(id, fingerprint, [
+              (
+                source: doc.source,
+                comic: doc.comic,
+                chapter: 'Chapter',
+                chapterStart: 0,
+                start: 0,
+                origin: doc.pageOrigins.single,
+              ),
+            ]);
+          } finally {
+            doc.close();
+          }
+        }
+      } finally {
+        original.close();
+      }
+      await service.prepareRestore(await service.create(destination.path));
+      database.dispose();
+      await service.applyPendingRestore();
+      database = sqlite3.open('${data.path}/comicnotes.sqlite');
+      final restored = WebComicStore(path);
+      try {
+        for (final site in OfficialComicSite.values) {
+          final row = restored.history(source: site.sourceKey).single;
+          expect(row.chapterUrl, isNull);
+          final link = site.historyChapter(
+            row.comic,
+            row.episode,
+            row.chapterUrl,
+          );
+          expect(
+            link?.pathSegments.last,
+            site.isCopyManga ? id : '0_12_2.html',
+          );
+          final work = WebFavorite(
+            source: site.sourceKey,
+            sourceName: site.title,
+            comic: comic,
+            title: row.title,
+          );
+          final part = restored.archives.parts(work, id, fingerprint).single;
+          expect(part.origin.url, isNull);
+          expect(
+            restored.resume(
+              row.source,
+              row.comic,
+              row.episode,
+              part.origin.version,
+            ),
+            1,
+          );
+        }
+      } finally {
+        restored.close();
+      }
+    },
+  );
+
+  test(
+    'private web backup binds both files and includes committed legacy WAL history',
+    () async {
+      final privacy = PrivateLibraryStore(
+        file: File('${data.path}/${PrivateLibraryStore.fileName}'),
+      );
+      try {
+        final pin = 'pbkdf2-sha256-v1:${'a' * 32}:${'b' * 64}';
+        privacy.saveCredentials(pinVerifier: pin, recoveryVerifier: pin);
+        privacy.setHidden(const SeriesId('wanted-series'), true);
+      } finally {
+        privacy.dispose();
+      }
+      final unlocked = LibraryBackup(
+        data.path,
+        allowProtectedAccess: () => true,
+      );
+      final db = sqlite3.open('${data.path}/web-comics.sqlite');
+      late String backup;
+      try {
+        db.execute('PRAGMA journal_mode=WAL');
+        db.execute(
+          'CREATE TABLE history(source TEXT,comic TEXT,episode TEXT,title TEXT,chapter TEXT,version TEXT,page INTEGER,seen INTEGER)',
+        );
+        db.execute(
+          "INSERT INTO history VALUES('manga','series','episode','Title','Chapter','1',9,2026)",
+        );
+        db.execute('BEGIN');
+        db.execute('UPDATE history SET page=20');
+        backup = await unlocked.create(destination.path);
+        db.execute('ROLLBACK');
+      } finally {
+        db.dispose();
+      }
+      final info = await unlocked.inspect(backup);
+      expect(info['version'], 6);
+      final manifest = File('$backup/backup.json');
+      for (final key in [
+        PrivateLibraryStore.fileName,
+        WebComicBackup.fileName,
+      ]) {
+        final files = Map.of(info['files'] as Map)..remove(key);
+        manifest.writeAsStringSync(jsonEncode({...info, 'files': files}));
+        await expectLater(unlocked.inspect(backup), throwsFormatException);
+      }
+      manifest.writeAsStringSync(jsonEncode(info));
+      await unlocked.prepareRestore(backup);
+      database.dispose();
+      await unlocked.applyPendingRestore();
+      database = sqlite3.open('${data.path}/comicnotes.sqlite');
+      final restored = WebComicStore('${data.path}/web-comics.sqlite');
+      try {
+        expect(restored.position('manga', 'series', 'episode', '1'), (
+          page: 9,
+          half: null,
+        ));
+      } finally {
+        restored.close();
+      }
+    },
+  );
+
+  test(
+    'restore rebuilds the web database even when an imported script has a valid checksum',
+    () async {
+      final path = '${data.path}/web-comics.sqlite';
+      final history = WebComicStore(path);
+      try {
+        history.remember('custom', 'comic', null, 'Title', 'Part', '1', 2);
+      } finally {
+        history.close();
+      }
+      final backup = await service.create(destination.path);
+      final imported = File('$backup/web-comics.sqlite');
+      final poisoned = WebComicStore(imported.path);
+      try {
+        poisoned.save({
+          'key': 'custom',
+          'name': 'Injected',
+          'version': '1',
+        }, 'untrusted script');
+      } finally {
+        poisoned.close();
+      }
+      await expectLater(service.prepareRestore(backup), throwsStateError);
+      final manifest = File('$backup/backup.json');
+      final json = jsonDecode(manifest.readAsStringSync()) as Map;
+      json['files']['web-comics.sqlite'] = sha256
+          .convert(imported.readAsBytesSync())
+          .toString();
+      manifest.writeAsStringSync(jsonEncode(json));
+      await service.prepareRestore(backup);
+      database.dispose();
+      await service.applyPendingRestore();
+      database = sqlite3.open('${data.path}/comicnotes.sqlite');
+      final restored = WebComicStore(path);
+      try {
+        expect(restored.sources, isEmpty);
+        expect(restored.history().single.page, 2);
+      } finally {
+        restored.close();
+      }
+    },
+  );
+
+  test('web backups reject links and leave the live library intact', () async {
+    final path = '${data.path}/web-comics.sqlite';
+    final external = File('${root.path}/external.sqlite')
+      ..writeAsStringSync('external');
+    Link(path).createSync(external.path);
+    await expectLater(service.create(destination.path), throwsStateError);
+    expect(destination.listSync(), isEmpty);
+    expect(external.readAsStringSync(), 'external');
+    expectLiveLibraryUnchanged();
+  });
+
+  test(
+    'a malformed online history fails before staging any replacement',
+    () async {
+      final path = '${data.path}/web-comics.sqlite';
+      final history = WebComicStore(path);
+      try {
+        history.remember('custom', 'book', null, 'Book', 'Start', '1', 2);
+      } finally {
+        history.close();
+      }
+      final backup = await service.create(destination.path);
+      final imported = File('$backup/web-comics.sqlite');
+      final invalid = sqlite3.open(imported.path);
+      try {
+        invalid.execute("UPDATE history SET page='broken'");
+      } finally {
+        invalid.dispose();
+      }
+      final manifest = File('$backup/backup.json');
+      final json = jsonDecode(manifest.readAsStringSync()) as Map;
+      json['files']['web-comics.sqlite'] = sha256
+          .convert(imported.readAsBytesSync())
+          .toString();
+      manifest.writeAsStringSync(jsonEncode(json));
+      await expectLater(service.prepareRestore(backup), throwsFormatException);
+      expect(service.hasPendingRestore, isFalse);
+      expectLiveLibraryUnchanged();
+    },
+  );
+
+  test(
     'backup omits offline staging while preserving completed objects',
     () async {
       const transfer = '00000000-0000-4000-8000-000000000001';
@@ -199,10 +618,27 @@ void main() {
     'a v1 backup with the original schema v7 restores and migrates',
     () async {
       final backup = legacyBackup();
+      final webFile = File('${data.path}/web-comics.sqlite');
+      final online = WebComicStore(webFile.path);
+      try {
+        online.remember('user', 'comic', null, 'Title', 'Start', '1', 3);
+      } finally {
+        online.close();
+      }
+      final previousHistory = webFile.readAsBytesSync();
+      expect(
+        LibraryBackup.onlineRestoreSummary(await service.inspect(backup.path)),
+        contains('Manjian-before-restore-'),
+      );
       await service.prepareRestore(backup.path);
       database.dispose();
       final previous = await service.applyPendingRestore();
       expect(File('$previous/comicnotes.sqlite').existsSync(), isTrue);
+      expect(webFile.existsSync(), isFalse);
+      expect(
+        File('$previous/web-comics.sqlite').readAsBytesSync(),
+        previousHistory,
+      );
       database = sqlite3.open('${data.path}/comicnotes.sqlite');
       expect(database.userVersion, 7);
       final restored = SqliteLibraryCatalog(database).entries.single;

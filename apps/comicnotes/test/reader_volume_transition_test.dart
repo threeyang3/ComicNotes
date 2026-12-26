@@ -588,6 +588,11 @@ void main() {
     final third = _VolumeDocument('third', 3);
     final fixture = _Fixture([first, second, third]);
     await fixture.mount(tester);
+    await _pumpUntil(
+      tester,
+      () => fixture.progress(first) != null,
+      'first frame',
+    );
     final firstProgress = fixture.progress(first);
     final chooseVolume = tester.getCenter(find.byTooltip('选择卷册'));
     final previousVolume = tester.getCenter(find.byTooltip('上一卷'));
@@ -718,6 +723,11 @@ void main() {
 
     result.complete(second);
     await _waitForDocument(tester, second);
+    await _pumpUntil(
+      tester,
+      () => fixture.progress(second) != progress,
+      'restarted page frame',
+    );
     expect(find.text('1 / 3'), findsOneWidget);
     expect(fixture.progress(second)?.pageId, second.pageAt(0).id);
     expect(fixture.progress(second)?.pageIndex, 0);
@@ -774,7 +784,44 @@ void main() {
     expect(fixture.progress(second), same(previousTargetProgress));
     await tester.tap(find.text('继续阅读'));
     await tester.pumpAndSettle();
+    await _pumpUntil(
+      tester,
+      () => fixture.progress(second) != previousTargetProgress,
+      'continued page frame',
+    );
     expect(fixture.progress(second)?.pageIndex, 2);
+  });
+
+  testWidgets('failed last page never marks a volume read before retry', (
+    tester,
+  ) async {
+    final book = _RetryLastPage();
+    final fixture = _Fixture([book]);
+    await fixture.mount(tester, size: const Size(760, 950));
+    await _pumpUntil(
+      tester,
+      () => fixture.progress(book) != null,
+      'first frame',
+    );
+    final saved = fixture.progress(book);
+    expect(saved?.pageIndex, 0);
+    await tester.sendKeyEvent(LogicalKeyboardKey.end);
+    await tester.pumpAndSettle();
+    final retry = find.widgetWithText(TextButton, '重试');
+    expect(retry, findsOneWidget);
+    expect(fixture.progress(book), same(saved));
+    expect(fixture.catalog.browseDocument(book.id)!.isRead, isFalse);
+
+    book.available = true;
+    await tester.tap(retry);
+    await _pumpUntil(
+      tester,
+      () => fixture.progress(book) != saved,
+      'last page frame',
+    );
+    expect(fixture.progress(book)?.pageId, book.pageAt(2).id);
+    expect(fixture.catalog.browseDocument(book.id)!.isRead, isTrue);
+    await tester.pumpWidget(const SizedBox.shrink());
   });
 
   testWidgets(
@@ -1433,6 +1480,17 @@ class _VolumeDocument extends ComicDocument implements ComicInfoDocument {
 
   @override
   void close() => closes++;
+}
+
+class _RetryLastPage extends _VolumeDocument {
+  _RetryLastPage() : super('retry', 1);
+  bool available = false;
+
+  @override
+  Future<Uint8List> readPage(int index) async {
+    if (!available && index == pageCount - 1) throw StateError('Offline');
+    return super.readPage(index);
+  }
 }
 
 class _SpreadVolumeDocument extends _VolumeDocument {

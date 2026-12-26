@@ -21,6 +21,7 @@ void main() {
       'native search fetches one result page and resets the offset on a new query (${site.name})',
       (tester) async {
         final requests = <Uri>[];
+        var attempts = 0;
         final store = WebComicStore(null);
         final preferences = ReaderPreferencesStore();
         addTearDown(store.close);
@@ -31,6 +32,11 @@ void main() {
             requests.add(req.uri);
             final params = req.uri.queryParameters;
             final offset = int.parse(params['offset']!);
+            if (params['q'] == '重试查询' && ++attempts == 1) {
+              req.response.statusCode = HttpStatus.serviceUnavailable;
+              await req.response.close();
+              return;
+            }
             final empty = params['q'] == '空';
             req.response.headers.contentType = ContentType.json;
             req.response.write(
@@ -95,7 +101,37 @@ void main() {
         expect(find.text('作者名'), findsOneWidget);
         await tester.ensureVisible(find.text('2'));
         await tester.tap(find.text('2'));
+        await tester.tap(find.text('2'));
+        await tester.pump();
+        expect(find.text('作品 0'), findsWidgets);
+        expect(find.byType(LinearProgressIndicator), findsOneWidget);
         await waitFor('作品 12');
+        // Returning to the page from the initial search (which had no
+        // explicit page=1) and back again must not issue another request.
+        // Drafts are local UI state, even while paging through cached results.
+        await tester.enterText(find.byType(TextField), '未提交');
+        for (final (page, title) in [('1', '作品 0'), ('2', '作品 12')]) {
+          await tester.ensureVisible(find.text(page));
+          await tester.tap(find.text(page));
+          await tester.pump();
+          expect(find.text(title), findsWidgets);
+          expect(find.byType(LinearProgressIndicator), findsNothing);
+        }
+        expect(requests, hasLength(2));
+        expect(find.text('未提交'), findsOneWidget);
+        await tester.tap(find.byTooltip('切换到紧凑目录'));
+        await tester.pumpAndSettle();
+        expect(find.byTooltip('切换到封面画廊'), findsOneWidget);
+        expect(requests, hasLength(2));
+        await tester.enterText(find.byType(TextField), '重试查询');
+        await tester.testTextInput.receiveAction(TextInputAction.search);
+        await waitFor('重试');
+        expect(find.text('作品 12'), findsWidgets);
+        expect(find.textContaining('503'), findsOneWidget);
+        await tester.tap(find.text('重试'));
+        await waitFor('作品 0');
+        expect(attempts, 2);
+        expect(find.text('重试'), findsNothing);
         await tester.enterText(find.byType(TextField), '空');
         await tester.testTextInput.receiveAction(TextInputAction.search);
         await waitFor('没有找到相关作品');
@@ -105,6 +141,8 @@ void main() {
         expect(requests.map((r) => r.queryParameters['q']), [
           '芙莉蓮 & 勇者',
           '芙莉蓮 & 勇者',
+          '重试查询',
+          '重试查询',
           '空',
         ]);
         expect(requests.map((r) => r.queryParameters['q_type']).toSet(), {
@@ -114,7 +152,10 @@ void main() {
           '0',
           '12',
           '0',
+          '0',
+          '0',
         ]);
+        await tester.pumpWidget(const SizedBox.shrink());
       },
     );
   }

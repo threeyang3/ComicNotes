@@ -17,8 +17,26 @@ class LibraryBrowseObserver {
     _updates = _database.updatesSync.listen(_updated);
     _commits = _database.commits.listen((_) => _scheduleNotification());
     _rollbacks = _database.rollbacks.listen((_) => _scheduleNotification());
+    (_observers[_database] ??= Set<LibraryBrowseObserver>.identity()).add(this);
     if ((seriesRowId != null || shelfStamp != null) && transactionActive) {
       requestNotificationAfterTransaction();
+    }
+  }
+
+  static final _observers = Expando<Set<LibraryBrowseObserver>>();
+
+  /// SQLite hooks only see writes on their own connection. After a separate
+  /// writer commits, invalidate the owner's cached projections immediately
+  /// and refresh persisted shelf/series stamps at the next safe notification.
+  static void notifyExternalImport(Database db) {
+    final observers = _observers[db];
+    if (observers == null) return;
+    for (final observer in observers) {
+      observer.entriesRevision++;
+      observer.metadataRevision++;
+      observer.wantToReadRevision++;
+      observer._externalPending = true;
+      observer.requestNotificationAfterTransaction();
     }
   }
 
@@ -28,12 +46,16 @@ class LibraryBrowseObserver {
   int? _seriesStamp, _shelfStamp;
   bool _seriesPending = false, _shelvesPending = false;
   bool _wakeAfterTransaction = false;
+  bool _externalPending = false;
+  int _shelfInvalidations = 0;
   late final StreamSubscription<SqliteUpdate> _updates;
   late final StreamSubscription<void> _commits, _rollbacks;
   bool _pending = false, _scheduled = false, _disposed = false;
 
   int entriesRevision = 0, metadataRevision = 0, wantToReadRevision = 0;
-  int? get shelvesRevision => _shelfStamp;
+  int? get shelvesRevision => _shelfStamp == null || _externalPending
+      ? null
+      : _shelfStamp! + _shelfInvalidations;
   bool get transactionActive => !_database.autocommit;
   bool observesDatabase(Database database) => identical(_database, database);
 
@@ -103,6 +125,8 @@ class LibraryBrowseObserver {
       _pending = false;
       final wake = _wakeAfterTransaction;
       _wakeAfterTransaction = false;
+      final external = _externalPending;
+      _externalPending = false;
       final previousShelfStamp = _shelfStamp;
       if (_shelfStamp != null && (_shelvesPending || wake)) {
         _shelvesPending = false;
@@ -113,6 +137,11 @@ class LibraryBrowseObserver {
                     )
                     .single['revision']
                 as int;
+        // The imported membership can change the projection even if no
+        // shelf row was edited. Keep its cache token distinct in that case.
+        if (external && _shelfStamp == previousShelfStamp) {
+          _shelfInvalidations++;
+        }
       }
       final previousSeriesStamp = _seriesStamp;
       if (_seriesRowId case final rowId? when _seriesPending || wake) {
@@ -122,7 +151,7 @@ class LibraryBrowseObserver {
           [rowId],
         ).firstOrNull;
         _seriesStamp = row?['revision'] as int?;
-        if (_seriesStamp != previousSeriesStamp) entriesRevision++;
+        if (!external && _seriesStamp != previousSeriesStamp) entriesRevision++;
       }
       if (_seriesRowId != null &&
           _seriesStamp == previousSeriesStamp &&
@@ -137,6 +166,9 @@ class LibraryBrowseObserver {
   void dispose() {
     if (_disposed) return;
     _disposed = true;
+    final observers = _observers[_database];
+    observers?.remove(this);
+    if (observers != null && observers.isEmpty) _observers[_database] = null;
     unawaited(_updates.cancel());
     unawaited(_commits.cancel());
     unawaited(_rollbacks.cancel());

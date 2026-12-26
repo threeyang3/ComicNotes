@@ -211,7 +211,20 @@ class _WebSourceBrowserState extends State<WebSourceBrowser> {
   final _resultIds = <String>{};
   final _cursors = <String>{};
   bool _busy = false, _searched = false, _more = false;
-  bool _gallery = false;
+  bool _gallery = false, _saving = false, _retryNext = false;
+  int _request = 0;
+  Future<void>? _serialSearch;
+  CancellationController? _searching;
+  ({
+    List<_SourceBook> books,
+    bool more,
+    Object? cursor,
+    String? cursorKey,
+    String locale,
+    DateTime fetched,
+  })?
+  _home;
+  final _directories = <String, _DirectoryData>{};
   int _page = 0;
   String _query = '';
   Object? _cursor;
@@ -228,6 +241,7 @@ class _WebSourceBrowserState extends State<WebSourceBrowser> {
 
   @override
   void dispose() {
+    _searching?.cancel();
     _search.dispose();
     super.dispose();
   }
@@ -294,34 +308,112 @@ class _WebSourceBrowserState extends State<WebSourceBrowser> {
       ),
     );
     if (saved != true || !mounted) return;
-    setState(() => _busy = true);
+    setState(() => _saving = true);
     try {
-      await widget.session.call('settings', [choices]);
+      final session = widget.session;
+      final before = session is CancellableWebCatalogSession
+          ? session.catalogSettings
+          : null;
+      await session.call('settings', [choices]);
       if (!mounted) return;
       widget.store.saveSettings(_source, choices);
+      // Changing image quality does not affect a work or its directory.
+      if (session is CancellableWebCatalogSession &&
+          before == session.catalogSettings) {
+        return;
+      }
+      _request++;
+      _searching?.cancel();
+      _busy = false;
+      _home = null;
+      _directories.clear();
+      // Never present the previous language's pagination cursor under
+      // the new settings if the refresh fails.
+      _more = false;
+      _results.clear();
+      _resultIds.clear();
+      _cursors.clear();
+      _cursor = null;
     } catch (e) {
       if (mounted) {
-        setState(() {
-          _error = webComicError(e);
-          _more = false;
-        });
+        cnShowNotice(context, CNNotice(title: webComicError(e)));
       }
       return;
     } finally {
-      if (mounted) setState(() => _busy = false);
+      if (mounted) setState(() => _saving = false);
     }
     if (_searched) await _find(refreshQuery: _query);
   }
 
+  void _resetSearch() {
+    if (_query.isEmpty || _saving) return;
+    if (widget.browseCatalog) {
+      _find();
+    } else {
+      // Restore local history and ignore any outstanding network response.
+      _searching?.cancel();
+      setState(() {
+        _request++;
+        _busy = _searched = _more = false;
+        _query = '';
+        _error = null;
+        _results.clear();
+        _resultIds.clear();
+        _cursors.clear();
+        _cursor = null;
+      });
+    }
+  }
+
   Future<void> _find({bool next = false, String? refreshQuery}) async {
-    if (_busy || (next && !_more)) return;
+    if (_saving || (next && (_busy || !_more))) return;
     final page = next ? _page + 1 : 1;
     final query = next ? _query : refreshQuery ?? _search.text.trim();
     if (query.isEmpty && !widget.browseCatalog) return;
+    // Ignore duplicate submissions, but let a new search supersede a
+    // slow response, including an outstanding "more" request.
+    if (_busy && query == _query) return;
+    final request = ++_request;
+    final previous = _searching;
+    final source = widget.session;
+    // Clearing a filter restores the first validated page, including its
+    // cursor. Explicit refresh and retry always consult the source.
+    final home = _home;
+    if (!next &&
+        query.isEmpty &&
+        _query.isNotEmpty &&
+        refreshQuery == null &&
+        home != null &&
+        home.locale == AppLocale.current.code &&
+        DateTime.now().difference(home.fetched) < const Duration(minutes: 1)) {
+      previous?.cancel();
+      _searching = null;
+      setState(() {
+        _busy = false;
+        _error = null;
+        _page = 1;
+        _query = '';
+        _more = home.more;
+        _cursor = home.cursor;
+        _cursors.clear();
+        if (home.cursorKey case final key?) _cursors.add(key);
+        _results
+          ..clear()
+          ..addAll(home.books);
+        _resultIds
+          ..clear()
+          ..addAll(home.books.map((book) => book.id));
+      });
+      return;
+    }
+    final operation = _searching = source is CancellableWebCatalogSession
+        ? CancellationController()
+        : null;
     setState(() {
       _busy = true;
       _error = null;
-      if (!next) {
+      _retryNext = next;
+      if (!next && (!_searched || query != _query)) {
         _query = query;
         _searched = true;
         _more = false;
@@ -331,9 +423,33 @@ class _WebSourceBrowserState extends State<WebSourceBrowser> {
         _cursors.clear();
       }
     });
+    Completer<void>? running;
     try {
-      final r = await widget.session.call('search', [query, page, _cursor]);
-      if (!mounted) return;
+      if (widget.session is SerialWebSourceSession) {
+        if (_serialSearch case final previous?) {
+          await previous;
+          if (!mounted || request != _request) return;
+        }
+        running = Completer<void>();
+        _serialSearch = running.future;
+      }
+      final cursorIn = next ? _cursor : null;
+      final result = source is CancellableWebCatalogSession
+          ? source.searchWorks(
+              query,
+              page,
+              cursor: cursorIn,
+              cancellation: operation!.token,
+              refresh: !next && refreshQuery != null,
+            )
+          : source.call('search', [query, page, cursorIn]);
+      // Join first: Twi4 searches across the same index as the homepage.
+      // Other native sites can immediately abort the superseded transfer.
+      previous?.cancel();
+      final r = await (running == null
+          ? result.timeout(const Duration(seconds: 40))
+          : result);
+      if (!mounted || request != _request) return;
       if (r is! Map || r['comics'] is! List || r['more'] is! bool?) {
         throw FormatException(tr('书源返回的数据格式无效。'));
       }
@@ -342,7 +458,7 @@ class _WebSourceBrowserState extends State<WebSourceBrowser> {
       final additions = <String, _SourceBook>{};
       for (final row in r['comics'] as List) {
         final book = _SourceBook.fromSearch(row);
-        if (!_resultIds.contains(book.id)) {
+        if (!next || !_resultIds.contains(book.id)) {
           additions.putIfAbsent(book.id, () => book);
         }
       }
@@ -352,6 +468,11 @@ class _WebSourceBrowserState extends State<WebSourceBrowser> {
       final cursorKey = cursor == null ? null : jsonEncode(cursor);
       final more = r['more'] as bool? ?? cursor != null;
       setState(() {
+        if (!next) {
+          _cursors.clear();
+          _results.clear();
+          _resultIds.clear();
+        }
         _page = page;
         _cursor = cursor;
         _more =
@@ -361,11 +482,32 @@ class _WebSourceBrowserState extends State<WebSourceBrowser> {
                 : _cursors.add(cursorKey));
         _resultIds.addAll(additions.keys);
         _results.addAll(additions.values);
+        if (!next && query.isEmpty && source is CancellableWebCatalogSession) {
+          _home = _results.isEmpty || _results.length > 100
+              ? null
+              : (
+                  books: List.of(_results, growable: false),
+                  more: _more,
+                  cursor: cursor,
+                  cursorKey: cursorKey,
+                  locale: AppLocale.current.code,
+                  fetched: DateTime.now(),
+                );
+        }
       });
     } catch (e) {
-      if (mounted) setState(() => _error = webComicError(e));
+      if (mounted && request == _request) {
+        setState(() => _error = webComicError(e));
+      }
     } finally {
-      if (mounted) setState(() => _busy = false);
+      previous?.cancel();
+      operation?.cancel();
+      if (identical(_searching, operation)) _searching = null;
+      if (running != null) {
+        _serialSearch = null;
+        running.complete();
+      }
+      if (mounted && request == _request) setState(() => _busy = false);
     }
   }
 
@@ -385,6 +527,7 @@ class _WebSourceBrowserState extends State<WebSourceBrowser> {
           session: widget.session,
           store: widget.store,
           comic: comic,
+          directories: _directories,
           title: title,
           cover: cover,
           resume: resume,
@@ -394,8 +537,18 @@ class _WebSourceBrowserState extends State<WebSourceBrowser> {
     if (mounted) setState(() {});
   }
 
+  Widget _emptyResults(String title, [String? description]) => Center(
+    child: SingleChildScrollView(
+      keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
+      child: CNEmptyState(title: title, description: description),
+    ),
+  );
+
   @override
   Widget build(BuildContext context) {
+    final keyboard = MediaQuery.viewInsetsOf(context).bottom;
+    final limitedHeight =
+        keyboard > 0 && MediaQuery.sizeOf(context).height - keyboard < 420;
     final books = _searched
         ? _results
         : widget.store
@@ -403,7 +556,7 @@ class _WebSourceBrowserState extends State<WebSourceBrowser> {
               .map(_SourceBook.fromHistory)
               .toList(growable: false);
     final heading = !_searched && books.isNotEmpty
-        ? '最近阅读'
+        ? tr('最近阅读')
         : _query.isNotEmpty || !widget.browseCatalog
         ? tr('搜索结果')
         : tr('作品目录');
@@ -432,9 +585,21 @@ class _WebSourceBrowserState extends State<WebSourceBrowser> {
             if (mounted) setState(() {});
           },
         ),
+        if (_searched)
+          IconButton(
+            onPressed: _busy || _saving
+                ? null
+                : () => _find(refreshQuery: _query),
+            tooltip: tr('刷新'),
+            icon: const Icon(CupertinoIcons.refresh),
+          ),
         if ((widget.session.metadata['settings'] as List).isNotEmpty)
           IconButton(
-            onPressed: _busy ? null : _settings,
+            onPressed:
+                _saving ||
+                    (_busy && widget.session is! CancellableWebCatalogSession)
+                ? null
+                : _settings,
             tooltip: tr('书源设置'),
             icon: const Icon(CupertinoIcons.slider_horizontal_3),
           ),
@@ -450,13 +615,14 @@ class _WebSourceBrowserState extends State<WebSourceBrowser> {
                 count: books.length,
                 more: _more,
                 search: _search,
-                submit: _busy ? null : _find,
+                submit: _saving ? null : _find,
+                reset: _resetSearch,
                 gallery: _gallery,
                 toggle: _searched && books.isNotEmpty
                     ? () => setState(() => _gallery = !_gallery)
                     : null,
               ),
-              if (_busy)
+              if (_busy || _saving)
                 LinearProgressIndicator(
                   minHeight: 2,
                   semanticsLabel: tr('正在加载'),
@@ -464,9 +630,26 @@ class _WebSourceBrowserState extends State<WebSourceBrowser> {
               if (_error != null)
                 Padding(
                   padding: const EdgeInsets.symmetric(vertical: 8),
-                  child: Text(_error!),
+                  child: Row(
+                    children: [
+                      Expanded(
+                        child: Text(
+                          _error!,
+                          maxLines: 2,
+                          overflow: TextOverflow.ellipsis,
+                        ),
+                      ),
+                      TextButton(
+                        onPressed: () =>
+                            _find(next: _retryNext, refreshQuery: _query),
+                        child: Text(tr('重试')),
+                      ),
+                    ],
+                  ),
                 ),
-              if (_error != null)
+              // Keep Retry visible while a phone's keyboard is closing.
+              // Secondary actions return when there is room for them.
+              if (_error != null && !limitedHeight)
                 if (OfficialComicSite.forSource(_source) case final site?)
                   TextButton(
                     onPressed: () => Navigator.push(
@@ -482,11 +665,13 @@ class _WebSourceBrowserState extends State<WebSourceBrowser> {
                     ),
                     child: Text(tr('打开网站目录')),
                   ),
-              if (widget.browseCatalog && (!_searched || _query.isNotEmpty))
+              if (!limitedHeight &&
+                  widget.browseCatalog &&
+                  (!_searched || _query.isNotEmpty))
                 Align(
                   alignment: Alignment.centerLeft,
                   child: TextButton.icon(
-                    onPressed: _busy
+                    onPressed: _saving
                         ? null
                         : () {
                             _search.clear();
@@ -502,12 +687,9 @@ class _WebSourceBrowserState extends State<WebSourceBrowser> {
                     : !_searched && books.isEmpty
                     ? (widget.browseCatalog
                           ? const SizedBox.shrink()
-                          : CNEmptyState(title: tr('输入作品名称搜索此网站')))
+                          : _emptyResults(tr('输入作品名称搜索此网站')))
                     : _searched && _results.isEmpty && !_more
-                    ? CNEmptyState(
-                        title: tr('没有找到作品'),
-                        description: tr('可以换用原名或其他译名再试。'),
-                      )
+                    ? _emptyResults(tr('没有找到作品'), tr('可以换用原名或其他译名再试。'))
                     : _CatalogResults(
                         key: ValueKey((_query, _searched)),
                         books: books,

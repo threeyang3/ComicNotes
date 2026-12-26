@@ -57,6 +57,7 @@ class ReaderFullscreenSession {
 
   int? _presentationOwner;
 
+  bool _controlsHidden = false;
   bool _ownsFullscreen = false;
   bool _opening = false;
   bool _closed = false;
@@ -137,6 +138,7 @@ class ComicReaderScreen extends StatefulWidget {
     required this.document,
     this.initialPage = 0,
     this.conserveNetwork = false,
+    this.takeInitialPages,
     this.initialSplitHalfFromLeft,
     this.sourceAnnotation,
     this.lookupOnly = false,
@@ -242,6 +244,10 @@ class ComicReaderScreen extends StatefulWidget {
   final ComicDocument document;
   final bool conserveNetwork;
 
+  /// Optional one-time handoff from the host's prepared opening spread.
+  /// The page cache assumes ownership instead of retaining a second copy.
+  final Map<int, Uint8List> Function()? takeInitialPages;
+
   /// Show opening feedback until the initial viewport renders or fails.
   final bool showOpeningIndicator;
   final VoidCallback? onCancelOpening;
@@ -268,8 +274,8 @@ class ComicReaderScreen extends StatefulWidget {
   /// A running clock from before the reader was built, if measuring opening.
   final Stopwatch? openPageClock;
 
-  /// Reports the current page anchor and whether its visible group contains
-  /// the last page, including the first frame of normal reading.
+  /// Reports the current anchor and whether its group contains the last page
+  /// once the entire visible group has a decoded frame, including on open.
   final void Function(int pageIndex, bool completed)? onProgressChanged;
 
   /// Reports a committed reading position, including turns within a split page.
@@ -376,6 +382,7 @@ class _ComicReaderScreenState extends State<ComicReaderScreen>
   bool _decodingNextStep = false;
   int _nextDecodeGeneration = 0;
   late final ReaderPageCache _pageCache = ReaderPageCache(
+    initialPages: widget.takeInitialPages?.call() ?? const {},
     readPage: widget.document.readPage,
     readPageCancellable: widget.document.cancellablePageRead,
     pageCount: widget.document.pageCount,
@@ -392,7 +399,7 @@ class _ComicReaderScreenState extends State<ComicReaderScreen>
   void initState() {
     super.initState();
     _openingPagePending = widget.showOpeningIndicator;
-    _openingProgressPending = _canCancelOpening && !_lookupOnly;
+    _updateVolumeNotice();
     CNModalActivity.active.addListener(_modalActivityChanged);
     if (_isNativeMacOS) {
       CNNativeGlass.systemAllowsGlass.addListener(_readerGlassPolicyChanged);
@@ -430,20 +437,7 @@ class _ComicReaderScreenState extends State<ComicReaderScreen>
     }
     _updateReadAheadPause();
     _pageCache.focus(_pagesFor(_page));
-    if (!_canCancelOpening) {
-      WidgetsBinding.instance.addPostFrameCallback(
-        (_) => _reportInitialProgress(),
-      );
-    }
-  }
-
-  void _reportInitialProgress() {
-    if (!mounted || _lookupOnly || _leavingReader) return;
-    widget.onProgressChanged?.call(
-      _page,
-      _pagesFor(_page).contains(widget.document.pageCount - 1),
-    );
-    _reportReadingPosition(_page);
+    _reportReadingPosition(_page, reportProgress: true);
   }
 
   @override
@@ -495,6 +489,7 @@ class _ComicReaderScreenState extends State<ComicReaderScreen>
       _controls.cancelHide();
     }
     if ((oldWidget.volumeLoadingLabel != null) != _volumeBusy) {
+      _updateVolumeNotice();
       if (_volumeBusy) {
         _clearNextDecodes();
         _stopPageTurn();
@@ -627,6 +622,19 @@ class _ComicReaderScreenState extends State<ComicReaderScreen>
   final _exit = ReaderSessionExit();
   bool get _leavingReader => _exit.leaving;
   bool _continuousLastImageReady = false;
+  // Block repeated turns immediately. Avoid flashing a loading chip over
+  // the current page when the next online chapter is already warm.
+  Timer? _volumeNoticeDelay;
+  void _updateVolumeNotice() {
+    _volumeNoticeDelay?.cancel();
+    _volumeNoticeDelay = null;
+    if (_volumeBusy && widget.conserveNetwork) {
+      _volumeNoticeDelay = Timer(const Duration(milliseconds: 150), () {
+        setState(() => _volumeNoticeDelay = null);
+      });
+    }
+  }
+
   bool get _volumeBusy => widget.volumeLoadingLabel != null;
   bool get _canChangeVolume =>
       !_volumeBusy && !_savingCapture && !_translationOpen;
@@ -677,35 +685,53 @@ class _ComicReaderScreenState extends State<ComicReaderScreen>
   bool get _sourceCentered =>
       widget.sourceAnnotation != null || widget.lookupOnly;
 
-  int? _pendingReadingPositionPage;
+  ({int page, bool reportProgress})? _pendingReadingPosition;
 
-  void _reportReadingPosition(int page) {
-    if (widget.onReadingPositionChanged == null ||
+  void _reportReadingPosition(int page, {bool reportProgress = false}) {
+    if ((widget.onReadingPositionChanged == null &&
+            widget.onProgressChanged == null) ||
         _lookupOnly ||
         _leavingReader) {
       return;
     }
-    _pendingReadingPositionPage = page;
-    _publishPendingReadingPosition();
+    _pendingReadingPosition = (
+      page: page,
+      reportProgress:
+          reportProgress || (_pendingReadingPosition?.reportProgress ?? false),
+    );
+    // Scrolling or a half-page turn can reuse an already mounted image.
+    // A fresh decode also checks the pending request after its own frame.
+    WidgetsBinding.instance.addPostFrameCallback(
+      (_) => _publishPendingReadingPosition(),
+    );
   }
 
   void _publishPendingReadingPosition() {
-    final callback = widget.onReadingPositionChanged;
-    final page = _pendingReadingPositionPage;
+    final pending = _pendingReadingPosition;
     if (!mounted ||
-        callback == null ||
-        page != _page ||
+        pending == null ||
+        pending.page != _page ||
+        _interactivePageTurn ||
         _lookupOnly ||
         _leavingReader) {
       return;
     }
-    // Unknown geometry is not a confirmed full page. Wait so a saved half
-    // survives page decoding and a preview cannot replace the committed half.
-    if (_usesSplitWidePages && !_sourceAspectRatios.containsKey(_page)) return;
-    _pendingReadingPositionPage = null;
-    callback(
+    // Lookahead and late callbacks cannot stand in for the actual viewport.
+    // Wait for both pages and their geometry: a newly detected wide page can
+    // change a spread into a standalone page that no longer includes the end.
+    final visible = _pagesFor(_page);
+    if (visible.any((page) => _geometryFor(page) == null) ||
+        ((_usesSplitWidePages || _usesSpreads) &&
+            !visible.every(_sourceAspectRatios.containsKey))) {
+      return;
+    }
+    _pendingReadingPosition = null;
+    final completed = visible.contains(widget.document.pageCount - 1);
+    if (pending.reportProgress)
+      widget.onProgressChanged?.call(_page, completed);
+    widget.onReadingPositionChanged?.call(
       _page,
-      _pagesFor(_page).contains(widget.document.pageCount - 1),
+      completed,
       _currentPageIsSplit ? _splitHalfFromLeft(_splitHalf) : null,
     );
   }
@@ -717,11 +743,7 @@ class _ComicReaderScreenState extends State<ComicReaderScreen>
     } else {
       widget.onPageChanged?.call(_page);
     }
-    widget.onProgressChanged?.call(
-      _page,
-      _pagesFor(_page).contains(widget.document.pageCount - 1),
-    );
-    _reportReadingPosition(_page);
+    _reportReadingPosition(_page, reportProgress: true);
     _focusNode.requestFocus();
   }
 
@@ -732,11 +754,7 @@ class _ComicReaderScreenState extends State<ComicReaderScreen>
       return;
     }
     widget.onPageChanged?.call(page);
-    widget.onProgressChanged?.call(
-      page,
-      _pagesFor(page).contains(widget.document.pageCount - 1),
-    );
-    _reportReadingPosition(page);
+    _reportReadingPosition(page, reportProgress: true);
   }
 
   Future<void> _capture(
@@ -1236,12 +1254,16 @@ class _ComicReaderScreenState extends State<ComicReaderScreen>
   final _pointersDown = <int>{};
   late final _controls = ReaderControls(
     initiallyTemporary: _isNativeMacOS,
+    initiallyHidden: widget.conserveNetwork && _fullscreen._controlsHidden,
     blocked: () => _controlsHideBlocked,
     delay: () => Duration(seconds: widget.controlsAutoHideSeconds),
     onChanged: _controlsChanged,
   );
 
   void _controlsChanged() {
+    if (widget.conserveNetwork) {
+      _fullscreen._controlsHidden = !_controls.visible;
+    }
     setState(() {
       if (!_controls.visible) _scrubPage = null;
     });
@@ -2129,14 +2151,12 @@ class _ComicReaderScreenState extends State<ComicReaderScreen>
       _scrubPage = null;
     });
     if (_page != previousPage) {
-      _openingProgressPending = false;
-      _pendingReadingPositionPage = null;
+      _pendingReadingPosition = null;
       if (_lookupOnly) widget.onLookupPageChanged?.call();
     }
     if (savePreferences) _savePreferences();
     _pageCache.focus(_pagesFor(_page));
     _updateReadAheadPause();
-    _publishPendingReadingPosition();
   }
 
   RenderBox? get _viewportBox {
@@ -4395,8 +4415,7 @@ class _ComicReaderScreenState extends State<ComicReaderScreen>
     bool preserveDragCandidate = false,
   }) {
     if (page < 0 || page >= widget.document.pageCount || page == _page) return;
-    _openingProgressPending = false;
-    _pendingReadingPositionPage = null;
+    _pendingReadingPosition = null;
     _translationGeneration++;
     final previousPage = _page;
     final previousPosition = _positionForPage(previousPage);
@@ -4969,6 +4988,12 @@ class _ComicReaderScreenState extends State<ComicReaderScreen>
         pending.forEach(_onPageAspectRatioDetected);
       });
     }
+    // The original page may have finished decoding during a cancelled drag.
+    if (wasTurning && _pendingReadingPosition != null) {
+      WidgetsBinding.instance.addPostFrameCallback(
+        (_) => _publishPendingReadingPosition(),
+      );
+    }
   }
 
   void _pageRevealStatusChanged(AnimationStatus status) {
@@ -5475,6 +5500,7 @@ class _ComicReaderScreenState extends State<ComicReaderScreen>
     if (_draft case final draft?) _releaseSpreadImage(draft);
     if (widget.fullscreenSession == null) _fullscreen.close();
     _sourceHighlightTimer?.cancel();
+    _volumeNoticeDelay?.cancel();
     _controls.dispose();
     _superResolution.dispose();
     _exit.markLeaving();
@@ -6054,7 +6080,8 @@ class _ComicReaderScreenState extends State<ComicReaderScreen>
                                 ),
                               ),
                             ),
-                          if (widget.volumeLoadingLabel case final label?)
+                          if (widget.volumeLoadingLabel case final label?
+                              when _volumeNoticeDelay == null)
                             Padding(
                               padding: const EdgeInsets.all(12),
                               child: _volumeLoading(label),
@@ -6219,9 +6246,12 @@ class _ComicReaderScreenState extends State<ComicReaderScreen>
               dimension: 14,
               child: CircularProgressIndicator(strokeWidth: 2),
             ),
-            Text(label),
+            Text(label, maxLines: 2, overflow: TextOverflow.ellipsis),
             if (widget.onCancelVolume case final cancel?)
-              TextButton(onPressed: cancel, child: Text(tr('取消换卷'))),
+              TextButton(
+                onPressed: cancel,
+                child: Text(widget.conserveNetwork ? tr('取消') : tr('取消换卷')),
+              ),
           ],
         ),
       ),
@@ -6669,7 +6699,7 @@ class _ComicReaderScreenState extends State<ComicReaderScreen>
     _sourceHighlightTimer = null;
     _sourceRevealGeneration++;
     _revealingSource = false;
-    _pendingReadingPositionPage = null;
+    _pendingReadingPosition = null;
     _setPage(page, initialSplitHalf: half, recordProgress: false);
     if (focus != null) _forgetAnchor();
     setState(() {
@@ -6851,7 +6881,7 @@ class _ComicReaderScreenState extends State<ComicReaderScreen>
     final closestPage = _closestContinuousPage(center);
     _lastAnchor = _capturePosition(knownPage: closestPage);
     if (closestPage == _page) return;
-    _openingProgressPending = false;
+    _pendingReadingPosition = null;
     _translationGeneration++;
     final backwards = closestPage < _page;
     _pageTiming = null;
@@ -7420,7 +7450,6 @@ class _ComicReaderScreenState extends State<ComicReaderScreen>
       _pageCache.focus(_pagesFor(_page));
       _updateReadAheadPause();
     }
-    if (currentPaged) _publishPendingReadingPosition();
   }
 
   Widget _pageVisual(
@@ -7485,19 +7514,14 @@ class _ComicReaderScreenState extends State<ComicReaderScreen>
         };
 
   late bool _openingPagePending;
-  // A failed open dismisses the blocking overlay so the user can retry.
-  // The first successful paint still owes progress unless the page changed.
-  late bool _openingProgressPending;
   final _openingPainted = <int>{};
-  bool get _awaitingOpeningPaint =>
-      _openingPagePending || _openingProgressPending;
   bool get _canCancelOpening =>
       _openingPagePending && widget.onCancelOpening != null;
 
   void _settleOpening(List<int> pages, {bool failed = false}) {
-    if (!_awaitingOpeningPaint) return;
+    if (!_openingPagePending) return;
     WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (!mounted || !_awaitingOpeningPaint || _leavingReader) return;
+      if (!mounted || !_openingPagePending || _leavingReader) return;
       final visible = _layout == ReaderLayout.continuous
           ? [_page]
           : _pagesFor(_page);
@@ -7507,10 +7531,6 @@ class _ComicReaderScreenState extends State<ComicReaderScreen>
       } else {
         _openingPainted.addAll(pages);
         if (!visible.every(_openingPainted.contains)) return;
-        if (_openingProgressPending) {
-          _openingProgressPending = false;
-          _reportInitialProgress();
-        }
       }
       if (_openingPagePending) setState(() => _openingPagePending = false);
     });
@@ -7537,7 +7557,7 @@ class _ComicReaderScreenState extends State<ComicReaderScreen>
   }
 
   void _onPagePaintReady(int page) {
-    if (_awaitingOpeningPaint) _settleOpening([page]);
+    if (_openingPagePending) _settleOpening([page]);
     final turnGeneration = _turnGeneration;
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!mounted) return;
@@ -7567,6 +7587,7 @@ class _ComicReaderScreenState extends State<ComicReaderScreen>
             : _readerImages.sourceAspectRatio(bytes);
         _onPageAspectRatioDetected(page, aspect ?? image.width / image.height);
       }
+      _publishPendingReadingPosition();
     });
     _scheduleRestore();
     final timing = _pageTiming;

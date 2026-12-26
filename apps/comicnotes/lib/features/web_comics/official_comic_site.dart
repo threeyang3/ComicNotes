@@ -78,6 +78,22 @@ enum OfficialComicSite {
       ? work(url.pathSegments[1])
       : null;
 
+  // Baozi's search cards use the short slug. Its directory may append a
+  // six-character disambiguator. Keep the final ID for the chapter checks,
+  // history and downloads, and never generalize this to arbitrary prefixes.
+  bool matchesWork(Uri requested, Uri actual) {
+    final from = workPage(requested), to = workPage(actual);
+    if (from == null || to == null) return false;
+    if (from == to) return true;
+    if (this != baozi) return false;
+    final slug = from.pathSegments[1], canonical = to.pathSegments[1];
+    return !_suffix.hasMatch(slug) &&
+        canonical.startsWith(slug) &&
+        _suffix.matchAsPrefix(canonical, slug.length) != null;
+  }
+
+  static final _suffix = RegExp(r'_[a-z0-9]{6}$');
+
   String get sourceKey => 'website:$name';
 
   Uri? historyChapter(String comic, String episode, Uri? saved) {
@@ -130,6 +146,20 @@ enum OfficialComicSite {
   }
 
   static final _slot = RegExp(r'^\d+$');
+
+  // Catalog identity groups all HTML parts. A request must also resolve
+  // to the right part before it can replace or extend a reader document.
+  bool matchesChapter(Uri requested, Uri actual) {
+    final page = chapter(actual);
+    final key = catalogIdentity(requested);
+    if (page == null || key == null || catalogIdentity(page) != key) {
+      return false;
+    }
+    if (isCopyManga) return true;
+    final expected =
+        chapter(requested)?.pathSegments.last ?? '${key.episode}.html';
+    return page.pathSegments.last == expected;
+  }
 
   bool isPageImage(String address) {
     final uri = Uri.tryParse(address);

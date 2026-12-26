@@ -10,6 +10,102 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:image/image.dart' as img;
 
 void main() {
+  for (final spread in [false, true]) {
+    testWidgets(
+      'failed last page preserves progress until retry paints (spread: $spread)',
+      (tester) async {
+        tester.view.physicalSize = const Size(1280, 900);
+        tester.view.devicePixelRatio = 1;
+        addTearDown(tester.view.resetPhysicalSize);
+        addTearDown(tester.view.resetDevicePixelRatio);
+        final last = spread ? 2 : 1;
+        final book = _FailedLastPage(last + 1);
+        final progress = <(int, bool)>[];
+        final positions = <(int, bool)>[];
+        await tester.pumpWidget(
+          MaterialApp(
+            home: ComicReaderScreen(
+              document: book,
+              preferences: ReaderPreferences(
+                turnEffect: 'none',
+                doublePage: spread,
+              ),
+              onProgressChanged: (page, done) => progress.add((page, done)),
+              onReadingPositionChanged: (page, done, _) =>
+                  positions.add((page, done)),
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+        await _decodeImages(tester);
+        await tester.pumpAndSettle();
+        expect(positions, [(0, false)]);
+        await tester.tap(find.byTooltip('下一页'));
+        await tester.pumpAndSettle();
+        final retry = find.widgetWithText(TextButton, '重试');
+        expect(retry, findsOneWidget);
+        expect(positions, [(0, false)]);
+        expect(progress, positions);
+        book.available = true;
+        await tester.tap(retry);
+        await tester.pump(kDoubleTapTimeout);
+        await tester.pumpAndSettle();
+        await _decodeImages(tester);
+        await tester.pumpAndSettle();
+        expect(retry, findsNothing);
+        expect(positions, [(0, false), (1, true)]);
+        expect(progress, positions);
+        await tester.pumpWidget(const SizedBox.shrink());
+      },
+    );
+  }
+
+  testWidgets('late page reads never commit after a newer turn or disposal', (
+    tester,
+  ) async {
+    final book = _DelayedDocument();
+    final positions = <int>[];
+    addTearDown(() async {
+      await tester.pumpWidget(const SizedBox.shrink());
+      book.finishAll();
+      await tester.pump();
+    });
+    await tester.pumpWidget(
+      MaterialApp(
+        home: ComicReaderScreen(
+          document: book,
+          preferences: const ReaderPreferences(turnEffect: 'none'),
+          onReadingPositionChanged: (page, _, _) => positions.add(page),
+        ),
+      ),
+    );
+    await tester.pump();
+    expect(positions, isEmpty);
+    book.finish(0);
+    await tester.pumpAndSettle();
+    await _decodeImages(tester);
+    await tester.pumpAndSettle();
+    expect(positions, [0]);
+    await tester.tap(find.byTooltip('下一页'));
+    await tester.pump();
+    await tester.tap(find.byTooltip('下一页'));
+    await tester.pump();
+    book.finish(1);
+    await tester.pump();
+    expect(positions, [0]);
+    book.finish(2);
+    await tester.pumpAndSettle();
+    await _decodeImages(tester);
+    await tester.pumpAndSettle();
+    expect(positions, [0, 2]);
+    await tester.tap(find.byTooltip('下一页'));
+    await tester.pump();
+    await tester.pumpWidget(const SizedBox.shrink());
+    book.finishAll();
+    await tester.pump();
+    expect(positions, [0, 2]);
+  });
+
   for (final layout in ['horizontal', 'continuous']) {
     testWidgets('$layout keeps an oversized visible page through UI rebuilds', (
       tester,
@@ -459,6 +555,19 @@ class _DelayedDocument implements ComicDocument {
 
   @override
   void close() {}
+}
+
+class _FailedLastPage extends _DelayedDocument {
+  _FailedLastPage(this.pageCount);
+  bool available = false;
+  @override
+  final int pageCount;
+
+  @override
+  Future<Uint8List> readPage(int index) async {
+    if (!available && index == pageCount - 1) throw StateError('Offline');
+    return _bytes;
+  }
 }
 
 class _FlakyDocument extends _DelayedDocument {

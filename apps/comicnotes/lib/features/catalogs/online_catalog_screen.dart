@@ -47,6 +47,7 @@ class OnlineCatalogScreen extends StatefulWidget {
     this.onDownloads,
     this.onOpenCollection,
     this.isSeriesVisible,
+    this.visibilityChanges,
     this.initialConnectionId,
     this.builtinCloudOnly = false,
   });
@@ -54,6 +55,7 @@ class OnlineCatalogScreen extends StatefulWidget {
   final Future<void> Function(CatalogReadRequest) onRead;
   final VoidCallback? onDownloads;
   final bool Function(SeriesId)? isSeriesVisible;
+  final Listenable? visibilityChanges;
   final String? initialConnectionId;
   final bool builtinCloudOnly;
 
@@ -70,13 +72,16 @@ class _OnlineCatalogScreenState extends State<OnlineCatalogScreen> {
     connectionScope: widget.builtinCloudOnly
         ? OnlineCatalogService.builtinCloudConnectionId
         : null,
+    isSeriesVisible: (id) => widget.isSeriesVisible?.call(id) ?? true,
   );
   final _search = TextEditingController();
   late bool _gallery = widget.builtinCloudOnly;
   bool _opening = false;
+  DialogRoute<_CatalogEntryResult>? _detailRoute;
   @override
   void initState() {
     super.initState();
+    widget.visibilityChanges?.addListener(_visibilityChanged);
     final preferredId = widget.initialConnectionId;
     final preferred = preferredId == null
         ? null
@@ -95,8 +100,37 @@ class _OnlineCatalogScreenState extends State<OnlineCatalogScreen> {
     if (first != null) unawaited(_model.select(first));
   }
 
+  void _visibilityChanged() {
+    if (!mounted) return;
+    // An open details dialog (including a nested editor / version picker)
+    // holds personal data from the previous scope. Don't reuse that snapshot.
+    final detail = _detailRoute;
+    if (detail != null && detail.isActive) {
+      final navigator = detail.navigator!;
+      navigator.popUntil((route) => identical(route, detail) || route.isFirst);
+      if (detail.isActive) navigator.removeRoute(detail);
+    }
+    if (_model.view != OnlineCatalogView.browse) {
+      _model.showSaved(_model.view);
+    }
+  }
+
+  @override
+  void didUpdateWidget(OnlineCatalogScreen oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.visibilityChanges != widget.visibilityChanges) {
+      oldWidget.visibilityChanges?.removeListener(_visibilityChanged);
+      widget.visibilityChanges?.addListener(_visibilityChanged);
+    }
+    if (oldWidget.isSeriesVisible != widget.isSeriesVisible ||
+        oldWidget.visibilityChanges != widget.visibilityChanges) {
+      WidgetsBinding.instance.addPostFrameCallback((_) => _visibilityChanged());
+    }
+  }
+
   @override
   void dispose() {
+    widget.visibilityChanges?.removeListener(_visibilityChanged);
     _model.dispose();
     _search.dispose();
     super.dispose();
@@ -158,8 +192,11 @@ class _OnlineCatalogScreenState extends State<OnlineCatalogScreen> {
       await _model.navigate(entry.navigationUri!);
       return;
     }
-    final result = await showDialog<_CatalogEntryResult>(
+    final visibility = _model.visibility;
+    final navigator = Navigator.of(context, rootNavigator: true);
+    final route = DialogRoute<_CatalogEntryResult>(
       context: context,
+      themes: InheritedTheme.capture(from: context, to: navigator.context),
       builder: (_) => _CatalogEntryDialog(
         service: widget.service,
         connection: connection,
@@ -167,11 +204,15 @@ class _OnlineCatalogScreenState extends State<OnlineCatalogScreen> {
         coverModel: saved ? null : _model,
         canOpenCollection: widget.onOpenCollection != null,
         isSeriesVisible: widget.isSeriesVisible,
+        visibility: visibility,
         loadDetails: saved
             ? null
             : (entry, token) => _model.details(entry, cancellation: token),
       ),
     );
+    _detailRoute = route;
+    final result = await navigator.push(route);
+    if (_detailRoute == route) _detailRoute = null;
     if (!mounted) return;
     switch (result) {
       case _CatalogReadResult(:final request):
@@ -179,7 +220,9 @@ class _OnlineCatalogScreenState extends State<OnlineCatalogScreen> {
         return;
       case _CatalogCollectionResult(:final documentId):
         final open = widget.onOpenCollection;
-        if (open != null && widget.service.store.isInCollection(documentId)) {
+        if (open != null &&
+            _model.visibility.isVisible(documentId) &&
+            widget.service.store.isInCollection(documentId)) {
           _model.setReading(true);
           try {
             await open(documentId);
@@ -212,7 +255,9 @@ class _OnlineCatalogScreenState extends State<OnlineCatalogScreen> {
     var changed = false;
     try {
       final request = await prepare();
-      if (isActive()) await widget.onRead(request);
+      if (isActive() && _model.visibility.isVisible(request.documentId)) {
+        await widget.onRead(request);
+      }
     } catch (error) {
       changed = isCatalogContentChanged(error) && reviewChanged != null;
       if (!changed && isActive()) _notice(sourceMessage(error));
@@ -234,16 +279,25 @@ class _OnlineCatalogScreenState extends State<OnlineCatalogScreen> {
     CatalogConnection connection,
     CatalogEntry entry,
     CatalogReadChoice choice,
-  ) => _openReading(
-    () async {
-      final resource = await widget.service.prepare(connection, entry, choice);
-      return CatalogReadRequest(resource.documentId);
-    },
-    reviewChanged: () async {
-      _notice(tr('在线文件版本已变化，请在详情中确认阅读版本。'));
-      await _showEntry(connection, entry);
-    },
-  );
+  ) {
+    if (_model.visibility.sharesPrivateData(connection.id, entry.id)) {
+      return _showEntry(connection, entry);
+    }
+    return _openReading(
+      () async {
+        final resource = await widget.service.prepare(
+          connection,
+          entry,
+          choice,
+        );
+        return CatalogReadRequest(resource.documentId);
+      },
+      reviewChanged: () async {
+        _notice(tr('在线文件版本已变化，请在详情中确认阅读版本。'));
+        await _showEntry(connection, entry);
+      },
+    );
+  }
 
   PreferredSizeWidget _toolbar(BuildContext context) {
     final compact =
@@ -509,7 +563,7 @@ class _OnlineCatalogScreenState extends State<OnlineCatalogScreen> {
                       ),
                     ),
                     Text(
-                      '${_model.entries.length} ${tr('项')}',
+                      trf('{count} 项', {'count': _model.entries.length}),
                       style: Theme.of(context).textTheme.labelMedium,
                     ),
                     IconButton(
@@ -729,6 +783,7 @@ class _CatalogEntryDialog extends StatefulWidget {
     required this.service,
     required this.connection,
     required this.initial,
+    required this.visibility,
     this.coverModel,
     this.loadDetails,
     this.canOpenCollection = false,
@@ -737,6 +792,7 @@ class _CatalogEntryDialog extends StatefulWidget {
   final OnlineCatalogService service;
   final CatalogConnection connection;
   final CatalogEntry initial;
+  final CatalogVisibility visibility;
   final OnlineCatalogController? coverModel;
   final bool canOpenCollection;
   final bool Function(SeriesId)? isSeriesVisible;
@@ -755,14 +811,22 @@ class _CatalogEntryDialogState extends State<_CatalogEntryDialog> {
   DocumentId? _selectedDocumentId;
   OnlineCatalogService get service => widget.service;
   CatalogConnection get connection => widget.connection;
-  CatalogSavedEntry? get _saved =>
-      service.store.savedEntry(connection.id, _entry.id);
-  List<CatalogResource> get _resources =>
-      service.store.resourcesForEntry(connection.id, _entry.id);
+  bool get _shared =>
+      widget.visibility.sharesPrivateData(connection.id, _entry.id);
+  CatalogSavedEntry? get _saved => service.store.savedEntry(
+    connection.id,
+    _entry.id,
+    visibility: widget.visibility,
+  );
+  List<CatalogResource> get _resources => service.store.resourcesForEntry(
+    connection.id,
+    _entry.id,
+    visibility: widget.visibility,
+  );
 
   CatalogResource? get _selectedResource {
     final id = _selectedDocumentId;
-    if (id != null) {
+    if (id != null && widget.visibility.isVisible(id)) {
       final resource = service.store.resourceForDocument(id);
       if (resource?.connectionId == connection.id &&
           resource?.entryId == _entry.id) {
@@ -770,9 +834,12 @@ class _CatalogEntryDialogState extends State<_CatalogEntryDialog> {
       }
     }
     final key = _choiceKey;
-    return key == null
+    final resource = key == null
         ? _resources.firstOrNull
         : service.store.resourceFor(connection.id, _entry.id, key);
+    return resource != null && widget.visibility.isVisible(resource.documentId)
+        ? resource
+        : null;
   }
 
   bool _isCurrentResource(CatalogResource resource) =>
@@ -956,6 +1023,7 @@ class _CatalogEntryDialogState extends State<_CatalogEntryDialog> {
       service,
       connectionId: connection.id,
       entryId: _entry.id,
+      visibility: widget.visibility,
       selected: _selectedResource?.documentId,
     );
     if (!mounted || resource == null) return;
@@ -1131,6 +1199,7 @@ class _CatalogEntryDialogState extends State<_CatalogEntryDialog> {
     final canRead =
         !_busy &&
         !_loading &&
+        (!_shared || selectedResource != null) &&
         (selected != null || selectedResource != null) &&
         (offline || connected && currentVersion);
     final saved = _saved;
@@ -1228,7 +1297,7 @@ class _CatalogEntryDialogState extends State<_CatalogEntryDialog> {
                   style: TextStyle(color: Theme.of(context).colorScheme.error),
                 ),
               ),
-            if (_contentChanged && connected && selected != null)
+            if (!_shared && _contentChanged && connected && selected != null)
               Align(
                 alignment: Alignment.centerLeft,
                 child: TextButton(
@@ -1259,35 +1328,41 @@ class _CatalogEntryDialogState extends State<_CatalogEntryDialog> {
               spacing: 8,
               runSpacing: 4,
               children: [
-                TextButton.icon(
-                  onPressed: _busy || _loading || (!connected && saved == null)
-                      ? null
-                      : _favorite,
-                  style: saved?.favorite == true
-                      ? TextButton.styleFrom(foregroundColor: palette.accent)
-                      : quietAction,
-                  icon: Icon(
-                    saved?.favorite == true
-                        ? CupertinoIcons.bookmark_solid
-                        : CupertinoIcons.bookmark,
-                    size: 18,
+                if (!_shared)
+                  TextButton.icon(
+                    onPressed:
+                        _busy || _loading || (!connected && saved == null)
+                        ? null
+                        : _favorite,
+                    style: saved?.favorite == true
+                        ? TextButton.styleFrom(foregroundColor: palette.accent)
+                        : quietAction,
+                    icon: Icon(
+                      saved?.favorite == true
+                          ? CupertinoIcons.bookmark_solid
+                          : CupertinoIcons.bookmark,
+                      size: 18,
+                    ),
+                    label: Text(
+                      saved?.favorite == true ? tr('取消收藏') : tr('收藏'),
+                    ),
                   ),
-                  label: Text(saved?.favorite == true ? tr('取消收藏') : tr('收藏')),
-                ),
-                TextButton(
-                  style: quietAction,
-                  onPressed:
-                      (inCollection && !canRead) ||
-                          _busy ||
-                          _loading ||
-                          (selected == null && selectedResource == null)
-                      ? null
-                      : inCollection
-                      ? () => _read()
-                      : _promote,
-                  child: Text(inCollection ? tr('打开已有馆藏') : tr('加入馆藏')),
-                ),
-                if (selected?.format != DocumentFormat.remotePages &&
+                if (!_shared || inCollection)
+                  TextButton(
+                    style: quietAction,
+                    onPressed:
+                        (inCollection && !canRead) ||
+                            _busy ||
+                            _loading ||
+                            (selected == null && selectedResource == null)
+                        ? null
+                        : inCollection
+                        ? () => _read()
+                        : _promote,
+                    child: Text(inCollection ? tr('打开已有馆藏') : tr('加入馆藏')),
+                  ),
+                if (!_shared &&
+                    selected?.format != DocumentFormat.remotePages &&
                     selected != null)
                   TextButton(
                     style: quietAction,
@@ -1319,9 +1394,10 @@ class _CatalogEntryDialogState extends State<_CatalogEntryDialog> {
                         value: 'versions',
                         child: Text(tr('选择已保留的阅读版本')),
                       ),
-                    if (!OnlineCatalogService.isBuiltinCloudConnection(
-                      connection.id,
-                    ))
+                    if (!_shared &&
+                        !OnlineCatalogService.isBuiltinCloudConnection(
+                          connection.id,
+                        ))
                       PopupMenuItem(
                         value: 'edit',
                         child: Text(tr('修改本机名称与简介')),
@@ -1331,7 +1407,10 @@ class _CatalogEntryDialogState extends State<_CatalogEntryDialog> {
                         value: 'refresh',
                         child: Text(tr('刷新来源资料')),
                       ),
-                    if (resources.isNotEmpty && selected != null && connected)
+                    if (!_shared &&
+                        resources.isNotEmpty &&
+                        selected != null &&
+                        connected)
                       PopupMenuItem(
                         value: 'version',
                         child: Text(tr('建立新的阅读版本')),

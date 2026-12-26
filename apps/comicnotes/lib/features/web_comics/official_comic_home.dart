@@ -23,10 +23,30 @@ class _HomeContents {
     this.controls,
     this.japaneseWorks,
   );
+  // The public search form also works before any home cards arrive. Use
+  // the selected site's host and preserve only the CopyManga search filter.
+  factory _HomeContents.pending(OfficialComicSite site, Uri page) =>
+      _HomeContents(
+        page,
+        const [],
+        const [],
+        Uri.https(
+          page.host,
+          '/search',
+          site.isCopyManga && site.isSearch(page)
+              ? {'q_type': page.queryParameters['q_type'] ?? ''}
+              : null,
+        ),
+        'q',
+        '',
+        const [],
+        const {},
+      );
+
   final Uri page;
   final List<_HomeSection> sections;
   final List<_HomeLink> nav;
-  final Uri? search;
+  final Uri search;
   final String param, hint;
   final List<_PageControl> controls;
   final Set<Uri> japaneseWorks;
@@ -97,7 +117,7 @@ class _HomeContents {
       page,
       groups,
       (data['nav'] as List).map(link).nonNulls.toList(),
-      site.accepts(search) ? search : null,
+      site.accepts(search) ? search! : Uri.https(page.host, '/search'),
       data['param'] as String,
       (data['hint'] as String?) ?? '',
       [
@@ -115,13 +135,16 @@ class _HomeContents {
 
 class _OfficialHome extends StatefulWidget {
   const _OfficialHome({
+    super.key,
     required this.content,
+    this.status,
     required this.open,
     required this.showUpdates,
     this.turnPage,
     this.publisherCovers,
   });
   final _HomeContents content;
+  final Widget? status;
   final ValueChanged<Uri> open;
   final bool showUpdates;
   final ValueChanged<String>? turnPage;
@@ -134,6 +157,9 @@ class _OfficialHomeState extends State<_OfficialHome> {
   late final _query = TextEditingController(
     text: widget.content.page.queryParameters[widget.content.param],
   );
+  bool? _compactOverride;
+  bool _editing = false;
+  bool get _compact => _compactOverride ?? widget.showUpdates;
   final _failedCovers = <Uri>{};
 
   @override
@@ -141,6 +167,12 @@ class _OfficialHomeState extends State<_OfficialHome> {
     super.didUpdateWidget(oldWidget);
     if (oldWidget.content != widget.content) {
       _failedCovers.clear();
+      final before =
+          oldWidget.content.page.queryParameters[oldWidget.content.param];
+      final after = widget.content.page.queryParameters[widget.content.param];
+      if (!_editing && before != after && _query.text != (after ?? '')) {
+        _query.text = after ?? '';
+      }
     }
   }
 
@@ -152,12 +184,12 @@ class _OfficialHomeState extends State<_OfficialHome> {
 
   void _search() {
     final home = widget.content, text = _query.text.trim();
-    if (text.isEmpty || home.search == null) return;
-    widget.open(
-      home.search!.replace(
-        queryParameters: {...home.search!.queryParameters, home.param: text},
-      ),
-    );
+    if (text.isEmpty) return;
+    _editing = false;
+    // Baozi supplies the current results URL, including its page number.
+    final params = {...home.search.queryParameters, home.param: text}
+      ..remove('page');
+    widget.open(home.search.replace(queryParameters: params));
   }
 
   @override
@@ -168,7 +200,7 @@ class _OfficialHomeState extends State<_OfficialHome> {
         final inset = mediaLibraryContentInset(bounds.maxWidth);
         final width = bounds.maxWidth - inset * 2;
         const gap = 16.0;
-        final columns = widget.showUpdates
+        final columns = _compact
             ? ((width + gap) / 340).floor().clamp(1, 3)
             : ((width + gap) / 162).floor().clamp(width >= 230 ? 2 : 1, 9);
         final pixels =
@@ -186,121 +218,139 @@ class _OfficialHomeState extends State<_OfficialHome> {
             )
               (group: group, start: start),
         ];
-        return ListView.builder(
-          key: PageStorageKey((
-            home.page,
-            home.controls.where((c) => c.active).firstOrNull?.id,
-          )),
-          padding: EdgeInsets.fromLTRB(inset, 12, inset, 28),
-          itemCount: rows.length + 1 + (home.controls.isEmpty ? 0 : 1),
-          itemBuilder: (context, i) {
-            if (i == 0) {
-              return Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  if (home.search != null)
-                    TextField(
-                      controller: _query,
-                      textInputAction: TextInputAction.search,
-                      onSubmitted: (_) => _search(),
-                      decoration: InputDecoration(
-                        isDense: true,
-                        hintText: home.hint.isEmpty ? tr('搜索作品') : home.hint,
-                        suffixIcon: IconButton(
-                          tooltip: tr('搜索'),
-                          onPressed: _search,
-                          icon: const Icon(CupertinoIcons.search, size: 18),
-                        ),
-                      ),
-                    ),
-                  if (home.nav.isNotEmpty)
-                    Padding(
-                      padding: const EdgeInsets.only(top: 8),
-                      child: Wrap(
-                        spacing: 4,
-                        children: [
-                          for (final item in home.nav)
-                            TextButton(
-                              onPressed: () => widget.open(item.url),
-                              child: Text(item.label),
-                            ),
-                        ],
-                      ),
-                    ),
-                ],
-              );
-            }
-            if (i > rows.length) {
-              final labels = {
-                'prev-all': tr('首页'),
-                'next-all': tr('末页'),
-                'prev': '上一页',
-                'next': '下一页',
-              };
-              return Wrap(
-                spacing: 4,
-                children: [
-                  for (final c in home.controls)
-                    TextButton(
-                      onPressed: c.active || c.disabled
-                          ? null
-                          : () => widget.turnPage?.call(c.id),
-                      child: Text(
-                        labels[c.id] ?? c.id,
-                        style: c.active
-                            ? const TextStyle(fontWeight: FontWeight.bold)
-                            : null,
-                      ),
-                    ),
-                ],
-              );
-            }
-            final row = rows[i - 1], section = row.group;
-            if (section.books.isEmpty) {
-              return CNEmptyState(
-                title: tr('没有找到相关作品'),
-                description: section.title,
-              );
-            }
-            if (row.start < 0) {
-              return Padding(
-                padding: const EdgeInsets.only(top: 20, bottom: 10),
-                child: Row(
-                  children: [
-                    Expanded(
-                      child: Text(
-                        section.title,
-                        style: Theme.of(context).textTheme.titleLarge,
-                      ),
-                    ),
-                    if (section.more case final more?)
-                      TextButton(
-                        onPressed: () => widget.open(more.url),
-                        child: Text(more.label),
-                      ),
-                  ],
-                ),
-              );
-            }
-            return Padding(
-              padding: EdgeInsets.only(bottom: widget.showUpdates ? 4 : 16),
+        return Column(
+          children: [
+            Padding(
+              padding: EdgeInsets.fromLTRB(
+                inset,
+                CNSpace.xs,
+                inset,
+                CNSpace.xs,
+              ),
               child: Row(
-                crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  for (var c = 0; c < columns; c++) ...[
-                    if (c > 0) const SizedBox(width: gap),
-                    Expanded(
-                      child: row.start + c >= section.books.length
-                          ? const SizedBox.shrink()
-                          : widget.showUpdates
-                          ? _updateTile(section.books[row.start + c])
-                          : _card(section.books[row.start + c], pixels),
+                  Expanded(
+                    child: WebComicSearchField(
+                      controller: _query,
+                      submit: _search,
+                      onChanged: (_) => _editing = true,
+                      reset: () => _editing = true,
+                      hint: home.hint.isEmpty ? null : home.hint,
                     ),
-                  ],
+                  ),
+                  WebComicLayoutButton(
+                    gallery: !_compact,
+                    toggle: () => setState(() => _compactOverride = !_compact),
+                  ),
                 ],
               ),
-            );
-          },
+            ),
+            Expanded(
+              child:
+                  widget.status ??
+                  ListView.builder(
+                    keyboardDismissBehavior:
+                        ScrollViewKeyboardDismissBehavior.onDrag,
+                    key: PageStorageKey((
+                      home.page,
+                      _compact,
+                      home.controls.where((c) => c.active).firstOrNull?.id,
+                    )),
+                    padding: EdgeInsets.fromLTRB(inset, 0, inset, 28),
+                    itemCount:
+                        rows.length + 1 + (home.controls.isEmpty ? 0 : 1),
+                    itemBuilder: (context, i) {
+                      if (i == 0) {
+                        return Wrap(
+                          spacing: 4,
+                          children: [
+                            for (final item in home.nav)
+                              TextButton(
+                                onPressed: () => widget.open(item.url),
+                                child: Text(item.label),
+                              ),
+                          ],
+                        );
+                      }
+                      if (i > rows.length) {
+                        final labels = {
+                          'prev-all': tr('首页'),
+                          'next-all': tr('末页'),
+                          'prev': tr('上一页'),
+                          'next': tr('下一页'),
+                        };
+                        return Wrap(
+                          spacing: 4,
+                          children: [
+                            for (final c in home.controls)
+                              TextButton(
+                                onPressed: c.active || c.disabled
+                                    ? null
+                                    : () => widget.turnPage?.call(c.id),
+                                child: Text(
+                                  labels[c.id] ?? c.id,
+                                  style: c.active
+                                      ? const TextStyle(
+                                          fontWeight: FontWeight.bold,
+                                        )
+                                      : null,
+                                ),
+                              ),
+                          ],
+                        );
+                      }
+                      final row = rows[i - 1], section = row.group;
+                      if (section.books.isEmpty) {
+                        return CNEmptyState(
+                          title: tr('没有找到相关作品'),
+                          description: section.title,
+                        );
+                      }
+                      if (row.start < 0) {
+                        return Padding(
+                          padding: const EdgeInsets.only(top: 20, bottom: 10),
+                          child: Row(
+                            children: [
+                              Expanded(
+                                child: Text(
+                                  section.title,
+                                  style: Theme.of(context).textTheme.titleLarge,
+                                ),
+                              ),
+                              if (section.more case final more?)
+                                TextButton(
+                                  onPressed: () => widget.open(more.url),
+                                  child: Text(more.label),
+                                ),
+                            ],
+                          ),
+                        );
+                      }
+                      return Padding(
+                        padding: EdgeInsets.only(bottom: _compact ? 4 : 16),
+                        child: Row(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            for (var c = 0; c < columns; c++) ...[
+                              if (c > 0) const SizedBox(width: gap),
+                              Expanded(
+                                child: row.start + c >= section.books.length
+                                    ? const SizedBox.shrink()
+                                    : _compact
+                                    ? _updateTile(section.books[row.start + c])
+                                    : _card(
+                                        section.books[row.start + c],
+                                        pixels,
+                                      ),
+                              ),
+                            ],
+                          ],
+                        ),
+                      );
+                    },
+                  ),
+            ),
+          ],
         );
       },
     );
@@ -321,23 +371,31 @@ class _OfficialHomeState extends State<_OfficialHome> {
       pixels,
       content.page,
       _failedCovers,
-      showTitle: !widget.showUpdates,
+      showTitle: !_compact,
       publisherCovers: widget.publisherCovers,
       author: hasCredit ? book.author : '',
     );
   }
 
+  String? _detail(_HomeBook book) {
+    final label = [
+      book.subtitle,
+      book.author,
+    ].where((s) => s.isNotEmpty).toSet().join(' · ');
+    return label.isEmpty ? null : label;
+  }
+
   Widget _card(_HomeBook book, int pixels) => CNPosterCard(
     title: book.title,
-    titleMaxLines: 1,
-    subtitle: book.subtitle.isEmpty ? null : book.subtitle,
+    titleMaxLines: 2,
+    subtitle: _detail(book),
     cover: _cover(book, pixels),
     onTap: () => widget.open(book.url),
   );
 
-  Widget _updateTile(_HomeBook book) => CNMediaRow(
+  Widget _updateTile(_HomeBook book) => WebComicMediaRow(
     title: book.title,
-    subtitle: book.subtitle.isEmpty ? null : book.subtitle,
+    subtitle: _detail(book),
     leading: SizedBox(
       width: 40,
       height: 54,
@@ -362,10 +420,16 @@ Widget _websiteCover(
   BaoziPublisherCovers? publisherCovers,
   required String author,
 }) {
-  final placeholder = CNPosterPlaceholder(
-    title: book.title,
-    seed: book.url.toString(),
-    showTitle: showTitle,
+  // This artwork has a fixed aspect ratio. The adjacent title remains
+  // accessible and follows the reader's preferred text size.
+  final placeholder = ExcludeSemantics(
+    child: MediaQuery.withNoTextScaling(
+      child: CNPosterPlaceholder(
+        title: book.title,
+        seed: book.url.toString(),
+        showTitle: showTitle,
+      ),
+    ),
   );
   final url = book.cover;
   Widget alternate(bool failed) => publisherCovers == null

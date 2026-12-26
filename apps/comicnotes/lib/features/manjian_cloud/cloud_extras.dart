@@ -95,22 +95,39 @@ extension _LibraryExtras on CloudLibrary {
     CloudApi api,
     String token,
     int revision,
-    _Json next,
-    _Json? incoming,
+    Set<String> keep,
+    bool firstUpload,
     VoidCallback guard,
   ) async {
-    final keep = OrganizationSnapshot.fromJson(
-      next['organization'],
-    ).coverDigests.toSet();
+    try {
+      await _reconcileCovers(api, token, revision, keep, firstUpload, guard);
+    } on CloudApiException catch (e) {
+      if (e.code != 'unavailable') rethrow;
+      // The snapshot was already acknowledged, even on transport failure.
+      throw const CloudApiException('coverCapacity');
+    } on FileSystemException {
+      throw const CloudApiException('coverCapacity');
+    }
+  }
+
+  Future<void> _reconcileCovers(
+    CloudApi api,
+    String token,
+    int revision,
+    Set<String> keep,
+    bool firstUpload,
+    VoidCallback guard,
+  ) async {
     coverBytes = 0;
     // Even an empty inventory retires assets if an earlier cleanup was interrupted.
-    if (keep.isEmpty && incoming == null) return;
+    if (keep.isEmpty && firstUpload) return;
     const warning = CloudApiException('coverCapacity');
     if (keep.length > 512) throw warning;
     final inventory = await api.reconcileCovers(token, revision, keep);
     coverBytes = inventory.used;
     final remote = inventory.stored;
     final missing = await covers.findMissing(keep);
+    guard();
     var partial = false;
     var requests = 0;
     for (final digest in keep) {

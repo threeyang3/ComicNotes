@@ -76,12 +76,15 @@ class _IPadBackupSheetState extends State<IPadBackupSheet> {
       final confirmed = await cnConfirm(
         context,
         title: tr('准备恢复这份备份？'),
-        message: trf(
-          '备份时间：{createdAt}\n'
-          '仅支持当前这次安装的资料目录生成的完整备份。'
-          '下次启动前保留现有资料副本，登录凭据不从备份复制。',
-          {'createdAt': info['createdAt']},
-        ),
+        message: [
+          trf(
+            '备份时间：{createdAt}\n'
+            '仅支持当前这次安装的资料目录生成的完整备份。'
+            '下次启动前保留现有资料副本，登录凭据不从备份复制。',
+            {'createdAt': info['createdAt']},
+          ),
+          LibraryBackup.onlineRestoreSummary(info),
+        ].join('\n'),
         confirm: tr('准备恢复'),
       );
       if (!confirmed || !mounted) return;
@@ -118,6 +121,8 @@ class _IPadBackupSheetState extends State<IPadBackupSheet> {
                   '先生成并校验副本，再通过系统文件选择器选择保存位置。',
                 ),
               ),
+              const SizedBox(height: 8),
+              Text(LibraryBackup.onlineBackupSummary),
               const SizedBox(height: 8),
               Text(tr('完整备份用于恢复当前安装的资料库。跨设备接续请使用书库同步。')),
               const SizedBox(height: 16),

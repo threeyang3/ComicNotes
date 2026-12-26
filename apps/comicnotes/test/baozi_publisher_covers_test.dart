@@ -9,6 +9,19 @@ import 'package:flutter_test/flutter_test.dart';
 
 import 'support/web_chapter_images.dart';
 
+class _Covers extends Fake implements BaoziPublisherCovers {
+  final requests = <String>[];
+
+  @override
+  Uri? cached(String comic) => null;
+
+  @override
+  Future<Uri?> lookup(String comic, String title, String author) async {
+    requests.add(comic);
+    return null;
+  }
+}
+
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
   const source = 'https://hs1-f2.v3mh.com/image/test/cover.webp';
@@ -61,6 +74,28 @@ void main() {
       expect(lookups, 1);
     },
   );
+  testWidgets('recycled cards start a fresh cover delay and lookup', (
+    tester,
+  ) async {
+    final covers = _Covers();
+    Widget card(String id) => BaoziCoverFallback(
+      covers: covers,
+      workKey: id,
+      title: id,
+      author: 'author',
+      pixels: 64,
+      failed: false,
+      placeholder: const SizedBox.shrink(),
+    );
+    await tester.pumpWidget(card('first'));
+    await tester.pump(const Duration(seconds: 2));
+    await tester.pumpWidget(card('first'));
+    await tester.pumpWidget(card('second'));
+    expect(covers.requests, ['first']);
+    await tester.pump(const Duration(seconds: 2));
+    expect(covers.requests, ['first', 'second']);
+  });
+
   test(
     'only one exact publisher title and credit identifies an alternate',
     () async {

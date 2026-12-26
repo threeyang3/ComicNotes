@@ -68,6 +68,11 @@ final class EpubStudySyncData extends ChangeNotifier {
     ]);
   }
 
+  Object get syncVersionToken {
+    _requireReadable();
+    return (epub.syncVersionToken, lightNovels.syncVersionToken);
+  }
+
   bool get hasRecords {
     _requireReadable();
     final eligible = _eligibility();

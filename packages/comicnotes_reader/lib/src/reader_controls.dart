@@ -9,10 +9,15 @@ enum _Visibility { pinned, hidden, temporary, edge }
 final class ReaderControls {
   ReaderControls({
     required bool initiallyTemporary,
+    bool initiallyHidden = false,
     required this.blocked,
     required this.onChanged,
     required this.delay,
-  }) : _state = initiallyTemporary ? _Visibility.temporary : _Visibility.pinned;
+  }) : _state = initiallyHidden
+           ? _Visibility.hidden
+           : initiallyTemporary
+           ? _Visibility.temporary
+           : _Visibility.pinned;
 
   final bool Function() blocked;
   final void Function() onChanged;

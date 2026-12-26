@@ -62,10 +62,7 @@ class _BackupSheetState extends State<BackupSheet> {
     final confirmed = await cnConfirm(
       context,
       title: tr('恢复这份资料库？'),
-      message: trf(
-        '备份时间：{createdAt}\n下次启动将使用此备份。恢复前的完整资料会保留，可用于回退；凭据不变。仅支持同一 Mac 的资料目录。',
-        {'createdAt': info['createdAt']},
-      ),
+      message: _restoreMessage(info),
       confirm: tr('准备恢复'),
     );
     if (confirmed != true) return;
@@ -92,6 +89,8 @@ class _BackupSheetState extends State<BackupSheet> {
               Text(
                 tr('保存书库、笔记图片、阅读进度、设置和已下载漫画。恢复适用于此设备上的同一资料库，外部原文件与登录信息需另外保管。'),
               ),
+              const SizedBox(height: 8),
+              Text(LibraryBackup.onlineBackupSummary),
               const SizedBox(height: 20),
               Wrap(
                 spacing: 12,
@@ -151,6 +150,13 @@ class _BackupSheetState extends State<BackupSheet> {
   );
 }
 
+String _restoreMessage(Map<String, dynamic> info) => [
+  trf('备份时间：{createdAt}\n下次启动使用此备份，当前资料将保留为恢复前副本。', {
+    'createdAt': info['createdAt'],
+  }),
+  LibraryBackup.onlineRestoreSummary(info),
+].join('\n');
+
 Future<void> showBackupPanel(
   BuildContext context,
   LibraryBackup backup,
@@ -171,6 +177,7 @@ Future<void> showBackupPanel(
   late CNNativePanel panel;
   List<Map<String, Object?>> content() => [
     {'label': tr('备份书库、笔记图片、阅读进度、设置和已下载漫画。恢复适用于这台 Mac。登录信息和外部原文件不包含在备份中。')},
+    {'label': LibraryBackup.onlineBackupSummary},
     {
       'type': 'button',
       'id': 'backup',
@@ -226,10 +233,7 @@ Future<void> showBackupPanel(
                   await cnConfirm(
                     context,
                     title: tr('恢复这份资料库？'),
-                    message: trf(
-                      tr('备份时间：{createdAt}\n下次启动使用此备份，当前资料将保留为恢复前副本。'),
-                      {'createdAt': info['createdAt']},
-                    ),
+                    message: _restoreMessage(info),
                     confirm: tr('准备恢复'),
                     parentSettings: parentSettings,
                   )) {

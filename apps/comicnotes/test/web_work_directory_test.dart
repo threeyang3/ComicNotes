@@ -62,6 +62,12 @@ void main() {
       await tester.enterText(find.byType(TextField), '不存在');
       await tester.pumpAndSettle();
       expect(find.text('没有匹配的章节'), findsOneWidget);
+      await tester.tap(find.byTooltip('定位上次阅读'));
+      await tester.pumpAndSettle();
+      expect(find.text('007話').hitTestable(), findsOneWidget);
+      expect(opened, 27);
+      await tester.enterText(find.byType(TextField), '285');
+      await tester.pumpAndSettle();
       await tester.tap(find.byTooltip('清除筛选'));
       await tester.tap(find.text('倒序'));
       await tester.pumpAndSettle();

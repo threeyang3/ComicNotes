@@ -123,19 +123,23 @@ class CloudAccount extends ChangeNotifier {
     notifyListeners();
   }
 
-  Future<void> _save(String token, bool enabled, {bool? libraryEnabled}) =>
-      _credentials.writeSecret(
-        _reference,
-        jsonEncode({
-          'token': token,
-          'autoSync': enabled,
-          if (libraryEnabled ?? _autoLibrary) ...{
-            'autoLibrary': true,
-            'libraryConsentVersion': 2,
-            if (_settingsDigest != null) 'settingsDigest': _settingsDigest,
-          },
-        }),
-      );
+  Future<void> _save(
+    String token,
+    bool enabled, {
+    bool? libraryEnabled,
+    String? settingsDigest,
+  }) => _credentials.writeSecret(
+    _reference,
+    jsonEncode({
+      'token': token,
+      'autoSync': enabled,
+      if (libraryEnabled ?? _autoLibrary) ...{
+        'autoLibrary': true,
+        'libraryConsentVersion': 2,
+        'settingsDigest': ?(settingsDigest ?? _settingsDigest),
+      },
+    }),
+  );
 
   Future<void> restore() => _restore();
 
@@ -479,6 +483,7 @@ class CloudAccount extends ChangeNotifier {
   CloudLibrary? library;
   bool get libraryAvailable => library?.study != null;
   void _stopLibrary() {
+    library?.clearCheckpoint();
     _libraryWake?.cancel();
     _autoLibrary = _libraryDirty = false;
     _settingsDigest = null;
@@ -556,13 +561,18 @@ class CloudAccount extends ChangeNotifier {
             !_disposed &&
             identical(session, _session) &&
             (!automatic || (!_paused && _autoLibrary)),
+        onCommitted: (digest) async {
+          if (_disposed || !identical(session, _session)) return;
+          _lastLibrarySync = DateTime.now();
+          if (!_autoLibrary || _settingsDigest == digest) return;
+          // Commit the main snapshot independently of retryable cover work.
+          // Only mark the new baseline durable after the vault accepts it.
+          await _save(session.token, _auto, settingsDigest: digest);
+          if (!_disposed && identical(session, _session)) {
+            _settingsDigest = digest;
+          }
+        },
       );
-      if (_disposed) return;
-      _lastLibrarySync = DateTime.now();
-      if (_autoLibrary && _settingsDigest != store.syncedSettings) {
-        _settingsDigest = store.syncedSettings;
-        await _save(session.token, _auto);
-      }
     } on CloudApiException catch (e) {
       if (automatic && _paused && e.code == 'privacy') return;
       if (e.code == 'libraryConflict') delay = const Duration(minutes: 2);

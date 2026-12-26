@@ -11,6 +11,7 @@ import 'package:comicnotes_annotations/comicnotes_annotations.dart';
 import 'package:comicnotes_catalogs/comicnotes_catalogs.dart';
 import 'package:comicnotes_core/comicnotes_core.dart';
 import 'package:comicnotes_database/comicnotes_database.dart';
+import 'package:comicnotes_library/comicnotes_library.dart';
 import 'package:comicnotes_sources/comicnotes_sources.dart';
 import 'package:flutter_test/flutter_test.dart';
 
@@ -1248,6 +1249,20 @@ void main() {
       });
       expect(f.service.hasOfflineCopy(resource.documentId), isTrue);
       expect(f.catalog.entries, isEmpty);
+      // Direct OPDS downloads start before a page map or fingerprint exists.
+      // A later storage authorization must use the verified, persisted pair.
+      final id = resource.documentId;
+      final operation = f.offlineStore.latest(id)!;
+      final prepared = f.documents.documentById(id)!;
+      expect(operation.fingerprint, isNotEmpty);
+      expect(operation.fingerprint, prepared.fingerprint);
+      expect(operation.pageMap, pageMapSignature(prepared.pages));
+      f.offlineStore.locationUnavailable(operation);
+      expect(f.service.hasOfflineCopy(id), isFalse);
+      await f.offline.recover();
+      expect(f.offlineStore.latest(id)!.phase, OfflinePhase.completed);
+      expect(f.service.hasOfflineCopy(id), isTrue);
+      expect(requests, hasLength(4));
     },
   );
 

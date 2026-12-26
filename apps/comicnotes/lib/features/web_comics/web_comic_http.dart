@@ -22,56 +22,155 @@ Uri? parseWebSourceUri(Object? address) {
   return uri != null && _allowed(uri) ? uri : null;
 }
 
+typedef WebComicResponse = ({
+  Uint8List bytes,
+  int status,
+  Map<String, String> headers,
+});
+
+const _perOrigin = 2, _maxTransfers = 6;
+typedef _ImageRequest = ({String origin, Completer<void> ready});
+
+/// Keep excess work outside HttpClient.openUrl, which has no cancellation
+/// handle while waiting for a socket. An idle CDN can serve a page even when
+/// an earlier request is waiting for a different, saturated origin.
+final class _ImageQueue {
+  final _running = <_ImageRequest>{};
+  final _waiting = <_ImageRequest>[];
+
+  bool _available(_ImageRequest request) =>
+      _running.length < _maxTransfers &&
+      _running.where((r) => r.origin == request.origin).length < _perOrigin;
+
+  _ImageRequest enter(String origin) {
+    final request = (origin: origin, ready: Completer<void>());
+    if (_available(request)) {
+      _start(request);
+    } else if (_waiting.length < _maxTransfers) {
+      _waiting.add(request);
+    } else {
+      throw StateError(tr('书源请求已结束或过于频繁。'));
+    }
+    return request;
+  }
+
+  void _start(_ImageRequest request) {
+    _running.add(request);
+    request.ready.complete();
+  }
+
+  void leave(_ImageRequest request) {
+    if (_waiting.remove(request)) {
+      // Wake the cancelled caller to let it observe its stop signal.
+      request.ready.complete();
+      return;
+    }
+    if (!_running.remove(request)) return;
+    final next = _waiting.indexWhere(_available);
+    if (next >= 0) _start(_waiting.removeAt(next));
+  }
+}
+
 /// Each source session owns its sockets. No browser cookies or app credentials.
 class WebComicHttp {
+  WebComicHttp({
+    bool imageOnly = false,
+    Duration imageIdleTimeout = const Duration(seconds: 7),
+  }) : _imageOnly = imageOnly,
+       _imageIdleTimeout = imageIdleTimeout,
+       _queue = null;
+
+  /// A reader-scoped connection pool for the official sites. Keep the
+  /// connection idle between page turns without sending keep-alive traffic.
+  WebComicHttp.websiteImages()
+    : _imageOnly = true,
+      _queue = _ImageQueue(),
+      _imageIdleTimeout = const Duration(seconds: 7) {
+    _client.idleTimeout = const Duration(seconds: 45);
+  }
+
+  static const requestTimeout = Duration(seconds: 22);
+  final Duration _imageIdleTimeout;
+  final _ImageQueue? _queue;
+
+  // API and script sessions need error bodies. Page requests only need the
+  // status, so don't download a site's HTML error page before showing Retry.
+  final bool _imageOnly;
   final _client = HttpClient()
     ..connectionTimeout = const Duration(seconds: 12)
     ..idleTimeout = const Duration(seconds: 10)
-    ..maxConnectionsPerHost = 2
+    ..maxConnectionsPerHost = _perOrigin
     ..userAgent = 'Manjian/1.0 (web comic reader)';
   final _lifetime = CancellationController();
   bool _closed = false;
   int _active = 0;
 
-  Future<({Uint8List bytes, int status, Map<String, String> headers})> read(
+  Future<WebComicResponse> read(
     String address, {
     required int limit,
     String method = 'GET',
     Map headers = const {},
     Object? data,
     CancellationToken? cancellation,
+    bool firstImageAttempt = false,
   }) async {
     cancellation?.throwIfCancelled();
-    if (_closed || _active >= 6) throw StateError(tr('书源请求已结束或过于频繁。'));
+    if (_closed || (_queue == null && _active >= _maxTransfers)) {
+      throw StateError(tr('书源请求已结束或过于频繁。'));
+    }
     if (!const {'GET', 'POST'}.contains(method)) {
       throw FormatException(tr('不支持此请求方式。'));
     }
     final initial = parseWebSourceUri(address);
     if (initial == null) throw FormatException(tr('仅支持 HTTPS 书源地址。'));
-    HttpClientRequest? request;
-    StreamIterator<List<int>>? bodyStream;
-    final stopped = Completer<Never>();
-    void stop([Object? cause]) {
-      request?.abort();
-      final stream = bodyStream;
-      if (stream != null) unawaited(stream.cancel());
-      if (!stopped.isCompleted) {
-        stopped.completeError(cause ?? StateError(tr('请求已取消。')));
+    _ImageRequest? slot;
+    void releaseSlot() {
+      if (slot case final current?) {
+        _queue!.leave(current);
+        slot = null;
       }
     }
 
-    final timer = Timer(
-      const Duration(seconds: 22),
-      () => stop(TimeoutException(tr('网站响应超时。'))),
-    );
+    HttpClientRequest? request;
+    StreamSubscription<List<int>>? bodyStream;
+    Future<void>? cancelling;
+    Future<void>? cancelBody() => cancelling ??= bodyStream?.cancel();
+    final stopped = Completer<Never>();
+    void stop([Object? cause]) {
+      if (stopped.isCompleted) return;
+      stopped.completeError(cause ?? StateError(tr('请求已取消。')));
+      request?.abort();
+      unawaited(cancelBody());
+    }
+
+    void timeout() => stop(TimeoutException(tr('网站响应超时。')));
+    // A long wait for response headers can be normal on a cold CDN.
+    // Detect a stalled body only after the server accepts the transfer.
+    // The retry gets the rest of the page budget, without a second watchdog.
+    final idle = firstImageAttempt ? Stopwatch() : null;
+    Timer? watchdog;
+    void checkProgress() {
+      final remaining = _imageIdleTimeout - idle!.elapsed;
+      if (remaining > Duration.zero) {
+        watchdog = Timer(remaining, checkProgress);
+      } else {
+        timeout();
+      }
+    }
+
+    final timer = Timer(WebComicHttp.requestTimeout, timeout);
     final unsubscribe = cancellation?.onCancel(stop);
     final release = _lifetime.token.onCancel(stop);
-    Future<({Uint8List bytes, int status, Map<String, String> headers})>
-    run() async {
+    Future<WebComicResponse> run() async {
       var uri = initial;
       late final visited = <(String, Uri)>{};
       for (var redirects = 0; redirects < 5; redirects++) {
         if (_closed || stopped.isCompleted) throw StateError(tr('请求已取消。'));
+        if (_queue case final queue?) {
+          final ticket = slot = queue.enter(uri.origin);
+          if (!ticket.ready.isCompleted) await ticket.ready.future;
+          if (_closed || stopped.isCompleted) throw StateError(tr('请求已取消。'));
+        }
         final req = request = await _client.openUrl(method, uri);
         if (_closed || stopped.isCompleted) {
           req.abort();
@@ -106,6 +205,7 @@ class WebComicHttp {
         final location = response.headers.value('location');
         if (response.isRedirect && location != null) {
           await response.listen(null).cancel();
+          releaseSlot();
           // Fragments never reach the server. A 303 can change the method
           // while legitimately keeping the URL.
           visited.add((method, uri.removeFragment()));
@@ -123,19 +223,51 @@ class WebComicHttp {
           }
           continue;
         }
+        if (_imageOnly && response.statusCode != HttpStatus.ok) {
+          await response.listen(null).cancel();
+          return (
+            bytes: Uint8List(0),
+            status: response.statusCode,
+            headers: {
+              if (response.headers[HttpHeaders.retryAfterHeader]
+                  case final values?)
+                HttpHeaders.retryAfterHeader: values.join(', '),
+            },
+          );
+        }
         final bytes = BytesBuilder(copy: false);
         if (response.contentLength > limit) {
           await response.listen(null).cancel();
           throw FormatException(tr('网站响应超过大小限制。'));
         }
-        final stream = bodyStream = StreamIterator<List<int>>(response);
-        while (await stream.moveNext()) {
-          final part = stream.current;
-          if (part.length > limit - bytes.length) {
-            throw FormatException(tr('网站响应超过大小限制。'));
-          }
-          bytes.add(part);
+        if (idle != null && response.statusCode == HttpStatus.ok) {
+          idle.start();
+          watchdog = Timer(_imageIdleTimeout, checkProgress);
         }
+        // A StreamIterator pauses the HTTP socket between chunks. Keep one
+        // subscription flowing and enforce the bound before retaining a chunk.
+        final received = Completer<void>();
+        bodyStream = response.listen(
+          (part) {
+            if (received.isCompleted || stopped.isCompleted) return;
+            if (part.length > limit - bytes.length) {
+              received.completeError(FormatException(tr('网站响应超过大小限制。')));
+              unawaited(cancelBody());
+              return;
+            }
+            idle?.reset();
+            bytes.add(part);
+          },
+          onError: (Object error, StackTrace trace) {
+            if (!received.isCompleted) received.completeError(error, trace);
+          },
+          onDone: () {
+            if (!received.isCompleted) received.complete();
+          },
+          cancelOnError: true,
+        );
+        // Cancelling a subscription does not invoke its onDone callback.
+        await Future.any<void>([received.future, stopped.future]);
         final fields = <String, String>{};
         response.headers.forEach((key, value) {
           if (key != 'set-cookie') fields[key] = value.join(', ');
@@ -159,9 +291,14 @@ class WebComicHttp {
     } finally {
       _active--;
       timer.cancel();
+      watchdog?.cancel();
       release();
-      await bodyStream?.cancel();
       unsubscribe?.call();
+      try {
+        await cancelBody();
+      } finally {
+        releaseSlot();
+      }
     }
   }
 

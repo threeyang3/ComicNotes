@@ -2,6 +2,8 @@ import 'dart:convert';
 import 'dart:typed_data';
 
 import 'package:comicnotes_l10n/comicnotes_l10n.dart';
+import 'package:comicnotes_sources/comicnotes_sources.dart'
+    show CancellationToken;
 import 'package:flutter/foundation.dart' show compute;
 import 'package:html/dom.dart';
 import 'package:html/parser.dart' as html;
@@ -16,17 +18,20 @@ enum _Site {
   const _Site(this.host, this.imageRoot);
   final String host, imageRoot;
 
+  bool _hosts(Uri uri) =>
+      uri.scheme == 'https' &&
+      uri.host == host &&
+      uri.port == 443 &&
+      uri.userInfo.isEmpty;
+
+  bool allowsImage(Uri uri) => _hosts(uri) && uri.path.startsWith(imageRoot);
+
   Uri? local(String? raw, Uri base) {
     if (raw == null || raw.trim().isEmpty) return null;
     final uri = Uri.tryParse(raw.trim());
     if (uri == null) return null;
     final result = base.resolveUri(uri);
-    return result.scheme == 'https' &&
-            result.host == host &&
-            result.port == 443 &&
-            result.userInfo.isEmpty
-        ? result
-        : null;
+    return _hosts(result) ? result : null;
   }
 
   String? image(Element? element, Uri base) {
@@ -47,20 +52,35 @@ String _id(Object? value) {
 
 /// Public HTML catalogs have no JavaScript dependencies. Parse off the UI
 /// isolate, returning only the requested list, work or page addresses.
-final class PublisherSource implements WebSourceSession {
+final class PublisherSource
+    implements
+        WebChapterImageSession,
+        CancellableWebChapterSession,
+        CancellableWebCatalogSession {
   PublisherSource.twi4(String id, String name, {WebComicHttp? http})
     : this._(_Site.strip, id, name, http);
   PublisherSource.comicEssay(String id, String name, {WebComicHttp? http})
     : this._(_Site.essay, id, name, http);
   PublisherSource._(this._site, String id, String name, WebComicHttp? http)
-    : _http = http ?? WebComicHttp(),
+    : _http = http ?? WebComicHttp(imageOnly: true),
       metadata = {'key': id, 'name': name, 'settings': const []};
 
   final _Site _site;
   final WebComicHttp _http;
+
+  // Both publishers host page images on the same origin as their HTML.
+  // Reuse its connection across adjacent chapters. Only close() owns it.
+  @override
+  WebComicHttp get chapterHttp => _http;
+
   @override
   final Map<String, Object> metadata;
-  Future<List<Map<String, String>>>? _index;
+  @override
+  Object? get catalogSettings => null;
+  List<Map<String, String>>? _index;
+  final _indexes = WebSourceRequests<String, List<Map<String, String>>>();
+  final _catalogs = WebSourceRequests<String, Map>();
+  final _chapters = WebSourceRequests<String, List<String>>();
   bool _closed = false;
 
   @override
@@ -68,6 +88,9 @@ final class PublisherSource implements WebSourceSession {
     if (_closed) return;
     _closed = true;
     _index = null;
+    _indexes.cancelAll();
+    _catalogs.cancelAll();
+    _chapters.cancelAll();
     _http.close();
   }
 
@@ -75,12 +98,29 @@ final class PublisherSource implements WebSourceSession {
     if (_closed) throw StateError(tr('书源会话已结束。'));
   }
 
-  Future<T> _read<T>(String path, T Function(_HtmlPage) parse) async {
+  Future<T> _share<T>(
+    WebSourceRequests<String, T> pending,
+    String path,
+    T Function(_HtmlPage) parse, {
+    CancellationToken? cancellation,
+  }) => pending.run(
+    path,
+    (token) => _read(path, parse, cancellation: token),
+    cancellation: cancellation,
+  );
+
+  Future<T> _read<T>(
+    String path,
+    T Function(_HtmlPage) parse, {
+    CancellationToken? cancellation,
+  }) async {
     final address = Uri.parse('https://${_site.host}$path');
     final response = await _http.read(
       address.toString(),
       limit: 4 * 1024 * 1024,
+      cancellation: cancellation,
     );
+    cancellation?.throwIfCancelled();
     _ensureOpen();
     if (response.status != 200) {
       throw FormatException(
@@ -92,26 +132,39 @@ final class PublisherSource implements WebSourceSession {
       site: _site,
       address: address,
     ));
+    cancellation?.throwIfCancelled();
     _ensureOpen();
     return output;
   }
 
-  Future<List<Map<String, String>>> _loadIndex() async {
-    try {
-      final works = await _read('/comics/twi4/', _stripIndex);
-      if (works.isEmpty) throw FormatException(tr('网站搜索响应无效。'));
-      return works;
-    } catch (_) {
-      // Only a successfully parsed index should survive a retry.
-      _index = null;
-      rethrow;
-    }
-  }
-
-  Future<Map> _find(String keyword, int page) async {
+  @override
+  Future<Map> searchWorks(
+    String query,
+    int page, {
+    Object? cursor,
+    CancellationToken? cancellation,
+    bool refresh = false,
+  }) async {
+    _ensureOpen();
+    cancellation?.throwIfCancelled();
+    if (page < 1) throw FormatException(tr('网站搜索响应无效。'));
+    final keyword = query.trim();
     if (_site == _Site.strip) {
-      final works = await (_index ??= _loadIndex());
-      _ensureOpen();
+      // Every keyword filters the same Twi4 index. Join an outstanding
+      // download when typing, even if the initial catalog is still loading.
+      var works = _index;
+      if (works == null || refresh) {
+        works = await _share<List<Map<String, String>>>(
+          _indexes,
+          '/comics/twi4/',
+          _stripIndex,
+          cancellation: cancellation,
+        );
+        cancellation?.throwIfCancelled();
+        _ensureOpen();
+        if (works.isEmpty) throw FormatException(tr('网站搜索响应无效。'));
+        _index = works;
+      }
       return {
         'more': false,
         'comics': works
@@ -127,13 +180,58 @@ final class PublisherSource implements WebSourceSession {
     final root = keyword.isEmpty
         ? '/comics/'
         : '/search/keyword/${Uri.encodeComponent(keyword)}/';
-    return _read(page > 1 ? '${root}page/$page/' : root, _essayIndex);
+    return _share<Map>(
+      _catalogs,
+      page > 1 ? '${root}page/$page/' : root,
+      _essayIndex,
+      cancellation: cancellation,
+    );
+  }
+
+  @override
+  Future<Map> workDetails(
+    String comic, {
+    CancellationToken? cancellation,
+    bool resuming = false,
+  }) {
+    _ensureOpen();
+    final work = _id(comic);
+    return _share<Map>(
+      _catalogs,
+      _site == _Site.strip ? '/comics/twi4/$work/' : '/episode/$work/',
+      _directory,
+      cancellation: cancellation,
+    );
+  }
+
+  @override
+  Future<List<String>> chapterPages(
+    String comic,
+    String? episode, {
+    CancellationToken? cancellation,
+  }) async {
+    _ensureOpen();
+    final strip = _site == _Site.strip;
+    final work = _id(comic);
+    final chapter = _id(episode);
+    if (strip && !_stripNumber.hasMatch(chapter)) {
+      throw FormatException(tr('无法读取当前作品目录，请重新打开后重试。'));
+    }
+    final pages = await _share<List<String>>(
+      _chapters,
+      strip ? '/comics/twi4/$work/$chapter.html' : '/read/$work/$chapter.html',
+      _pageImages,
+      cancellation: cancellation,
+    );
+    if (pages.isEmpty || pages.length > 20000) {
+      throw FormatException(tr('未能取得本章节的完整页图。可以重试或返回作品目录。'));
+    }
+    return pages;
   }
 
   @override
   Future<Object?> call(String method, [List args = const []]) async {
     _ensureOpen();
-    final strip = _site == _Site.strip;
     switch ((method, args)) {
       case ('describe', _):
         return metadata;
@@ -141,30 +239,16 @@ final class PublisherSource implements WebSourceSession {
       case ('settings', _):
         return null;
       case ('search', [String query, int page, ...]) when page > 0:
-        return _find(query.trim(), page);
-      case ('details', [final id]):
-        final work = _id(id);
-        return _read(
-          strip ? '/comics/twi4/$work/' : '/episode/$work/',
-          _directory,
-        );
-      case ('chapter', [final id, final episode]):
-        final work = _id(id);
-        final chapter = _id(episode);
-        if (strip && !_stripNumber.hasMatch(chapter)) {
-          throw FormatException(tr('无法读取当前作品目录，请重新打开后重试。'));
-        }
-        final pages = await _read(
-          strip
-              ? '/comics/twi4/$work/$chapter.html'
-              : '/read/$work/$chapter.html',
-          _pageImages,
-        );
-        if (pages.isEmpty || pages.length > 20000) {
-          throw FormatException(tr('未能取得本章节的完整页图。可以重试或返回作品目录。'));
-        }
-        return pages;
+        return searchWorks(query, page);
+      case ('details', [String id]):
+        return workDetails(id);
+      case ('chapter', [String id, String? episode]):
+        return chapterPages(id, episode);
       case ('image', [String url, ...]):
+        final uri = parseWebSourceUri(url);
+        if (uri == null || !_site.allowsImage(uri)) {
+          throw FormatException(tr('网站图片地址或响应超出阅读器支持的范围。'));
+        }
         return {'url': url, 'headers': const <String, String>{}};
       default:
         throw FormatException(tr('不支持此网页操作。'));
@@ -176,6 +260,19 @@ typedef _HtmlPage = ({Uint8List bytes, _Site site, Uri address});
 
 Document _document(_HtmlPage page) =>
     html.parse(utf8.decode(page.bytes, allowMalformed: true));
+
+// Walk the contents of one result in document order. Parsing CSS selectors
+// afresh for each field of every work dominates large publisher indexes.
+Iterable<Element> _contents(Element link) sync* {
+  final pending = [link];
+  while (pending.isNotEmpty) {
+    final element = pending.removeLast();
+    if (element != link) yield element;
+    for (final child in element.nodes.reversed) {
+      if (child is Element) pending.add(child);
+    }
+  }
+}
 
 List<Map<String, String>> _stripIndex(_HtmlPage page) {
   final titles = <String, Map<String, String>>{};
@@ -194,7 +291,10 @@ List<Map<String, String>> _stripIndex(_HtmlPage page) {
         'title': title,
         'subtitle': '',
         'cover':
-            ?(page.site.image(link.querySelector('img'), page.address) ??
+            ?(page.site.image(
+              _contents(link).where((e) => e.localName == 'img').firstOrNull,
+              page.address,
+            ) ??
             titles[id]?['cover']),
       };
     }
@@ -214,21 +314,36 @@ Map _essayIndex(_HtmlPage page) {
       final id,
       '',
     ] when _slug.hasMatch(id)) {
-      final picture = link.querySelector('img');
-      String text(String css) => link.querySelector(css)?.text.trim() ?? '';
-      final label = text('.search-list__title');
-      final title = label.isNotEmpty
+      Element? picture;
+      String? label, subtitle, headline, date;
+      for (final item in _contents(link)) {
+        if (item.localName == 'img') picture ??= item;
+        if (!item.attributes.containsKey('class')) continue;
+        final classes = item.classes;
+        if (classes.contains('search-list__title')) label ??= item.text.trim();
+        if (classes.contains('search-list__author') ||
+            classes.contains('thum-list__body--title')) {
+          subtitle ??= item.text.trim();
+        }
+        if (classes.contains('thum-list__label--title')) {
+          headline ??= item.text.trim();
+        }
+        if (classes.contains('thum-list__body--head__date')) {
+          date ??= item.text.trim();
+        }
+      }
+      final title = label != null && label.isNotEmpty
           ? label
           : picture?.attributes['alt']?.trim() ?? '';
       if (title.isEmpty) continue;
       final note = [
-        text('.thum-list__label--title'),
-        text('.thum-list__body--head__date'),
+        ?headline,
+        ?date,
       ].where((value) => value.isNotEmpty).join(' · ');
       works.add({
         'id': id,
         'title': title,
-        'subtitle': text('.search-list__author, .thum-list__body--title'),
+        'subtitle': subtitle ?? '',
         if (note.isNotEmpty) 'catalogNote': note,
         'cover': ?page.site.image(picture, page.address),
       });
@@ -258,7 +373,15 @@ Map _directory(_HtmlPage page) {
     if (!uri.path.startsWith(root) || !uri.path.endsWith('.html')) continue;
     final id = uri.path.substring(root.length, uri.path.length - 5);
     final label =
-        (strip ? link : link.querySelector('.episode-list__item--title'))?.text
+        (strip
+                ? link
+                : _contents(link)
+                      .where(
+                        (item) =>
+                            item.classes.contains('episode-list__item--title'),
+                      )
+                      .firstOrNull)
+            ?.text
             .trim();
     if (!_slug.hasMatch(id) || label == null || label.isEmpty) continue;
     if (strip && !_stripNumber.hasMatch(id)) continue;

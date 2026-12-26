@@ -207,6 +207,8 @@ class _Locked extends MemoryLogin {
 
 class _Snapshots extends Fake implements CloudLibrary {
   @override
+  void clearCheckpoint() {}
+  @override
   int snapshotBytes = 0;
   @override
   int coverBytes = 0;
@@ -222,9 +224,11 @@ class _Snapshots extends Fake implements CloudLibrary {
     required bool useLocalSettings,
     required bool Function() active,
     String? previousSettings,
+    Future<void> Function(String digest)? onCommitted,
   }) async {
     if (!active()) throw StateError("Inactive session");
     calls.add(previousSettings);
+    await onCommitted?.call(syncedSettings!);
   }
 }
 

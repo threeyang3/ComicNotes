@@ -1,12 +1,16 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:typed_data';
 
 import 'package:comicnotes/features/web_comics/mangadex_source.dart';
+import 'package:comicnotes/features/web_comics/web_comic_document.dart';
 import 'package:comicnotes/features/web_comics/web_comic_http.dart';
 import 'package:comicnotes/features/web_comics/web_comic_store.dart';
 import 'package:comicnotes/features/web_comics/web_source_catalog.dart';
+import 'package:comicnotes_documents/comicnotes_documents.dart'
+    show ComicPageUnavailable;
 import 'package:comicnotes_sources/comicnotes_sources.dart'
-    show CancellationToken;
+    show CancellationController, CancellationToken, SourceException;
 import 'package:flutter_test/flutter_test.dart';
 
 const _bookId = '11111111-1111-4111-b111-111111111111';
@@ -34,9 +38,10 @@ const _book = {
 class _Transport extends Fake implements WebComicHttp {
   _Transport(this.reply, {this.status = 200});
 
-  final Object Function(Uri) reply;
+  final FutureOr<Object> Function(Uri) reply;
   final int status;
   final requests = <Uri>[];
+  final tokens = <CancellationToken?>[];
   int closes = 0;
 
   @override
@@ -47,15 +52,18 @@ class _Transport extends Fake implements WebComicHttp {
     Map headers = const {},
     Object? data,
     CancellationToken? cancellation,
+    bool firstImageAttempt = false,
   }) async {
     final uri = Uri.parse(address);
     expect(uri.origin, 'https://api.mangadex.org');
+    expect(firstImageAttempt, isFalse);
     expect(method, 'GET');
     expect(headers, isEmpty);
     expect(data, isNull);
     expect(limit, lessThanOrEqualTo(4 * 1024 * 1024));
     requests.add(uri);
-    final body = reply(uri);
+    tokens.add(cancellation);
+    final body = await reply(uri);
     return (
       bytes: utf8.encode(body is String ? body : jsonEncode(body)),
       status: status,
@@ -75,11 +83,233 @@ MangaDexSource _session(_Transport http) {
 
 void main() {
   test(
+    'cold history serializes metadata and the feed before opening a chapter',
+    () async {
+      final metadata = Completer<void>();
+      final http = _Transport((uri) async {
+        if (uri.path == '/manga/$_bookId') {
+          await metadata.future;
+          return {'result': 'ok', 'data': _book};
+        }
+        expect(uri.path, '/manga/$_bookId/feed');
+        return {'result': 'ok', 'total': 0, 'data': []};
+      });
+      final source = _session(http);
+      final pending = source.workDetails(_bookId, resuming: true);
+      await Future<void>.delayed(const Duration(milliseconds: 300));
+      expect(http.requests, hasLength(1));
+      metadata.complete();
+      expect((await pending)['title'], '河流');
+      expect(http.requests, hasLength(2));
+    },
+  );
+
+  test(
+    'cold metadata and feed overlap within the API limit and validate before paging',
+    () async {
+      final metadata = Completer<void>(), feed = Completer<void>();
+      final stopwatch = Stopwatch();
+      final http = _Transport((uri) async {
+        if (uri.path == '/manga/$_bookId') {
+          stopwatch.start();
+          await metadata.future;
+          return {'result': 'ok', 'data': _book};
+        }
+        expect(uri.path, '/manga/$_bookId/feed');
+        expect(stopwatch.elapsedMilliseconds, greaterThanOrEqualTo(200));
+        feed.complete();
+        return {'result': 'ok', 'total': 0, 'data': []};
+      });
+      final source = _session(http);
+      final pending = source.workDetails(_bookId);
+      await feed.future.timeout(const Duration(seconds: 3));
+      expect(http.requests, hasLength(2));
+      metadata.complete();
+      expect((await pending)['title'], '河流');
+    },
+  );
+
+  test(
+    'cancelled directory abandons its queued pages and preserves valid search metadata',
+    () async {
+      final gate = Completer<void>(), started = Completer<void>();
+      final http = _Transport((uri) async {
+        if (uri.path == '/manga') {
+          return {
+            'result': 'ok',
+            'total': 1,
+            'data': [_book],
+          };
+        }
+        expect(uri.path, '/manga/$_bookId/feed');
+        if (!started.isCompleted) {
+          started.complete();
+          await gate.future;
+        }
+        return {'result': 'ok', 'total': 0, 'data': []};
+      });
+      final source = _session(http);
+      await source.searchWorks('River', 1);
+      final owner = CancellationController();
+      final listing = expectLater(
+        source.workDetails(_bookId, cancellation: owner.token),
+        throwsA(isA<SourceException>()),
+      );
+      await started.future;
+      owner.cancel();
+      await listing;
+      await Future<void>.delayed(Duration.zero);
+      expect(http.tokens.last!.isCancelled, isTrue);
+      gate.complete();
+      expect((await source.workDetails(_bookId))['title'], '河流');
+      expect(http.requests, hasLength(3));
+    },
+  );
+
+  test(
+    'cancelling one chapter joins readers and drops queued requests before dispatch',
+    () async {
+      final response = Completer<void>();
+      final http = _Transport((uri) async {
+        if (uri.path == '/manga') {
+          return {'result': 'ok', 'total': 0, 'data': []};
+        }
+        await response.future;
+        return {
+          'result': 'ok',
+          'baseUrl': 'https://example.org',
+          'chapter': {
+            'hash': 'abc',
+            'data': ['a.png'],
+          },
+        };
+      });
+      final source = _session(http);
+      final owner = CancellationController();
+      final first = expectLater(
+        source.chapterPages(_bookId, _chapterId, cancellation: owner.token),
+        throwsA(isA<SourceException>()),
+      );
+      final joined = source.call('chapter', [_bookId, _chapterId]);
+      final pending = expectLater(
+        source.chapterPages(_bookId, _otherChapter, cancellation: owner.token),
+        throwsA(isA<SourceException>()),
+      );
+      final queued = expectLater(
+        source.searchWorks('old', 1, cancellation: owner.token),
+        throwsA(isA<SourceException>()),
+      );
+      owner.cancel();
+      await Future.wait([first, pending, queued]);
+      expect(http.tokens.single!.isCancelled, isFalse);
+      response.complete();
+      expect(await joined, ['https://example.org/data/abc/a.png']);
+      await source.searchWorks('latest', 1);
+      expect(http.requests, hasLength(2));
+      expect(http.requests.last.queryParameters['title'], 'latest');
+    },
+  );
+
+  test(
+    'home lists safe popular works with chapters in the selected language',
+    () async {
+      expect(BuiltInWebSource.mangaDex.browseCatalog, isTrue);
+      final http = _Transport((uri) {
+        final params = uri.queryParameters;
+        expect(uri.path, '/manga');
+        expect(params.containsKey('title'), isFalse);
+        expect(params['order[followedCount]'], 'desc');
+        expect(params['contentRating[]'], 'safe');
+        expect(params['hasAvailableChapters'], 'true');
+        expect(params['availableTranslatedLanguage[]'], 'en');
+        final offset = int.parse(params['offset']!);
+        final safe = {
+          ..._book,
+          'id': offset == 0 ? _bookId : _chapterId,
+          'attributes': {
+            ..._book['attributes'] as Map,
+            'contentRating': 'safe',
+          },
+        };
+        return {
+          'result': 'ok',
+          'total': 4,
+          'offset': offset,
+          'data': [
+            safe,
+            if (offset == 0) ...[
+              {..._book, 'id': _otherChapter},
+              {
+                ..._book,
+                'id': _chapterId,
+                'attributes': {
+                  ..._book['attributes'] as Map,
+                  'contentRating': 'suggestive',
+                },
+              },
+            ],
+          ],
+        };
+      });
+      final source = _session(http);
+      await source.call('settings', [
+        {'language': 'en'},
+      ]);
+      final first = await source.call('search', ['', 1, null]) as Map;
+      expect((first['comics'] as List).single['id'], _bookId);
+      expect(first['next'], 3);
+      final last = await source.call('search', [' ', 2, first['next']]) as Map;
+      expect((last['comics'] as List).single['id'], _chapterId);
+      expect(last['more'], isFalse);
+      expect(http.requests, hasLength(2));
+    },
+  );
+
+  test('chapter images share a client until the source closes', () async {
+    final api = _Transport((_) => throw StateError('Unexpected API call'));
+    final source = _session(api);
+    final images = source.chapterHttp;
+    expect(images, isNot(same(api)));
+    for (final id in [_chapterId, _otherChapter]) {
+      final doc = WebComicDocument(source, _bookId, id, [
+        'http://example.org/page.png',
+      ]);
+      try {
+        // Exercise the lazy transport without making a request.
+        await expectLater(
+          doc.readPage(0),
+          throwsA(isA<ComicPageUnavailable>()),
+        );
+      } finally {
+        doc.close();
+      }
+      expect(source.chapterHttp, same(images));
+      // A live client validates the scheme without issuing any request.
+      await expectLater(
+        images.read('http://example.org', limit: 1),
+        throwsFormatException,
+      );
+    }
+    source.close();
+    expect(() => source.chapterHttp, throwsStateError);
+    await expectLater(
+      images.read('http://example.org', limit: 1),
+      throwsStateError,
+    );
+    expect(api.closes, 1);
+  });
+
+  test(
     'opening a built-in session is local and searching uses only the API',
     () async {
       final http = _Transport((uri) {
         expect(uri.path, '/manga');
         expect(uri.queryParameters['title'], 'A & B + 雨');
+        expect(
+          uri.queryParameters.containsKey('order[followedCount]'),
+          isFalse,
+        );
+        expect(uri.queryParameters.containsKey('contentRating[]'), isFalse);
         expect(uri.queryParameters['offset'], uri.queryParameters['limit']);
         expect(uri.queryParameters['availableTranslatedLanguage[]'], 'en');
         expect(
@@ -173,6 +403,130 @@ void main() {
         );
         expect(http.requests, hasLength(1));
       }
+    },
+  );
+
+  test(
+    'search hands off complete work fields once, without caching the feed',
+    () async {
+      final http = _Transport((uri) {
+        if (uri.path == '/manga') {
+          return {
+            'result': 'ok',
+            'total': 1,
+            'data': [_book],
+          };
+        }
+        if (uri.path == '/manga/$_bookId') {
+          return {
+            'result': 'ok',
+            'data': {
+              'id': _bookId,
+              'attributes': {
+                'title': {'en': 'Revised title'},
+              },
+            },
+          };
+        }
+        expect(uri.path, '/manga/$_bookId/feed');
+        return {'result': 'ok', 'total': 0, 'data': []};
+      });
+      final session = _session(http);
+      await session.call('search', ['River', 1]);
+      final details = await session.call('details', [_bookId]) as Map;
+      expect(details['title'], '河流');
+      expect(details['description'], 'A trip');
+      expect(details['originalLanguage'], 'ja');
+      final refresh = await session.call('details', [_bookId]) as Map;
+      expect(refresh['title'], 'Revised title');
+      expect(http.requests.map((uri) => uri.path), [
+        '/manga',
+        '/manga/$_bookId/feed',
+        '/manga/$_bookId',
+        '/manga/$_bookId/feed',
+      ]);
+    },
+  );
+
+  test(
+    'a changed language or incomplete search result needs validated metadata',
+    () async {
+      final http = _Transport((uri) {
+        if (uri.path == '/manga') {
+          return {
+            'result': 'ok',
+            'total': 2,
+            'data': [
+              _book,
+              {
+                'id': _otherChapter,
+                'attributes': {
+                  'title': {'en': 'Another'},
+                },
+              },
+            ],
+          };
+        }
+        return {
+          'result': 'ok',
+          'data': {'id': _chapterId, 'attributes': {}},
+        };
+      });
+      final source = _session(http);
+      await source.call('search', ['River', 1]);
+      await expectLater(
+        source.call('details', [_otherChapter]),
+        throwsFormatException,
+      );
+      await source.call('settings', [
+        {'language': 'en'},
+      ]);
+      await expectLater(
+        source.call('details', [_bookId]),
+        throwsFormatException,
+      );
+      expect(http.requests.map((uri) => uri.path), [
+        '/manga',
+        '/manga/$_otherChapter',
+        '/manga/$_bookId',
+      ]);
+    },
+  );
+
+  test(
+    'opening during pagination joins the in-flight directory, including earlier pages',
+    () async {
+      final lastPage = Completer<void>(), release = Completer<void>();
+      final http = _Transport((uri) async {
+        if (uri.path == '/manga/$_bookId') {
+          return {'result': 'ok', 'data': _book};
+        }
+        final offset = int.parse(uri.queryParameters['offset']!);
+        if (offset == 1) {
+          lastPage.complete();
+          await release.future;
+        }
+        return {
+          'result': 'ok',
+          'total': 2,
+          'offset': offset,
+          'data': [
+            {
+              'id': offset == 0 ? _chapterId : _otherChapter,
+              'attributes': {'translatedLanguage': 'en'},
+            },
+          ],
+        };
+      });
+      final source = _session(http);
+      final first = source.call('details', [_bookId]);
+      await lastPage.future;
+      final second = source.call('details', [_bookId]);
+      release.complete();
+      final both = await Future.wait([first, second]);
+      expect(both.first, both.last);
+      expect((both.first as Map)['chapters'], hasLength(2));
+      expect(http.requests, hasLength(3));
     },
   );
 

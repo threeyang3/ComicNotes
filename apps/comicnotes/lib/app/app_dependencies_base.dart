@@ -140,6 +140,22 @@ class AppDependencies {
   final ReaderPreferencesStore readerPreferences;
 }
 
+/// A pending restore replaces the entire directory. Preference stores and
+/// cache budgets must only observe the directory that will actually be used.
+Future<AppPreferencesStore> openStartupPreferences(
+  Directory directory, {
+  required bool applyPendingRestore,
+  bool iPhone = false,
+}) async {
+  if (applyPendingRestore) {
+    await LibraryBackup(directory.path).applyPendingRestore();
+  }
+  return AppPreferencesStore(
+    file: File(p.join(directory.path, 'app-preferences.json')),
+    defaultLiquidGlass: iPhone,
+  );
+}
+
 Future<AppDependencies> openAppDependencies({
   Directory? isolatedTestDirectory,
   bool enableICloudDriveSyncForTesting = false,
@@ -161,6 +177,13 @@ Future<AppDependencies> openAppDependencies({
           : await getApplicationSupportDirectory());
   final isolated =
       cloudPreview || quarkExperimentEnabled || isolatedTestDirectory != null;
+  final appPreferences = await openStartupPreferences(
+    directory,
+    // The historical iPad cloud preview also supports explicit restores.
+    applyPendingRestore:
+        !isolated || (Platform.isIOS && isolatedTestDirectory == null),
+    iPhone: iPhone,
+  );
   final webAuthorization = cloudPreview
       ? const OpenListWebAuthorization()
       : isolated
@@ -171,10 +194,6 @@ Future<AppDependencies> openAppDependencies({
   };
   String cachePath(StorageCacheKind kind) =>
       p.join(directory.path, kind.directoryName);
-  final appPreferences = AppPreferencesStore(
-    file: File(p.join(directory.path, 'app-preferences.json')),
-    defaultLiquidGlass: iPhone,
-  );
   final cacheBudget = DiskCacheBudget(
     directory: directory,
     cacheDirectories: StorageCacheKind.values.map((kind) => kind.directoryName),
@@ -204,9 +223,6 @@ Future<AppDependencies> openAppDependencies({
       'source_read_bytes=${sample.sourceReadBytes}',
     ),
   );
-  if (!isolated) {
-    await LibraryBackup(directory.path).applyPendingRestore();
-  }
   final privateLibrary = PrivateLibraryStore(
     file: File(p.join(directory.path, PrivateLibraryStore.fileName)),
   );
@@ -235,7 +251,12 @@ Future<AppDependencies> openAppDependencies({
     // A disposable index must never prevent opening the user's library.
     debugPrint('Content search index unavailable: $error');
   }
-  final annotationStore = SqliteAnnotationStore(database);
+  final annotationStore = SqliteAnnotationStore(
+    database,
+    isSeriesPublic: (id) =>
+        !privateLibrary.unavailable &&
+        !privateLibrary.hiddenSeriesIds.contains(id),
+  );
   final documents = SqliteDocumentStore(database);
   final documentsDirectory = p.join(directory.path, 'documents');
   if (Platform.isIOS) {

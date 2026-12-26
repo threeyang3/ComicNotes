@@ -1,11 +1,83 @@
 part of 'official_comic_reader.dart';
 
+// Reopening a work or returning from history should not require another
+// browser start. Keep validated public directory links only for this store.
+final class _DirectoryCache {
+  static final _stores = Expando<_DirectoryCache>();
+  static _DirectoryCache of(WebComicStore store) =>
+      _stores[store] ??= _DirectoryCache();
+
+  final _works =
+      <
+        (OfficialComicSite, String),
+        ({Stopwatch age, _WebsiteDirectory directory, String? alias})
+      >{};
+
+  _WebsiteDirectory? read(OfficialComicSite site, String comic) {
+    var key = (site, comic);
+    if (site == OfficialComicSite.baozi && !_works.containsKey(key)) {
+      // Only reuse an alias observed during a verified directory redirect.
+      for (final item in _works.entries) {
+        if (item.key.$1 == site && item.value.alias == comic) {
+          key = item.key;
+          break;
+        }
+      }
+    }
+    final entry = _works.remove(key);
+    if (entry == null || entry.age.elapsed >= const Duration(minutes: 5)) {
+      return null;
+    }
+    _works[key] = entry;
+    return entry.directory;
+  }
+
+  void save(
+    OfficialComicSite site,
+    _WebsiteDirectory directory,
+    int size, {
+    required Uri requested,
+  }) {
+    final key = (site, directory.book.url.pathSegments[1]);
+    final previous = _works.remove(key);
+    final alias =
+        site.matchesWork(requested, directory.book.url) &&
+            requested.pathSegments[1] != key.$2
+        ? requested.pathSegments[1]
+        : previous?.alias;
+    if (size > 512 * 1024) return;
+    if (_works.length >= 6) _works.remove(_works.keys.first);
+    _works[key] = (
+      age: Stopwatch()..start(),
+      directory: directory,
+      alias: alias,
+    );
+  }
+}
+
+// Reuse the parser's duplicate check to locate a saved chapter or its
+// neighbors without parsing the entire directory again on every page turn.
+class _WebsiteChapters extends UnmodifiableListView<WebDownloadChapter> {
+  _WebsiteChapters(super.entries, this.indices);
+  final Map<String, int> indices;
+}
+
 class _WebsiteDirectory {
   _WebsiteDirectory(this.book, this.description, this.groups, this.japanese);
   final _HomeBook book;
   final String description;
   final bool japanese;
-  final Map<String, List<WebDownloadChapter>> groups;
+  final Map<String, _WebsiteChapters> groups;
+
+  _WebsiteChapters? groupFor(String episode, {String? preferred}) {
+    final selected = groups[preferred];
+    if (selected != null && selected.indices.containsKey(episode)) {
+      return selected;
+    }
+    return groups.values
+        .where((group) => group.indices.containsKey(episode))
+        .firstOrNull;
+  }
 
   static _WebsiteDirectory? parse(OfficialComicSite site, String raw) {
     final data = jsonDecode(raw) as Map;
@@ -13,19 +85,20 @@ class _WebsiteDirectory {
     final work = site.workPage(page);
     if (page == null || work == null) return null;
     final groups = <String, List<WebDownloadChapter>>{};
-    final seen = <String, Set<String>>{};
+    final indices = <String, Map<String, int>>{};
     for (final group in data['groups'] as List) {
       final label = group['label'] as String;
-      final known = seen.putIfAbsent(label, () => {});
+      final known = indices.putIfAbsent(label, () => {});
       for (final row in group['links'] as List) {
         final uri = Uri.tryParse(row[0] as String)?.removeFragment();
         final chapter = site.catalogIdentity(uri);
         if (uri == null ||
             chapter == null ||
             chapter.comic != work.pathSegments[1] ||
-            !known.add(chapter.episode)) {
+            known.containsKey(chapter.episode)) {
           continue;
         }
+        known[chapter.episode] = known.length;
         (groups[label] ??= []).add(
           WebDownloadChapter(uri.toString(), row[1] as String, group: label),
         );
@@ -47,7 +120,10 @@ class _WebsiteDirectory {
         subtitle: metadata.where((s) => s.isNotEmpty).join('  ·  '),
       ),
       data['description'] as String,
-      groups,
+      {
+        for (final entry in groups.entries)
+          entry.key: _WebsiteChapters(entry.value, indices[entry.key]!),
+      },
       metadata.any(OfficialComicSite.isJapaneseCategory) ||
           metadata.any(
             (s) =>
@@ -85,44 +161,56 @@ class _OfficialDirectoryState extends State<_OfficialDirectory> {
 
   late var _resume = _readResume();
 
+  @override
+  void initState() {
+    super.initState();
+    if (!widget.content.groups.containsKey(widget.initialGroup)) {
+      _group = _resume?.chapter.group ?? _group;
+    }
+    widget.onGroup(_group);
+  }
+
+  @override
+  void didUpdateWidget(_OfficialDirectory oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.content == widget.content) return;
+    final removed = !widget.content.groups.containsKey(_group);
+    if (removed) _group = widget.content.groups.keys.first;
+    _resume = _readResume();
+    if (removed) {
+      _group = _resume?.chapter.group ?? _group;
+      widget.onGroup(_group);
+    }
+  }
+
   ({Uri url, WebDownloadChapter chapter, int page})? _readResume() {
     final site = widget.site;
     final comic = site.workPage(widget.content.book.url)!.pathSegments[1];
     final saved = widget.store.lastRead(site.sourceKey, comic);
     if (saved == null) return null;
-    final link = site.chapter(
+    final episode = saved['episode'] as String;
+    final link = site.historyChapter(
+      comic,
+      episode,
       Uri.tryParse(
         saved['chapter_url'] as String? ??
             widget.store.lastWebsiteChapter(site.name) ??
             '',
       ),
     );
-    final episode = saved['episode'] as String;
     final id = site.catalogEpisode(episode);
-    final preferred = widget.content.groups[_group]!;
-    for (final rows in [
-      preferred,
-      ...widget.content.groups.values.where(
-        (rows) => !identical(rows, preferred),
-      ),
-    ]) {
-      for (final row in rows) {
-        final url = Uri.parse(row.id!);
-        final key = site.catalogIdentity(url);
-        if (key != (comic: comic, episode: id)) continue;
-        return (
-          url:
-              link != null &&
-                  link.pathSegments.lastWhere((s) => s.isNotEmpty) == episode &&
-                  site.catalogIdentity(link) == key
-              ? link
-              : url,
-          chapter: row,
-          page: saved['page'] as int,
-        );
-      }
-    }
-    return null;
+    final group = widget.content.groupFor(id, preferred: _group);
+    if (group == null) return null;
+    final row = group[group.indices[id]!];
+    return (
+      url:
+          link != null &&
+              site.catalogIdentity(link) == (comic: comic, episode: id)
+          ? link
+          : Uri.parse(row.id!),
+      chapter: row,
+      page: saved['page'] as int,
+    );
   }
 
   Future<void> _open(Uri url) async {

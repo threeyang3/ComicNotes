@@ -4,6 +4,7 @@ import 'dart:io';
 import 'dart:typed_data';
 
 import 'package:comicnotes/features/manjian_cloud/cloud_api.dart';
+import 'package:crypto/crypto.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 import 'support/web_chapter_images.dart';
@@ -34,6 +35,8 @@ final _session = {
 Matcher _error(String code) => throwsA(
   isA<CloudApiException>().having((error) => error.code, 'code', code),
 );
+
+String _digest(String text) => sha256.convert(utf8.encode(text)).toString();
 
 Future<void> _withServer(
   Future<void> Function(CloudApi, HttpServer) check,
@@ -121,6 +124,377 @@ void main() {
         api.writeLibrary(_token, snapshot.revision, payload),
         _error('libraryConflict'),
       );
+    }),
+  );
+
+  test(
+    'privacy changes during encoding or connection abort full and patch uploads before sending',
+    () => _withServer((api, server) async {
+      final payload = 'H4sI${'A' * 150000}';
+      final patch = (
+        start: 200,
+        end: 204,
+        replacement: 'AAAA',
+        digest: _digest(payload),
+      );
+      final uploads = <Map>[];
+      server.listen((req) async {
+        expect(req.uri.path, '/v1/library');
+        expect(req.method, 'POST');
+        final body = jsonDecode(await utf8.decoder.bind(req).join()) as Map;
+        uploads.add(body);
+        await _reply(req, {'revision': (body['revision'] as int) + 1});
+      });
+      var active = true;
+      void guard() {
+        if (!active) throw const CloudApiException('privacy');
+      }
+
+      for (final change in [null, patch]) {
+        active = true;
+        final pending = publishLibrary(
+          api,
+          _token,
+          3,
+          payload,
+          guard,
+          patch: change,
+        );
+        active = false;
+        await expectLater(pending, _error('privacy'));
+      }
+      // The next authorized writes use the same client. Only those writes
+      // should reach the service, with no retry of either aborted request.
+      active = true;
+      await publishLibrary(api, _token, 4, payload, guard);
+      await publishLibrary(api, _token, 5, payload, guard, patch: patch);
+      expect(uploads, [
+        {'revision': 4, 'payload': payload},
+        {
+          'revision': 5,
+          'patch': 'splice-v1',
+          'start': patch.start,
+          'end': patch.end,
+          'replacement': patch.replacement,
+          'digest': patch.digest,
+        },
+      ]);
+    }),
+  );
+
+  test(
+    'conditional library reads accept compact hits only for an exact negotiated revision',
+    () => _withServer((api, server) async {
+      final client = api as IncrementalLibraryApi;
+      final payload = 'H4sI${'B' * 24}';
+      final answers = [
+        {'revision': 0, 'payload': '', 'patch': 'splice-v1'},
+        {'revision': 3, 'payload': payload, 'patch': 'splice-v1'},
+        {'revision': 3, 'payload': null, 'patch': 'splice-v1'},
+        {'revision': 3, 'payload': payload}, // Old service ignores the offer.
+        {'revision': 4, 'payload': null, 'patch': 'splice-v1'},
+        {'revision': 3, 'payload': null},
+        {'revision': 3, 'payload': payload, 'patch': 'unknown'},
+        {'revision': 3, 'payload': null, 'patch': 'splice-v1', 'extra': 0},
+        {'revision': 0, 'payload': null, 'patch': 'splice-v1'},
+      ];
+      var calls = 0;
+      server.listen((req) async {
+        expect(req.uri.toString(), '/v1/library');
+        expect(req.method, 'GET');
+        expect(req.headers.value('Authorization'), 'Bearer $_token');
+        expect(
+          req.headers.value('X-Manjian-Library'),
+          calls == 0
+              ? 'splice-v1'
+              : calls == 1
+              ? 'splice-v1/2'
+              : 'splice-v1/3',
+        );
+        await _reply(req, answers[calls++]);
+      });
+      expect(await client.readLibrarySince(_token, null), (
+        revision: 0,
+        payload: '',
+        canPatch: true,
+      ));
+      expect(await client.readLibrarySince(_token, 2), (
+        revision: 3,
+        payload: payload,
+        canPatch: true,
+      ));
+      expect(await client.readLibrarySince(_token, 3), (
+        revision: 3,
+        payload: null,
+        canPatch: true,
+      ));
+      expect(await client.readLibrarySince(_token, 3), (
+        revision: 3,
+        payload: payload,
+        canPatch: false,
+      ));
+      for (var i = 4; i < answers.length; i++) {
+        await expectLater(
+          client.readLibrarySince(_token, 3),
+          _error('unavailable'),
+        );
+      }
+      expect(calls, answers.length);
+    }),
+  );
+
+  test(
+    'the cached catalog and a verified tail reconstruct the new multi-member gzip snapshot',
+    () => _withServer((api, server) async {
+      final client = api as IncrementalLibraryApi;
+      final books = List.generate(100, (i) => _digest('book$i'));
+      final catalog = gzip.encode(utf8.encode('{"books":${jsonEncode(books)}'));
+      String encode(String note) => base64Encode([
+        ...catalog,
+        ...gzip.encode(utf8.encode(',"notes":["$note"]}')),
+      ]);
+      final before = encode('one'), after = encode('two');
+      final length = (catalog.length ~/ 3) * 4;
+      final proof = _digest(before.substring(0, length));
+      final changed = {
+        'revision': 8,
+        'patch': 'splice-v1',
+        'prefixLength': length,
+        'suffix': after.substring(length),
+        'digest': _digest(after),
+      };
+      expect(jsonEncode(changed).length, lessThan(after.length ~/ 10));
+      final responses = [
+        changed,
+        {'revision': 8, 'patch': 'splice-v1', 'payload': after},
+        {'revision': 8, 'payload': after},
+      ];
+      var calls = 0;
+      server.listen((req) async {
+        expect(req.uri.toString(), '/v1/library');
+        expect(req.method, 'GET');
+        expect(req.headers.value('X-Manjian-Library'), 'splice-v1/7');
+        expect(req.headers.value('X-Manjian-Library-Prefix'), '$length/$proof');
+        await _reply(req, responses[calls++]);
+      });
+      for (var i = 0; i < responses.length; i++) {
+        final next = await client.readLibrarySince(
+          _token,
+          7,
+          basePayload: before,
+          prefixLength: length,
+          prefixDigest: proof,
+        );
+        expect(next.payload, after);
+        expect(next.revision, 8);
+        expect(next.canPatch, i < 2);
+        expect(
+          jsonDecode(utf8.decode(gzip.decode(base64Decode(next.payload!)))),
+          {
+            'books': books,
+            'notes': ['two'],
+          },
+        );
+      }
+      expect(calls, responses.length);
+    }),
+  );
+
+  test(
+    'rejects unsolicited, mismatched or ambiguous suffixes before merging',
+    () => _withServer((api, server) async {
+      final client = api as IncrementalLibraryApi;
+      final prefix = 'H4sI${'A' * 508}';
+      final proof = _digest(prefix);
+      final changed = {
+        'revision': 8,
+        'patch': 'splice-v1',
+        'prefixLength': prefix.length,
+        'suffix': 'BBBB',
+        'digest': _digest('${prefix}BBBB'),
+      };
+      final responses = [
+        changed, // No cached snapshot.
+        changed, // Local header does not describe the cached bytes.
+        {...changed, 'digest': '0' * 64},
+        {...changed, 'prefixLength': prefix.length - 4},
+        {...changed, 'revision': 7},
+        {...changed, 'revision': 6},
+        {...changed, 'payload': null},
+        {...changed, 'suffix': '!!!=', 'digest': _digest('$prefix!!!=')},
+        {...changed, 'suffix': 'A===', 'digest': _digest('${prefix}A===')},
+        {...changed, 'suffix': 'A=A=', 'digest': _digest('${prefix}A=A=')},
+        {...changed, 'suffix': 'BB'},
+        {...changed}..remove('patch'),
+      ];
+      var calls = 0;
+      server.listen((req) async {
+        if (calls == 0) {
+          expect(req.headers.value('X-Manjian-Library-Prefix'), isNull);
+        }
+        await _reply(req, responses[calls++]);
+      });
+      for (var i = 0; i < responses.length; i++) {
+        await expectLater(
+          client.readLibrarySince(
+            _token,
+            7,
+            basePayload: i == 0 ? null : '${prefix}AAAA',
+            prefixLength: prefix.length,
+            prefixDigest: i == 1 ? '0' * 64 : proof,
+          ),
+          _error('unavailable'),
+        );
+      }
+      expect(calls, responses.length);
+    }),
+  );
+
+  test(
+    'a small tail must fit inside the full 4 MiB limit after reconstruction',
+    () => _withServer((api, server) async {
+      final client = api as IncrementalLibraryApi;
+      final prefix = 'H4sI${'A' * (4194304 - 8)}';
+      final base = '${prefix}AAAA';
+      final proof = _digest(prefix);
+      var calls = 0;
+      server.listen((req) async {
+        final suffix = calls++ == 0 ? 'BBBB' : 'BBBBCCCC';
+        await _reply(req, {
+          'revision': 2,
+          'patch': 'splice-v1',
+          'prefixLength': prefix.length,
+          'suffix': suffix,
+          'digest': _digest('$prefix$suffix'),
+        });
+      });
+      Future<String?> read() async => (await client.readLibrarySince(
+        _token,
+        1,
+        basePayload: base,
+        prefixLength: prefix.length,
+        prefixDigest: proof,
+      )).payload;
+      expect((await read())?.length, 4194304);
+      await expectLater(read(), _error('unavailable'));
+      expect(calls, 2);
+    }),
+  );
+
+  test(
+    'a legacy worker ignoring the offer still exchanges a complete 4 MiB snapshot',
+    () => _withServer((api, server) async {
+      final client = api as IncrementalLibraryApi;
+      final payload = 'H4sI${'A' * (4194304 - 4)}';
+      var calls = 0;
+      server.listen((req) async {
+        calls++;
+        if (req.method == 'GET') {
+          expect(req.headers.value('X-Manjian-Library'), 'splice-v1/7');
+          return _reply(req, {'revision': 7, 'payload': payload});
+        }
+        expect(req.headers.value('X-Manjian-Library'), isNull);
+        expect(jsonDecode(await utf8.decoder.bind(req).join()), {
+          'revision': 7,
+          'payload': payload,
+        });
+        await _reply(req, {'revision': 8});
+      });
+      final old = await client.readLibrarySince(_token, 7);
+      expect(old.canPatch, isFalse);
+      expect(old.payload, payload);
+      await api.writeLibrary(_token, old.revision, old.payload!);
+      expect(calls, 2);
+    }),
+  );
+
+  test(
+    'invalid revisions and malformed large library envelopes never count as a hit',
+    () => _withServer((api, server) async {
+      final client = api as IncrementalLibraryApi;
+      var calls = 0;
+      server.listen((req) async {
+        expect(req.method, 'GET');
+        switch (calls++) {
+          case 0:
+            req.response.write('{"revision":1,"payload":"${'A' * 150000}');
+            await req.response.close();
+            return;
+          case 1:
+            return _reply(req, {'revision': 1, 'payload': 'A' * 4194305});
+          default:
+            return _reply(req, {'revision': 9007199254740992, 'payload': 'x'});
+        }
+      });
+      for (final revision in [-1, 9007199254740992]) {
+        await expectLater(
+          client.readLibrarySince(_token, revision),
+          _error('invalid'),
+        );
+      }
+      await expectLater(
+        api.writeLibrary(_token, 1, 'A' * 4194305),
+        _error('libraryCapacity'),
+      );
+      for (var i = 0; i < 3; i++) {
+        await expectLater(
+          client.readLibrarySince(_token, 1),
+          _error('unavailable'),
+        );
+      }
+      expect(calls, 3);
+    }),
+  );
+
+  test(
+    'splices carry only the changed segment and digest and never retry ambiguous writes',
+    () => _withServer((api, server) async {
+      final client = api as IncrementalLibraryApi;
+      final digest = 'c' * 64;
+      var calls = 0;
+      server.listen((req) async {
+        expect(req.uri.toString(), '/v1/library');
+        expect(req.method, 'POST');
+        expect(req.headers.value('Authorization'), 'Bearer $_token');
+        expect(jsonDecode(await utf8.decoder.bind(req).join()), {
+          'revision': 3,
+          'patch': 'splice-v1',
+          'start': 1200000,
+          'end': 1200004,
+          'replacement': 'AAAA',
+          'digest': digest,
+        });
+        switch (calls++) {
+          case 0:
+            return _reply(req, {'revision': 4});
+          case 1:
+            return _reply(req, {'error': 'libraryConflict'}, status: 409);
+          case 2:
+            return _reply(req, {'error': 'invalid'}, status: 400);
+          case 3:
+            return _reply(req, {'error': 'libraryCapacity'}, status: 409);
+          case 4:
+            return _reply(req, {'revision': 4, 'unknown': true});
+          default:
+            return _reply(req, {'revision': 5});
+        }
+      });
+      Future<void> write({int start = 1200000}) => client.writeLibraryPatch(
+        _token,
+        3,
+        start: start,
+        end: 1200004,
+        replacement: 'AAAA',
+        digest: digest,
+      );
+      await expectLater(write(start: 1200005), _error('invalid'));
+      await write();
+      await expectLater(write(), _error('libraryConflict'));
+      await expectLater(write(), _error('invalid'));
+      await expectLater(write(), _error('libraryCapacity'));
+      await expectLater(write(), _error('unavailable'));
+      await expectLater(write(), _error('unavailable'));
+      expect(calls, 6);
     }),
   );
   test('only a bare HTTPS origin can receive credentials', () {

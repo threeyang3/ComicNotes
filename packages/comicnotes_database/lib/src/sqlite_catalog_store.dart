@@ -73,6 +73,27 @@ final class CatalogResource {
   final DateTime createdAt;
 }
 
+/// Collection privacy attaches to concrete documents. Favorite flags and
+/// local overrides, however, belong to the source entry shared by versions.
+final class CatalogVisibility {
+  const CatalogVisibility._(this._documents, this._entries);
+  static const unrestricted = CatalogVisibility._({}, {});
+  final Set<String> _documents;
+  final Set<(String, String)> _entries;
+
+  bool isVisible(DocumentId id) => !_documents.contains(id.value);
+  bool sharesPrivateData(String connectionId, String entryId) =>
+      _entries.contains((connectionId, entryId));
+
+  // Numbered parameter one is shared by the history sort and resume lookup.
+  String _exclude(String column) => _documents.isEmpty
+      ? ''
+      : 'AND $column NOT IN (SELECT value FROM json_each(?1))';
+  List<String> get _arguments => [
+    if (_documents.isNotEmpty) jsonEncode(_documents.toList()),
+  ];
+}
+
 /// Device-local OPDS personal records in the existing library database.
 ///
 /// No browse operation calls this store. Reading can register a document
@@ -86,6 +107,26 @@ final class SqliteCatalogStore {
   final Database _db;
   final void Function()? onLibraryChanged;
   late final _documents = SqliteDocumentStore(_db);
+
+  CatalogVisibility visibility(bool Function(SeriesId)? isSeriesVisible) {
+    if (isSeriesVisible == null) return CatalogVisibility.unrestricted;
+    final documents = <String>{};
+    final entries = <(String, String)>{};
+    for (final row in _db.select('''
+      SELECT r.document_id,r.connection_id,r.entry_id,p.series_id
+      FROM catalog_resources r
+      JOIN publication_documents pd ON pd.document_id=r.document_id
+      JOIN publications p ON p.id=pd.publication_id''')) {
+      if (!isSeriesVisible(SeriesId(row['series_id'] as String))) {
+        documents.add(row['document_id'] as String);
+        entries.add((
+          row['connection_id'] as String,
+          row['entry_id'] as String,
+        ));
+      }
+    }
+    return CatalogVisibility._(documents, entries);
+  }
 
   List<CatalogConnection> get connections => [
     for (final row in _db.select(
@@ -185,50 +226,69 @@ final class SqliteCatalogStore {
     return savedEntry(connection.id, entry.id)!;
   });
 
-  CatalogSavedEntry? savedEntry(String connectionId, String entryId) {
+  CatalogSavedEntry? savedEntry(
+    String connectionId,
+    String entryId, {
+    CatalogVisibility visibility = CatalogVisibility.unrestricted,
+  }) {
+    final shared = visibility.sharesPrivateData(connectionId, entryId);
     final row = _db
         .select(
-          '''SELECT e.*,$_lastReadDocumentId AS last_read_document_id
-      FROM catalog_entries e WHERE e.connection_id=? AND e.entry_id=?''',
-          [connectionId, entryId],
+          '''SELECT e.*,${_lastReadDocumentId(visibility)} AS last_read_document_id
+      FROM catalog_entries e WHERE e.connection_id=? AND e.entry_id=?
+      ${shared ? '''AND EXISTS (SELECT 1 FROM catalog_resources r
+        WHERE r.connection_id=e.connection_id AND r.entry_id=e.entry_id
+        ${visibility._exclude('r.document_id')})''' : ''}''',
+          [...visibility._arguments, connectionId, entryId],
         )
         .firstOrNull;
-    return row == null ? null : _saved(row);
+    return row == null ? null : _saved(row, visibility);
   }
 
   List<CatalogSavedEntry> savedEntries({
     String? connectionId,
     bool favoritesOnly = false,
     bool recentOnly = false,
+    CatalogVisibility visibility = CatalogVisibility.unrestricted,
     int limit = 80,
     int offset = 0,
   }) {
     _validatePage(limit, offset);
+    final visible = visibility._exclude('r.document_id');
     final filters = <String>[
+      if (visibility._documents.isNotEmpty && (favoritesOnly || !recentOnly))
+        '''NOT EXISTS (SELECT 1 FROM catalog_resources r
+          WHERE r.connection_id=e.connection_id AND r.entry_id=e.entry_id
+          AND r.document_id IN (SELECT value FROM json_each(?1)))''',
       if (connectionId != null) 'e.connection_id=?',
       if (favoritesOnly) 'e.favorite=1',
       if (recentOnly)
         '''EXISTS (SELECT 1 FROM catalog_resources r JOIN reading_progress p
           ON p.document_id=r.document_id
-          WHERE r.connection_id=e.connection_id AND r.entry_id=e.entry_id)''',
+          WHERE r.connection_id=e.connection_id AND r.entry_id=e.entry_id $visible)''',
     ];
     final order =
         '${recentOnly ? 'last_read_at DESC,' : ''}'
         'e.updated_at DESC,e.connection_id,e.entry_id';
     return [
       for (final row in _db.select(
-        '''SELECT e.*,$_lastReadDocumentId AS last_read_document_id
+        '''SELECT e.*,${_lastReadDocumentId(visibility)} AS last_read_document_id
         FROM (
           SELECT e.*${recentOnly ? ''',(SELECT MAX(p.updated_at)
             FROM catalog_resources r JOIN reading_progress p ON p.document_id=r.document_id
-            WHERE r.connection_id=e.connection_id AND r.entry_id=e.entry_id) AS last_read_at''' : ''}
+            WHERE r.connection_id=e.connection_id AND r.entry_id=e.entry_id $visible) AS last_read_at''' : ''}
           FROM catalog_entries e
           ${filters.isEmpty ? '' : 'WHERE ${filters.join(' AND ')}'}
           ORDER BY $order LIMIT ? OFFSET ?
         ) e ORDER BY $order''',
-        [if (connectionId != null) connectionId, limit, offset],
+        [
+          ...visibility._arguments,
+          if (connectionId != null) connectionId,
+          limit,
+          offset,
+        ],
       ))
-        _saved(row),
+        _saved(row, visibility),
     ];
   }
 
@@ -327,14 +387,16 @@ final class SqliteCatalogStore {
     String entryId, {
     int limit = 20,
     int offset = 0,
+    CatalogVisibility visibility = CatalogVisibility.unrestricted,
   }) {
     _validatePage(limit, offset);
     return [
       for (final row in _db.select(
         '''$_resourceSelect
-        WHERE r.connection_id=? AND r.entry_id=?
+        WHERE 1=1 ${visibility._exclude('r.document_id')}
+          AND r.connection_id=? AND r.entry_id=?
         ORDER BY r.created_at DESC,r.rowid DESC LIMIT ? OFFSET ?''',
-        [connectionId, entryId, limit, offset],
+        [...visibility._arguments, connectionId, entryId, limit, offset],
       ))
         _resource(row),
     ];
@@ -721,30 +783,38 @@ final class SqliteCatalogStore {
     allowInsecureHttp: row['allow_insecure_http'] == 1,
   );
 
-  static CatalogSavedEntry _saved(Row row) => CatalogSavedEntry(
-    connectionId: row['connection_id'] as String,
-    entry: CatalogEntry.fromJson(
-      jsonDecode(row['snapshot_json'] as String) as Map<String, dynamic>,
-    ),
-    favorite: row['favorite'] == 1,
-    snapshotRevision: row['snapshot_revision'] as int,
-    createdAt: DateTime.parse(row['created_at'] as String),
-    updatedAt: DateTime.parse(row['updated_at'] as String),
-    localTitle: row['local_title'] as String?,
-    localSummary: row['local_summary'] as String?,
-    localCoverUri: _uri(row['local_cover_uri'] as String?),
-    localCoverSet: row['local_cover_set'] == 1,
-    lastReadDocumentId: row['last_read_document_id'] == null
-        ? null
-        : DocumentId(row['last_read_document_id'] as String),
-  );
+  static CatalogSavedEntry _saved(Row row, CatalogVisibility visibility) {
+    final shared = visibility.sharesPrivateData(
+      row['connection_id'] as String,
+      row['entry_id'] as String,
+    );
+    return CatalogSavedEntry(
+      connectionId: row['connection_id'] as String,
+      entry: CatalogEntry.fromJson(
+        jsonDecode(row['snapshot_json'] as String) as Map<String, dynamic>,
+      ),
+      favorite: !shared && row['favorite'] == 1,
+      snapshotRevision: row['snapshot_revision'] as int,
+      createdAt: DateTime.parse(row['created_at'] as String),
+      updatedAt: DateTime.parse(row['updated_at'] as String),
+      localTitle: shared ? null : row['local_title'] as String?,
+      localSummary: shared ? null : row['local_summary'] as String?,
+      localCoverUri: shared ? null : _uri(row['local_cover_uri'] as String?),
+      localCoverSet: !shared && row['local_cover_set'] == 1,
+      lastReadDocumentId: row['last_read_document_id'] == null
+          ? null
+          : DocumentId(row['last_read_document_id'] as String),
+    );
+  }
 
   // The resource index narrows this lookup to one source entry; progress is
   // joined by its primary key. savedEntries resolves it only after paging,
   // so sorting thousands of entries does not repeat this version lookup.
-  static const _lastReadDocumentId = '''(SELECT r.document_id
+  static String _lastReadDocumentId(CatalogVisibility visibility) =>
+      '''(SELECT r.document_id
     FROM catalog_resources r JOIN reading_progress p ON p.document_id=r.document_id
     WHERE r.connection_id=e.connection_id AND r.entry_id=e.entry_id
+    ${visibility._exclude('r.document_id')}
     ORDER BY p.updated_at DESC,p.document_id LIMIT 1)''';
 
   static const _resourceSelect =

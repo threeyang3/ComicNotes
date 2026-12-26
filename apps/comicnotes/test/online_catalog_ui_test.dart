@@ -40,6 +40,8 @@ Future<void> _mount(
   Size size = const Size(520, 420),
   Future<void> Function(CatalogReadRequest)? onRead,
   Future<void> Function(DocumentId)? onOpenCollection,
+  bool Function(SeriesId)? isSeriesVisible,
+  Listenable? visibilityChanges,
 }) async {
   tester.view.devicePixelRatio = 1;
   tester.view.physicalSize = size;
@@ -61,6 +63,8 @@ Future<void> _mount(
         service: fixture.service,
         onRead: onRead ?? (_) async {},
         onOpenCollection: onOpenCollection,
+        isSeriesVisible: isSeriesVisible,
+        visibilityChanges: visibilityChanges,
       ),
     ),
   );
@@ -255,6 +259,92 @@ void main() {
       expect(find.text('只有标题的漫画'), findsNothing);
     }
     expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('saved views and an open detail forget a private series', (
+    tester,
+  ) async {
+    final fixture = await _fixture(tester);
+    final visible = ValueNotifier(true);
+    addTearDown(visible.dispose);
+    final hidden = _seedResource(
+      fixture,
+      title: '不应显示在最近阅读',
+      inCollection: true,
+    );
+    _seedResource(fixture, entryId: 'urn:ui:public', title: '公开条目');
+    await _mount(
+      tester,
+      fixture,
+      size: const Size(1000, 800),
+      isSeriesVisible: (_) => visible.value,
+      visibilityChanges: visible,
+    );
+    await _openSaved(tester, hidden.entryId);
+    expect(find.text('读到第 1 页'), findsOneWidget);
+    await _openEntryMenu(tester);
+    await tester.tap(find.text('选择已保留的阅读版本'));
+    await tester.pumpAndSettle();
+    expect(find.text('已保留的阅读版本'), findsOneWidget);
+    visible.value = false;
+    await tester.pumpAndSettle();
+    expect(find.text('已保留的阅读版本'), findsNothing);
+    expect(find.text('读到第 1 页'), findsNothing);
+    expect(find.text('不应显示在最近阅读'), findsNothing);
+    expect(find.text('公开条目'), findsWidgets);
+    await tester.tap(find.text('最近阅读'));
+    await tester.pumpAndSettle();
+    expect(find.text('不应显示在最近阅读'), findsNothing);
+    expect(find.text('公开条目'), findsWidgets);
+    visible.value = true;
+    await tester.pumpAndSettle();
+    expect(find.text('不应显示在最近阅读'), findsWidgets);
+  });
+
+  testWidgets('mixed catalog versions resume only public reading history', (
+    tester,
+  ) async {
+    final fixture = await _fixture(tester);
+    final store = fixture.service.store;
+    final original = _seedResource(fixture, disconnect: false, offline: true);
+    final hidden = _addVersion(fixture, original, 2, progress: true);
+    store.promote(hidden.documentId, newSeriesTitle: '私密馆藏');
+    store.saveLocalMetadata(_connection.id, original.entryId, title: '私密别名');
+    store.disconnect(_connection.id);
+    CatalogReadRequest? request;
+    await _mount(
+      tester,
+      fixture,
+      size: const Size(1000, 800),
+      isSeriesVisible: (_) => false,
+      onRead: (value) async {
+        request = value;
+      },
+    );
+    await tester.tap(find.text('最近阅读'));
+    await tester.pumpAndSettle();
+    expect(find.text('私密别名'), findsNothing);
+    final row = find.byKey(
+      ValueKey('saved-${_connection.id}-${original.entryId}'),
+    );
+    await tester.tap(row);
+    await tester.pumpAndSettle();
+    expect(find.text('私密别名'), findsNothing);
+    expect(find.text('取消收藏'), findsNothing);
+    await _openEntryMenu(tester);
+    await tester.tap(find.text('选择已保留的阅读版本'));
+    await tester.pumpAndSettle();
+    expect(
+      find.byKey(ValueKey('retained-${hidden.documentId.value}')),
+      findsNothing,
+    );
+    await tester.tap(
+      find.byKey(ValueKey('retained-${original.documentId.value}')),
+    );
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('离线阅读'));
+    await tester.pumpAndSettle();
+    expect(request?.documentId, original.documentId);
   });
 
   testWidgets(

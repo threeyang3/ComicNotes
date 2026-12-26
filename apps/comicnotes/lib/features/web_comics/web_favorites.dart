@@ -73,7 +73,26 @@ class WebFavoritesScreen extends StatefulWidget {
 class _WebFavoritesScreenState extends State<WebFavoritesScreen> {
   static const _batch = 48;
   int _limit = _batch;
-  late var _rows = widget.store.favorites.entries(limit: _limit + 1);
+  final _search = TextEditingController();
+  String _query = '';
+
+  @override
+  void dispose() {
+    _search.dispose();
+    super.dispose();
+  }
+
+  void _filter() {
+    if (_search.text.trim() == _query) return;
+    _query = _search.text.trim();
+    _limit = _batch;
+    _refresh();
+  }
+
+  late var _rows = widget.store.favorites.entries(
+    limit: _limit + 1,
+    query: _query,
+  );
 
   int _loadId = 0;
   late var _volumes = _loadVolumes();
@@ -91,13 +110,18 @@ class _WebFavoritesScreenState extends State<WebFavoritesScreen> {
       }
     }
     if (changed) {
-      setState(() => _rows = widget.store.favorites.entries(limit: _limit + 1));
+      setState(
+        () => _rows = widget.store.favorites.entries(
+          limit: _limit + 1,
+          query: _query,
+        ),
+      );
     }
     return volumes;
   }
 
   void _refresh() => setState(() {
-    _rows = widget.store.favorites.entries(limit: _limit + 1);
+    _rows = widget.store.favorites.entries(limit: _limit + 1, query: _query);
     _volumes = _loadVolumes();
   });
 
@@ -179,141 +203,170 @@ class _WebFavoritesScreenState extends State<WebFavoritesScreen> {
   @override
   Widget build(BuildContext context) => Scaffold(
     backgroundColor: CNPalette.of(context).canvas,
-    appBar: webComicBar(context, '在线收藏'),
-    body: _rows.isEmpty
-        ? CNEmptyState(
-            title: tr('还没有在线收藏'),
-            description: tr('在作品目录点「收藏」，就能在这里找到它。'),
-          )
-        : SafeArea(
-            child: FutureBuilder<Map<WebWorkKey, List<WebOfflineVolume>>>(
-              future: _volumes,
-              builder: (context, snapshot) => ListView.separated(
-                padding: const EdgeInsets.symmetric(
-                  horizontal: CNSpace.md,
-                  vertical: CNSpace.xs,
-                ),
-                itemCount: _rows.length,
-                separatorBuilder: (_, _) => const Divider(height: 1),
-                itemBuilder: (_, index) {
-                  if (index == _limit) {
-                    return TextButton(
-                      onPressed: () {
-                        _limit += _batch;
-                        _refresh();
-                      },
-                      child: Text(tr('更多收藏')),
-                    );
-                  }
-                  final entry = _rows[index],
-                      work = entry.work,
-                      progress = entry.progress;
-                  final name = widget.sourceNames[work.source];
-                  final onlineReady =
-                      !_opening &&
-                      snapshot.connectionState == ConnectionState.done;
-                  final volumes =
-                      snapshot.data?[(work.source, work.comic)] ??
-                      const <WebOfflineVolume>[];
-                  return Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      CNMediaRow(
-                        title: work.title,
-                        leading: _cover(work),
-                        subtitle: [
-                          name ?? work.sourceName,
-                          if (progress != null) ...[
-                            if (progress.chapter.isNotEmpty) progress.chapter,
-                            trf('第 {page} 页', {'page': progress.page + 1}),
-                          ],
-                          if (name == null) tr('需重新导入书源'),
-                        ].join(' · '),
-                        onTap: name == null
-                            ? null
-                            : () => _visit(widget.open(context, work)),
-                        trailing: Row(
-                          mainAxisSize: MainAxisSize.min,
-                          children: [
-                            if (progress != null &&
-                                name != null &&
-                                volumes.isEmpty)
-                              IconButton(
-                                tooltip: tr('在线续读'),
-                                icon: const Icon(
-                                  CupertinoIcons.play_fill,
-                                  size: 17,
-                                ),
-                                onPressed: onlineReady
-                                    ? () => _visit(
-                                        widget.resume(context, progress),
-                                      )
-                                    : null,
-                              ),
-                            IconButton(
-                              tooltip: tr('取消收藏'),
-                              icon: const Icon(
-                                CupertinoIcons.star_fill,
-                                size: 17,
-                              ),
-                              onPressed: () {
-                                widget.store.favorites.remove(work);
-                                _refresh();
-                              },
-                            ),
-                          ],
-                        ),
-                      ),
-                      if (volumes.isNotEmpty)
-                        Padding(
-                          padding: const EdgeInsets.only(
-                            left: CNSpace.md,
-                            bottom: CNSpace.xs,
-                          ),
-                          child: Wrap(
-                            crossAxisAlignment: WrapCrossAlignment.center,
-                            spacing: CNSpace.xs,
-                            children: [
-                              TextButton.icon(
-                                icon: const Icon(
-                                  CupertinoIcons.arrow_down_circle,
-                                  size: 16,
-                                ),
-                                onPressed: _opening
-                                    ? null
-                                    : () => _readOffline(work, volumes),
-                                label: Text(
-                                  _offlineLabel(volumes),
-                                  maxLines: 1,
-                                  overflow: TextOverflow.ellipsis,
-                                ),
-                              ),
-                              if (progress != null && name != null)
-                                TextButton.icon(
-                                  onPressed: onlineReady
-                                      ? () => _visit(
-                                          widget.resume(context, progress),
-                                        )
-                                      : null,
-                                  icon: const Icon(
-                                    CupertinoIcons.play_fill,
-                                    size: 15,
-                                  ),
-                                  label: Text(tr('在线续读')),
-                                ),
-                            ],
-                          ),
-                        ),
-                      if (index == 0 && snapshot.hasError)
-                        TextButton(
-                          onPressed: _refresh,
-                          child: Text(tr('重试读取本地下载')),
-                        ),
-                    ],
-                  );
-                },
-              ),
+    appBar: webComicBar(context, tr('在线收藏')),
+    body: SafeArea(
+      child: Column(
+        children: [
+          Padding(
+            padding: const EdgeInsets.symmetric(
+              horizontal: CNSpace.md,
+              vertical: CNSpace.xs,
+            ),
+            child: WebComicSearchField(
+              controller: _search,
+              submit: _filter,
+              reset: _filter,
+              hint: tr('搜索作品或书源'),
             ),
           ),
+          Expanded(
+            child: _rows.isEmpty
+                ? _query.isNotEmpty
+                      ? CNEmptyState(title: tr('没有找到相关作品'))
+                      : CNEmptyState(
+                          title: tr('还没有在线收藏'),
+                          description: tr('在作品目录点「收藏」，就能在这里找到它。'),
+                        )
+                : FutureBuilder<Map<WebWorkKey, List<WebOfflineVolume>>>(
+                    future: _volumes,
+                    builder: (context, snapshot) => ListView.separated(
+                      key: ValueKey(_query),
+                      keyboardDismissBehavior:
+                          ScrollViewKeyboardDismissBehavior.onDrag,
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: CNSpace.md,
+                        vertical: CNSpace.xs,
+                      ),
+                      itemCount: _rows.length,
+                      separatorBuilder: (_, _) => const Divider(height: 1),
+                      itemBuilder: (_, index) {
+                        if (index == _limit) {
+                          return TextButton(
+                            onPressed: () {
+                              _limit += _batch;
+                              _refresh();
+                            },
+                            child: Text(tr('更多收藏')),
+                          );
+                        }
+                        final entry = _rows[index],
+                            work = entry.work,
+                            progress = entry.progress;
+                        final name = widget.sourceNames[work.source];
+                        final onlineReady =
+                            !_opening &&
+                            snapshot.connectionState == ConnectionState.done;
+                        final volumes =
+                            snapshot.data?[(work.source, work.comic)] ??
+                            const <WebOfflineVolume>[];
+                        return Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            CNMediaRow(
+                              title: work.title,
+                              leading: _cover(work),
+                              subtitle: [
+                                name ?? work.sourceName,
+                                if (progress != null) ...[
+                                  if (progress.chapter.isNotEmpty)
+                                    progress.chapter,
+                                  trf('第 {page} 页', {
+                                    'page': progress.page + 1,
+                                  }),
+                                ],
+                                if (name == null) tr('需重新导入书源'),
+                              ].join(' · '),
+                              onTap: name == null
+                                  ? null
+                                  : () => _visit(widget.open(context, work)),
+                              trailing: Row(
+                                mainAxisSize: MainAxisSize.min,
+                                children: [
+                                  if (progress != null &&
+                                      name != null &&
+                                      volumes.isEmpty)
+                                    IconButton(
+                                      tooltip: tr('在线续读'),
+                                      icon: const Icon(
+                                        CupertinoIcons.play_fill,
+                                        size: 17,
+                                      ),
+                                      onPressed: onlineReady
+                                          ? () => _visit(
+                                              widget.resume(context, progress),
+                                            )
+                                          : null,
+                                    ),
+                                  IconButton(
+                                    tooltip: tr('取消收藏'),
+                                    icon: const Icon(
+                                      CupertinoIcons.star_fill,
+                                      size: 17,
+                                    ),
+                                    onPressed: () {
+                                      widget.store.favorites.remove(work);
+                                      _refresh();
+                                    },
+                                  ),
+                                ],
+                              ),
+                            ),
+                            if (volumes.isNotEmpty)
+                              Padding(
+                                padding: const EdgeInsets.only(
+                                  left: CNSpace.md,
+                                  bottom: CNSpace.xs,
+                                ),
+                                child: Wrap(
+                                  crossAxisAlignment: WrapCrossAlignment.center,
+                                  spacing: CNSpace.xs,
+                                  children: [
+                                    TextButton.icon(
+                                      icon: const Icon(
+                                        CupertinoIcons.arrow_down_circle,
+                                        size: 16,
+                                      ),
+                                      onPressed: _opening
+                                          ? null
+                                          : () => _readOffline(work, volumes),
+                                      label: Text(
+                                        _offlineLabel(volumes),
+                                        maxLines: 1,
+                                        overflow: TextOverflow.ellipsis,
+                                      ),
+                                    ),
+                                    if (progress != null && name != null)
+                                      TextButton.icon(
+                                        onPressed: onlineReady
+                                            ? () => _visit(
+                                                widget.resume(
+                                                  context,
+                                                  progress,
+                                                ),
+                                              )
+                                            : null,
+                                        icon: const Icon(
+                                          CupertinoIcons.play_fill,
+                                          size: 15,
+                                        ),
+                                        label: Text(tr('在线续读')),
+                                      ),
+                                  ],
+                                ),
+                              ),
+                            if (index == 0 && snapshot.hasError)
+                              TextButton(
+                                onPressed: _refresh,
+                                child: Text(tr('重试读取本地下载')),
+                              ),
+                          ],
+                        );
+                      },
+                    ),
+                  ),
+          ),
+        ],
+      ),
+    ),
   );
 }

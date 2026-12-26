@@ -203,7 +203,9 @@ class _WebComicScreenState extends State<WebComicScreen> {
             id,
             script: installed ? widget.store.script(id) : null,
           ),
-          browseCatalog: preset?.browseCatalog == true,
+          // An imported script can shadow a preset without accepting
+          // that preset's empty query for browsing.
+          browseCatalog: !installed && preset?.browseCatalog == true,
           store: widget.store,
           preferences: widget.preferences,
           appPreferences: widget.appPreferences,
@@ -297,7 +299,7 @@ class _WebComicScreenState extends State<WebComicScreen> {
       message: builtIn
           ? tr('下次打开将使用漫笺提供的书源，阅读进度会保留在本机。')
           : trf('「{title}」的阅读进度会保留在本机。', {'title': title}),
-      confirm: '移除',
+      confirm: tr('移除'),
       destructive: true,
     );
     if (confirmed && mounted) setState(() => widget.store.remove(id));
@@ -308,17 +310,68 @@ class _WebComicScreenState extends State<WebComicScreen> {
     required String subtitle,
     required VoidCallback open,
     Widget? action,
-  }) => ListTile(
-    contentPadding: const EdgeInsets.symmetric(horizontal: 4, vertical: 8),
-    leading: const SizedBox(
-      width: 52,
-      child: Icon(CupertinoIcons.globe, size: 22),
-    ),
-    title: Text(title, maxLines: 2, overflow: TextOverflow.ellipsis),
-    subtitle: Text(subtitle, maxLines: 1, overflow: TextOverflow.ellipsis),
-    onTap: _busy ? null : open,
-    trailing: action ?? const Icon(CupertinoIcons.chevron_right, size: 15),
-  );
+    IconData icon = CupertinoIcons.globe,
+  }) {
+    final palette = CNPalette.of(context);
+    return Material(
+      color: palette.surfaceElevated,
+      borderRadius: CNRadius.card,
+      clipBehavior: Clip.antiAlias,
+      child: InkWell(
+        onTap: _busy ? null : open,
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(12, 12, 8, 12),
+          child: Row(
+            spacing: CNSpace.sm,
+            children: [
+              DecoratedBox(
+                decoration: BoxDecoration(
+                  color: palette.selected,
+                  borderRadius: CNRadius.control,
+                ),
+                child: SizedBox.square(
+                  dimension: 40,
+                  child: Icon(icon, size: 20, color: palette.accent),
+                ),
+              ),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  mainAxisSize: MainAxisSize.min,
+                  spacing: 4,
+                  children: [
+                    Text(
+                      title,
+                      style: Theme.of(context).textTheme.titleMedium,
+                      maxLines: 2,
+                      overflow: TextOverflow.ellipsis,
+                    ),
+                    Text(
+                      subtitle,
+                      style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                        color: palette.textSecondary,
+                      ),
+                      maxLines: 2,
+                      overflow: TextOverflow.ellipsis,
+                    ),
+                  ],
+                ),
+              ),
+              action ?? const Icon(CupertinoIcons.chevron_right, size: 14),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  Future<void> _showFavorites() async {
+    await Navigator.push(
+      context,
+      webComicEntryRoute<void>((_) => _favorites()),
+    );
+    if (mounted) setState(() {});
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -330,12 +383,14 @@ class _WebComicScreenState extends State<WebComicScreen> {
       ...BuiltInWebSource.values.map((s) => s.id),
       ...installed.keys,
     }.toList();
+    final names = _sourceNames;
+    final recent = widget.store.continueReading(names.keys);
     final compact =
         CNCompactWindowToolbar.usesCompactLayout(context) &&
         Navigator.canPop(context);
     return Scaffold(
       backgroundColor: CNPalette.of(context).canvas,
-      appBar: webComicBar(context, '在线漫画', [
+      appBar: webComicBar(context, tr('在线漫画'), [
         IconButton(
           tooltip: tr('阅读历史'),
           onPressed: _busy ? null : _history,
@@ -346,19 +401,26 @@ class _WebComicScreenState extends State<WebComicScreen> {
           onPressed: _busy ? null : _openLink,
           icon: const Icon(CupertinoIcons.link),
         ),
-        TextButton.icon(
-          onPressed: _busy ? null : _import,
-          style: compact
-              ? TextButton.styleFrom(
-                  foregroundColor: CNPalette.of(context).textPrimary,
-                  minimumSize: const Size(0, 30),
-                  padding: const EdgeInsets.symmetric(horizontal: 10),
-                  tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-                )
-              : null,
-          icon: Icon(CupertinoIcons.plus, size: compact ? 14 : 18),
-          label: Text(tr('导入书源')),
-        ),
+        if (MediaQuery.sizeOf(context).width < 440)
+          IconButton(
+            tooltip: tr('导入书源'),
+            onPressed: _busy ? null : _import,
+            icon: const Icon(CupertinoIcons.plus),
+          )
+        else
+          TextButton.icon(
+            onPressed: _busy ? null : _import,
+            style: compact
+                ? TextButton.styleFrom(
+                    foregroundColor: CNPalette.of(context).textPrimary,
+                    minimumSize: const Size(0, 30),
+                    padding: const EdgeInsets.symmetric(horizontal: 10),
+                    tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                  )
+                : null,
+            icon: Icon(CupertinoIcons.plus, size: compact ? 14 : 18),
+            label: Text(tr('导入书源')),
+          ),
       ]),
       body: SafeArea(
         minimum: const EdgeInsets.fromLTRB(20, 8, 20, 12),
@@ -372,84 +434,157 @@ class _WebComicScreenState extends State<WebComicScreen> {
             if (_error != null)
               Padding(padding: const EdgeInsets.all(16), child: Text(_error!)),
             Expanded(
-              child: ListView.separated(
-                itemCount: 1 + OfficialComicSite.values.length + sources.length,
-                separatorBuilder: (_, _) => const Divider(height: 1),
-                itemBuilder: (_, index) {
-                  if (index == 0) {
-                    return ListTile(
-                      leading: const SizedBox(
-                        width: 52,
-                        child: Icon(CupertinoIcons.star),
-                      ),
-                      title: Text(tr('在线收藏')),
-                      trailing: const Icon(
-                        CupertinoIcons.chevron_right,
-                        size: 15,
-                      ),
-                      contentPadding: const EdgeInsets.symmetric(horizontal: 4),
-                      onTap: _busy
-                          ? null
-                          : () => Navigator.push(
-                              context,
-                              webComicEntryRoute<void>((_) => _favorites()),
-                            ),
-                    );
-                  }
-                  final i = index - 1;
-                  if (i < OfficialComicSite.values.length) {
-                    final site = OfficialComicSite.values[i];
-                    final last = widget.store
-                        .recent(site.sourceKey)
-                        .firstOrNull;
+              child: LayoutBuilder(
+                builder: (context, bounds) {
+                  final count =
+                      OfficialComicSite.values.length + sources.length;
+                  const gap = CNSpace.sm;
+                  final columns = ((bounds.maxWidth + gap) / 324).floor().clamp(
+                    1,
+                    3,
+                  );
+                  final width =
+                      (bounds.maxWidth - (columns - 1) * gap) / columns;
+                  Widget tile(int i) {
+                    if (i < OfficialComicSite.values.length) {
+                      final site = OfficialComicSite.values[i];
+                      final last = widget.store
+                          .recent(site.sourceKey)
+                          .firstOrNull;
+                      return _sourceTile(
+                        title: site.title,
+                        subtitle: site.homeHost,
+                        open: () => _openSite(site, start: site.home),
+                        action:
+                            last == null ||
+                                recent.any((e) => e.source == site.sourceKey)
+                            ? null
+                            : IconButton(
+                                tooltip: tr('继续阅读'),
+                                icon: const Icon(CupertinoIcons.book, size: 18),
+                                onPressed: _busy ? null : () => _openSite(site),
+                              ),
+                      );
+                    }
+                    final id = sources[i - OfficialComicSite.values.length];
+                    final source = installed[id];
+                    final preset = BuiltInWebSource.forId(id);
+                    final title = source?['name'] as String? ?? preset!.title;
                     return _sourceTile(
-                      title: site.title,
-                      subtitle: last == null
-                          ? tr('选章后在漫笺阅读')
-                          : trf('{title} · {chapter} · 第 {page} 页', {
-                              'title': last['title'],
-                              'chapter': last['chapter'],
-                              'page': last['page'] + 1,
-                            }),
-                      open: () => _openSite(site, start: site.home),
-                      action: last == null
+                      icon: source == null
+                          ? CupertinoIcons.book
+                          : CupertinoIcons.doc_text,
+                      title: title,
+                      subtitle: source == null
+                          ? preset!.description
+                          : preset == null
+                          ? trf('版本 {version}', {'version': source['version']})
+                          : trf('已保存「{source}」的本地脚本', {'source': preset.title}),
+                      open: () =>
+                          _open(id, title: title, installed: source != null),
+                      action: source == null
                           ? null
                           : IconButton(
-                              tooltip: tr('继续阅读'),
-                              icon: const Icon(CupertinoIcons.book, size: 18),
-                              onPressed: _busy ? null : () => _openSite(site),
+                              tooltip: preset == null
+                                  ? tr('移除书源')
+                                  : tr('移除本地脚本'),
+                              icon: const Icon(
+                                CupertinoIcons.minus_circle,
+                                size: 18,
+                              ),
+                              onPressed: _busy
+                                  ? null
+                                  : () => _remove(
+                                      id,
+                                      title,
+                                      builtIn: preset != null,
+                                    ),
                             ),
                     );
                   }
-                  final id = sources[i - OfficialComicSite.values.length];
-                  final source = installed[id];
-                  final preset = BuiltInWebSource.forId(id);
-                  final title = source?['name'] as String? ?? preset!.title;
-                  return _sourceTile(
-                    title: title,
-                    subtitle: source == null
-                        ? preset!.description
-                        : preset == null
-                        ? trf('版本 {version}', {'version': source['version']})
-                        : trf('已保存「{source}」的本地脚本', {'source': preset.title}),
-                    open: () =>
-                        _open(id, title: title, installed: source != null),
-                    action: source == null
-                        ? null
-                        : IconButton(
-                            tooltip: preset == null ? tr('移除书源') : tr('移除本地脚本'),
-                            icon: const Icon(
-                              CupertinoIcons.minus_circle,
-                              size: 18,
-                            ),
-                            onPressed: _busy
-                                ? null
-                                : () => _remove(
-                                    id,
-                                    title,
-                                    builtIn: preset != null,
+
+                  final theme = Theme.of(context).textTheme;
+                  return ListView.builder(
+                    itemCount: 1 + (count + columns - 1) ~/ columns,
+                    itemBuilder: (context, index) {
+                      if (index == 0) {
+                        return Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Row(
+                              children: [
+                                Expanded(
+                                  child: Text(
+                                    recent.isEmpty ? tr('漫画书源') : tr('继续阅读'),
+                                    style: theme.titleLarge,
                                   ),
-                          ),
+                                ),
+                                TextButton.icon(
+                                  onPressed: _busy ? null : _showFavorites,
+                                  icon: const Icon(
+                                    CupertinoIcons.star,
+                                    size: 16,
+                                  ),
+                                  label: Text(tr('在线收藏')),
+                                ),
+                              ],
+                            ),
+                            if (recent.isNotEmpty) ...[
+                              Wrap(
+                                spacing: gap,
+                                children: [
+                                  for (final entry in recent)
+                                    SizedBox(
+                                      width: width,
+                                      child: WebComicMediaRow(
+                                        title: entry.title,
+                                        subtitle: [
+                                          names[entry.source]!,
+                                          if (entry.chapter.isNotEmpty)
+                                            entry.chapter,
+                                        ].join(' · '),
+                                        progress: trf('第 {page} 页', {
+                                          'page': entry.page + 1,
+                                        }),
+                                        leading: Icon(
+                                          CupertinoIcons.bookmark_fill,
+                                          size: 18,
+                                          color: CNPalette.of(context).accent,
+                                        ),
+                                        trailing: const Icon(
+                                          CupertinoIcons.play_fill,
+                                          size: 16,
+                                        ),
+                                        onTap: _busy
+                                            ? null
+                                            : () => _resume(context, entry),
+                                      ),
+                                    ),
+                                ],
+                              ),
+                              const SizedBox(height: CNSpace.md),
+                              Text(tr('漫画书源'), style: theme.titleLarge),
+                            ],
+                            const SizedBox(height: CNSpace.sm),
+                          ],
+                        );
+                      }
+                      return Padding(
+                        padding: const EdgeInsets.only(bottom: gap),
+                        child: Row(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          spacing: gap,
+                          children: [
+                            for (
+                              var i = (index - 1) * columns;
+                              i < index * columns && i < count;
+                              i++
+                            )
+                              SizedBox(width: width, child: tile(i)),
+                          ],
+                        ),
+                      );
+                    },
                   );
                 },
               ),

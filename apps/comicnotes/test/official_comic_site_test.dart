@@ -2,6 +2,37 @@ import 'package:comicnotes/features/web_comics/official_comic_site.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 void main() {
+  test('only Baozi short work links can acquire a directory suffix', () {
+    const site = OfficialComicSite.baozi;
+    final short = site.work('book');
+    final full = site.work('book_q3py2w');
+    expect(site.matchesWork(short, full), isTrue);
+    expect(site.matchesWork(full, full), isTrue);
+    expect(site.matchesWork(full, short), isFalse);
+    for (final other in [
+      site.work('book2_q3py2w'),
+      site.work('book_bad'),
+      site.work('book_q3py2w_more'),
+      full.replace(host: 'example.org'),
+      site.home.resolve('/comic/chapter/book/0_1.html'),
+    ]) {
+      expect(site.matchesWork(short, other), isFalse);
+    }
+    expect(site.matchesWork(full, site.work('book_q3py2w_abc123')), isFalse);
+    const copy = OfficialComicSite.copyMangaCn;
+    expect(
+      copy.matchesWork(copy.work('book'), copy.work('book_abc123')),
+      isFalse,
+    );
+    expect(
+      site.matchesChapter(
+        site.home.resolve('/comic/chapter/book/0_1.html'),
+        site.home.resolve('/comic/chapter/book_q3py2w/0_1.html'),
+      ),
+      isFalse,
+    );
+  });
+
   test(
     'old history reconstructs the specific chapter without mixing works',
     () {
@@ -21,6 +52,51 @@ void main() {
       );
     },
   );
+  test(
+    'chapter navigation accepts mirrors but cannot drift to another work or HTML part',
+    () {
+      const site = OfficialComicSite.baozi;
+      final entry = site.home.resolve(
+        '/user/page_direct?comic_id=work&section_slot=0&chapter_slot=12',
+      );
+      final first = site.home.resolve('/comic/chapter/work/0_12.html');
+      final mirror = first.replace(host: 'www.twmanga.com', fragment: 'p=4');
+      final second = site.home.resolve('/comic/chapter/work/0_12_2.html');
+      expect(site.matchesChapter(entry, mirror), isTrue);
+      expect(site.matchesChapter(first, mirror), isTrue);
+      expect(site.matchesChapter(entry, second), isFalse);
+      expect(site.matchesChapter(second, first), isFalse);
+      expect(site.matchesChapter(first, entry), isFalse);
+      expect(
+        site.matchesChapter(first, first.replace(host: 'example.com')),
+        isFalse,
+      );
+      expect(
+        site.matchesChapter(
+          first,
+          site.home.resolve('/comic/chapter/other/0_12.html'),
+        ),
+        isFalse,
+      );
+      const copy = OfficialComicSite.copyManga;
+      final requested = copy.home.resolve('/comic/work/chapter/id/');
+      expect(
+        copy.matchesChapter(
+          requested,
+          copy.home.resolve('/comic/work/chapter/id'),
+        ),
+        isTrue,
+      );
+      expect(
+        copy.matchesChapter(
+          requested,
+          copy.home.resolve('/comic/work/chapter/other'),
+        ),
+        isFalse,
+      );
+    },
+  );
+
   test('Japanese labels are matched as source categories', () {
     for (final label in ['推薦日漫', '日本漫畫', '地区： 日本']) {
       expect(OfficialComicSite.isJapaneseCategory(label), isTrue);

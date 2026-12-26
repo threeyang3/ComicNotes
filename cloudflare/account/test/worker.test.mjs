@@ -49,13 +49,15 @@ async function setup(t, codes, bindings = {}) {
   t.after(() => mf.dispose());
   t.after(() => assert.equal(outbox.length, 0, 'unexpected mail'));
   await mf.ready;
-  const request = async (path, status, body, token, platform) => {
+  const request = async (path, status, body, token, platform, library, prefix) => {
     const response = await mf.dispatchFetch('https://local.invalid/v1/' + path, {
       method: body ? 'POST' : 'GET',
       headers: {
         'Content-Type': 'application/json',
         ...(token ? { Authorization: 'Bearer ' + token } : {}),
         ...(platform ? { 'X-Manjian-Platform': platform } : {}),
+        ...(library ? { 'X-Manjian-Library': library } : {}),
+        ...(prefix ? { 'X-Manjian-Library-Prefix': prefix } : {}),
       },
       body: body ? JSON.stringify(body) : undefined,
     });
@@ -305,6 +307,93 @@ test('library snapshots isolate users, reject stale writes and cascade on deleti
   assert.equal((await db.exec('SELECT part FROM library_parts')).length, 0);
   assert.equal((await db.exec('SELECT revision FROM library_snapshots')).length, 0);
   await request('library',401,undefined,first.token);
+});
+
+test('conditional library reads negotiate splices, old clients read a complete snapshot', async t => {
+  const a = invite(), b = invite();
+  const { request } = await setup(t, { [hash(a)]: Date.now()+60000, [hash(b)]: Date.now()+60000 });
+  const { token } = await request('register', 201, { ...identity, invite: a });
+  const other = await request('register', 201, { ...identity, username: 'reader_2', invite: b });
+  const read = (version, status = 200, auth = token) =>
+    request('library', status, undefined, auth, undefined, version);
+  const patch = 'splice-v1';
+  await read(patch, 401, null);
+  assert.deepEqual(await read(patch), { revision: 0, payload: '', patch });
+  const { gzipSync, gunzipSync } = await import('node:zlib');
+  const before = gzipSync('{"version":2,"notes":[]}').toString('base64');
+  const after = gzipSync('{"version":2,"notes":["hello"]}').toString('base64');
+  await request('library', 200, { revision: 0, payload: before }, token);
+  assert.deepEqual(await read('splice-v1/1'), { revision: 1, payload: null, patch });
+  assert.deepEqual(await read('splice-v1/1', 200, other.token), { revision: 0, payload: '', patch });
+  assert.deepEqual(await read('splice-v1/0'), { revision: 1, payload: before, patch });
+  const edit = { revision: 1, patch, start: 10, end: before.length,
+    replacement: after.slice(10), digest: hash(after) };
+  await request('library', 401, edit);
+  assert.deepEqual(await request('library', 409, edit, other.token), { error: 'libraryConflict' });
+  assert.deepEqual(await request('library', 200, edit, token), { revision: 2 });
+  assert.deepEqual(await request('library', 409, edit, token), { error: 'libraryConflict' });
+  const legacy = await request('library', 200, undefined, token);
+  assert.deepEqual(legacy, { revision: 2, payload: after });
+  assert.deepEqual(JSON.parse(gunzipSync(Buffer.from(legacy.payload, 'base64'))), { version: 2, notes: ['hello'] });
+  assert.deepEqual(await read('splice-v1/1'), { ...legacy, patch });
+  assert.deepEqual(await read('splice-v1/2'), { revision: 2, payload: null, patch });
+  await request('library', 200, { revision: 2, payload: before }, token);
+  assert.deepEqual(await read('splice-v1/2'), { revision: 3, payload: before, patch });
+});
+
+test('a failed part write rolls back both the splice and the revision', async t => {
+  const code = invite();
+  const { request, db } = await setup(t, { [hash(code)]: Date.now()+60000 });
+  const { token } = await request('register', 201, { ...identity, invite: code });
+  const payload = 'H4sI' + 'A'.repeat(1048576);
+  await request('library', 200, { revision: 0, payload }, token);
+  const modified = payload.slice(0, -6) + 'BBBBBB';
+  const edit = { revision: 1, patch: 'splice-v1', start: payload.length - 6,
+    end: payload.length, replacement: 'BBBBBB', digest: hash(modified) };
+  await db.exec(`CREATE TRIGGER reject_part BEFORE UPDATE ON library_parts
+    BEGIN SELECT RAISE(ABORT, 'simulated write failure'); END`);
+  assert.deepEqual(await request('library', 503, edit, token), { error: 'unavailable' });
+  await db.exec('DROP TRIGGER reject_part');
+  const legacy = await request('library', 200, undefined, token);
+  assert.equal(legacy.revision, 1);
+  assert.equal(hash(legacy.payload), hash(payload));
+  assert.deepEqual(await request('library', 200, edit, token), { revision: 2 });
+  assert.equal(hash((await request('library', 200, undefined, token)).payload), hash(modified));
+});
+
+test('devices with the same compressed catalog exchange just the updated tail', async t => {
+  const code = invite();
+  const { request } = await setup(t, { [hash(code)]: Date.now()+60000 });
+  const { token } = await request('register', 201, { ...identity, invite: code });
+  const second = await request('login', 200, identity);
+  const { gzipSync, gunzipSync } = await import('node:zlib');
+  const books = Array.from({ length: 200 }, (_, i) => hash(String(i)));
+  const catalog = gzipSync('{"books":' + JSON.stringify(books));
+  const encode = note => Buffer.concat([catalog, gzipSync(',"notes":["' + note + '"]}')]).toString('base64');
+  const before = encode('first'), after = encode('second');
+  const prefixLength = Math.floor(catalog.length / 3) * 4;
+  const prefix = before.slice(0, prefixLength);
+  const proof = prefixLength + '/' + hash(prefix);
+  const read = (revision, claim) => request('library', 200, undefined, second.token,
+    undefined, 'splice-v1/' + revision, claim);
+  await request('library', 200, { revision: 0, payload: before }, token);
+  assert.deepEqual(await read(1, proof), { revision: 1, patch: 'splice-v1', payload: null });
+  await request('library', 200, { revision: 1, patch: 'splice-v1', start: prefixLength,
+    end: before.length, replacement: after.slice(prefixLength), digest: hash(after) }, token);
+  const reply = await read(1, proof);
+  assert.deepEqual(reply, { revision: 2, patch: 'splice-v1', prefixLength,
+    suffix: after.slice(prefixLength), digest: hash(after) });
+  assert.ok(JSON.stringify(reply).length < after.length / 10);
+  assert.deepEqual(JSON.parse(gunzipSync(Buffer.from(prefix + reply.suffix, 'base64'))),
+    { books, notes: ['second'] });
+  const full = { revision: 2, patch: 'splice-v1', payload: after };
+  assert.deepEqual(await read(1), full);
+  assert.deepEqual(await read(1, prefixLength + '/' + hash('different')), full);
+  assert.deepEqual(await read(1, '4/' + hash('H4sI')), full);
+  assert.deepEqual(await read(1, '4194304/' + hash(prefix)), full);
+  assert.deepEqual(await read(3, proof), full);
+  assert.deepEqual(await request('library', 200, undefined, second.token),
+    { revision: 2, payload: after });
 });
 
 test('web shelf is an empty shell, Atom still requires a session', async t => {

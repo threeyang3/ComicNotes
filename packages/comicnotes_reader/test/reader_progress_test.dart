@@ -1,4 +1,3 @@
-import 'dart:convert';
 import 'dart:typed_data';
 
 import 'package:comicnotes_core/comicnotes_core.dart';
@@ -7,8 +6,55 @@ import 'package:comicnotes_reader/comicnotes_reader.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart' show LogicalKeyboardKey;
 import 'package:flutter_test/flutter_test.dart';
+import 'package:image/image.dart' as img;
+
+import 'reader_fixture_images.dart';
 
 void main() {
+  setUp(
+    () => prepareReaderFixtureImages(
+      [_Document._png],
+      const Size(1100, 800),
+      continuous: true,
+    ),
+  );
+
+  testWidgets('one painted page cannot commit a spread with a corrupt image', (
+    tester,
+  ) async {
+    _viewport(tester);
+    final progress = <(int, bool)>[];
+    final frames = <int>[];
+    await tester.pumpWidget(
+      MaterialApp(
+        home: ComicReaderScreen(
+          document: _CorruptLastImage(),
+          preferences: const ReaderPreferences(
+            doublePage: true,
+            turnEffect: 'none',
+          ),
+          onPageFrameReady: (event) => frames.add(event.page),
+          onProgressChanged: (page, completed) =>
+              progress.add((page, completed)),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    await tester.tap(find.byTooltip('下一页'));
+    await tester.pumpAndSettle();
+    final error = find.text('无法读取此页，图片或漫画文件可能已损坏。');
+    for (var n = 0; n < 100 && error.evaluate().isEmpty; n++) {
+      await tester.runAsync(
+        () => Future<void>.delayed(const Duration(milliseconds: 10)),
+      );
+      await tester.pump();
+    }
+    expect(error, findsOneWidget);
+    expect(frames, [0, 1]);
+    expect(progress, [(0, false)]);
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
+
   testWidgets('custom reader keys replace defaults, with disable per action', (
     tester,
   ) async {
@@ -293,9 +339,7 @@ void _viewport(WidgetTester tester) {
 }
 
 class _Document implements ComicDocument {
-  static final _png = base64Decode(
-    'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVQIHWP4z8DwHwAFgAI/ScLbtAAAAABJRU5ErkJggg==',
-  );
+  static final _png = img.encodePng(img.Image(width: 2, height: 4));
 
   @override
   final pages = List.generate(
@@ -343,4 +387,10 @@ class _Document implements ComicDocument {
 
   @override
   void close() {}
+}
+
+class _CorruptLastImage extends _Document {
+  @override
+  Future<Uint8List> readPage(int index) async =>
+      index == pageCount - 1 ? Uint8List.fromList([1, 2, 3]) : _Document._png;
 }

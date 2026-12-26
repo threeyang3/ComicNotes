@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:convert';
-import 'dart:io' show IOException;
+import 'dart:io' show HttpException, HttpHeaders, IOException, SocketException;
+import 'dart:isolate';
 import 'dart:typed_data';
 
 import 'package:comicnotes_catalogs/comicnotes_catalogs.dart';
@@ -22,25 +23,43 @@ typedef WebPageOrigin = ({
 });
 
 class WebComicDocument extends ComicDocument
-    implements CancellableComicPageReads, ComicPresentation {
+    implements CancellableComicPageReads, ComicPresentation, ComicReadShutdown {
   WebComicDocument(
+    WebSourceSession session,
+    String comic,
+    String? episode,
+    List<String> images, {
+    bool rightToLeft = false,
+    PersistentRangeCache? pageCache,
+  }) : this._source(
+         session,
+         comic,
+         episode,
+         images,
+         _pageVersion(images),
+         rightToLeft,
+         pageCache,
+       );
+
+  WebComicDocument._source(
     WebSourceSession session,
     this.comic,
     this.episode,
-    this.images, {
-    this.rightToLeft = false,
+    this.images,
+    this.fingerprint,
+    this.rightToLeft,
     this.pageCache,
-  }) : source = session.metadata['key'],
-       chapterUrl = null,
-       _parts = null,
-       pagination = null,
-       _pageCount = images.length,
-       _resolve = null,
-       session = session,
-       id = DocumentId(
-         'web-${_digest([session.metadata['key'], comic, episode])}',
-       ),
-       fingerprint = _pageVersion(images);
+  ) : _websiteHttp = null,
+      source = session.metadata['key'],
+      chapterUrl = null,
+      _parts = null,
+      pagination = null,
+      _pageCount = images.length,
+      _resolve = null,
+      session = session,
+      id = DocumentId(
+        'web-${_digest([session.metadata['key'], comic, episode])}',
+      );
 
   static Future<WebComicDocument> openSourceChapter(
     WebSourceSession session,
@@ -51,16 +70,33 @@ class WebComicDocument extends ComicDocument
     PersistentRangeCache? pageCache,
   }) async {
     token?.throwIfCancelled();
-    final pending = session.call('chapter', [comic, episode]);
-    final images = (await (token?.wait(pending) ?? pending)) as List;
+    final List<String> urls;
+    if (session is CancellableWebChapterSession) {
+      urls = await session.chapterPages(comic, episode, cancellation: token);
+    } else {
+      final pending = session.call('chapter', [comic, episode]);
+      final images = (await (token?.wait(pending) ?? pending)) as List;
+      urls = images.cast<String>();
+    }
     token?.throwIfCancelled();
-    return WebComicDocument(
+    // Large source manifests can contain up to 20,000 signed addresses.
+    // Only the URL list is sent to the worker, never a session or its client.
+    final String version;
+    if (urls.length >= 512) {
+      final building = _backgroundPageVersion(urls);
+      version = await (token?.wait(building) ?? building);
+      token?.throwIfCancelled();
+    } else {
+      version = _pageVersion(urls);
+    }
+    return WebComicDocument._source(
       session,
       comic,
       episode,
-      images.cast<String>(),
-      rightToLeft: rightToLeft,
-      pageCache: pageCache,
+      urls,
+      version,
+      rightToLeft,
+      pageCache,
     );
   }
 
@@ -70,13 +106,15 @@ class WebComicDocument extends ComicDocument
     this.episode,
     this.images, {
     this.pagination,
+    WebComicHttp? chapterHttp,
     this.chapterUrl,
     List<WebPageOrigin>? parts,
     this.rightToLeft = false,
     this.pageCache,
     int? publishedCount,
     Future<String> Function(int, CancellationToken?)? resolve,
-  }) : _parts = parts,
+  }) : _websiteHttp = chapterHttp,
+       _parts = parts,
        session = null,
        _resolve = resolve,
        _pageCount = publishedCount ?? images.length,
@@ -150,6 +188,7 @@ class WebComicDocument extends ComicDocument
         ...images,
         for (final group in after) ...group.images,
       ],
+      chapterHttp: _websiteHttp,
       parts: [
         for (final group in before.reversed) group.origin,
         ...pageOrigins,
@@ -164,6 +203,12 @@ class WebComicDocument extends ComicDocument
   @override
   int get pageCount => _pageCount;
   final Future<String> Function(int, CancellationToken?)? _resolve;
+  static Future<String> _backgroundPageVersion(List<String> images) =>
+      Isolate.run(
+        () => _pageVersion(images),
+        debugName: 'Web chapter page IDs',
+      );
+
   // CDNs can change host or rotate a signed URL between visits. Prefer the
   // ordered image filenames when they uniquely identify all pages in this chapter.
   static String _pageVersion(List<String> images) {
@@ -188,7 +233,19 @@ class WebComicDocument extends ComicDocument
   final String? episode;
   final List<String> images;
   final PersistentRangeCache? pageCache;
-  final _http = WebComicHttp();
+  // The reader route may outlive several documents and lazy browser views.
+  // A document only owns the fallback client it created itself.
+  final WebComicHttp? _websiteHttp;
+  WebComicHttp? _ownHttp;
+  WebComicHttp get _http {
+    final owner = session;
+    if (owner is WebChapterImageSession) return owner.chapterHttp;
+    return _websiteHttp ??
+        (_ownHttp ??= owner == null
+            ? WebComicHttp.websiteImages()
+            : WebComicHttp(imageOnly: true));
+  }
+
   // Reuse originals still held by the reader when downloading the open
   // chapter. Weak entries do not extend the lifetime of a page's bytes.
   final _recentPages = <int, WeakReference<Uint8List>>{};
@@ -198,21 +255,22 @@ class WebComicDocument extends ComicDocument
   final DocumentId id;
   @override
   final String fingerprint;
+  // Opening at a saved position only needs that page, not a chapter's
+  // worth of locators. Keep IDs stable for full-document exports too.
+  late final _slots = List<ComicPage?>.filled(_pageCount, null);
   @override
-  late final pages = List.generate(
-    _pageCount,
-    (i) => ComicPage(
-      id: PageId('${id.value}-$fingerprint-$i'),
-      index: i,
-      size: 0,
-      locator: SourcePageLocator.remote(
-        resourceId: id.value,
-        contentVersion: fingerprint,
-        pageIndex: i,
-      ),
+  ComicPage pageAt(int index) => _slots[index] ??= ComicPage(
+    id: PageId('${id.value}-$fingerprint-$index'),
+    index: index,
+    size: 0,
+    locator: SourcePageLocator.remote(
+      resourceId: id.value,
+      contentVersion: fingerprint,
+      pageIndex: index,
     ),
-    growable: false,
   );
+  @override
+  late final pages = List.generate(_pageCount, pageAt, growable: false);
   @override
   late final documentPages = [
     for (final p in pages)
@@ -267,26 +325,181 @@ class WebComicDocument extends ComicDocument
     }
     // Keep image variants separate even if their filenames (used for reading
     // progress) match. Refresh mutable, unversioned CDN addresses daily.
-    final disk = await pageCache?.open(
-      identity: id.value,
-      revision: _digest([
-        url,
-        headers,
-        DateTime.now().millisecondsSinceEpoch ~/ Duration.millisecondsPerDay,
-      ]),
-      blockSize: 16 * 1024 * 1024,
-      length: null,
-    );
+    final cache = pageCache;
+    final bytes = cache == null
+        ? await _downloadImage(url, headers, token)
+        : await _cachedImage(cache, index, url, headers, token);
+    token.throwIfCancelled();
+    return _rememberPage(index, bytes);
+  }
+
+  // The first open can scan the entire cache. Give local pixels a head start
+  // but don't let maintenance or a stalled disk block the current page.
+  Future<Uint8List> _cachedImage(
+    PersistentRangeCache cache,
+    int index,
+    String url,
+    Map headers,
+    CancellationToken token,
+  ) async {
+    PersistentRangeCacheSession? disk;
+    var finished = false;
+    Future<Uint8List?> lookup() async {
+      try {
+        final handle = await cache.open(
+          identity: id.value,
+          revision: _digest([
+            url,
+            headers,
+            DateTime.now().millisecondsSinceEpoch ~/
+                Duration.millisecondsPerDay,
+          ]),
+          blockSize: 16 * 1024 * 1024,
+          length: null,
+        );
+        if (finished) {
+          await handle.close();
+          return null;
+        }
+        disk = handle;
+        return await handle.read(index);
+      } on IOException {
+        return null;
+      } on StateError {
+        // Cache cleanup may have closed the lease while we were opening it.
+        return null;
+      }
+    }
+
+    final probe = lookup();
+    // A website already had the navigation interval to scan its cache. If
+    // acquiring the lease is still blocked, race the first read sooner.
+    const grace = Duration(milliseconds: 180);
+    const openingGrace = Duration(milliseconds: 48);
+    var slow = false;
     try {
+      Uint8List? miss() {
+        slow = true;
+        return null;
+      }
+
+      final hit = await token.wait(
+        session != null
+            ? probe.timeout(grace, onTimeout: miss)
+            : probe.timeout(
+                openingGrace,
+                onTimeout: () => disk == null
+                    ? miss()
+                    : probe.timeout(grace - openingGrace, onTimeout: miss),
+              ),
+      );
       token.throwIfCancelled();
-      final hit = await disk?.read(index);
-      token.throwIfCancelled();
-      final bytes = hit ?? await _downloadImage(url, headers, token);
-      token.throwIfCancelled();
-      if (hit == null) disk?.write(index, bytes);
-      return _rememberPage(index, bytes);
+      if (hit != null) return hit;
+      if (!slow) {
+        final bytes = await _downloadImage(url, headers, token);
+        token.throwIfCancelled();
+        disk?.write(index, bytes);
+        return bytes;
+      }
+
+      // An indexed hit can still win after the request has started. Stop
+      // the losing HTTP request without cancelling unrelated page consumers.
+      final request = CancellationController();
+      final cancel = token.onCancel(request.cancel);
+      try {
+        final remote = _downloadImage(url, headers, request.token);
+        final result = await token.wait(
+          Future.any<Uint8List>([
+            remote,
+            request.token
+                .wait(probe)
+                .then<Uint8List>((value) async => value ?? await remote),
+          ]),
+        );
+        token.throwIfCancelled();
+        if (disk case final session? when session.missBlocks > 0) {
+          session.write(index, result);
+        }
+        return result;
+      } on ComicPageUnavailable {
+        // A temporary loss of connectivity should still allow a slow hit.
+        final cached = await token.wait(
+          probe.timeout(const Duration(seconds: 2), onTimeout: () => null),
+        );
+        if (cached != null) return cached;
+        rethrow;
+      } finally {
+        cancel();
+        request.cancel();
+      }
     } finally {
-      if (disk != null) unawaited(disk.close());
+      finished = true;
+      if (disk case final session?) unawaited(session.close());
+    }
+  }
+
+  // Retry only the original GET, inside the shared page read. Never replay
+  // chapter discovery, a script invocation, or an entire offline download.
+  Future<WebComicResponse> _readOriginal(
+    String url,
+    Map headers,
+    CancellationToken token,
+  ) async {
+    final clock = Stopwatch()..start();
+    Future<WebComicResponse> attempt(
+      CancellationToken cancellation, {
+      required bool first,
+    }) => _http.read(
+      url,
+      firstImageAttempt: first,
+      headers: headers,
+      limit: 16 * 1024 * 1024,
+      cancellation: cancellation,
+    );
+
+    try {
+      final response = await attempt(token, first: true);
+      if (!const {408, 500, 502, 503, 504}.contains(response.status) ||
+          response.headers.containsKey(HttpHeaders.retryAfterHeader)) {
+        return response;
+      }
+    } on SocketException catch (error) {
+      // EPERM, EACCES or WSAEACCES indicate a local permission failure.
+      if (const {1, 13, 10013}.contains(error.osError?.errorCode)) rethrow;
+    } on HttpException {
+      // A connection can close between headers and the last image chunk.
+    } on TimeoutException {
+      // A stalled request may still have time left in the page budget.
+    }
+
+    token.throwIfCancelled();
+    const delay = Duration(milliseconds: 220);
+    if (clock.elapsed + delay >= WebComicHttp.requestTimeout) {
+      throw TimeoutException(tr('网站响应超时。'));
+    }
+    // Give new foreground requests and a delayed disk hit the first chance.
+    final ready = Completer<void>();
+    final timer = Timer(delay, ready.complete);
+    try {
+      await token.wait(ready.future);
+    } finally {
+      timer.cancel();
+    }
+    token.throwIfCancelled();
+    final remaining = WebComicHttp.requestTimeout - clock.elapsed;
+    if (remaining <= Duration.zero) throw TimeoutException(tr('网站响应超时。'));
+    final retry = CancellationController();
+    final unsubscribe = token.onCancel(retry.cancel);
+    try {
+      return await attempt(retry.token, first: false).timeout(
+        remaining,
+        onTimeout: () {
+          retry.cancel();
+          throw TimeoutException(tr('网站响应超时。'));
+        },
+      );
+    } finally {
+      unsubscribe();
     }
   }
 
@@ -295,14 +508,9 @@ class WebComicDocument extends ComicDocument
     Map headers,
     CancellationToken token,
   ) async {
-    final ({Uint8List bytes, int status, Map<String, String> headers}) result;
+    final WebComicResponse result;
     try {
-      result = await _http.read(
-        url,
-        headers: headers,
-        limit: 16 * 1024 * 1024,
-        cancellation: token,
-      );
+      result = await _readOriginal(url, headers, token);
     } on TimeoutException {
       throw ComicPageUnavailable(tr('网站图片加载超时，请重试。'));
     } on IOException {
@@ -346,7 +554,7 @@ class WebComicDocument extends ComicDocument
   }
 
   @override
-  void close() {
+  void stopPendingReads() {
     if (_closed) return;
     _closed = true;
     for (final read in _pending.values) {
@@ -354,6 +562,11 @@ class WebComicDocument extends ComicDocument
     }
     _pending.clear();
     _recentPages.clear();
-    _http.close();
+  }
+
+  @override
+  void close() {
+    stopPendingReads();
+    _ownHttp?.close();
   }
 }

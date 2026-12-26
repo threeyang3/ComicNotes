@@ -18,6 +18,7 @@ import '../automation/agent_credential_store.dart';
 import '../library/series_background_selection.dart';
 import '../reader/epub_reader_state.dart';
 import '../privacy/private_library_store.dart';
+import '../web_comics/web_comic_store.dart' show WebComicBackup;
 
 /// Snapshots for the same library directory.
 /// Credentials and disposable caches stay local.
@@ -36,6 +37,8 @@ class LibraryBackup {
   static const _format = 'manjian-library-backup';
   static const _version = 3;
   static const _privacyVersion = 4;
+  static const _webVersion = 5;
+  static const _privateWebVersion = 6;
   static const _databaseFile = 'comicnotes.sqlite';
   static const _syncSettings = 'nutstore-sync.json';
   static const _agentFlag = 'agent-enabled';
@@ -67,6 +70,18 @@ class LibraryBackup {
     'metadata-covers',
   ];
   static const _v3Folders = [..._v2Folders, _backgrounds];
+
+  static int _manifestVersion({required bool privacy, required bool web}) => web
+      ? (privacy ? _privateWebVersion : _webVersion)
+      : (privacy ? _privacyVersion : _version);
+
+  static String get onlineBackupSummary =>
+      tr('在线漫画只保存可识别的历史、收藏和下载关联。链接、缓存、脚本和书源设置不备份，自定义书源需重新导入。');
+
+  static String onlineRestoreSummary(Map<String, dynamic> manifest) =>
+      (manifest['files'] as Map).containsKey(WebComicBackup.fileName)
+      ? onlineBackupSummary
+      : tr('此备份没有在线漫画记录。当前记录将留在资料库同级的 Manjian-before-restore- 开头的恢复前副本中。');
 
   static File _privacyFile(String root) =>
       File(p.join(root, PrivateLibraryStore.fileName));
@@ -143,6 +158,18 @@ class LibraryBackup {
       await _copySeriesBackgrounds(stage.path);
       await _copyAutomationSettings(stage.path);
       await _copyReferencedMetadataCovers(targetPath, stage.path);
+      final webPath = p.join(dataDirectory, WebComicBackup.fileName);
+      final webType = await FileSystemEntity.type(webPath, followLinks: false);
+      final includeWeb = webType != FileSystemEntityType.notFound;
+      if (includeWeb) {
+        if (webType != FileSystemEntityType.file) {
+          throw StateError(tr('备份不支持链接或缺失文件'));
+        }
+        final targetWeb = p.join(stage.path, WebComicBackup.fileName);
+        await Isolate.run(
+          () => WebComicBackup.snapshot(webPath, targetWeb, restoring: false),
+        );
+      }
       _requireProtectedAccess();
       final includePrivacy = await _privacyFile(dataDirectory).exists();
       if (includePrivacy) {
@@ -156,11 +183,12 @@ class LibraryBackup {
         _v3Folders,
         includeSettings: true,
         includePrivacy: includePrivacy,
+        includeWeb: includeWeb,
       );
       await File(p.join(stage.path, 'backup.json')).writeAsString(
         jsonEncode({
           'format': _format,
-          'version': includePrivacy ? _privacyVersion : _version,
+          'version': _manifestVersion(privacy: includePrivacy, web: includeWeb),
           'dataDirectory': p.normalize(p.absolute(dataDirectory)),
           'createdAt': DateTime.now().toUtc().toIso8601String(),
           'files': hashes,
@@ -358,22 +386,7 @@ class LibraryBackup {
     if (json is! Map<String, dynamic> || json['format'] != _format) {
       throw FormatException(tr('无效的资料库备份格式'));
     }
-    final files = switch (json['version']) {
-      int v when v == 1 => _readFiles(json['files'], _v1Folders),
-      int v when v == 2 => _readFiles(json['files'], _v2Folders),
-      int v when v == _version => _readFiles(
-        json['files'],
-        _v3Folders,
-        includeSettings: true,
-      ),
-      int v when v == _privacyVersion => _readFiles(
-        json['files'],
-        _v3Folders,
-        includeSettings: true,
-        includePrivacy: true,
-      ),
-      _ => throw FormatException(tr('不支持的资料库备份版本')),
-    };
+    final files = _versionedFiles(json);
     if (!_matchesDataDirectory(json['dataDirectory'])) {
       throw StateError(tr('仅支持恢复原应用资料目录生成的备份'));
     }
@@ -403,14 +416,38 @@ class LibraryBackup {
     return {...json, 'files': files};
   }
 
+  static Map<String, String> _versionedFiles(
+    Map<String, dynamic> manifest, {
+    bool request = false,
+  }) {
+    final version = manifest['version'];
+    if (version is! int || version < 1 || version > _privateWebVersion) {
+      throw FormatException(request ? tr('不支持的恢复请求版本') : tr('不支持的资料库备份版本'));
+    }
+    return _readFiles(
+      manifest['files'],
+      version == 1
+          ? _v1Folders
+          : version == 2
+          ? _v2Folders
+          : _v3Folders,
+      includeSettings: version >= _version,
+      includePrivacy:
+          version == _privacyVersion || version == _privateWebVersion,
+      includeWeb: version >= _webVersion,
+    );
+  }
+
   static Map<String, String> _readFiles(
     Object? value,
     List<String> folders, {
     bool includeSettings = false,
     bool includePrivacy = false,
+    bool includeWeb = false,
   }) {
     if (value is! Map<String, dynamic> ||
         !value.containsKey(_databaseFile) ||
+        (includeWeb && !value.containsKey(WebComicBackup.fileName)) ||
         (includePrivacy && !value.containsKey(PrivateLibraryStore.fileName))) {
       throw FormatException(tr('无效的备份文件清单'));
     }
@@ -424,6 +461,7 @@ class LibraryBackup {
           !(_files.contains(name) ||
               (includeSettings && _settings.contains(name)) ||
               (includePrivacy && name == PrivateLibraryStore.fileName) ||
+              (includeWeb && name == WebComicBackup.fileName) ||
               (parts.length > 1 &&
                   folders.contains(parts.first) &&
                   (parts.first != _backgrounds ||
@@ -482,6 +520,16 @@ class LibraryBackup {
       // Rotate only the restored writer incarnation, retaining every observed
       // clock and content. The original backup and current library stay intact.
       final stagedFiles = {...files};
+      if (files.containsKey(WebComicBackup.fileName)) {
+        final path = p.join(stage.path, WebComicBackup.fileName);
+        final rebuilt = File('$path.rebuilt');
+        await Isolate.run(
+          () => WebComicBackup.snapshot(path, rebuilt.path, restoring: true),
+        );
+        final web = await rebuilt.rename(path);
+        stagedFiles[WebComicBackup.fileName] =
+            (await sha256.bind(web.openRead()).first).toString();
+      }
       final stagedDatabase = File(p.join(stage.path, 'comicnotes.sqlite'));
       final db = sqlite3.open(stagedDatabase.path);
       try {
@@ -513,9 +561,10 @@ class LibraryBackup {
       await _verifyHashes(stage.path, stagedFiles);
       _requireProtectedAccess();
       final request = {
-        'version': stagedFiles.containsKey(PrivateLibraryStore.fileName)
-            ? _privacyVersion
-            : _version,
+        'version': _manifestVersion(
+          privacy: stagedFiles.containsKey(PrivateLibraryStore.fileName),
+          web: stagedFiles.containsKey(WebComicBackup.fileName),
+        ),
         'id': id,
         'dataDirectory': p.normalize(p.absolute(dataDirectory)),
         'files': stagedFiles,
@@ -652,23 +701,9 @@ class LibraryBackup {
         !_matchesDataDirectory(request['dataDirectory'])) {
       throw StateError(tr('无效恢复请求'));
     }
-    final files = switch (request['version']) {
-      null when !request.containsKey('version') => null,
-      int v when v == 1 => _readFiles(request['files'], _v1Folders),
-      int v when v == 2 => _readFiles(request['files'], _v2Folders),
-      int v when v == _version => _readFiles(
-        request['files'],
-        _v3Folders,
-        includeSettings: true,
-      ),
-      int v when v == _privacyVersion => _readFiles(
-        request['files'],
-        _v3Folders,
-        includeSettings: true,
-        includePrivacy: true,
-      ),
-      _ => throw FormatException(tr('不支持的恢复请求版本')),
-    };
+    final files = request.containsKey('version')
+        ? _versionedFiles(request, request: true)
+        : null;
     return (id: request['id'] as String, files: files);
   }
 

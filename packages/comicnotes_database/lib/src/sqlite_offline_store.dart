@@ -64,6 +64,7 @@ class SqliteOfflineStore implements OfflineStore {
     '''INSERT INTO offline_operations
     (id,document_id,source_replica_id,source_id,fingerprint,page_map,size,revision,phase,written,digest,owns_stage,owns_final,error,updated_at,location_id)
     VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT(id) DO UPDATE SET
+    fingerprint=excluded.fingerprint,page_map=excluded.page_map,
     phase=excluded.phase,written=excluded.written,digest=excluded.digest,size=excluded.size,revision=excluded.revision,
     owns_stage=excluded.owns_stage,owns_final=excluded.owns_final,error=excluded.error,updated_at=excluded.updated_at''',
     [
