@@ -9,7 +9,8 @@ import 'database_schema.dart';
 import 'package:comicnotes_l10n/comicnotes_l10n.dart';
 
 class SqliteAnnotationStore implements AnnotationStore {
-  SqliteAnnotationStore(Database database) : _database = database {
+  SqliteAnnotationStore(Database database, {this.isSeriesPublic})
+    : _database = database {
     migrateComicNotesDatabase(_database);
     // Early migrations retained tags_json without populating its query index.
     // Repair only missing relations, including partially indexed annotations.
@@ -24,6 +25,7 @@ class SqliteAnnotationStore implements AnnotationStore {
   }
 
   final Database _database;
+  final bool Function(SeriesId)? isSeriesPublic;
   void Function()? onChanged;
 
   Set<AnnotationId> permanentDeletions() => {
@@ -34,6 +36,51 @@ class SqliteAnnotationStore implements AnnotationStore {
     ))
       AnnotationId(row['annotation_id'] as String),
   };
+
+  /// Scope is captured before deleting the last copy of the note. Recheck
+  /// the current library scope as well, including the original source IDs.
+  Map<AnnotationId, String> accountDeletions({
+    required Set<String> documents,
+    required Set<String> publications,
+    required Set<String> series,
+  }) => {
+    for (final row in _database.select(
+      '''SELECT s.* FROM account_annotation_deletions s
+      JOIN annotation_deletions d ON d.annotation_id=s.annotation_id
+      WHERE s.document_id IS NOT NULL AND NOT EXISTS (
+        SELECT 1 FROM catalog_local_annotation_ids l WHERE l.annotation_id=s.annotation_id
+      )''',
+    ))
+      if (documents.contains(row['document_id']) &&
+          (row['publication_id'] == null ||
+              publications.contains(row['publication_id'])) &&
+          (row['series_id'] == null || series.contains(row['series_id'])))
+        AnnotationId(row['annotation_id'] as String):
+            row['document_id'] as String,
+  };
+
+  /// An ID-only account deletion is ambiguous. Keep its evidence locally,
+  /// outside both permanent deletions and folder sync, until a scoped
+  /// deletion or an explicit local decision supplies the missing evidence.
+  Set<AnnotationId> pendingAccountDeletions() => {
+    for (final row in _database.select(
+      'SELECT annotation_id FROM account_annotation_deletions WHERE document_id IS NULL',
+    ))
+      AnnotationId(row['annotation_id'] as String),
+  };
+
+  void deferAccountDeletions(Iterable<AnnotationId> ids) {
+    if (ids.isEmpty) return;
+    _database.execute(
+      '''INSERT OR IGNORE INTO account_annotation_deletions (annotation_id)
+      SELECT value FROM json_each(?) WHERE NOT EXISTS (
+        SELECT 1 FROM annotation_deletions d WHERE d.annotation_id=value
+      ) AND NOT EXISTS (
+        SELECT 1 FROM catalog_local_annotation_ids l WHERE l.annotation_id=value
+      )''',
+      [jsonEncode(ids.map((id) => id.value).toList())],
+    );
+  }
 
   Annotation? noteForSync(AnnotationId id) => readForSync(id)?.note;
 
@@ -87,7 +134,7 @@ class SqliteAnnotationStore implements AnnotationStore {
             as String?;
 
   bool saveSyncConflict(AnnotationId id, String variants) {
-    if (_isPermanentlyDeleted(id) || _isDeviceLocalNote(id)) return false;
+    if (isPermanentlyDeleted(id) || _isDeviceLocalNote(id)) return false;
     _database.execute(
       '''INSERT INTO annotation_sync_conflicts (annotation_id, variants) VALUES (?, ?)
       ON CONFLICT(annotation_id) DO UPDATE SET variants = excluded.variants
@@ -97,7 +144,9 @@ class SqliteAnnotationStore implements AnnotationStore {
     return true;
   }
 
-  bool _isPermanentlyDeleted(AnnotationId id) => _database.select(
+  /// Local restores must respect every deletion, including catalog-only notes
+  /// that are never exposed by the sync export.
+  bool isPermanentlyDeleted(AnnotationId id) => _database.select(
     'SELECT 1 FROM annotation_deletions WHERE annotation_id = ?',
     [id.value],
   ).isNotEmpty;
@@ -122,7 +171,7 @@ class SqliteAnnotationStore implements AnnotationStore {
       changed =
           jsonEncode(current?.toJson()) == jsonEncode(expected?.toJson()) &&
           conflictForSync(id) == expectedConflict &&
-          !_isPermanentlyDeleted(id);
+          !isPermanentlyDeleted(id);
       if (changed) {
         _save(state.note);
         _saveRevisions(state);
@@ -428,7 +477,7 @@ class SqliteAnnotationStore implements AnnotationStore {
   }
 
   void _save(Annotation annotation) {
-    if (_isPermanentlyDeleted(annotation.id)) {
+    if (isPermanentlyDeleted(annotation.id)) {
       throw StateError(tr('该笔记已永久删除'));
     }
     _database.execute(
@@ -517,12 +566,22 @@ class SqliteAnnotationStore implements AnnotationStore {
   int mergePermanentDeletions(
     Iterable<AnnotationId> ids, {
     bool allowCatalogNotes = false,
+    Map<AnnotationId, String> accountDocuments = const {},
   }) {
     var changed = 0;
     _database.execute('SAVEPOINT annotation_delete_batch');
     try {
       for (final id in ids) {
         if (!allowCatalogNotes && _isDeviceLocalNote(id)) continue;
+        final document = accountDocuments[id];
+        if (accountDocuments.isNotEmpty && document == null) continue;
+        if ((allowCatalogNotes || document != null) &&
+            !isPermanentlyDeleted(id)) {
+          // A local delete remains valid in private space. An account delete
+          // must still match the local scope *inside* this transaction.
+          final captured = _captureAccountDeletion(id, document);
+          if (document != null && !captured) continue;
+        }
         _database.execute(
           'INSERT OR IGNORE INTO annotation_deletions (annotation_id) VALUES (?)',
           [id.value],
@@ -546,6 +605,76 @@ class SqliteAnnotationStore implements AnnotationStore {
       _database.execute('RELEASE SAVEPOINT annotation_delete_batch');
       rethrow;
     }
+  }
+
+  bool _captureAccountDeletion(AnnotationId id, String? verifiedDocument) {
+    if (_isDeviceLocalNote(id)) return false;
+    final note = _database
+        .select(
+          '''SELECT document_id, publication_id, variants,
+        CASE WHEN source_json IS NULL THEN NULL
+             WHEN json_valid(source_json) THEN json_extract(source_json, '\$.seriesId')
+             ELSE '' END AS series_id
+      FROM annotations a LEFT JOIN annotation_sync_conflicts c
+        ON c.annotation_id=a.id WHERE a.id=?''',
+          [id.value],
+        )
+        .firstOrNull;
+    final document = note?['document_id'] as String? ?? verifiedDocument;
+    final publication = note?['publication_id'] as String?;
+    final source = note?['series_id'];
+    if (document == null ||
+        _isDeviceLocalDocument(DocumentId(document)) ||
+        (source != null && (source is! String || source.isEmpty)) ||
+        (verifiedDocument != null && verifiedDocument != document)) {
+      return false;
+    }
+    // A single tombstone cannot represent variants with different owners.
+    // A local delete is still final, but must not export an ambiguous ID.
+    if (note?['variants'] case final String raw) {
+      try {
+        final variants = jsonDecode(raw);
+        if (variants is! List) return false;
+        for (final variant in variants) {
+          if (variant is! Map || variant['note'] is! Map) return false;
+          final other = variant['note'] as Map;
+          final origin = other['source'];
+          if (other['id'] != id.value ||
+              other['documentId'] != document ||
+              other['publicationId'] != publication ||
+              (origin != null && origin is! Map) ||
+              (origin as Map?)?['seriesId'] != source) {
+            return false;
+          }
+        }
+      } on FormatException {
+        return false;
+      }
+    }
+    // Privacy is not stored in SQLite. Check all memberships while the
+    // deletion is committed, before a later unlock or reassignment can
+    // make a formerly private tombstone look public.
+    if (isSeriesPublic case final visible?) {
+      final memberships = _database.select(
+        '''SELECT p.series_id FROM publication_documents pd
+        JOIN publications p ON p.id=pd.publication_id WHERE pd.document_id=?
+        UNION SELECT series_id FROM publications WHERE id=?''',
+        [document, publication],
+      );
+      if (memberships.isEmpty ||
+          (source is String && !visible(SeriesId(source))) ||
+          memberships.any(
+            (row) => !visible(SeriesId(row['series_id'] as String)),
+          )) {
+        return false;
+      }
+    }
+    _database.execute(
+      '''INSERT OR REPLACE INTO account_annotation_deletions
+      (annotation_id,document_id,publication_id,series_id) VALUES (?,?,?,?)''',
+      [id.value, document, publication, source],
+    );
+    return true;
   }
 
   bool _isDeviceLocalDocument(DocumentId id) => _database.select(

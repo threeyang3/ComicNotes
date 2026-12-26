@@ -447,6 +447,10 @@ void main() {
       );
       await tester.tap(find.text('继续阅读'));
       await tester.pumpAndSettle();
+      await _pumpExternalWork(
+        tester,
+        () => fixture.catalog.entries.single.progress?.pageIndex == 0,
+      );
       final resumedProgress = fixture.catalog.entries.single.progress;
       expect(resumedProgress?.pageIndex, 0);
       expect(find.textContaining('查阅模式'), findsNothing);

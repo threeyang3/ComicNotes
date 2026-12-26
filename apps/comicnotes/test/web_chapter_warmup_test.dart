@@ -22,12 +22,14 @@ class _Pages extends WebComicDocument {
       );
 
   final reads = <int>[];
+  Completer<void>? firstRead;
   final pixels = img.encodePng(img.Image(width: 32, height: 48));
   int closes = 0;
 
   @override
   Future<Uint8List> readPage(int index) async {
     reads.add(index);
+    if (index == 0 && firstRead != null) await firstRead!.future;
     return pixels;
   }
 
@@ -56,6 +58,100 @@ Future<void> _until(WidgetTester tester, bool Function() ready) async {
 }
 
 void main() {
+  for (final mode in ['single', 'spread', 'continuous']) {
+    final width = mode == 'spread' ? 2 : 1;
+    testWidgets(
+      'both online turns keep the page and hidden controls through the swap ($mode)',
+      (tester) async {
+        final store = WebComicStore(null);
+        final prefs = ReaderPreferencesStore()
+          ..setDefaults(
+            ReaderPreferences(
+              doublePage: width == 2,
+              coverAlone: false,
+              layout: mode == 'continuous' ? 'continuous' : 'horizontal',
+            ),
+          );
+        final fullscreen = ReaderFullscreenSession();
+        addTearDown(store.close);
+        addTearDown(prefs.dispose);
+        addTearDown(fullscreen.close);
+        final pages = [for (var i = 0; i < 3; i++) _Pages('$i', width)];
+        final gate = pages[1].firstRead = Completer<void>();
+        WebReaderChapter<int> chapter(int i) => WebReaderChapter(
+          document: pages[i],
+          title: 'book',
+          label: '$i',
+          next: i == 2 ? null : i + 1,
+        );
+        await tester.pumpWidget(const MaterialApp(home: Text('catalog')));
+        final reading = openWebComicReader<int>(
+          tester.element(find.text('catalog')),
+          first: chapter(0),
+          source: 'site',
+          store: store,
+          preferences: prefs,
+          appPreferences: const AppPreferences(),
+          fullscreen: fullscreen,
+          load: (target, _) async => chapter(target),
+        );
+        final reader = find.byType(ComicReaderScreen);
+        final image = find.descendant(
+          of: reader,
+          matching: find.byWidgetPredicate(
+            (w) => w is RawImage && w.image != null,
+          ),
+        );
+        await _until(tester, () => pages[1].reads.isNotEmpty);
+        await tester.pumpAndSettle();
+        await tester.sendKeyEvent(LogicalKeyboardKey.keyF);
+        await tester.pumpAndSettle();
+        void checkFrame() {
+          expect(image, findsNWidgets(width));
+          expect(find.byType(AppBar), findsNothing);
+        }
+
+        checkFrame();
+        for (final i in [1, 2]) {
+          if (i == 2) {
+            await _until(
+              tester,
+              () =>
+                  pages[2].reads.length == width &&
+                  PaintingBinding.instance.imageCache.pendingImageCount == 0,
+            );
+          }
+          tester.widget<ComicReaderScreen>(reader).onNextVolume!();
+          await tester.pump();
+          checkFrame();
+          expect(find.text('取消'), findsNothing);
+          if (i == 1) {
+            await tester.pump(const Duration(milliseconds: 180));
+            checkFrame();
+            expect(find.text('取消'), findsOneWidget);
+            expect(store.recent('site').first['episode'], '0');
+            gate.complete();
+          }
+          await _until(tester, () {
+            checkFrame();
+            if (i == 2) expect(find.text('取消'), findsNothing);
+            return store.recent('site').first['episode'] == '$i';
+          });
+          expect(tester.widget<ComicReaderScreen>(reader).subtitle, '$i');
+          expect(find.text('取消'), findsNothing);
+          expect(pages[i].reads, [for (var n = 0; n < width; n++) n]);
+        }
+        await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+        await tester.pumpAndSettle();
+        expect(find.byType(AppBar), findsOneWidget);
+        Navigator.of(tester.element(reader)).pop();
+        await tester.pumpAndSettle();
+        await reading;
+        expect(pages.map((doc) => doc.closes), [1, 1, 1]);
+      },
+    );
+  }
+
   testWidgets(
     'Mac trackpad pull closes the online reader to its directory and keeps progress',
     (tester) async {
@@ -97,8 +193,11 @@ void main() {
         fullscreen: fullscreen,
         load: (_, _) => throw StateError('No adjacent chapter'),
       );
+      // Begin loading before the route's first frame and reuse that read.
+      expect(document.reads, [0]);
       final next = find.byTooltip('下一页');
       await _until(tester, () => next.hitTestable().evaluate().isNotEmpty);
+      expect(document.reads.where((page) => page == 0), hasLength(1));
       await tester.tap(next);
       int savedPage() =>
           store.position('site', 'book', 'first', document.fingerprint).page;
@@ -210,11 +309,161 @@ void main() {
       ); // Five pages remain, including the current one.
       reader.onReadingPositionChanged!(7, false, null);
       expect(starts.single.isCancelled, isTrue);
+      await frame(7, 13, quick);
+      expect(starts, hasLength(2));
+      tester.binding.handleMemoryPressure();
+      expect(starts.last.isCancelled, isTrue);
       Navigator.of(tester.element(finder)).pop();
       await tester.pumpAndSettle();
       await done;
     },
   );
+
+  testWidgets(
+    'a cancelled manifest can finish late while retry opens the right chapter',
+    (tester) async {
+      final store = WebComicStore(null);
+      final prefs = ReaderPreferencesStore()
+        ..setDefaults(const ReaderPreferences(doublePage: false));
+      final fullscreen = ReaderFullscreenSession();
+      addTearDown(store.close);
+      addTearDown(prefs.dispose);
+      addTearDown(fullscreen.close);
+      await tester.pumpWidget(const MaterialApp(home: Text('catalog')));
+      final gate = Completer<void>();
+      final lateResult = _Pages('late', 12), second = _Pages('second', 12);
+      var attempts = 0;
+      final reading = openWebComicReader<String>(
+        tester.element(find.text('catalog')),
+        first: WebReaderChapter(
+          document: _Pages('first', 12),
+          title: 'book',
+          label: 'first',
+          next: 'second',
+        ),
+        source: 'site',
+        store: store,
+        preferences: prefs,
+        appPreferences: const AppPreferences(),
+        fullscreen: fullscreen,
+        load: (target, _) async {
+          expect(target, 'second');
+          final attempt = ++attempts;
+          if (attempt == 1) await gate.future;
+          if (attempt == 2 || attempt == 3) throw StateError('offline');
+          return WebReaderChapter(
+            document: attempt == 1 ? lateResult : second,
+            title: 'book',
+            label: target,
+          );
+        },
+      );
+      final finder = find.byType(ComicReaderScreen);
+      ComicReaderScreen screen() => tester.widget<ComicReaderScreen>(finder);
+      await _until(tester, () => store.recent('site').isNotEmpty);
+      await tester.pumpAndSettle();
+      screen().onNextVolume!();
+      await tester.pump();
+      expect(screen().volumeLoadingLabel, isNotNull);
+      await tester.pump(const Duration(milliseconds: 180));
+      await tester.tap(find.text('取消'));
+      await tester.pump();
+      expect(screen().volumeLoadingLabel, isNull);
+      expect(find.text('重试'), findsNothing);
+      // A failed chapter can queue a retry behind a download notice. A
+      // second manual turn must not close the wrong SnackBar controller.
+      ScaffoldMessenger.of(
+        tester.element(finder),
+      ).showSnackBar(const SnackBar(content: Text('下载完成')));
+      screen().onNextVolume!();
+      await tester.pumpAndSettle();
+      expect(find.text('下载完成'), findsOneWidget);
+      expect(find.text('重试'), findsNothing);
+      screen().onNextVolume!();
+      await tester.pumpAndSettle();
+      expect(find.text('重试'), findsOneWidget);
+      expect(tester.takeException(), isNull);
+      expect(store.recent('site').first['episode'], 'first');
+      await tester.tap(find.text('重试'));
+      await _until(
+        tester,
+        () => store.recent('site').first['episode'] == 'second',
+      );
+      gate.complete();
+      await tester.pumpAndSettle();
+      expect(attempts, 4);
+      expect(lateResult.closes, 1);
+      expect(lateResult.reads, isEmpty);
+      expect(store.recent('site').first['episode'], 'second');
+      Navigator.of(tester.element(finder)).pop();
+      await tester.pumpAndSettle();
+      await reading;
+      expect(second.closes, 1);
+    },
+  );
+
+  for (final turnEarly in [true, false]) {
+    testWidgets(
+      turnEarly
+          ? 'turning promotes a slow spread without restarting its first page'
+          : 'speculative double pages leave a connection for the current chapter',
+      (tester) async {
+        final store = WebComicStore(null);
+        final prefs = ReaderPreferencesStore()
+          ..setDefaults(
+            const ReaderPreferences(doublePage: true, coverAlone: false),
+          );
+        final fullscreen = ReaderFullscreenSession();
+        addTearDown(store.close);
+        addTearDown(prefs.dispose);
+        addTearDown(fullscreen.close);
+        final gate = Completer<void>();
+        final second = _Pages('second', 10)..firstRead = gate;
+        await tester.pumpWidget(const MaterialApp(home: Text('catalog')));
+        final reading = openWebComicReader<String>(
+          tester.element(find.text('catalog')),
+          first: WebReaderChapter(
+            document: _Pages('first', 1),
+            title: 'book',
+            label: 'first',
+            next: 'second',
+          ),
+          source: 'site',
+          store: store,
+          preferences: prefs,
+          appPreferences: const AppPreferences(),
+          fullscreen: fullscreen,
+          load: (target, token) async =>
+              WebReaderChapter(document: second, title: 'book', label: target),
+        );
+        await _until(tester, () => second.reads.isNotEmpty);
+        expect(second.reads, [0]);
+        final reader = find.byType(ComicReaderScreen);
+        void turn() => tester.widget<ComicReaderScreen>(reader).onNextVolume!();
+        if (turnEarly) {
+          turn();
+        } else {
+          gate.complete();
+        }
+        await _until(tester, () => second.reads.length == 2);
+        expect(second.reads, [0, 1]);
+        expect(store.recent('site').single['episode'], 'first');
+        if (turnEarly) {
+          gate.complete();
+        } else {
+          turn();
+        }
+        await _until(
+          tester,
+          () => store.recent('site').first['episode'] == 'second',
+        );
+        expect(second.reads.where((i) => i < 2), [0, 1]);
+        Navigator.of(tester.element(reader)).pop();
+        await tester.pumpAndSettle();
+        await reading;
+      },
+    );
+  }
 
   for (final leave in [false, true]) {
     testWidgets(

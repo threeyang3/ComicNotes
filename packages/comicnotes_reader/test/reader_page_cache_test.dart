@@ -10,6 +10,46 @@ Future<void> flush() => Future<void>.delayed(Duration.zero);
 
 void main() {
   test(
+    'a prepared spread respects both cache limits before first focus',
+    () async {
+      final pages = {0: Uint8List(2), 1: Uint8List(3), 2: Uint8List(1)};
+      final cache = ReaderPageCache(
+        readPage: (_) => throw StateError('unexpected second read'),
+        pageCount: 3,
+        maxBytes: 5,
+        maxPages: 2,
+        ahead: 0,
+        behind: 0,
+        initialPages: pages,
+      );
+      addTearDown(cache.dispose);
+      cache.focus([0, 1]);
+      expect(cache.cachedBytes, 5);
+      expect(cache.cachedPages, 2);
+      expect(await cache.get(0), same(pages[0]));
+      expect(cache.cachedPage(1), same(pages[1]));
+      expect(cache.cachedPage(2), isNull);
+      final small = ReaderPageCache(
+        readPage: (_) async => Uint8List(0),
+        pageCount: 3,
+        maxBytes: 2,
+        initialPages: pages,
+      );
+      addTearDown(small.dispose);
+      expect(small.cachedBytes, 2);
+      expect(small.cachedPages, 1);
+      expect(
+        () => ReaderPageCache(
+          readPage: (_) async => Uint8List(0),
+          pageCount: 2,
+          initialPages: pages,
+        ),
+        throwsRangeError,
+      );
+    },
+  );
+
+  test(
     'a late listener still receives a page error after closing the reader',
     () async {
       final pending = Completer<Uint8List>();

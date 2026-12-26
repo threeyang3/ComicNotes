@@ -196,7 +196,8 @@ export class AccountDirectory extends DurableObject {
       switch (url.pathname) {
         case '/v1/covers': return reply(coverExchange(this.sql, user.accountId, body));
         case '/v1/library': return reply(this.ctx.storage.transactionSync(
-          () => librarySnapshot(this.sql, user.accountId, body)));
+          () => librarySnapshot(this.sql, user.accountId, body,
+            request.headers.get('X-Manjian-Library'), request.headers.get('X-Manjian-Library-Prefix'))));
         case '/v1/session': return reply(user);
         case '/v1/security': return reply(auth.security(user, header));
         case '/v1/devices/revoke': return reply(auth.revoke(user, header, body));

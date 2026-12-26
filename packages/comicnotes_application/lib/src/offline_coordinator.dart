@@ -1012,6 +1012,58 @@ class OfflineCoordinator {
       throw const OfflineException('unknownArtifact');
   }
 
+  // Older direct downloads persisted their draft identity even after the
+  // publication transaction installed a verified document and local replica.
+  // Only this precise, fully written draft is eligible for repair.
+  bool _legacyDraft(OfflineOperation o) =>
+      o.fingerprint.isEmpty &&
+      o.pageMap == '[]' &&
+      o.ownsFinal &&
+      !o.ownsStage &&
+      o.size > 0 &&
+      o.written == o.size &&
+      o.digest != null;
+
+  Future<OfflineOperation> _repairDraft(
+    OfflineOperation o,
+    DocumentReplica replica,
+    String path,
+  ) async {
+    final document = documents.documentById(o.documentId);
+    final fingerprint = document?.fingerprint;
+    if (document == null ||
+        fingerprint == null ||
+        fingerprint.isEmpty ||
+        replica.fingerprint != fingerprint ||
+        document.needsPreparation ||
+        document.pages.length != document.pageCount ||
+        store.latest(o.documentId)?.id != o.id) {
+      throw const OfflineException('versionChanged');
+    }
+    final checked = await inspector.inspect(
+      id: document.id,
+      format: document.format,
+      source: await LocalFileDataSource.open(path),
+      pageMap: document.pages,
+      expectedFingerprint: fingerprint,
+    );
+    try {
+      final pageMap = pageMapSignature(document.pages);
+      if (checked.fingerprint != fingerprint ||
+          checked.pageCount != document.pageCount ||
+          pageMapSignature(checked.documentPages) != pageMap) {
+        throw const OfflineException('pageMapMismatch');
+      }
+      return o.change(
+        fingerprint: fingerprint,
+        pageMap: pageMap,
+        phase: OfflinePhase.completed,
+      );
+    } finally {
+      await checked.close();
+    }
+  }
+
   Future<void> _recoverCompleted(
     OfflineOperation o, {
     void Function(int)? onVerified,
@@ -1033,19 +1085,21 @@ class OfflineCoordinator {
     }
 
     final path = await files.path(o.target);
-    if (replica.location != path || o.error == 'storageUnavailable') {
+    final repair = _legacyDraft(o);
+    if (repair || replica.location != path || o.error == 'storageUnavailable') {
       // Match the content before rebinding after a container move or after
       // a selected folder has become accessible again.
       final expected = o.digest;
       if (!o.ownsFinal ||
           replica.kind != DocumentReplicaKind.managedLocal ||
           replica.sourceId != const SourceId('local') ||
-          replica.fingerprint != o.fingerprint ||
+          (!repair && replica.fingerprint != o.fingerprint) ||
           expected == null ||
           await _recoveryDigest(o, onVerified) != expected) {
         store.quarantine(o);
         return;
       }
+      if (repair) o = await _repairDraft(o, replica, path);
       replicas.saveReplica(
         DocumentReplica(
           id: replica.id,
@@ -1060,7 +1114,7 @@ class OfflineCoordinator {
         ),
       );
     }
-    if (o.error == 'storageUnavailable') store.locationRestored(o);
+    if (repair || o.error == 'storageUnavailable') store.locationRestored(o);
     usage.clearQuarantine(o.replicaId);
   }
 
@@ -1137,7 +1191,8 @@ class OfflineCoordinator {
       report();
       for (final o in operations) {
         try {
-          if (o.phase == OfflinePhase.completed) {
+          if (o.phase == OfflinePhase.completed ||
+              (o.phase == OfflinePhase.quarantined && _legacyDraft(o))) {
             await _recoverCompleted(
               o,
               onVerified: onProgress == null
@@ -1208,6 +1263,9 @@ class OfflineCoordinator {
             );
           }
         } catch (error) {
+          // An unsuccessful legacy repair must preserve the quarantine and
+          // never pass the published file to staging cleanup.
+          if (o.phase == OfflinePhase.quarantined) continue;
           await _accountUncleared(o);
           // Keep deletion intent for idempotent removal; all other uncertainty
           // remains non-readable and blocks a new attempt for this document.

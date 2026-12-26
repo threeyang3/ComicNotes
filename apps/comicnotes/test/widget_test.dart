@@ -244,6 +244,10 @@ void main() {
       await tester.tap(find.byTooltip('下一页'));
       await tester.pumpAndSettle();
       expect(find.text('继续阅读：Volume 2'), findsOneWidget);
+      await _pumpImportUntil(
+        tester,
+        () => catalog.entries.every((entry) => entry.progress?.pageIndex == 1),
+      );
       await tester.tap(find.text('继续阅读下一本'));
       await _pumpReaderVolume(tester, 'Volume 2');
       expect(
@@ -759,10 +763,10 @@ void main() {
       ),
     );
     nextButton.onPressed!.call();
-    await tester.runAsync(
-      () => Future<void>.delayed(const Duration(milliseconds: 100)),
+    await _pumpImportUntil(
+      tester,
+      () => catalog.entries.single.progress?.pageIndex == 1,
     );
-    await tester.pump();
 
     expect(find.text('2 / 2'), findsOneWidget);
     expect(catalog.entries.single.progress?.pageIndex, 1);

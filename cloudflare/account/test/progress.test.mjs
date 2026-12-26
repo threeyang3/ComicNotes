@@ -1,7 +1,8 @@
 import assert from 'node:assert/strict';
+import { createHash } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import test from 'node:test';
-import { readProgress, writeProgress } from '../src/progress.mjs';
+import { librarySnapshot, readProgress, writeProgress } from '../src/progress.mjs';
 import { createSql } from './sql.mjs';
 
 function setup(t) {
@@ -22,6 +23,74 @@ function row(n, overrides = {}) {
     ...overrides,
   };
 }
+
+const patch = 'splice-v1';
+const digest = value => createHash('sha256').update(value).digest('hex');
+
+test('conditional hits and stale library writes need only the current revision', t => {
+  const { sql } = setup(t);
+  const payload = 'H4sI' + 'A'.repeat(24);
+  librarySnapshot(sql, 'a', { revision: 0, payload });
+  const revisionOnly = {
+    exec(query, ...values) {
+      assert.match(query, /^SELECT revision FROM library_snapshots/);
+      return sql.exec(query, ...values);
+    },
+  };
+  assert.deepEqual(librarySnapshot(revisionOnly, 'a', null, 'splice-v1/1'),
+    { revision: 1, patch, payload: null });
+  assert.deepEqual(librarySnapshot(revisionOnly, 'a', null, 'splice-v1/1', '8192/' + digest(payload)),
+    { revision: 1, patch, payload: null });
+  assert.throws(() => librarySnapshot(revisionOnly, 'a', {
+    revision: 2, patch, start: 12, end: 14, replacement: 'BB', digest: digest(payload),
+  }), /libraryConflict/);
+  for (const header of ['splice-v1/-1', 'splice-v1/01', 'splice-v1/1.0', 'splice-v1/9007199254740992']) {
+    assert.throws(() => librarySnapshot(sql, 'a', null, header), RangeError);
+  }
+  for (const claim of ['-1', '0', '3', '1.2', '04', '4194308']) {
+    assert.throws(() => librarySnapshot(sql, 'a', null, 'splice-v1/2', claim + '/' + digest(payload)), RangeError);
+  }
+  assert.throws(() => librarySnapshot(sql, 'a', null, 'splice-v1/2', '256/no-hash'), RangeError);
+});
+
+test('library splice validates bounds, shape, digest and final capacity before any mutation', t => {
+  const { sql } = setup(t);
+  const original = 'H4sI' + 'A'.repeat(24);
+  librarySnapshot(sql, 'a', { revision: 0, payload: original });
+  const edit = { revision: 1, patch, start: 5, end: 6, replacement: 'B', digest: digest(original) };
+  for (const override of [
+    { start: -1 }, { end: original.length + 1 }, { start: 2.5 }, { start: 7 },
+    { replacement: 0 }, { digest: 'bad' }, { revision: 0 }, { patch: 'splice-v2' },
+    { payload: original }, { accountId: 'b' }, { digest: '0'.repeat(64) },
+    { replacement: '!', digest: digest(original.slice(0, 5) + '!' + original.slice(6)) },
+    { start: 0, end: 4, replacement: 'AAAA', digest: digest('A'.repeat(28)) },
+    { replacement: 'AAA', digest: digest('H4sI' + 'A'.repeat(26)) },
+  ]) {
+    assert.throws(() => librarySnapshot(sql, 'a', { ...edit, ...override }), RangeError);
+    assert.deepEqual(librarySnapshot(sql, 'a', null), { revision: 1, payload: original });
+  }
+  const atQuota = { ...sql, databaseSize: 700000001 };
+  assert.throws(() => librarySnapshot(atQuota, 'a', edit), /libraryCapacity/);
+});
+
+test('splices cross 1 MiB part boundaries, skip unchanged parts and remove trailing chunks', t => {
+  const { sql, sqlite } = setup(t);
+  const size = 1048576;
+  const original = 'H4sI' + 'A'.repeat(4 * size - 4);
+  librarySnapshot(sql, 'a', { revision: 0, payload: original });
+  const before = sqlite.prepare('SELECT total_changes() AS count').get().count;
+  const updated = original.slice(0, size - 2) + 'BCDE' + original.slice(size + 2);
+  assert.deepEqual(librarySnapshot(sql, 'a', { revision: 1, patch, start: size - 2, end: size + 2,
+    replacement: 'BCDE', digest: digest(updated) }), { revision: 2 });
+  assert.equal(sqlite.prepare('SELECT total_changes() AS count').get().count - before, 2);
+  assert.deepEqual(librarySnapshot(sql, 'a', null), { revision: 2, payload: updated });
+  assert.throws(() => librarySnapshot(sql, 'a', { revision: 2, patch, start: 4, end: 4,
+    replacement: 'BBBB', digest: digest(updated) }), /libraryCapacity/);
+  assert.deepEqual(librarySnapshot(sql, 'a', { revision: 2, patch, start: 28, end: updated.length,
+    replacement: '', digest: digest(updated.slice(0, 28)) }), { revision: 3 });
+  assert.equal(sql.exec('SELECT count(*) AS n FROM library_parts').one().n, 0);
+  assert.deepEqual(librarySnapshot(sql, 'a', null), { revision: 3, payload: updated.slice(0, 28) });
+});
 
 test('each account owns its records; removing the account erases its progress and quota', t => {
   const { sql, sqlite } = setup(t);

@@ -24,6 +24,15 @@ class _SourceChapter {
   String get subtitle => [group, credit].where((s) => s.isNotEmpty).join(' · ');
 }
 
+// Bound to the source session and cleared whenever its settings change.
+// Only keep directory metadata. Page URLs and credentials can expire.
+typedef _DirectoryData = ({
+  List<_SourceChapter> chapters,
+  String description,
+  String? language,
+  DateTime fetched,
+});
+
 class _ChapterList extends StatefulWidget {
   const _ChapterList({
     required this.preferences,
@@ -34,7 +43,9 @@ class _ChapterList extends StatefulWidget {
     required this.title,
     this.resume,
     this.cover,
+    this.directories,
   });
+  final Map<String, _DirectoryData>? directories;
   final WebSourceSession session;
   final ReaderPreferencesStore preferences;
   final AppPreferences appPreferences;
@@ -59,39 +70,97 @@ class _ChapterListState extends State<_ChapterList> {
   Map? _lastRead;
   bool _busy = false;
   String? _error;
+  _SourceChapter? _failedChapter;
+  CancellationController? _listing;
+  CancellationController? _opening;
+
   @override
   void initState() {
     super.initState();
-    _load();
+    final cached = widget.directories?[widget.comic];
+    if (cached != null &&
+        DateTime.now().difference(cached.fetched) <
+            const Duration(minutes: 2)) {
+      _adopt(cached);
+      _lastRead = widget.store.lastRead(
+        widget.session.metadata['key'],
+        widget.comic,
+      );
+      // ModalRoute is only available after the first build.
+      if (_pendingResume != null) {
+        _busy = true;
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          if (mounted) _resumeOrShow();
+        });
+      }
+    } else {
+      _load();
+    }
+  }
+
+  @override
+  void dispose() {
+    _listing?.cancel();
+    _opening?.cancel();
+    super.dispose();
+  }
+
+  void _adopt(_DirectoryData data) {
+    _chapters = data.chapters;
+    _description = data.description;
+    _originalLanguage = data.language;
   }
 
   Future<void> _load() async {
     setState(() {
       _busy = true;
+      _failedChapter = null;
       _error = null;
     });
+    final session = widget.session;
+    final operation = _listing = CancellationController();
     try {
-      final result =
-          await widget.session.call('details', [widget.comic]) as Map;
+      final result = session is CancellableWebCatalogSession
+          ? await session.workDetails(
+              widget.comic,
+              cancellation: operation.token,
+              resuming: _pendingResume != null,
+            )
+          : await session.call('details', [widget.comic]) as Map;
       if (!mounted) return;
-      setState(() {
-        _chapters = (result['chapters'] as List)
+      final data = (
+        chapters: (result['chapters'] as List)
             .cast<Map>()
             .map(_SourceChapter.fromMap)
-            .toList();
-        _description = result['description'] as String? ?? '';
-        _originalLanguage = result['originalLanguage'] as String?;
-      });
+            .toList(growable: false),
+        description: result['description'] as String? ?? '',
+        language: result['originalLanguage'] as String?,
+        fetched: DateTime.now(),
+      );
+      final cache = widget.directories;
+      if (cache != null) {
+        cache.remove(widget.comic);
+        if (data.chapters.isNotEmpty && data.chapters.length <= 3000) {
+          if (cache.length >= 6) cache.remove(cache.keys.first);
+          cache[widget.comic] = data;
+        }
+      }
+      _adopt(data);
     } catch (e) {
-      if (mounted) setState(() => _error = webComicError(e));
+      if (!mounted) return;
+      _error = webComicError(e);
+    } finally {
+      operation.cancel();
+      _listing = null;
     }
-    if (!mounted) return;
+    _resumeOrShow();
+  }
+
+  void _resumeOrShow() {
     final resume = _pendingResume;
     _pendingResume = null;
     if (resume != null && ModalRoute.of(context)?.isCurrent == true) {
-      await _open(
-        _chapters?.where((r) => r.id == resume.id).firstOrNull ?? resume,
-      );
+      _open(_chapters?.where((r) => r.id == resume.id).firstOrNull ?? resume);
     } else {
       _refreshPosition();
     }
@@ -147,18 +216,16 @@ class _ChapterListState extends State<_ChapterList> {
   Future<void> _open(_SourceChapter chapter) async {
     setState(() {
       _busy = true;
+      _failedChapter = null;
       if (_chapters != null) _error = null;
     });
+    final operation = _opening = CancellationController();
     final fullscreen = ReaderFullscreenSession();
     try {
       final group =
           _chapters?.where((row) => row.group == chapter.group).toList() ??
           const <_SourceChapter>[];
-      final first = await _prepareChapter(
-        chapter,
-        group,
-        CancellationController().token,
-      );
+      final first = await _prepareChapter(chapter, group, operation.token);
       if (!mounted || ModalRoute.of(context)?.isCurrent != true) {
         first.document.close();
         return;
@@ -174,8 +241,15 @@ class _ChapterListState extends State<_ChapterList> {
         fullscreen: fullscreen,
       );
     } catch (e) {
-      if (mounted) setState(() => _error = webComicError(e));
+      if (mounted) {
+        setState(() {
+          _error = webComicError(e);
+          _failedChapter = chapter;
+        });
+      }
     } finally {
+      operation.cancel();
+      _opening = null;
       fullscreen.close();
       if (mounted) _refreshPosition();
     }
@@ -214,6 +288,11 @@ class _ChapterListState extends State<_ChapterList> {
     return Scaffold(
       backgroundColor: CNPalette.of(context).canvas,
       appBar: webComicBar(context, widget.session.metadata['name'], [
+        IconButton(
+          tooltip: tr('刷新'),
+          icon: const Icon(CupertinoIcons.refresh),
+          onPressed: _busy ? null : _load,
+        ),
         if (widget.store.importDownload != null && chapters.isNotEmpty)
           IconButton(
             tooltip: tr('下载章节或整卷'),
@@ -232,9 +311,14 @@ class _ChapterListState extends State<_ChapterList> {
             if (_error != null)
               ListTile(
                 title: Text(_error!),
-                trailing: _chapters == null
-                    ? TextButton(onPressed: _load, child: Text(tr('重试')))
-                    : null,
+                trailing: TextButton(
+                  onPressed: _busy
+                      ? null
+                      : _failedChapter == null
+                      ? _load
+                      : () => _open(_failedChapter!),
+                  child: Text(tr('重试')),
+                ),
               ),
             if (_error != null)
               if (OfficialComicSite.forSource(
@@ -256,7 +340,14 @@ class _ChapterListState extends State<_ChapterList> {
                   ),
                   child: Text(tr('打开作品目录')),
                 ),
-            if (!_busy && _chapters != null && chapters.isEmpty)
+            if (_busy && chapters.isEmpty && _error == null)
+              Expanded(
+                child: CNEmptyState(
+                  title: widget.title,
+                  description: tr('正在加载章节目录…'),
+                ),
+              )
+            else if (!_busy && _chapters != null && chapters.isEmpty)
               Expanded(child: CNEmptyState(title: tr('网站暂未提供可读章节')))
             else if (chapters.isNotEmpty)
               Expanded(

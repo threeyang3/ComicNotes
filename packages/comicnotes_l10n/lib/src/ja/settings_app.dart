@@ -1,6 +1,7 @@
 // Japanese strings for app shell, platform access, settings, and user guide.
 const jaSettingsApp = <String, String>{
   '返回上级目录或清除筛选。': '上の階層に戻るか、絞り込みをクリアしてください。',
+  '{count} 项': '{count}件',
   // Manjian account
   '最近合并用量 · 资料 {data} / 3 MiB，封面 {covers} / 24 MiB':
       '前回の使用量 · データ {data} / 3 MiB、表紙 {covers} / 24 MiB',

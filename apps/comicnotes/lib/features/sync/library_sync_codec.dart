@@ -14,49 +14,46 @@ List<Map<String, Object?>> encodeLibraryEntries(
           ? a.publication.id.value.compareTo(b.publication.id.value)
           : document;
     });
-  return [
-    for (final entry in ordered)
-      {
-        'series': {
-          'id': entry.series.id.value,
-          'title': entry.series.title,
-          'author': entry.series.author,
-          'createdAt': entry.series.createdAt.toUtc().toIso8601String(),
-          'updatedAt': entry.series.updatedAt.toUtc().toIso8601String(),
-        },
-        'publication': {
-          'id': entry.publication.id.value,
-          'title': entry.publication.title,
-          'type': entry.publication.type.name,
-          'number': entry.publication.number,
-          'sortOrder': entry.publication.sortOrder,
-          'releaseDate': entry.publication.releaseDate
-              ?.toUtc()
-              .toIso8601String(),
-        },
-        'document': {
-          'id': entry.document.id.value,
-          'format': entry.document.format.name,
-          'title': entry.document.title,
-          'pageCount': entry.document.pageCount,
-          'fingerprint': _contentFingerprint(entry.document.fingerprint),
-          'createdAt': entry.document.createdAt.toUtc().toIso8601String(),
-          'updatedAt': entry.document.updatedAt.toUtc().toIso8601String(),
-        },
-        'edition': entry.edition,
-        'editionIsManual': entry.editionIsManual,
-        'locations': _displayLocations(entry.originLocations),
-        if (entry.baiduUpload case final link? when link.isValid)
-          'baiduUpload': {'accountKey': link.accountKey, 'fsid': link.fsid},
-      },
-  ];
+  return ordered.map(encodeLibraryEntry).toList();
 }
+
+Map<String, Object?> encodeLibraryEntry(LibraryEntry entry) => {
+  'series': {
+    'id': entry.series.id.value,
+    'title': entry.series.title,
+    'author': entry.series.author,
+    'createdAt': entry.series.createdAt.toUtc().toIso8601String(),
+    'updatedAt': entry.series.updatedAt.toUtc().toIso8601String(),
+  },
+  'publication': {
+    'id': entry.publication.id.value,
+    'title': entry.publication.title,
+    'type': entry.publication.type.name,
+    'number': entry.publication.number,
+    'sortOrder': entry.publication.sortOrder,
+    'releaseDate': entry.publication.releaseDate?.toUtc().toIso8601String(),
+  },
+  'document': {
+    'id': entry.document.id.value,
+    'format': entry.document.format.name,
+    'title': entry.document.title,
+    'pageCount': entry.document.pageCount,
+    'fingerprint': _contentFingerprint(entry.document.fingerprint),
+    'createdAt': entry.document.createdAt.toUtc().toIso8601String(),
+    'updatedAt': entry.document.updatedAt.toUtc().toIso8601String(),
+  },
+  'edition': entry.edition,
+  'editionIsManual': entry.editionIsManual,
+  'locations': _displayLocations(entry.originLocations),
+  if (entry.baiduUpload case final link? when link.isValid)
+    'baiduUpload': {'accountKey': link.accountKey, 'fsid': link.fsid},
+};
 
 List<LibraryEntry> decodeLibraryEntries(Object? value) {
   if (value is! List<Object?>) {
     throw const FormatException('Invalid library entries');
   }
-  return [for (final row in value) _decodeEntry(row)];
+  return [for (final row in value) decodeLibraryEntry(row)];
 }
 
 List<String> encodeLibraryDeletions(Iterable<DocumentId> ids) =>
@@ -66,7 +63,7 @@ List<DocumentId> decodeLibraryDeletions(Object? value) => [
   for (final id in _value<List<Object?>>(value)) DocumentId(_id(id)),
 ];
 
-LibraryEntry _decodeEntry(Object? value) {
+LibraryEntry decodeLibraryEntry(Object? value) {
   final row = _object(value, {
     'series',
     'publication',

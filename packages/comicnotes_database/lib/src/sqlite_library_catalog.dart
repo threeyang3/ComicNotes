@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:developer' as developer;
+import 'dart:isolate';
 
 import 'package:comicnotes_core/comicnotes_core.dart';
 import 'package:comicnotes_library/comicnotes_library.dart';
@@ -29,6 +30,12 @@ import 'package:comicnotes_l10n/comicnotes_l10n.dart';
 
 part 'sqlite_editorial_catalog.dart';
 part 'sqlite_series_batch.dart';
+part 'library_sync_revision.dart';
+part 'account_library_rows.dart';
+part 'sqlite_empty_library_import.dart';
+part 'sqlite_staged_library.dart';
+part 'sqlite_staged_commit.dart';
+part 'sqlite_staged_merge.dart';
 
 typedef _RemoteVersionKey = ({
   String provider,
@@ -70,6 +77,29 @@ class SqliteLibraryCatalog
 
   final Database _database;
   final SqlitePersonalDataStore? _personalData;
+
+  late final _LibrarySyncTracker _syncTracker = _LibrarySyncTracker(_database);
+
+  /// Capture before an asynchronous exchange. Null disables reuse while
+  /// this connection is in a transaction or cannot install its local tracker.
+  LibrarySyncRevision? get librarySyncRevision => _syncTracker.read();
+
+  AccountLibraryRows readAccountRows() => AccountLibraryRows._(_database);
+
+  ({Set<String> documents, Set<String> series, Set<String> publications})
+  accountMembership(Set<SeriesId> hidden, Set<String> removed) =>
+      AccountLibraryRows._membership(_database, hidden, removed);
+
+  /// A background reader must open its own read-only connection. In-memory
+  /// and anonymous temporary databases cannot be reopened from another isolate.
+  String? get librarySyncFile {
+    final path =
+        _database
+                .select('PRAGMA database_list')
+                .firstWhere((row) => row['name'] == 'main')['file']
+            as String?;
+    return path == null || path.isEmpty ? null : path;
+  }
 
   /// Subscribe only while a collection view needs a reusable browse snapshot.
   LibraryBrowseObserver observeBrowseChanges(void Function() onChanged) =>
@@ -1201,6 +1231,36 @@ class SqliteLibraryCatalog
         ],
       );
     }
+  }
+
+  /// Validate a contiguous page table once, without deserializing locators
+  /// for thousands of pages that have no annotations. Zero is a mirror with
+  /// no page table, null an incomplete table.
+  int? syncPageCount(DocumentId document) {
+    final row = _database
+        .select(
+          '''SELECT count(*), count(locator_json), max(page_index)
+         FROM document_pages WHERE document_id=?''',
+          [document.value],
+        )
+        .single;
+    final count = row[0] as int;
+    if (count == 0) return 0;
+    return row[1] == count && row[2] == count - 1 ? count : null;
+  }
+
+  /// Both lookups use unique indexes. A foreign page ID has meaning only
+  /// after the caller has verified the edition and the locator at its index.
+  DocumentPage? syncPage(DocumentId document, PageId id, {int? index}) {
+    final row = _database.select(
+      index == null
+          ? 'SELECT * FROM document_pages WHERE document_id=? AND page_id=?'
+          : 'SELECT * FROM document_pages WHERE document_id=? AND page_index=?',
+      [document.value, index ?? id.value],
+    ).firstOrNull;
+    return row == null || row['locator_json'] == null
+        ? null
+        : _pageFromRow(row);
   }
 
   @override
@@ -2694,6 +2754,44 @@ class SqliteLibraryCatalog
 
   PreparedStatement? _incomingDocumentStatement;
 
+  // A large metadata edit usually brings the same document IDs back. Titles,
+  // editions and shelf membership are merged separately by the journals. Skip
+  // the per-document lookups only if *no* entry can add a link, introduce an
+  // ID or enrich a synced copy. Otherwise replay the whole batch in order:
+  // earlier rows can affect later aliases, including portable versions.
+  bool _documentsAlreadyMaterialized(List<LibraryEntry> entries) {
+    final groups = <(bool, bool), List<String>>{};
+    for (final entry in entries) {
+      final doc = entry.document;
+      if (entry.baiduUpload != null ||
+          entry.originLocations.isNotEmpty ||
+          _unsafeImportId.hasMatch(doc.id.value)) {
+        return false;
+      }
+      final evidence = (doc.pageCount > 0, doc.fingerprint != null);
+      (groups[evidence] ??= []).add(doc.id.value);
+    }
+    for (final group in groups.entries) {
+      final (pages, fingerprint) = group.key;
+      if (_database
+          .select(
+            '''
+        SELECT 1 FROM json_each(?) incoming
+        LEFT JOIN documents d ON d.id=incoming.value
+        WHERE d.id IS NULL OR (
+          ((? AND d.page_count=0) OR (? AND d.fingerprint IS NULL))
+          AND EXISTS (SELECT 1 FROM library_synced_documents WHERE document_id=d.id)
+        ) LIMIT 1
+        ''',
+            [jsonEncode(group.value), pages, fingerprint],
+          )
+          .isNotEmpty) {
+        return false;
+      }
+    }
+    return true;
+  }
+
   /// Materialize records without granting file access. Imports already owned
   /// by this device keep their metadata and replicas.
   int mergeLibraryEntries(
@@ -2701,6 +2799,14 @@ class SqliteLibraryCatalog
     Map<DocumentId, List<LibraryRemoteReference>> portableReferences = const {},
   }) {
     return commitOrganizationChanges(() {
+      if (incoming is List<LibraryEntry> &&
+          incoming.length >= _importBatchSize) {
+        if (portableReferences.isEmpty &&
+            _insertIntoEmptyLibrary(_database, incoming)) {
+          return incoming.length;
+        }
+        if (_documentsAlreadyMaterialized(incoming)) return 0;
+      }
       var changed = 0;
       // Portable references are persisted after this catalog merge. Index the
       // accepted entries here so the next peer can match them in this exchange.
@@ -2960,6 +3066,15 @@ class SqliteLibraryCatalog
         pageCount: document.pageCount,
       ));
 
+  // SQLite imports can retain Z while the wire serializer writes .000Z.
+  // Distinguish collisions by the creation instant, not its precision.
+  static bool _sameCreation(Object? stored, String incoming) {
+    if (stored == incoming) return true;
+    if (stored is! String) return false;
+    final local = DateTime.tryParse(stored), peer = DateTime.tryParse(incoming);
+    return local != null && peer != null && local.isAtSameMomentAs(peer);
+  }
+
   void _insertSyncedEntry(LibraryEntry entry) {
     final series = entry.series;
     final publication = entry.publication;
@@ -2971,7 +3086,8 @@ class SqliteLibraryCatalog
     ).firstOrNull;
     // Existing rows win. The creation time distinguishes legacy series IDs
     // that were assigned independently and happen to have the same value.
-    final seriesId = knownSeries == null || knownSeries['created_at'] == created
+    final seriesId =
+        knownSeries == null || _sameCreation(knownSeries['created_at'], created)
         ? series.id.value
         : _mirrorId('series', [series.id.value, created]);
     _database.execute(
@@ -3058,14 +3174,14 @@ class SqliteLibraryCatalog
       final id = entry.key;
       final created = entry.value;
       final existing = localSeries[id];
-      if (existing != null && existing != created) {
+      if (existing != null && !_sameCreation(existing, created)) {
         seriesAliases[id] = _mirrorId('series', [id, created]);
         continue;
       }
       final original = _unmirrorId('series', id);
       if (original != null &&
-          original.$2 == created &&
-          localSeries[original.$1] == created) {
+          _sameCreation(original.$2, created) &&
+          _sameCreation(localSeries[original.$1], created)) {
         seriesAliases[id] = original.$1;
       }
     }

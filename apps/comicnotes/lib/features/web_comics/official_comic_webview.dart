@@ -1,5 +1,20 @@
 part of 'official_comic_reader.dart';
 
+Future<Object?> _readAtDocumentReady(
+  InAppWebViewController controller,
+  String script, {
+  bool chapter = false,
+}) async {
+  // A slow chapter can publish images after the initial document has been
+  // idle for several seconds. Let the DOM notify us in the same bridge call.
+  final result = await controller.callAsyncJavaScript(
+    functionBody: chapter
+        ? websiteContentProbe(script, observeMilliseconds: 12000)
+        : websiteContentProbe(script),
+  );
+  return result?.value;
+}
+
 extension OfficialWebViewPolicy on OfficialComicSite {
   // Baozi publishes the complete list in the DOM. Skip its second image
   // fetch in WebKit, keeping cover images on the catalog page. CopyManga
@@ -49,11 +64,41 @@ extension OfficialWebViewPolicy on OfficialComicSite {
   // Only the chapter's published page elements are used. Keep the URLs in
   // their display order and leave lazy images on the CDN until the reader asks.
   String get pageManifestScript {
-    final copy = isCopyManga;
-    return trf(
-      '\n    (() => {\n      const copy = {copy};\n      const nodes = document.querySelectorAll(copy ? \'.comicContent-list li img\' :\n        \'amp-img.comic-contain__item[id^="chapter-img-"]\');\n      if (!nodes.length || nodes.length > 2000) return null;\n      const images = Array.from(nodes, img => {\n        const raw = copy ? img.getAttribute(\'data-src\') || img.getAttribute(\'src\') :\n          img.getAttribute(\'src\') || img.getAttribute(\'data-src\');\n        return raw ? new URL(raw, document.baseURI).href : \'\';\n      });\n      const titles = document.title.split(\' - \');\n      titles.pop();\n      const label = (copy ? titles.pop() : titles.shift()) || \'\';\n      const title = titles.join(\' - \') || document.querySelector(\'h1\')?.textContent.trim() || \'{title}\';\n      const links = Array.from(document.querySelectorAll(\'a[href]\')).filter(a => a.getAttribute(\'href\').trim());\n      const prior = links.find(a => /上一[頁页]/.test(a.textContent)) ||\n        links.find(a => /上一[話话]/.test(a.textContent));\n      const next = links.find(a => /下一[頁页]/.test(a.textContent)) ||\n        links.find(a => /下一[話话]/.test(a.textContent));\n      const count = copy ? Number(document.querySelector(\'.comicCount\')?.textContent) : nodes.length;\n      return JSON.stringify({url:location.href, images, title, label, total:count,\n        previous:prior?.href, next:next?.href,\n        previousTitle:prior?.textContent.trim(), nextTitle:next?.textContent.trim()});\n    })()\n    ',
-      {'copy': copy, 'title': title},
-    );
+    // l10n-ignore: navigation labels in these patterns come from the website.
+    return '''
+    (() => {
+      const copy = $isCopyManga;
+      const nodes = document.querySelectorAll(copy ? '.comicContent-list li img' :
+        'amp-img.comic-contain__item[id^="chapter-img-"]');
+      if (!nodes.length || nodes.length > 2000) return null;
+      // CopyManga publishes a total independently of the lazy list. Read
+      // only its contiguous prefix. Baozi needs every node in this part.
+      const images = [];
+      for (const img of nodes) {
+        const raw = copy ? img.getAttribute('data-src') || img.getAttribute('src') :
+          img.getAttribute('src') || img.getAttribute('data-src');
+        if (!raw) break;
+        const url = new URL(raw, document.baseURI);
+        if (url.pathname.startsWith('/static/')) break;
+        images.push(url.href);
+      }
+      if (!images.length || (!copy && images.length !== nodes.length)) return null;
+      const titles = document.title.split(' - ');
+      titles.pop();
+      const label = (copy ? titles.pop() : titles.shift()) || '';
+      const title = titles.join(' - ') || document.querySelector('h1')?.textContent.trim() || ${jsonEncode(title)};
+      const links = Array.from(document.querySelectorAll('a[href]')).filter(a => a.getAttribute('href').trim());
+      const prior = links.find(a => /上一[頁页]/.test(a.textContent)) ||
+        links.find(a => /上一[話话]/.test(a.textContent));
+      const next = links.find(a => /下一[頁页]/.test(a.textContent)) ||
+        links.find(a => /下一[話话]/.test(a.textContent));
+      const count = copy ? Number(document.querySelector('.comicCount')?.textContent) : nodes.length;
+      if (!Number.isInteger(count) || count < nodes.length || count > 2000) return null;
+      return JSON.stringify({url:location.href, images, title, label, total:count,
+        previous:prior?.href, next:next?.href,
+        previousTitle:prior?.textContent.trim(), nextTitle:next?.textContent.trim()});
+    })()
+    ''';
   }
 }
 
@@ -105,26 +150,29 @@ class _CopyPageList {
     // A distant jump still follows the website's own lazy-loading rules. Do a
     // bounded group of scrolls in the page instead of crossing the bridge for
     // every scroll or resending the URL prefix that we already have.
-    final stop = token.onCancel(() {
+    void stopBatch() {
       web
           .evaluateJavascript(
             source:
                 'if (window.__manjianPageBatch?.id === $id) window.__manjianPageBatch.stop();',
           )
           .ignore();
-    });
+    }
+
+    final stop = token.onCancel(stopBatch);
     try {
-      final result = await token.wait(
-        web.callAsyncJavaScript(
-          arguments: {
-            'id': id,
-            'offset': offset,
-            'target': (index + 1).clamp(offset + 1, offset + 16),
-            'total': total,
-            'origin': chapter.origin,
-            'path': chapter.path,
-          },
-          functionBody: """
+      final result = await token
+          .wait(
+            web.callAsyncJavaScript(
+              arguments: {
+                'id': id,
+                'offset': offset,
+                'target': (index + 1).clamp(offset + 1, offset + 16),
+                'total': total,
+                'origin': chapter.origin,
+                'path': chapter.path,
+              },
+              functionBody: """
           if (location.origin !== origin || location.pathname !== path) return [];
           return await new Promise(resolve => {
             let timer, lastY = -1, lastSize = offset, lastGrowth = Date.now(), lastRewind = 0;
@@ -144,8 +192,11 @@ class _CopyPageList {
                 for (let i = offset; i < size; i++) {
                   const raw = nodes[i].getAttribute('data-src') || nodes[i].getAttribute('src');
                   if (!raw) break;
-                  try { urls.push(new URL(raw, document.baseURI).href); }
-                  catch (_) { break; }
+                  try {
+                    const page = new URL(raw, document.baseURI);
+                    if (page.pathname.startsWith('/static/')) break;
+                    urls.push(page.href);
+                  } catch (_) { break; }
                 }
                 if (urls.length || Date.now() - lastGrowth >= 12000) {
                   finish(urls);
@@ -168,14 +219,22 @@ class _CopyPageList {
             step();
           });
         """,
-        ),
-      );
+            ),
+          )
+          .timeout(
+            const Duration(seconds: 30),
+            onTimeout: () {
+              stopBatch();
+              throw ComicPageUnavailable(tr('网站响应超时。'));
+            },
+          );
       token.throwIfCancelled();
       if (!active()) throw ComicDocumentException(tr('阅读已结束。'));
       if (result?.value case final List raw) {
         final added = raw.cast<String>();
         final distinct = added.toSet();
         if (added.isNotEmpty &&
+            added.length <= total - offset &&
             distinct.length == added.length &&
             added.every(OfficialComicSite.copyManga.isPageImage) &&
             !distinct.any(_seen.contains)) {

@@ -8,6 +8,7 @@ import 'package:comicnotes/features/reader/reader_preferences_store.dart';
 import 'package:comicnotes/features/settings/app_preferences.dart';
 import 'package:comicnotes/features/web_comics/web_comic_screen.dart';
 import 'package:comicnotes/features/web_comics/web_comic_store.dart';
+import 'package:comicnotes/features/web_comics/web_comic_ui.dart';
 import 'package:comicnotes_design/comicnotes_design.dart';
 import 'package:comicnotes_documents/comicnotes_documents.dart';
 import 'package:comicnotes_library/comicnotes_library.dart';
@@ -421,10 +422,10 @@ void main() {
 
         expectNativeLoading();
         final cards = find.byType(
-          site == OfficialComicSite.baozi ? CNMediaRow : CNPosterCard,
+          site == OfficialComicSite.baozi ? WebComicMediaRow : CNPosterCard,
         );
         String firstTitle() => site == OfficialComicSite.baozi
-            ? tester.widget<CNMediaRow>(cards.first).title
+            ? tester.widget<WebComicMediaRow>(cards.first).title
             : tester.widget<CNPosterCard>(cards.first).title;
         await until(cards);
         firstOpen.stop();
@@ -462,19 +463,26 @@ void main() {
         final term = baozi ? '元尊' : '月刊少女';
         final title = baozi ? '元尊' : '月刊少女野崎君';
         await tester.enterText(find.byType(TextField), term);
+        final searchClock = Stopwatch()..start();
         await tester.testTextInput.receiveAction(TextInputAction.search);
         final result = find.byWidgetPredicate(
           (w) =>
-              (w is CNMediaRow && w.title == title) ||
+              (w is WebComicMediaRow && w.title == title) ||
               (w is CNPosterCard && w.title == title),
         );
         await until(result);
+        searchClock.stop();
         await Scrollable.ensureVisible(
           tester.element(result.first),
           alignment: .5,
         );
+        final directoryClock = Stopwatch()..start();
         await _tapWhenReady(tester, result);
         await until(find.text('章节目录'));
+        debugPrint(
+          'Browse ${site.name} searchMs=${searchClock.elapsedMilliseconds} '
+          'directoryMs=${directoryClock.elapsedMilliseconds}',
+        );
         expect(find.byType(InAppWebView), findsNothing);
         expect(find.text('开始阅读'), findsOneWidget);
         if (!baozi) {
@@ -507,12 +515,14 @@ void main() {
     testWidgets(
       '${site.title} opens, resumes and downloads a readable offline chapter',
       (tester) async {
-        final copy = site == OfficialComicSite.copyManga;
-        final chapter = Uri.parse(
-          copy
-              ? 'https://www.copy20.com/comic/yuekanshaonvyeqijun/chapter/8aeeabd6-a3e6-11eb-a882-024352452ce0'
-              : 'https://www.twmanga.com/comic/chapter/yuanzun-weitianchuanmei_q3py2w/0_1.html',
-        );
+        final copy = site.isCopyManga;
+        final chapter = copy
+            ? site.home.resolve(
+                '/comic/yuekanshaonvyeqijun/chapter/9b31c1ca-855d-11ea-a879-00163e0ca5bd',
+              )
+            : Uri.parse(
+                'https://www.twmanga.com/comic/chapter/yuanzun-weitianchuanmei_q3py2w/0_1.html',
+              );
         final directory = await Directory.systemTemp.createTemp(
           'manjian-site-test-',
         );
@@ -550,6 +560,7 @@ void main() {
         Future<void> until(String label, bool Function() ready) =>
             _waitFor(tester, label, ready);
 
+        final firstClock = Stopwatch()..start();
         await launch(chapter);
         final native = find.byType(ComicReaderScreen);
         Future<void> leaveReader() async {
@@ -561,6 +572,7 @@ void main() {
 
         await until('原生阅读器', () => native.evaluate().isNotEmpty);
         final reader = tester.widget<ComicReaderScreen>(native);
+        final manifestMs = firstClock.elapsedMilliseconds;
         final count = reader.document.pageCount;
         expect(count, copy ? 15 : 10);
         expect(reader.conserveNetwork, isTrue);
@@ -573,6 +585,10 @@ void main() {
               )
               .evaluate()
               .isNotEmpty,
+        );
+        debugPrint(
+          'Read ${site.name} manifestMs=$manifestMs '
+          'firstFrameMs=${firstClock.elapsedMilliseconds}',
         );
         await until(
           '首屏阅读位置',
@@ -654,6 +670,7 @@ void main() {
         final current = tester.widget<ComicReaderScreen>(native);
         final route = ModalRoute.of(tester.element(native));
         expect(current.continueOnEndTurn, isTrue);
+        final turn = Stopwatch()..start();
         await tester.sendKeyEvent(
           current.preferences.direction == 'rightToLeft'
               ? LogicalKeyboardKey.arrowLeft
@@ -682,6 +699,38 @@ void main() {
           tester.widget<ComicReaderScreen>(native).volumeLoadingLabel,
           isNull,
         );
+        Future<void> waitForFirstFrame(int step) async {
+          final image = find.descendant(
+            of: find.byKey(const ValueKey('0')),
+            matching: find.byWidgetPredicate(
+              (w) => w is RawImage && (w.image?.width ?? 0) > 300,
+            ),
+          );
+          await until('第 $step 章首图', () => image.evaluate().isNotEmpty);
+          expect(ModalRoute.of(tester.element(native)), same(route));
+          debugPrint(
+            'Turn ${site.name} step=$step firstFrameMs=${turn.elapsedMilliseconds}',
+          );
+        }
+
+        await waitForFirstFrame(2);
+        final second = tester.widget<ComicReaderScreen>(native);
+        final secondUrl = store.lastWebsiteChapter(site.name);
+        expect(second.onNextVolume, isNotNull);
+        turn.reset();
+        second.onNextVolume!();
+        await until('连续切换两次章节', () {
+          if (native.evaluate().isEmpty) return false;
+          final third = tester.widget<ComicReaderScreen>(native);
+          final url = store.lastWebsiteChapter(site.name);
+          return url != null &&
+              url != secondUrl &&
+              url != chapter.toString() &&
+              third.document.id != second.document.id &&
+              third.document.id != current.document.id &&
+              store.recent(site.sourceKey).first['page'] == 0;
+        });
+        await waitForFirstFrame(3);
         await leaveReader();
         await tester.pumpWidget(const SizedBox.shrink());
         final entry = catalog.browseEntries.single;

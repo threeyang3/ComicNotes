@@ -93,7 +93,10 @@ class _AfterImageInstalled extends NoteAttachments {
     Annotation note,
     ResolvedAnnotationImage restored,
   ) async {
-    final installed = await super.restoreExact(note, restored);
+    // Do not send the test callback's SQLite handle to the PNG isolate.
+    final installed = await NoteAttachments(
+      directory,
+    ).restoreExact(note, restored);
     if (installed) afterInstall(note);
     return installed;
   }
@@ -420,6 +423,62 @@ void main() {
       expect((await targetImages.read(existing))!.bytes, originalImage);
     },
   );
+
+  for (final deletion in [
+    'before restore',
+    'during image installation',
+    'catalog only',
+  ]) {
+    test(
+      'a permanent deletion ($deletion) conflicts without blocking other notes',
+      () async {
+        final removed = _note('deleted');
+        final fresh = _note('new');
+        final archive = await backup([removed, fresh]);
+        final db = sqlite3.openInMemory();
+        addTearDown(db.dispose);
+        final target = SqliteAnnotationStore(db);
+        if (deletion == 'catalog only') {
+          db.execute(
+            'INSERT INTO catalog_local_annotation_ids(annotation_id) VALUES(?)',
+            [removed.id.value],
+          );
+        }
+        if (deletion != 'during image installation') {
+          target.save(removed);
+          target.delete(removed.id);
+        }
+        final installed = <AnnotationId>[];
+        final restore = NoteBackup(
+          store: target,
+          attachments: _AfterImageInstalled(targetImages.directory, (note) {
+            installed.add(note.id);
+            if (deletion == 'during image installation' &&
+                note.id == removed.id) {
+              target.delete(removed.id);
+            }
+          }),
+        );
+        final result = await restore.restore(archive.directory);
+        expect(result.created, 1);
+        expect(result.conflicts, [removed.id.value]);
+        expect(result.deletionConflicts, [removed.id.value]);
+        expect(result.warnings, isEmpty);
+        if (deletion != 'during image installation') {
+          expect(installed, [fresh.id]);
+        }
+        expect(_all(target).single.id, fresh.id);
+        expect(await targetImages.read(removed), isNull);
+        expect((await targetImages.read(fresh))?.bytes, png);
+        expect(() => target.save(removed), throwsStateError);
+        final repeated = await restore.restore(archive.directory);
+        expect(repeated.created, 0);
+        expect(repeated.skipped, 1);
+        expect(repeated.conflicts, [removed.id.value]);
+        expect(_all(target).single.id, fresh.id);
+      },
+    );
+  }
 
   test(
     'identical note with a different existing image is a conflict',

@@ -56,6 +56,22 @@ class WebReaderChapter<T extends Object> {
   }
 }
 
+class _WebReaderObserver with WidgetsBindingObserver {
+  _WebReaderObserver(this.discard);
+  final VoidCallback discard;
+
+  @override
+  void didHaveMemoryPressure() => discard();
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.hidden ||
+        state == AppLifecycleState.paused) {
+      discard();
+    }
+  }
+}
+
 typedef _WarmChapter<T extends Object> = ({
   WebReaderChapter<T> chapter,
   Map<int, Uint8List> pages,
@@ -67,9 +83,9 @@ class _ChapterWarmup<T extends Object> {
   _ChapterWarmup(
     this.target,
     this.earliestPage,
-    Future<_WarmChapter<T>> Function(CancellationToken) start,
+    Future<_WarmChapter<T>> Function(CancellationToken, Future<void>) start,
   ) {
-    ready = start(operation.token);
+    ready = start(operation.token, foreground.future);
     ready.then<void>(
       (_) {},
       onError: (Object _, StackTrace _) {
@@ -81,6 +97,7 @@ class _ChapterWarmup<T extends Object> {
   final T target;
   final int earliestPage;
   final operation = CancellationController();
+  final foreground = Completer<void>();
   late final Future<_WarmChapter<T>> ready;
   bool failed = false;
 
@@ -101,7 +118,7 @@ Future<void> openWebComicReader<T extends Object>(
   required ReaderFullscreenSession fullscreen,
 }) async {
   var current = first;
-  ComicDocument display = first.document;
+  PreparedVolumeDocument? display;
   WebReadingPosition position(WebReaderChapter<T> c) => store.position(
     source,
     c.document.comic,
@@ -115,6 +132,7 @@ Future<void> openWebComicReader<T extends Object>(
   ({int page, Duration at})? lastFrame;
   var previousTurnWasQuick = false;
   String? loading;
+  ScaffoldFeatureController<SnackBar, SnackBarClosedReason>? retry;
   String seriesFor(WebReaderChapter<T> c) => 'web:$source:${c.document.comic}';
   ReaderPreferences settings(BuildContext context, WebReaderChapter<T> c) =>
       preferences.forSeries(
@@ -130,12 +148,31 @@ Future<void> openWebComicReader<T extends Object>(
     warmup = null;
   }
 
+  // A website or script can ignore cancellation until its response arrives.
+  // Release the controls immediately, but keep ownership of any late result.
+  Future<WebReaderChapter<T>> loadOwned(
+    T target,
+    CancellationToken token,
+  ) async {
+    token.throwIfCancelled();
+    final pending = load(target, token);
+    try {
+      return await token.wait(pending);
+    } catch (_) {
+      if (token.isCancelled) {
+        pending.then((chapter) => chapter._close()).ignore();
+      }
+      rethrow;
+    }
+  }
+
   Future<Map<int, Uint8List>> firstScreen(
     BuildContext location,
     WebReaderChapter<T> chapter,
     int page,
     CancellationToken token, {
     Map<int, Uint8List> available = const {},
+    Future<void>? foreground,
   }) => prepareVolumeFirstScreen(
     chapter.document,
     page: page.clamp(0, chapter.document.pageCount - 1),
@@ -145,6 +182,7 @@ Future<void> openWebComicReader<T extends Object>(
     pageRotations: preferences.rotationsForDocument(chapter.document.id.value),
     cancellation: token,
     availablePages: available,
+    foreground: foreground,
   );
 
   void onChapterFrame(
@@ -176,12 +214,18 @@ Future<void> openWebComicReader<T extends Object>(
     }
     final tailStart = current.document.pageCount - 4;
     final earliestPage = (page < tailStart ? page : tailStart) - 2;
-    warmup = _ChapterWarmup(next, earliestPage, (token) async {
-      final chapter = await load(next, token);
+    warmup = _ChapterWarmup(next, earliestPage, (token, foreground) async {
+      final chapter = await loadOwned(next, token);
       try {
         token.throwIfCancelled();
         if (!location.mounted) throw StateError('Reader closed');
-        final pages = await firstScreen(location, chapter, 0, token);
+        final pages = await firstScreen(
+          location,
+          chapter,
+          0,
+          token,
+          foreground: foreground,
+        );
         return (chapter: chapter, pages: pages);
       } catch (_) {
         chapter._close();
@@ -198,10 +242,18 @@ Future<void> openWebComicReader<T extends Object>(
     bool fromStart = false,
   }) async {
     if (pending != null || ModalRoute.of(location)?.isCurrent != true) return;
+    if (retry != null) {
+      // A download notice may still be ahead of this retry. close() on a
+      // queued controller would dismiss the wrong message (assert in debug).
+      // The messenger belongs only to this reader route.
+      ScaffoldMessenger.of(location).clearSnackBars();
+      retry = null;
+    }
     final warm = warmup;
     final reuse = warm != null && warm.target == target && !warm.failed;
     if (reuse) {
       warmup = null;
+      warm.foreground.complete();
     } else {
       discardWarmup();
     }
@@ -212,7 +264,7 @@ Future<void> openWebComicReader<T extends Object>(
     WebReaderChapter<T>? candidate;
     try {
       final prepared = reuse ? await warm.ready : null;
-      candidate = prepared?.chapter ?? await load(target, operation.token);
+      candidate = prepared?.chapter ?? await loadOwned(target, operation.token);
       operation.token.throwIfCancelled();
       if (!location.mounted || ModalRoute.of(location)?.isCurrent != true) {
         return;
@@ -233,7 +285,7 @@ Future<void> openWebComicReader<T extends Object>(
       if (!location.mounted || ModalRoute.of(location)?.isCurrent != true) {
         return;
       }
-      final previous = display;
+      final previous = display!;
       final release = current.release;
       current = candidate;
       candidate = null;
@@ -244,14 +296,46 @@ Future<void> openWebComicReader<T extends Object>(
       previousTurnWasQuick = false;
       // The old viewport owns its subscriptions until Flutter swaps the keyed reader.
       WidgetsBinding.instance.addPostFrameCallback((_) {
-        previous.close();
-        release?.call();
+        unawaited(
+          Future<void>.sync(previous.close).whenComplete(() => release?.call()),
+        );
       });
     } catch (e) {
       if (!operation.token.isCancelled &&
           location.mounted &&
           ModalRoute.of(location)?.isCurrent == true) {
-        cnShowNotice(location, CNNotice(title: tr('未能打开章节，可以重试。')));
+        final origin = current;
+        final notice = ScaffoldMessenger.of(location).showSnackBar(
+          SnackBar(
+            content: CNNotice(
+              kind: CNNoticeKind.warning,
+              title: tr('未能打开章节，可以重试。'),
+            ),
+            action: SnackBarAction(
+              label: tr('重试'),
+              onPressed: () {
+                retry = null;
+                if (location.mounted && identical(origin, current)) {
+                  unawaited(
+                    change(
+                      location,
+                      refresh,
+                      target,
+                      name,
+                      fromStart: fromStart,
+                    ),
+                  );
+                }
+              },
+            ),
+          ),
+        );
+        retry = notice;
+        unawaited(
+          notice.closed.then((_) {
+            if (identical(retry, notice)) retry = null;
+          }),
+        );
       }
     } finally {
       candidate?._close();
@@ -272,9 +356,11 @@ Future<void> openWebComicReader<T extends Object>(
           previous = chapter.previous,
           next = chapter.next;
       final openCompleteChapter = chapter.openCompleteChapter;
+      final prepared = display!;
       return ComicReaderScreen(
         key: ObjectKey(document),
-        document: display,
+        document: prepared,
+        takeInitialPages: prepared.takeInitialPages,
         volumeLoadingLabel: loading,
         onCancelVolume: pending?.cancel,
         title: title,
@@ -343,7 +429,7 @@ Future<void> openWebComicReader<T extends Object>(
         continueOnEndTurn: true,
         onReturnFromVolumeEnd: () => Navigator.pop(context),
         showOpeningIndicator: identical(chapter, first),
-        onCancelOpening: document.close,
+        onCancelOpening: prepared.stopPendingReads,
         preferences: viewPreferences,
         pageRotations: preferences.rotationsForDocument(document.id.value),
         onPageRotationChanged: (page, rotation) => update(
@@ -403,9 +489,19 @@ Future<void> openWebComicReader<T extends Object>(
       );
     },
   );
-  final route = MaterialPageRoute<void>(builder: buildReader);
-  final lifecycle = AppLifecycleListener(onHide: discardWarmup);
+  final route = MaterialPageRoute<void>(
+    builder: (context) => ScaffoldMessenger(child: buildReader(context)),
+  );
+  final lifecycle = _WebReaderObserver(discardWarmup);
+  WidgetsBinding.instance.addObserver(lifecycle);
   try {
+    // Start the saved spread while the reader route is being constructed.
+    // The viewport consumes these same reads, including an in-flight error.
+    display = PreparedVolumeDocument.warming(
+      first.document,
+      page: initial.page.clamp(0, first.document.pageCount - 1),
+      preferences: settings(context, first),
+    );
     final closed = Navigator.of(context).push(route);
     fullscreen.beginReading();
     await closed;
@@ -413,10 +509,14 @@ Future<void> openWebComicReader<T extends Object>(
     pending?.cancel();
     await route.completed;
   } finally {
-    lifecycle.dispose();
+    WidgetsBinding.instance.removeObserver(lifecycle);
     discardWarmup();
     pending?.cancel();
-    await display.close();
+    if (display case final prepared?) {
+      await prepared.close();
+    } else {
+      first.document.close();
+    }
     current.release?.call();
   }
 }

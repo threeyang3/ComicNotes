@@ -72,38 +72,92 @@ export function writeProgress(sql, accountId, body) {
   }
 }
 
-// Called synchronously inside AccountDirectory after session validation.
-// Never trust an account ID from the body. A stale writer must merge again.
-export function librarySnapshot(sql, accountId, body) {
-  if (body === null) {
-    const head = sql.exec('SELECT revision,payload FROM library_snapshots WHERE account_id=?',
-      accountId).toArray()[0] ?? { revision: 0, payload: '' };
-    if (head.payload.length === 1048576) {
-      for (const row of sql.exec('SELECT payload FROM library_parts WHERE account_id=? ORDER BY part', accountId)) {
-        head.payload += row.payload;
-      }
+const partSize = 1048576;
+const maxPayload = 4 * partSize;
+const patch = 'splice-v1';
+const digestText = text => createHash('sha256').update(text).digest('hex');
+
+function currentRevision(sql, accountId) {
+  return sql.exec('SELECT revision FROM library_snapshots WHERE account_id=?',
+    accountId).toArray()[0]?.revision ?? 0;
+}
+
+function readSnapshot(sql, accountId) {
+  const head = sql.exec('SELECT revision,payload FROM library_snapshots WHERE account_id=?',
+    accountId).toArray()[0] ?? { revision: 0, payload: '' };
+  if (head.payload.length === partSize) {
+    for (const row of sql.exec('SELECT payload FROM library_parts WHERE account_id=? ORDER BY part', accountId)) {
+      head.payload += row.payload;
     }
-    return head;
   }
-  if (!hasFields(body, ['revision', 'payload']) ||
-      !Number.isSafeInteger(body.revision) || body.revision < 0 ||
-      typeof body.payload !== 'string') throw new RangeError();
-  const { revision, payload } = body;
-  if (payload.length > 4194304 || sql.databaseSize > 700000000) {
-    throw new RangeError('libraryCapacity');
+  return head;
+}
+
+// Clients opt in by header, so old clients still receive exactly two fields.
+// Even a 4 MiB library needs only a revision lookup on a conditional hit.
+function readLibrary(sql, accountId, offer, prefix) {
+  if (offer === null) return readSnapshot(sql, accountId);
+  const match = /^splice-v1(?:\/(0|[1-9]\d{0,15}))?$/.exec(offer);
+  if (!match) throw new RangeError();
+  const known = Number(match[1] ?? 0);
+  if (!Number.isSafeInteger(known)) throw new RangeError();
+  const proof = prefix === null ? null : /^([1-9]\d{0,6})\/([a-f0-9]{64})$/.exec(prefix);
+  const prefixLength = Number(proof?.[1] ?? 0);
+  if (prefix !== null && (!proof || prefixLength % 4 || prefixLength > maxPayload)) throw new RangeError();
+  if (known > 0 && currentRevision(sql, accountId) === known) {
+    return { revision: known, payload: null, patch };
   }
+  // A changed revision can reuse a common catalog without retaining any old
+  // snapshots. Only hash the current bytes after the cheap revision check.
+  const { revision, payload } = readSnapshot(sql, accountId);
+  if (proof && known > 0 && revision > known && prefixLength > 192 && prefixLength < payload.length &&
+      digestText(payload.slice(0, prefixLength)) === proof[2]) {
+    return { revision, patch, prefixLength, suffix: payload.slice(prefixLength), digest: digestText(payload) };
+  }
+  return { revision, payload, patch };
+}
+
+// Called inside transactionSync after session validation. A splice targets the
+// exact encoded snapshot that the client merged, never another user's bytes.
+export function librarySnapshot(sql, accountId, body, offer = null, prefix = null) {
+  if (body === null) return readLibrary(sql, accountId, offer, prefix);
+  const splice = hasFields(body, ['revision', 'patch', 'start', 'end', 'replacement', 'digest']);
+  if (!Number.isSafeInteger(body?.revision) || body.revision < 0 ||
+      body.revision === Number.MAX_SAFE_INTEGER) throw new RangeError();
+  const { revision, start, end, replacement } = body;
+  if (splice) {
+    if (body.patch !== patch || !revision || !validKey(body.digest) ||
+        !Number.isSafeInteger(start) || !Number.isSafeInteger(end) ||
+        start < 0 || end < start || end > maxPayload || typeof replacement !== 'string') throw new RangeError();
+  } else if (!hasFields(body, ['revision', 'payload']) || typeof body.payload !== 'string') {
+    throw new RangeError();
+  }
+  if (sql.databaseSize > 700000000) throw new RangeError('libraryCapacity');
+  if (currentRevision(sql, accountId) !== revision) throw new RangeError('libraryConflict');
+  let payload = body.payload;
+  if (splice) {
+    const base = readSnapshot(sql, accountId).payload;
+    if (end > base.length) throw new RangeError();
+    if (base.length - (end - start) + replacement.length > maxPayload) throw new RangeError('libraryCapacity');
+    payload = base.slice(0, start) + replacement + base.slice(end);
+    if (payload === base) throw new RangeError();
+  }
+  if (payload.length > maxPayload) throw new RangeError('libraryCapacity');
   if (!payload.startsWith('H4sI') || payload.length < 28 ||
       payload.length % 4 || !/^[A-Za-z0-9+/]+={0,2}$/.test(payload)) throw new RangeError();
-  const current = sql.exec('SELECT revision FROM library_snapshots WHERE account_id=?',
-    accountId).toArray()[0]?.revision ?? 0;
-  if (current !== revision) throw new RangeError('libraryConflict');
+  if (splice && digestText(payload) !== body.digest) {
+    throw new RangeError('libraryConflict');
+  }
   sql.exec(`INSERT INTO library_snapshots VALUES(?,?,?)
     ON CONFLICT(account_id) DO UPDATE SET revision=excluded.revision,payload=excluded.payload`,
-    accountId, revision + 1, payload.slice(0, 1048576));
-  sql.exec('DELETE FROM library_parts WHERE account_id=?', accountId);
-  for (let offset = 1048576; offset < payload.length; offset += 1048576) {
-    sql.exec('INSERT INTO library_parts VALUES(?,?,?)',
-      accountId, offset / 1048576, payload.slice(offset, offset + 1048576));
+    accountId, revision + 1, payload.slice(0, partSize));
+  sql.exec('DELETE FROM library_parts WHERE account_id=? AND part>=?',
+    accountId, Math.ceil(payload.length / partSize));
+  for (let offset = partSize; offset < payload.length; offset += partSize) {
+    sql.exec(`INSERT INTO library_parts VALUES(?,?,?)
+      ON CONFLICT(account_id,part) DO UPDATE SET payload=excluded.payload
+      WHERE payload<>excluded.payload`,
+      accountId, offset / partSize, payload.slice(offset, offset + partSize));
   }
   return { revision: revision + 1 };
 }

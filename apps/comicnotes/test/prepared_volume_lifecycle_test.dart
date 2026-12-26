@@ -26,6 +26,32 @@ void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
 
   test(
+    'a warm spread transfers finished bytes once and keeps pending reads',
+    () async {
+      final raw = _Document();
+      final prepared = PreparedVolumeDocument.warming(
+        raw,
+        page: 0,
+        preferences: _spread,
+      );
+      expect(prepared.takeInitialPages(), isEmpty);
+      raw.pending[0]!.complete(_Document.bytes);
+      await Future<void>.delayed(Duration.zero);
+      final pages = prepared.takeInitialPages();
+      expect(pages.keys, [0]);
+      expect(pages[0], same(_Document.bytes));
+      expect(prepared.takeInitialPages(), isEmpty);
+      final pending = prepared.readPage(1);
+      raw.pending[1]!.complete(_Document.bytes);
+      expect(await pending, same(_Document.bytes));
+      expect(prepared.takeInitialPages(), isEmpty);
+      expect(raw.reads, [0, 1]);
+      await prepared.close();
+      expect(prepared.takeInitialPages, throwsStateError);
+    },
+  );
+
+  test(
     'closing from another error zone drains an abandoned page read',
     () async {
       final raw = _Document();
@@ -62,6 +88,7 @@ void main() {
           await Future<void>.delayed(Duration.zero);
         }
         session.revoke();
+        expect(prepared.takeInitialPages, throwsA(isA<SourceException>()));
         await expectLater(
           prepared.readPage(0),
           throwsA(isA<SourceException>()),

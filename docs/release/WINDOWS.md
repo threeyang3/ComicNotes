@@ -2,7 +2,7 @@
 
 Windows 10 和 Windows 11 x64 用户可运行 `Manjian-<版本>-windows-x64-preview-setup.exe`，然后从 Windows 开始菜单打开「漫笺」。安装器为当前用户安装，默认程序目录是 `%LOCALAPPDATA%\Programs\Manjian`。选择同一个目录再次安装即可更新。关闭漫笺窗口后再安装更新或卸载。
 
-可在 Windows「设置 → 应用 → 已安装的应用」卸载「漫笺 (Manjian)」。安装和卸载保留程序目录之外的书库、登录凭据及 WebView2 用户配置。文字 EPUB 需要 Windows 上的 Microsoft Edge WebView2 Evergreen Runtime。 [阅读与资料说明](../guide/windows-desktop-preview.md)
+可在 Windows「设置 → 应用 → 已安装的应用」卸载「漫笺 (Manjian)」。安装和卸载保留程序目录之外的书库、登录凭据及 WebView2 用户配置。在线漫画网站和文字 EPUB 需要 Windows 上的 Microsoft Edge WebView2 Evergreen Runtime。 [阅读与资料说明](../guide/windows-desktop-preview.md)
 
 预览安装器未做 Authenticode 签名。下载后可用 `Get-FileHash -Algorithm SHA256` 对照该版本提供的校验值。
 
@@ -10,11 +10,11 @@ Windows 10 和 Windows 11 x64 用户可运行 `Manjian-<版本>-windows-x64-prev
 
 先按开发说明生成 Windows x64 Release 目录。保留 `manjian.exe`、DLL、`data` 和 `licenses`。安装包只打包这些运行文件。 [Windows 桌面构建](../development.md#windows-桌面构建)
 
-从 `apps/comicnotes` 运行 `flutter build windows --release --build-number=36` 可生成 Windows 预览 4（`0.1.0+36`）。
+从 `apps/comicnotes` 运行 `flutter build windows --release`，默认采用 `pubspec.yaml` 的版本名和构建号。
 
 打包使用官方 Inno Setup 7.1.1 x64。其安装文件 `innosetup-7.1.1-x64.exe` 的 SHA-256 为 `8a5a6711c3766a6e5fb74f280ba0e3551e719ce94538d901fdbd1f8f9920b3f0`，Authenticode 签名发布者为 `Pyrsys B.V.`。核验下载后可用 `/PORTABLE=1 /CURRENTUSER /DIR="D:\ManjianDev\windows-tools\InnoSetup-7.1.1"` 将工具放在开发盘。打包脚本还会核对已安装 `ISCC.exe` 的版本、签名和哈希。 [官方 7.1.1 下载](https://github.com/jrsoftware/issrc/releases/tag/is-7_1_1) · [官方验证说明](https://jrsoftware.org/inno-setup/downloads/verify) · [便携工具模式](https://jrsoftware.org/inno-setup/documentation/topic_technotes.htm)
 
-在仓库根目录打开 PowerShell 7，使用一个新的输出目录构建。
+在仓库根目录打开 Windows PowerShell 5.1 或 PowerShell 7，使用一个新的输出目录构建。
 
 ```powershell
 $bundle = 'apps/comicnotes/build/windows/x64/runner/Release'

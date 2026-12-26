@@ -1,4 +1,5 @@
 import 'dart:convert';
+import 'dart:io';
 import 'dart:typed_data';
 
 import 'package:comicnotes_annotations/comicnotes_annotations.dart';
@@ -17,6 +18,7 @@ class NotesSyncManifest {
     Iterable<NotesSyncRecord> records,
     Iterable<AnnotationId> deletions, {
     Iterable<NotesSyncRecord> conflicts = const [],
+    Map<AnnotationId, String> deletionDocuments = const {},
     this.missingAttachments = 0,
   }) : records = List.unmodifiable(
          records.toList()
@@ -25,11 +27,13 @@ class NotesSyncManifest {
        conflicts = List.unmodifiable(
          conflicts.toList()..sort((a, b) => a.key.compareTo(b.key)),
        ),
-       deletions = Set.unmodifiable(deletions);
+       deletions = Set.unmodifiable(deletions),
+       deletionDocuments = Map.unmodifiable(deletionDocuments);
 
   final List<NotesSyncRecord> records;
   final List<NotesSyncRecord> conflicts;
   final Set<AnnotationId> deletions;
+  final Map<AnnotationId, String> deletionDocuments;
   final int missingAttachments;
 
   Iterable<NotesSyncRecord> get allVersions sync* {
@@ -42,15 +46,10 @@ class NotesSyncManifest {
       if (record.asset case final asset?) asset.digest,
   };
 
-  NotesSyncManifest restrictTo(Set<String> documents) => NotesSyncManifest._(
-    records.where((r) => documents.contains(r.note.documentId.value)),
-    deletions,
-    conflicts: conflicts.where(
-      (r) => documents.contains(r.note.documentId.value),
-    ),
-  );
-
   int get version {
+    // V5 is exclusive to scoped account deletions. Folder sync and account
+    // snapshots without tombstones retain the established V2–V4 shape.
+    if (deletionDocuments.isNotEmpty) return 5;
     var version = 2;
     for (final record in allVersions) {
       if (record.note.point != null) return 4;
@@ -66,7 +65,14 @@ class NotesSyncManifest {
     'version': version,
     'records': records.map((record) => record.toJson()).toList(),
     'conflicts': conflicts.map((record) => record.toJson()).toList(),
-    'deleted': deletions.map((id) => id.value).toList()..sort(),
+    'deleted': [
+      for (final id
+          in deletions.toList()..sort((a, b) => a.value.compareTo(b.value)))
+        if (deletionDocuments.isEmpty)
+          id.value
+        else
+          {'id': id.value, 'documentId': deletionDocuments[id]!},
+    ],
   };
 
   factory NotesSyncManifest.decode(String text) =>
@@ -84,11 +90,25 @@ class NotesSyncManifest {
               }
           when (expectedVersion == null || version == expectedVersion) &&
               ((version == 1 && object.length == 4) ||
-                  ((version >= 2 && version <= 4) &&
+                  ((version >= 2 && version <= 5) &&
+                      (version < 5 || rawDeleted.isNotEmpty) &&
                       object.length == 5 &&
                       object['conflicts'] is List<Object?>))) {
         final ids = <AnnotationId>{};
-        final deletions = rawDeleted.map((id) => AnnotationId(_id(id))).toSet();
+        final deletionDocuments = <AnnotationId, String>{};
+        final deletions = <AnnotationId>{};
+        for (final item in rawDeleted) {
+          if (version < 5) {
+            deletions.add(AnnotationId(_id(item)));
+            continue;
+          }
+          final row = _object(item, {'id', 'documentId'});
+          final id = AnnotationId(_id(row['id']));
+          if (!deletions.add(id)) {
+            throw const FormatException('Duplicate scoped annotation deletion');
+          }
+          deletionDocuments[id] = _id(row['documentId']);
+        }
         final records = <NotesSyncRecord>[];
         for (final raw in rawRecords) {
           final record = NotesSyncRecord._fromJson(raw, version: version);
@@ -109,7 +129,12 @@ class NotesSyncManifest {
             conflicts.add(record);
           }
         }
-        return NotesSyncManifest._(records, deletions, conflicts: conflicts);
+        return NotesSyncManifest._(
+          records,
+          deletions,
+          conflicts: conflicts,
+          deletionDocuments: deletionDocuments,
+        );
       }
     } on FormatException {
       rethrow;
@@ -245,6 +270,24 @@ class NotesSyncMergeResult {
   final int changed, conflicts, pendingAttachments;
 }
 
+/// Retry the account merge before publishing. A local write invalidated the
+/// expected state, so the incoming version may not have been retained.
+final class NotesSyncInterrupted implements Exception {
+  const NotesSyncInterrupted();
+}
+
+class _AccountNoteScope {
+  const _AccountNoteScope(this.documents, this.publications, this.series);
+  final Set<String> documents, publications, series;
+
+  bool allows(Annotation note) =>
+      documents.contains(note.documentId.value) &&
+      (note.source?.seriesId == null ||
+          series.contains(note.source!.seriesId!.value)) &&
+      (note.publicationId == null ||
+          publications.contains(note.publicationId!.value));
+}
+
 /// Transport-independent sync for notes and immutable PNG attachments.
 class NotesSyncData {
   const NotesSyncData({required this.store, required this.attachments});
@@ -254,21 +297,50 @@ class NotesSyncData {
   final NoteAttachments attachments;
 
   // Account sync never opens attachment files or publishes image references.
-  NotesSyncManifest textSnapshot(bool Function(Annotation) allowed) {
-    final deleted = store.permanentDeletions();
+  NotesSyncManifest textSnapshot({
+    required Set<String> documents,
+    required Set<String> publications,
+    required Set<String> series,
+  }) {
+    final scope = _AccountNoteScope(documents, publications, series);
+    final deleted = store.accountDeletions(
+      documents: documents,
+      publications: publications,
+      series: series,
+    );
+    final pending = store.pendingAccountDeletions();
+    bool allowed(Annotation note) =>
+        !pending.contains(note.id) && scope.allows(note);
     return NotesSyncManifest._(
       [
         for (final state in store.readAllForSync())
-          if (!deleted.contains(state.note.id) && allowed(state.note))
-            NotesSyncRecord(state, null),
+          if (allowed(state.note)) NotesSyncRecord(state, null),
       ],
-      deleted,
+      deleted.keys,
+      deletionDocuments: deleted,
       conflicts: [
         for (final raw in store.conflictsForSync().values)
           for (final variant in _readVariants(raw))
-            if (!deleted.contains(variant.note.id) && allowed(variant.note))
-              NotesSyncRecord(variant.state, null),
+            if (allowed(variant.note)) NotesSyncRecord(variant.state, null),
       ],
+    );
+  }
+
+  Future<NotesSyncMergeResult> mergeText(
+    NotesSyncManifest text, {
+    required Set<String> documents,
+    required Set<String> publications,
+    required Set<String> series,
+    Map<(String, String), String> verifiedPages = const {},
+  }) {
+    if (text.assetDigests.isNotEmpty) {
+      throw const FormatException('Account notes cannot contain attachments');
+    }
+    return _merge(
+      [text],
+      fetchAsset: (_) async => null,
+      account: _AccountNoteScope(documents, publications, series),
+      verifiedPages: verifiedPages,
     );
   }
 
@@ -374,25 +446,132 @@ class NotesSyncData {
     );
   }
 
+  // Earlier account clients translated the document but kept the peer's
+  // page IDs. Repair only IDs proven absent locally and bound to the exact
+  // incoming anchor. Never detach an image or change a content/trash clock.
+  AnnotationSyncState? _repairPageIds(
+    AnnotationSyncState current,
+    Annotation incoming,
+    Map<(String, String), String> pages,
+  ) {
+    final note = current.note;
+    if (_sameAnchor(note, incoming)) return null;
+    final fields = note.toJson();
+    void repair(Map item) {
+      final replacement =
+          pages[(note.documentId.value, item['pageId'] as String)];
+      if (replacement != null) item['pageId'] = replacement;
+    }
+
+    repair(fields);
+    if (fields['spread'] case final Map spread) {
+      repair(spread['left']);
+      repair(spread['right']);
+    }
+    final repaired = Annotation.fromJson(fields);
+    if (!_sameAnchor(repaired, incoming) ||
+        FileSystemEntity.typeSync(
+              attachments.managedPath(note),
+              followLinks: false,
+            ) !=
+            FileSystemEntityType.notFound) {
+      return null;
+    }
+    final state = AnnotationSyncState(
+      repaired,
+      content: current.content,
+      trash: current.trash,
+    );
+    _saveText(state, current, null);
+    return state;
+  }
+
+  void _saveText(
+    AnnotationSyncState selected,
+    AnnotationSyncState? current,
+    String? previousConflict,
+  ) {
+    if (!store.saveFromSync(
+      selected,
+      expected: current,
+      expectedConflict: previousConflict,
+    )) {
+      throw const NotesSyncInterrupted();
+    }
+  }
+
   Future<NotesSyncMergeResult> merge(
     Iterable<NotesSyncManifest> snapshots, {
     required Future<Uint8List?> Function(String sha256) fetchAsset,
     void Function()? onCommittedChange,
+  }) => _merge(
+    snapshots,
+    fetchAsset: fetchAsset,
+    onCommittedChange: onCommittedChange,
+  );
+
+  Future<NotesSyncMergeResult> _merge(
+    Iterable<NotesSyncManifest> snapshots, {
+    required Future<Uint8List?> Function(String sha256) fetchAsset,
+    void Function()? onCommittedChange,
+    _AccountNoteScope? account,
+    Map<(String, String), String> verifiedPages = const {},
   }) async {
     final byId = <AnnotationId, List<NotesSyncRecord>>{};
     final deletions = <AnnotationId>{};
+    final scoped = <AnnotationId, String>{};
     for (final manifest in snapshots) {
+      if (account == null && manifest.deletionDocuments.isNotEmpty) {
+        throw const FormatException(
+          'Scoped deletion requires an account scope',
+        );
+      }
       deletions.addAll(manifest.deletions);
+      scoped.addAll(manifest.deletionDocuments);
       for (final record in manifest.allVersions) {
         byId.putIfAbsent(record.note.id, () => []).add(record);
       }
     }
 
-    for (final entry in store.conflictsForSync().entries) {
+    final storedConflicts = store.conflictsForSync();
+    for (final entry in storedConflicts.entries) {
+      if (account != null &&
+          !byId.containsKey(entry.key) &&
+          !scoped.containsKey(entry.key)) {
+        continue;
+      }
       byId.putIfAbsent(entry.key, () => []).addAll(_readVariants(entry.value));
     }
 
-    var changed = store.mergePermanentDeletions(deletions);
+    if (account != null) {
+      store.deferAccountDeletions(
+        deletions.where((id) => !scoped.containsKey(id)),
+      );
+      final pending = store.pendingAccountDeletions();
+      // A peer may only affect an ID when the local note AND every conflict
+      // version are public. A matching ID alone cannot authorize a delete.
+      deletions.removeWhere((id) {
+        final document = scoped[id];
+        if (document == null || !account.documents.contains(document)) {
+          return true;
+        }
+        bool matches(Annotation note) =>
+            note.documentId.value == document && account.allows(note);
+        final current = store.noteForSync(id);
+        return current != null && !matches(current) ||
+            (byId[id]?.any((record) => !matches(record.note)) ?? false);
+      });
+      byId.removeWhere(
+        (id, versions) =>
+            scoped.containsKey(id) ||
+            pending.contains(id) ||
+            versions.any((record) => !account.allows(record.note)),
+      );
+    }
+    var changed = store.mergePermanentDeletions(
+      deletions,
+      accountDocuments: scoped,
+    );
     if (changed > 0) onCommittedChange?.call();
     var conflicts = 0;
     var pendingAttachments = 0;
@@ -400,8 +579,37 @@ class NotesSyncData {
     for (final item in byId.entries) {
       if (permanent.contains(item.key)) continue;
       final id = item.key;
-      final current = store.readForSync(id);
+      var current = store.readForSync(id);
+      if (account != null && current != null && !account.allows(current.note)) {
+        continue;
+      }
       final previousConflict = store.conflictForSync(id);
+      if (account != null && previousConflict != storedConflicts[id]) {
+        throw const NotesSyncInterrupted();
+      }
+      if (account != null &&
+          previousConflict == null &&
+          item.value.length == 1) {
+        // Initial imports and unchanged replays have no branches to reconcile.
+        final incoming = item.value.single.state;
+        if (current == null) {
+          _saveText(incoming, null, null);
+          changed++;
+          continue;
+        }
+        if (verifiedPages.isNotEmpty) {
+          final repaired = _repairPageIds(
+            current,
+            incoming.note,
+            verifiedPages,
+          );
+          if (repaired != null) {
+            current = repaired;
+            changed++;
+          }
+        }
+        if (!_requiresSave(incoming, current, null)) continue;
+      }
       final versions = _variants(item.value, current);
       final fork = _NoteFork(versions);
       if (fork.conflicts) {
@@ -411,10 +619,20 @@ class NotesSyncData {
             fork.retainedVersions.map((record) => record.toJson()).toList(),
           ),
         );
+        if (account != null && !retained) throw const NotesSyncInterrupted();
         if (retained) conflicts++;
         continue;
       }
       final selected = fork.select(current: current);
+      // Account sync carries text only. Keep the comparison and write in
+      // the same turn, without opening local images or fetching folder assets.
+      if (account != null) {
+        if (_requiresSave(selected, current, previousConflict)) {
+          _saveText(selected, current, previousConflict);
+          changed++;
+        }
+        continue;
+      }
       final result = await _apply(
         selected,
         asset: fork.assetFor(selected.note),
@@ -511,6 +729,14 @@ class NotesSyncData {
     return version;
   }
 
+  static bool _requiresSave(
+    AnnotationSyncState selected,
+    AnnotationSyncState? current,
+    String? previousConflict,
+  ) =>
+      previousConflict != null ||
+      jsonEncode(selected.toJson()) != jsonEncode(current?.toJson());
+
   Future<({bool changed, bool conflict, bool pendingAttachment})> _apply(
     AnnotationSyncState selected, {
     required NotesSyncAsset? asset,
@@ -520,9 +746,7 @@ class NotesSyncData {
     bool notify = false,
   }) async {
     final note = selected.note;
-    final update =
-        previousConflict != null ||
-        jsonEncode(selected.toJson()) != jsonEncode(current?.toJson());
+    final update = _requiresSave(selected, current, previousConflict);
     final statusOnly =
         current != null &&
         current.contentRevision.head == selected.contentRevision.head &&

@@ -151,6 +151,107 @@ DocumentReplica _remoteReplica(DocumentId id, String file) => DocumentReplica(
 );
 
 void main() {
+  test(
+    'catalog privacy filters before sorting, paging and resolving the latest read',
+    () {
+      final (:catalog, :store, db: _) = _setup();
+      void read(CatalogResource resource, int day) {
+        store.setFavorite(_connection.id, resource.entryId, true);
+        catalog.updateProgress(
+          DocumentProgress(
+            documentId: resource.documentId,
+            pageIndex: 0,
+            updatedAt: DateTime.utc(2026, 11, day),
+          ),
+        );
+      }
+
+      final old = _register(store);
+      read(old, 1);
+      final next = _register(store, id: 'mixed-hidden', version: 'second');
+      read(next, 4);
+      final other = _register(
+        store,
+        id: 'other',
+        entry: CatalogEntry(
+          id: 'other',
+          title: 'other',
+          sourceUri: _connection.uri,
+        ),
+      );
+      read(other, 2);
+      final hidden = _register(
+        store,
+        id: 'hidden',
+        entry: CatalogEntry(
+          id: 'hidden',
+          title: 'hidden',
+          sourceUri: _connection.uri,
+        ),
+      );
+      read(hidden, 3);
+      store.promote(hidden.documentId, newSeriesTitle: 'hidden');
+      store.promote(next.documentId, newSeriesTitle: 'private version');
+      store.saveLocalMetadata(
+        _connection.id,
+        old.entryId,
+        title: 'private title',
+      );
+      final visibility = store.visibility((_) => false);
+      CatalogSavedEntry page(int offset) => store
+          .savedEntries(
+            connectionId: _connection.id,
+            recentOnly: true,
+            limit: 1,
+            offset: offset,
+            visibility: visibility,
+          )
+          .single;
+      expect(page(0).lastReadDocumentId, other.documentId);
+      expect(page(1).lastReadDocumentId, old.documentId);
+      expect(page(1).title, _entry.title);
+      expect(page(1).favorite, isFalse);
+      expect(
+        store
+            .savedEntries(favoritesOnly: true, visibility: visibility)
+            .single
+            .entryId,
+        other.entryId,
+      );
+      expect(
+        store.savedEntry(
+          _connection.id,
+          hidden.entryId,
+          visibility: visibility,
+        ),
+        isNull,
+      );
+      expect(
+        store
+            .savedEntry(_connection.id, old.entryId, visibility: visibility)
+            ?.lastReadDocumentId,
+        old.documentId,
+      );
+      expect(
+        store
+            .resourcesForEntry(
+              _connection.id,
+              old.entryId,
+              visibility: visibility,
+              limit: 1,
+            )
+            .single
+            .documentId,
+        old.documentId,
+      );
+      expect(store.savedEntries(favoritesOnly: true), hasLength(3));
+      expect(
+        store.savedEntry(_connection.id, old.entryId)?.title,
+        'private title',
+      );
+    },
+  );
+
   test('v37 migration leaves existing IDs, pages and notes unchanged', () {
     final (db: db, catalog: catalog, store: _) = _setup();
     final ordinary = _addOrdinary(catalog);

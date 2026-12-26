@@ -42,6 +42,24 @@ class _WebReadingHistoryState extends State<_WebReadingHistory> {
   static const _batch = 40;
   final _entries = <WebHistoryEntry>[];
   bool _more = false;
+  final _search = TextEditingController();
+  String _query = '';
+
+  void _filter() {
+    final query = _search.text.trim();
+    if (_query == query) return;
+    setState(() {
+      _query = query;
+      _entries.clear();
+      _read(_batch);
+    });
+  }
+
+  @override
+  void dispose() {
+    _search.dispose();
+    super.dispose();
+  }
 
   @override
   void initState() {
@@ -52,6 +70,7 @@ class _WebReadingHistoryState extends State<_WebReadingHistory> {
   void _read(int count) {
     final rows = widget.store.history(
       before: _entries.lastOrNull,
+      query: _query,
       source: widget.source,
       limit: count + 1,
     );
@@ -73,41 +92,69 @@ class _WebReadingHistoryState extends State<_WebReadingHistory> {
   Widget build(BuildContext context) => Scaffold(
     backgroundColor: CNPalette.of(context).canvas,
     appBar: webComicBar(context, tr('阅读历史')),
-    body: _entries.isEmpty
-        ? CNEmptyState(
-            title: tr('还没有在线阅读记录'),
-            description: tr('打开漫画章节后，可以在这里继续阅读。'),
-          )
-        : SafeArea(
-            child: ListView.separated(
-              padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 8),
-              itemCount: _entries.length + (_more ? 1 : 0),
-              separatorBuilder: (_, _) => const Divider(height: 1),
-              itemBuilder: (context, index) {
-                if (index == _entries.length) {
-                  return TextButton(
-                    onPressed: () => setState(() => _read(_batch)),
-                    child: Text(tr('更早的记录')),
-                  );
-                }
-                final entry = _entries[index];
-                final sourceName = widget.sourceNames[entry.source];
-                final date = DateTime.fromMicrosecondsSinceEpoch(entry.seen);
-                final local = MaterialLocalizations.of(context);
-                return CNMediaRow(
-                  title: entry.title,
-                  subtitle: [
-                    sourceName ?? entry.source,
-                    if (entry.chapter.isNotEmpty) entry.chapter,
-                    trf('第 {page} 页', {'page': entry.page + 1}),
-                    local.formatShortDate(date),
-                    local.formatTimeOfDay(TimeOfDay.fromDateTime(date)),
-                    if (sourceName == null) tr('需重新导入书源'),
-                  ].join(' · '),
-                  onTap: sourceName != null ? () => _resume(entry) : null,
-                );
-              },
+    body: SafeArea(
+      child: Column(
+        children: [
+          Padding(
+            padding: const EdgeInsets.symmetric(
+              horizontal: CNSpace.md,
+              vertical: CNSpace.xs,
+            ),
+            child: WebComicSearchField(
+              controller: _search,
+              submit: _filter,
+              reset: _filter,
+              hint: tr('搜索作品或章节'),
             ),
           ),
+          Expanded(
+            child: _entries.isEmpty
+                ? _query.isNotEmpty
+                      ? CNEmptyState(title: tr('没有找到相关作品'))
+                      : CNEmptyState(
+                          title: tr('还没有在线阅读记录'),
+                          description: tr('打开漫画章节后，可以在这里继续阅读。'),
+                        )
+                : ListView.separated(
+                    key: ValueKey(_query),
+                    keyboardDismissBehavior:
+                        ScrollViewKeyboardDismissBehavior.onDrag,
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 20,
+                      vertical: 8,
+                    ),
+                    itemCount: _entries.length + (_more ? 1 : 0),
+                    separatorBuilder: (_, _) => const Divider(height: 1),
+                    itemBuilder: (context, index) {
+                      if (index == _entries.length) {
+                        return TextButton(
+                          onPressed: () => setState(() => _read(_batch)),
+                          child: Text(tr('更早的记录')),
+                        );
+                      }
+                      final entry = _entries[index];
+                      final sourceName = widget.sourceNames[entry.source];
+                      final date = DateTime.fromMicrosecondsSinceEpoch(
+                        entry.seen,
+                      );
+                      final local = MaterialLocalizations.of(context);
+                      return CNMediaRow(
+                        title: entry.title,
+                        subtitle: [
+                          sourceName ?? entry.source,
+                          if (entry.chapter.isNotEmpty) entry.chapter,
+                          trf('第 {page} 页', {'page': entry.page + 1}),
+                          local.formatShortDate(date),
+                          local.formatTimeOfDay(TimeOfDay.fromDateTime(date)),
+                          if (sourceName == null) tr('需重新导入书源'),
+                        ].join(' · '),
+                        onTap: sourceName != null ? () => _resume(entry) : null,
+                      );
+                    },
+                  ),
+          ),
+        ],
+      ),
+    ),
   );
 }

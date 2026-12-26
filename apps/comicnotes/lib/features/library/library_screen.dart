@@ -5929,6 +5929,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
           initialConnectionId: initialConnectionId,
           builtinCloudOnly: builtinCloudOnly,
           isSeriesVisible: _publicSeries,
+          visibilityChanges: widget.privacy,
           onDownloads: _openDownloadQueue,
           onOpenCollection: (documentId) async {
             if (!online.store.isInCollection(documentId)) return;

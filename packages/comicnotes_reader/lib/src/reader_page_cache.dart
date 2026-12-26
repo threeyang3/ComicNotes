@@ -39,9 +39,20 @@ class ReaderPageCache {
     this.behind = 2,
     this.onEvicted,
     this.onCached,
+    Map<int, Uint8List> initialPages = const {},
   }) {
     if (maxConcurrentReads < 1) {
       throw ArgumentError.value(maxConcurrentReads, 'maxConcurrentReads');
+    }
+    // The route has already obtained and decoded the incoming spread. Make
+    // those bytes visible before focus() can issue any requests for it.
+    for (final entry in initialPages.entries) {
+      RangeError.checkValueInInterval(entry.key, 0, pageCount - 1, 'page');
+      if (_ready.length >= maxPages || _bytes + entry.value.length > maxBytes) {
+        continue;
+      }
+      _ready[entry.key] = entry.value;
+      _bytes += entry.value.length;
     }
   }
 

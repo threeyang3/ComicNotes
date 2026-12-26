@@ -25,6 +25,7 @@ Future<CatalogResource?> showCatalogVersionsDialog(
   OnlineCatalogService service, {
   required String connectionId,
   required String entryId,
+  CatalogVisibility visibility = CatalogVisibility.unrestricted,
   DocumentId? selected,
 }) => showDialog<CatalogResource>(
   context: context,
@@ -32,6 +33,7 @@ Future<CatalogResource?> showCatalogVersionsDialog(
     service: service,
     connectionId: connectionId,
     entryId: entryId,
+    visibility: visibility,
     selected: selected,
   ),
 );
@@ -41,11 +43,13 @@ class _CatalogVersionsDialog extends StatefulWidget {
     required this.service,
     required this.connectionId,
     required this.entryId,
+    required this.visibility,
     this.selected,
   });
 
   final OnlineCatalogService service;
   final String connectionId, entryId;
+  final CatalogVisibility visibility;
   final DocumentId? selected;
 
   @override
@@ -70,6 +74,7 @@ class _CatalogVersionsDialogState extends State<_CatalogVersionsDialog> {
     final page = store.resourcesForEntry(
       widget.connectionId,
       widget.entryId,
+      visibility: widget.visibility,
       limit: _pageSize + 1,
       offset: _offset,
     );

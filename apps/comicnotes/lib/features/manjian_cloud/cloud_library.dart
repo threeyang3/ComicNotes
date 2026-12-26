@@ -13,6 +13,7 @@ import 'package:comicnotes_library/comicnotes_library.dart';
 import 'package:comicnotes_reader/comicnotes_reader.dart';
 import 'package:crypto/crypto.dart';
 import 'package:flutter/foundation.dart';
+import 'package:sqlite3/sqlite3.dart' show sqlite3;
 
 import '../privacy/private_library_store.dart';
 import '../reader/epub_reader_state.dart';
@@ -27,44 +28,38 @@ import '../web_comics/web_comic_store.dart';
 import 'cloud_api.dart';
 
 part 'cloud_identity.dart';
+part 'cloud_library_codec.dart';
+part 'cloud_library_delta.dart';
+part 'cloud_library_import.dart';
 part 'cloud_extras.dart';
 
 typedef _Json = Map<String, dynamic>;
 const _capacity = CloudApiException('libraryCapacity');
 const _maxBytes = 16 * 1024 * 1024;
 
-String _pack(_Json snapshot) {
-  final bytes = utf8.encode(jsonEncode(snapshot));
-  if (bytes.length > _maxBytes) throw _capacity;
-  final payload = base64Encode(gzip.encode(bytes));
-  if (payload.length > 4194304) throw _capacity;
-  return payload;
-}
-
-Future<_Json> _unpack(String payload) async {
-  if (payload.length > 4194304) throw _capacity;
-  final bytes = BytesBuilder(copy: false);
-  await for (final part in Stream<List<int>>.value(
-    base64Decode(payload),
-  ).transform(gzip.decoder)) {
-    if (bytes.length + part.length > _maxBytes) throw _capacity;
-    bytes.add(part);
-  }
-  final data = jsonDecode(utf8.decode(bytes.takeBytes())) as _Json;
-  if (!((data['version'] == 1 && data.length == 11) ||
-      (data['version'] == 2 && data.length == 12 && data['extras'] is _Json))) {
-    throw const FormatException('Invalid library snapshot');
-  }
-  return data;
-}
-
 // Positive membership checks also exclude dangling notes and online catalog
 // resources. An edition shared with a private series stays off the wire.
 class _Scope {
-  _Scope(this.books, this.series, this.publications);
+  _Scope(this.books, this.series, this.publications) {
+    documents = books.map((e) => e.document.id.value).toSet();
+    verifiedCounts = {
+      for (final e in books)
+        if (_Identities._strong(e.document))
+          e.document.id.value: e.document.pageCount,
+    };
+  }
   final List<LibraryEntry> books;
   final Set<String> series, publications;
-  late final documents = books.map((e) => e.document.id.value).toSet();
+  late final Set<String> documents;
+  late final Map<String, int> verifiedCounts;
+  _Scope._cached(
+    this.series,
+    this.publications,
+    this.documents,
+    this.verifiedCounts,
+  ) : books = const [];
+  _Scope compact() =>
+      _Scope._cached(series, publications, documents, verifiedCounts);
 
   bool personal(PersonalDataVersion row) {
     if (row.kind == 'personal-review') {
@@ -91,26 +86,8 @@ class _Scope {
                 documents.contains(v['documentId'])));
   }
 
-  List<Object?> fields(OrganizationSnapshot snapshot) {
-    final rows = snapshot.toJson() as List;
-    // Exclude all companion fields of a link containing an access token.
-    final blocked = <(String, String)>{};
-    for (final row in rows) {
-      final path = row[0] as List;
-      if (path.first == 'series_related_links' &&
-          path.last == 'url' &&
-          (row[1] as List).any((head) => !_safeLink(head[1]))) {
-        blocked.add((path[1], path[2]));
-      }
-    }
-    return [
-      for (final row in rows)
-        if (allowField(row[0] as List) &&
-            (row[0][0] != 'series_related_links' ||
-                !blocked.contains((row[0][1], row[0][2]))))
-          row,
-    ];
-  }
+  OrganizationSnapshot fields(OrganizationSnapshot snapshot) =>
+      snapshot.filtered(allow: allowField, allowRelatedUrl: _safeLink);
 
   bool allowField(List path) {
     return switch (path[0]) {
@@ -152,6 +129,12 @@ const _appearance = {
   'seriesVolumeLayout',
 };
 
+// The worker committed, but the owner's file revision no longer proves that
+// the projection still describes this library. No other domains were applied.
+final class _StaleProjection implements Exception {
+  const _StaleProjection();
+}
+
 class CloudLibrary {
   CloudLibrary({
     required this.catalog,
@@ -179,38 +162,29 @@ class CloudLibrary {
   final VoidCallback? refreshSources;
   EpubStudySyncData? study;
 
-  _Scope _scope([Set<String> removed = const {}]) {
-    final hidden = privacy.hiddenSeriesIds;
-    final all = catalog.exportLibraryEntries(includeSynced: true).toList();
-    final blocked = {
-      for (final e in all)
-        if (hidden.contains(e.series.id) ||
-            removed.contains(e.document.id.value))
-          e.document.id,
-    };
-    final books = all.where((e) => !blocked.contains(e.document.id)).toList();
-    return _Scope(
-      books,
-      {
-        for (final s in catalog.readSeriesMetadata(includeCatalogOnly: false))
-          if (!hidden.contains(s.id)) s.id.value,
-      },
-      {
-        for (final e in books) e.publication.id.value,
-        for (final p in catalog.readPublicationsWithoutDocuments(
-          includeCatalogOnly: false,
-        ))
-          if (!hidden.contains(p.seriesId)) p.id.value,
-      },
-    );
-  }
-
-  _Json _settings(_Scope scope) => {
-    'overrides': reader.accountOverrides(scope.series),
+  _Json _settings(Set<String> series) => {
+    'overrides': reader.accountOverrides(series),
     'reader': reader.defaults.toJson(),
     'epub': reader.epub.settings.toJson(),
     'app': app.value.toJson()..removeWhere((k, _) => !_appearance.contains(k)),
   };
+
+  _Checkpoint? _checkpoint;
+  void clearCheckpoint() => _checkpoint = null;
+
+  @visibleForTesting
+  int fullExchanges = 0;
+  @visibleForTesting
+  int stagedImports = 0;
+  @visibleForTesting
+  int stagedMerges = 0;
+  @visibleForTesting
+  VoidCallback? beforeStagedImport;
+  @visibleForTesting
+  int incrementalExchanges = 0;
+  @visibleForTesting
+  Set<String> lastEncodedSections = const {};
+  bool _exchanging = false;
 
   String? syncedSettings;
   int snapshotBytes = 0, coverBytes = 0;
@@ -223,11 +197,14 @@ class CloudLibrary {
     required bool useLocalSettings,
     required bool Function() active,
     String? previousSettings,
+    Future<void> Function(String digest)? onCommitted,
   }) async {
     final data = study;
     if (data == null || !personal.available) {
       throw const CloudApiException('libraryUnavailable');
     }
+    if (_exchanging) throw const CloudApiException('libraryConflict');
+    _exchanging = true;
     var changed = false;
     void invalidate() => changed = true;
     void guard() {
@@ -242,50 +219,61 @@ class CloudLibrary {
     privacy.addListener(invalidate);
     try {
       guard();
-      final peer = await api.readLibrary(token);
-      final incoming = peer.payload.isEmpty
-          ? null
-          : await compute(_unpack, peer.payload);
+      final session = _digest(token);
+      final cached = _checkpoint;
+      final last =
+          cached != null &&
+              identical(cached.api, api) &&
+              cached.session == session
+          ? cached
+          : null;
+      final peer = await _readPeer(api, token, last);
       guard();
       final web = WebComicStore(webPath);
       try {
-        final removed = <String>{
-          if (incoming != null)
-            for (final id in decodeLibraryDeletions(incoming['removed']))
-              id.value,
-          if (incoming != null)
-            ...catalog
-                .exportLibraryDeletions()
-                .map((id) => id.value)
-                .toSet()
-                .intersection(
-                  decodeLibraryEntries(
-                    incoming['books'],
-                  ).map((e) => e.document.id.value).toSet(),
-                ),
-        };
-        if (incoming != null) {
-          // A device that has not edited preferences follows the cloud.
-          // A local edit since the previous successful exchange publishes them.
-          final edited =
-              previousSettings != null &&
-              _digest(_settings(_scope(removed))) != previousSettings;
-          await _merge(
-            incoming,
-            web,
-            data,
-            useLocalSettings || edited,
-            guard,
-            removed,
+        Future<_PreparedLibrary> prepare(_Checkpoint? checkpoint) =>
+            _prepareExchange(
+              checkpoint,
+              peer,
+              web,
+              data,
+              guard,
+              useLocalSettings: useLocalSettings,
+              previousSettings: previousSettings,
+            );
+        late final _PreparedLibrary result;
+        try {
+          result = await prepare(last);
+        } on _StaleProjection {
+          // Never accept an unexplained data_version change as our own.
+          // Re-read both identities and journals from a fresh transaction.
+          // The peer revision is still checked by publish/reconcile.
+          guard();
+          result = await prepare(null);
+        }
+        guard();
+        final payload = result.frame.payload;
+        final publish = payload != peer.payload;
+        if (publish) {
+          void publishGuard() {
+            guard();
+            _checkStructure(result.stamp.database);
+            if (result.stamp.scope != _scopeDigest()) {
+              throw const CloudApiException('libraryConflict');
+            }
+          }
+
+          await publishLibrary(
+            api,
+            token,
+            peer.revision,
+            payload,
+            publishGuard,
+            patch: result.splice,
           );
         }
         guard();
-        final next = _snapshot(web, data, removed);
-        final payload = await compute(_pack, next);
-        guard();
-        if (peer.payload != payload) {
-          await api.writeLibrary(token, peer.revision, payload);
-        }
+        final revision = peer.revision + (publish ? 1 : 0);
         snapshotBytes =
             payload.length ~/ 4 * 3 -
             (payload.endsWith('==')
@@ -293,178 +281,129 @@ class CloudLibrary {
                 : payload.endsWith('=')
                 ? 1
                 : 0);
-        syncedSettings = _digest(next['settings']);
+        syncedSettings = result.stamp.settings;
+        _checkpoint = _Checkpoint(
+          api,
+          session,
+          revision,
+          result.base,
+          result.frame,
+          result.proofs,
+          result.stamp,
+        );
+        // Cover transport can fail independently of a committed library.
+        await onCommitted?.call(result.stamp.settings);
         guard();
         await _syncCovers(
           api,
           token,
-          peer.revision + (peer.payload == payload ? 0 : 1),
-          next,
-          incoming,
+          revision,
+          result.base.covers,
+          peer.payload.isEmpty,
           guard,
         );
       } finally {
         web.close();
       }
+    } on _StaleProjection {
+      throw const CloudApiException('libraryConflict');
+    } on NotesSyncInterrupted {
+      _checkpoint = null;
+      throw const CloudApiException('libraryConflict');
+    } on CloudApiException catch (error) {
+      if (error.code == 'libraryConflict' ||
+          error.code == 'privacy' ||
+          error.code == 'expired') {
+        _checkpoint = null;
+      }
+      rethrow;
     } finally {
+      _exchanging = false;
       privacy.removeListener(invalidate);
     }
   }
 
-  _Json _snapshot(
-    WebComicStore web,
-    EpubStudySyncData data,
-    Set<String> removed,
-  ) {
-    final scope = _scope(removed);
-    final writer = personal.store.writerId;
-    final org = catalog.organization.capture(
-      writer,
-      encodeCover: covers.encode,
-    );
-    final remarks = catalog.remarkOrganization.capture(
-      writer,
-      encodeCover: covers.encode,
-    );
-    final reading = jsonDecode(data.encode()) as _Json;
-    (reading['records'] as List).removeWhere(
-      (r) => !scope.documents.contains(
-        ReadingDataVersion.fromJson(r).identity.documentId,
-      ),
-    );
-    final entries = encodeLibraryEntries(scope.books);
-    for (final row in entries) {
-      row['locations'] = <String>[];
-      row.remove('baiduUpload');
-    }
-    return {
-      'version': 2,
-      'extras': _extras(scope),
-      'books': entries,
-      'removed': removed.toList()..sort(),
-      'organization': scope.fields(org),
-      'remarks': scope.fields(remarks),
-      'history': [
-        for (final row in catalog.readDocumentProgress(
-          includeCatalogDocuments: false,
-        ))
-          if (scope.documents.contains(row.progress.documentId.value))
-            [
-              row.progress.documentId.value,
-              row.progress.pageIndex,
-              row.progress.completed,
-              row.progress.updatedAt.microsecondsSinceEpoch,
-            ],
-      ],
-      'personal': {
-        'format': 'manjian-personal-data',
-        'version': 1,
-        'records': [
-          for (final v in personal.store.exportVersions().where(scope.personal))
-            v.toJson(),
-        ],
-      },
-      'reading': reading,
-      'notes': notes
-          .textSnapshot(
-            (n) =>
-                scope.documents.contains(n.documentId.value) &&
-                (n.source?.seriesId == null ||
-                    scope.series.contains(n.source!.seriesId!.value)) &&
-                (n.publicationId == null ||
-                    scope.publications.contains(n.publicationId!.value)),
-          )
-          .toJson(),
-      'settings': _settings(scope),
-      'web': web.accountRows(),
-    };
-  }
-
-  Future<void> _merge(
+  Future<_CatalogProjection?> _merge(
     _Json raw,
     WebComicStore web,
     EpubStudySyncData data,
     bool useLocalSettings,
     void Function() guard,
     Set<String> removed,
-  ) async {
-    final allBooks = decodeLibraryEntries(raw['books']);
+    _Identities ids,
+    List<LibraryEntry> allBooks,
+    _Scope scope, {
+    required bool delta,
+    bool partial = false,
+    Set<String>? changing,
+    LibrarySyncRevision? before,
+    _StagedImport? staged,
+  }) async {
+    final originalSettings = _digest(_settings(scope.series));
     final books = allBooks
         .where((b) => !removed.contains(b.document.id.value))
         .toList();
-    final scope = _scope();
     final hidden = privacy.hiddenSeriesIds;
-    final incomingDocs = {for (final e in allBooks) e.document.id.value};
-    final ids = _Identities(scope, books);
-    ids.translate(raw);
-    final accepted = {...incomingDocs, ...ids.documents.values};
+    final incomingDocs = delta
+        ? ids._wire.documents.isEmpty
+              ? scope.documents
+              : {
+                  for (final doc in scope.documents)
+                    ids._wire.documents[doc] ?? doc,
+                }
+        : staged?.incomingDocs ??
+              {for (final e in allBooks) e.document.id.value};
+    if (delta) {
+      ids.clearLookups();
+      if (partial) {
+        ids.translateCached(raw, scope.verifiedCounts);
+      } else {
+        if (changing!.any(const {'notes', 'personal', 'reading'}.contains)) {
+          ids.translateIncoming(raw, scope.verifiedCounts);
+        }
+        raw.removeWhere((key, _) => !changing.contains(key));
+      }
+    } else {
+      final bindings = staged?.binding ?? ids.bindPeer(scope, books);
+      // Page evidence must still be checked against the owning connection.
+      ids.translateIncoming(raw, bindings.verified);
+    }
+    final accepted = ids.documents.isEmpty
+        ? incomingDocs
+        : {...incomingDocs, ...ids.documents.values};
     if (books.any(
       (e) => e.originLocations.isNotEmpty || e.baiduUpload != null,
     )) {
       throw const FormatException('Unexpected source');
     }
-    final fingerprints = {
-      for (final b in books)
-        if (b.document.fingerprint != null) b.document.fingerprint,
-    };
-    if (books.any((e) => hidden.contains(e.series.id)) ||
-        catalog
-            .exportLibraryEntries(includeSynced: true)
-            .any(
-              (e) =>
-                  hidden.contains(e.series.id) &&
-                  (incomingDocs.contains(e.document.id.value) ||
-                      fingerprints.contains(e.document.fingerprint)),
-            )) {
-      throw const CloudApiException('libraryPrivate');
+    if (!delta && staged == null) {
+      _checkHidden(catalog, hidden, books, incomingDocs);
     }
-    final org = OrganizationSnapshot.fromJson(raw['organization']);
-    final remarks = OrganizationSnapshot.fromJson(
-      raw['remarks'],
-      remarks: true,
-    );
-    final extra = _Extras(raw['extras'] as _Json?, incomingDocs, removed);
-    final people = personal.decode(jsonEncode(raw['personal']));
-    final reading = EpubStudySyncData.decode(jsonEncode(raw['reading']));
-    final text = NotesSyncManifest.fromJson(raw['notes']);
-    if (text.assetDigests.isNotEmpty ||
-        text.allVersions.any(
-          (r) => !accepted.contains(r.note.documentId.value),
-        )) {
+    final people = raw.containsKey('personal')
+        ? personal.decode(jsonEncode(raw['personal']))
+        : null;
+    final reading = raw.containsKey('reading')
+        ? EpubStudySyncData.decode(jsonEncode(raw['reading']))
+        : null;
+    final text = raw.containsKey('notes')
+        ? NotesSyncManifest.fromJson(raw['notes'])
+        : null;
+    if (text != null &&
+        (text.assetDigests.isNotEmpty ||
+            text.deletionDocuments.values.any((id) => !accepted.contains(id)) ||
+            text.allVersions.any(
+              (r) => !accepted.contains(r.note.documentId.value),
+            ))) {
       throw const FormatException('Invalid note scope');
     }
-    final online = raw['web'] as List;
-    WebAccountSync.validate(online);
-    final history = <DocumentProgress>[];
-    for (final row in raw['history'] as List) {
-      if (row
-          case [
-            final String id,
-            final int page,
-            final bool completed,
-            final int date,
-          ]
-          when page >= 0 &&
-              page < 10000000 &&
-              date > 0 &&
-              date <=
-                  DateTime.now()
-                      .add(const Duration(minutes: 5))
-                      .microsecondsSinceEpoch &&
-              incomingDocs.contains(id)) {
-        history.add(
-          DocumentProgress(
-            documentId: DocumentId(id),
-            pageIndex: page,
-            completed: completed,
-            updatedAt: DateTime.fromMicrosecondsSinceEpoch(date, isUtc: true),
-          ),
-        );
-      } else {
-        throw const FormatException('Invalid history');
-      }
-    }
-    final settings = raw['settings'] as _Json;
+    final online = raw.containsKey('web') ? raw['web'] as List : null;
+    if (online != null) WebAccountSync.validate(online);
+    final history = staged == null
+        ? _readHistory(raw, incomingDocs)
+        : const <DocumentProgress>[];
+    final settings = raw.containsKey('settings')
+        ? raw['settings'] as _Json
+        : _settings(scope.series);
     if (settings['overrides'] is! _Json) {
       throw const FormatException('Missing reader overrides');
     }
@@ -474,131 +413,163 @@ class CloudLibrary {
     if (appearance.keys.any((k) => !_appearance.contains(k))) {
       throw const FormatException('Unexpected setting');
     }
-    final writer = personal.store.writerId;
-    final journal = await catalog.organization.prepareForExchange();
-    guard();
-    catalog.commitOrganizationChanges(() {
-      journal.capture(writer, encodeCover: covers.encode);
-      final memos = catalog.remarkOrganization;
-      memos.capture(writer, encodeCover: covers.encode);
-      // Only retire cloud mirrors. A peer never removes a local source.
-      final mirrors = scope.books.where(
-        (b) => b.isSyncedOnly && removed.contains(b.document.id.value),
+    _CatalogProjection? projected;
+    final _Scope current;
+    final LibrarySyncRevision merged;
+    if (delta) {
+      catalog.commitOrganizationChanges(
+        () => _mergeProgress(catalog, history, removed, ids.documents),
+        notify: false,
       );
-      catalog.mergeLibraryDeletions(mirrors.map((b) => b.document.id).toList());
-      catalog.mergeLibraryEntries(books, portableReferences: extra.byDocument);
-      final aliases = catalog.organizationDocumentAliases();
-      final excluded = catalog.rejectedOrganizationDocuments(books, aliases);
-      final allowed = _scope();
-      if (excluded.isNotEmpty ||
-          books.any(
-            (b) => !allowed.documents.contains(
-              aliases[b.document.id.value] ?? b.document.id.value,
-            ),
-          )) {
-        throw const CloudApiException('libraryConflict');
+      merged = _revision;
+      current = scope;
+    } else {
+      final extra = _Extras(raw['extras'] as _Json?, incomingDocs, removed);
+      final writer = personal.store.writerId;
+      int? applied;
+      var expectedExternal = before!.external;
+      if (staged != null) {
+        beforeStagedImport?.call();
+        guard();
+        _checkStructure(before);
+        if (writer != staged.writer ||
+            (!staged.rows.isMerge && hidden.isNotEmpty)) {
+          throw const CloudApiException('libraryConflict');
+        }
+        final rows = staged.rows;
+        if (catalog.librarySyncFile != null) {
+          applied = _revision.local;
+          if (!await rows.applyToFile(catalog, writer: writer, guard: guard)) {
+            throw const CloudApiException('libraryConflict');
+          }
+          if (rows.hasChanges) expectedExternal++;
+        } else if (!rows.apply(
+          catalog,
+          onInserted: (writes) => applied = writes,
+        )) {
+          throw const CloudApiException('libraryConflict');
+        }
+        guard();
+      } else {
+        final journal = await catalog.organization.prepareForExchange();
+        guard();
+        _checkStructure(before);
+        _mergeCatalog(
+          catalog: catalog,
+          journal: journal,
+          raw: raw,
+          books: books,
+          scope: scope,
+          hidden: hidden,
+          removed: removed,
+          ids: ids,
+          extra: extra,
+          history: history,
+          writer: writer,
+          encodeCover: covers.encode,
+          decodeCover: covers.decode,
+        );
       }
-      final target = _Scope(
-        [...scope.books, ...books],
-        {
-          ...allowed.series,
-          ...books.map((e) => e.series.id.value),
-          ...org.seriesCreationTimes.keys.where(
-            (id) => !hidden.contains(SeriesId(id)),
-          ),
-        },
-        {
-          ...allowed.publications,
-          ...books.map((e) => e.publication.id.value),
-          for (final e in org.publicationSeries.entries)
-            if (!hidden.contains(SeriesId(e.value))) e.key,
-        },
-      );
-      final filtered = OrganizationSnapshot.fromJson(target.fields(org));
-      if (hidden.any(
-        (id) =>
-            org.seriesCreationTimes.containsKey(id.value) ||
-            org.publicationSeries.containsValue(id.value),
-      )) {
-        throw const CloudApiException('libraryPrivate');
-      }
-      journal.merge(
-        [catalog.remapOrganizationIdentities(ids.mapFields(filtered))],
-        encodeCover: covers.encode,
-        decodeCover: covers.decode,
-        documentAliases: aliases,
-        retiredDocuments: removed,
-      );
-      memos.merge(
-        [
-          ids.mapFields(
-            OrganizationSnapshot.fromJson(
-              target.fields(remarks),
-              remarks: true,
-            ),
-          ),
-        ],
-        encodeCover: covers.encode,
-        decodeCover: covers.decode,
-      );
-      catalog.mergeRemoteRelocations(extra.moves);
-      catalog.mergeRemoteReferences(extra.references);
-      final local = {
-        for (final row in catalog.readDocumentProgress())
-          row.progress.documentId.value: row.progress,
-      };
-      for (final item in history) {
-        if (removed.contains(item.documentId.value)) continue;
-        final id = aliases[item.documentId.value] ?? item.documentId.value;
-        final before = local[id];
-        if (before == null || before.updatedAt.isBefore(item.updatedAt)) {
-          catalog.updateProgress(
-            DocumentProgress(
-              documentId: DocumentId(id),
-              pageIndex: item.pageIndex,
-              completed: item.completed,
-              updatedAt: item.updatedAt,
-            ),
-          );
+      if (accounts case final store?) {
+        if (mergeSourceSyncConfigs(store, extra.configs) > 0) {
+          refreshSources?.call();
         }
       }
-    });
-    if (accounts case final store?) {
-      if (mergeSourceSyncConfigs(store, extra.configs) > 0) {
-        refreshSources?.call();
+      catalog.mergeChapterDirectories(extra.chapters);
+      catalog.organizationDidMerge();
+      merged = _revision;
+      if (merged.schema != before.schema) {
+        throw const CloudApiException('libraryConflict');
+      }
+      if (merged.external != expectedExternal) {
+        if (staged != null &&
+            staged.rows.hasChanges &&
+            catalog.librarySyncFile != null &&
+            personal.store.writerId == writer) {
+          throw const _StaleProjection();
+        }
+        throw const CloudApiException('libraryConflict');
+      }
+      if (staged != null) {
+        if (staged.rows.isMerge) {
+          stagedMerges++;
+        } else {
+          stagedImports++;
+        }
+      }
+      // A listener, source import or chapter update may have invalidated
+      // the worker's outbound projection during the commit.
+      if (staged != null && merged.local == applied) {
+        projected = staged.projection;
+        current = projected.scope;
+      } else {
+        final rows = catalog.accountMembership(hidden, removed);
+        current = _Scope._cached(
+          rows.series,
+          rows.publications,
+          rows.documents,
+          const {},
+        );
       }
     }
-    catalog.mergeChapterDirectories(extra.chapters);
-    catalog.organizationDidMerge();
-    final current = _scope(removed);
-    personal.merge(people.where(current.personal));
-    data.merge(
-      reading.where((r) => current.documents.contains(r.identity.documentId)),
-    );
-    web.mergeAccountRows(online);
-    await notes.merge([
-      text.restrictTo(current.documents),
-    ], fetchAsset: (_) async => null);
+    if (people != null) personal.merge(people.where(current.personal));
+    if (reading != null) {
+      data.merge(
+        reading.where((r) => current.documents.contains(r.identity.documentId)),
+      );
+    }
+    if (online != null) web.mergeAccountRows(online);
+    if (text != null) {
+      await notes.mergeText(
+        text,
+        documents: current.documents,
+        publications: current.publications,
+        series: current.series,
+        verifiedPages: ids.verifiedPages,
+      );
+    }
     guard();
-    if (!useLocalSettings && _digest(_settings(current)) != _digest(settings)) {
-      await reader.commitDefaults((_) => defaults);
+    _checkStructure(merged);
+    if (raw.containsKey('settings') &&
+        !useLocalSettings &&
+        originalSettings == _digest(_settings(scope.series)) &&
+        _digest(_settings(current.series)) != _digest(settings)) {
+      final old = _settings(current.series);
+      await reader.commitDefaults((_) {
+        guard();
+        if (_digest(old) != _digest(_settings(current.series))) {
+          throw const CloudApiException('libraryConflict');
+        }
+        return defaults;
+      });
       guard();
+      if (_digest({...old, 'reader': defaults.toJson()}) !=
+          _digest(_settings(current.series))) {
+        throw const CloudApiException('libraryConflict');
+      }
       reader.applyAccountOverrides(
         {
           for (final entry in (settings['overrides'] as _Json).entries)
             ids.series[entry.key] ?? entry.key: entry.value,
         },
         {
-          for (final book in books)
-            ids.series[book.series.id.value] ?? book.series.id.value,
+          if (delta) ...current.series,
+          for (final id
+              in staged?.incomingSeries ?? books.map((b) => b.series.id.value))
+            ids.series[id] ?? id,
         }.intersection(current.series),
       );
       reader.epub.saveSettings(epub);
       await reader.flush();
       guard();
+      if (_digest(old['app']) != _digest(_settings(current.series)['app'])) {
+        throw const CloudApiException('libraryConflict');
+      }
       app.applySettings(
         AppPreferences.fromJson({...app.value.toJson(), ...appearance}),
       );
+      _checkStructure(merged);
     }
+    return projected;
   }
 }

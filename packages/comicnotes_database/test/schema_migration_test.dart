@@ -9,6 +9,103 @@ import 'package:test/test.dart';
 import 'schema_test_utils.dart';
 
 void main() {
+  test('v45 preserves old ID-only deletions outside the account scope', () {
+    final db = sqlite3.openInMemory();
+    addTearDown(db.dispose);
+    migrateComicNotesDatabase(db);
+    db.execute('DROP TABLE account_annotation_deletions');
+    db.execute(
+      "INSERT INTO annotation_deletions(annotation_id) VALUES ('old')",
+    );
+    db.userVersion = 44;
+    migrateComicNotesDatabase(db);
+    final notes = SqliteAnnotationStore(db);
+    // An account peer cannot supply retroactive ownership for an ID that
+    // could have been permanently deleted while this device was private.
+    const old = AnnotationId('old');
+    notes.mergePermanentDeletions([old], accountDocuments: {old: 'book'});
+    expect(notes.permanentDeletions(), {const AnnotationId('old')});
+    expect(
+      notes.accountDeletions(documents: {'book'}, publications: {}, series: {}),
+      isEmpty,
+    );
+    expect(db.userVersion, comicNotesSchemaVersion);
+    expect(db.select('PRAGMA foreign_key_check'), isEmpty);
+  });
+
+  test(
+    'deleting while private stays off account sync after becoming public',
+    () {
+      final db = sqlite3.openInMemory();
+      final catalog = SqliteLibraryCatalog(db);
+      addTearDown(catalog.close);
+      var visible = false;
+      final store = SqliteAnnotationStore(db, isSeriesPublic: (_) => visible);
+      const series = SeriesId('series');
+      const publication = PublicationId('publication');
+      const doc = DocumentId('book');
+      catalog.add(
+        LibraryEntry(
+          series: Series(id: series, title: 'Test'),
+          publication: const Publication(
+            id: publication,
+            seriesId: series,
+            title: 'Vol',
+          ),
+          document: Document(id: doc, format: DocumentFormat.cbz, pageCount: 1),
+        ),
+      );
+      void save(String id) {
+        store.save(
+          Annotation(
+            id: id,
+            documentId: doc,
+            pageId: 'page',
+            pageIndex: 0,
+            kind: AnnotationKind.bookmark,
+            body: '',
+            createdAt: DateTime.utc(2026),
+            updatedAt: DateTime.utc(2026),
+          ),
+        );
+      }
+
+      save('hidden');
+      const hidden = AnnotationId('hidden');
+      expect(
+        store.mergePermanentDeletions(
+          [hidden],
+          accountDocuments: {hidden: 'book'},
+        ),
+        0,
+      );
+      expect(store.noteForSync(hidden), isNotNull);
+      store.delete(hidden);
+      visible = true;
+      save('public');
+      const published = AnnotationId('public');
+      expect(
+        store.mergePermanentDeletions(
+          [published],
+          accountDocuments: {published: 'other'},
+        ),
+        0,
+      );
+      expect(store.noteForSync(published), isNotNull);
+      store.delete(published);
+      final reopened = SqliteAnnotationStore(db);
+      expect(reopened.permanentDeletions(), hasLength(2));
+      expect(
+        reopened.accountDeletions(
+          documents: {'book'},
+          publications: {'publication'},
+          series: {'series'},
+        ),
+        {const AnnotationId('public'): 'book'},
+      );
+    },
+  );
+
   test('v44 indexes replica lookup for an existing library', () {
     final db = sqlite3.openInMemory();
     addTearDown(db.dispose);

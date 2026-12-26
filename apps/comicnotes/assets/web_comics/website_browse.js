@@ -40,7 +40,7 @@
     }
     for (const a of document.querySelectorAll('a[href]')) {
       if (a.pathname === location.pathname && a.search && a.search !== location.search &&
-          /^(上[一页頁]|下[一页頁]|[0-9]+)$/.test(text(a))) nav.push({label:text(a),url:a.href});
+          /^(?:[上下](?:一?[页頁]|一)|[0-9]+)$/.test(text(a))) nav.push({label:text(a),url:a.href});
     }
     const title = text(copy ? document.querySelector('#searchKey')?.parentElement : summary?.parentElement) || '搜索结果';
     return JSON.stringify({url,nav,controls,search:url,param:'q',sections:[{title,items}]});

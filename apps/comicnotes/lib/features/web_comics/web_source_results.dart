@@ -7,6 +7,7 @@ class _CatalogHeader extends StatelessWidget {
     required this.more,
     required this.search,
     required this.submit,
+    required this.reset,
     required this.gallery,
     required this.toggle,
   });
@@ -16,50 +17,31 @@ class _CatalogHeader extends StatelessWidget {
   final bool more, gallery;
   final TextEditingController search;
   final VoidCallback? submit, toggle;
+  final VoidCallback reset;
 
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context).textTheme;
+    final countLabel = more
+        ? trf('已载入 {count} 部', {'count': count})
+        : trf('{count} 部', {'count': count});
     final label = Wrap(
       spacing: CNSpace.xs,
       crossAxisAlignment: WrapCrossAlignment.center,
       children: [
         Text(heading, style: theme.titleLarge),
-        if (count > 0)
-          Text(
-            more
-                ? trf('已载入 {count} 部', {'count': count})
-                : trf('{count} 部', {'count': count}),
-            style: theme.labelMedium,
-          ),
+        if (count > 0) Text(countLabel, style: theme.labelMedium),
       ],
     );
-    final field = TextField(
+    Widget field({String? label}) => WebComicSearchField(
+      label: label,
       controller: search,
-      textInputAction: TextInputAction.search,
-      onSubmitted: (_) => submit?.call(),
-      decoration: InputDecoration(
-        isDense: true,
-        hintText: tr('搜索作品'),
-        suffixIcon: IconButton(
-          tooltip: tr('搜索'),
-          icon: const Icon(CupertinoIcons.search, size: 18),
-          onPressed: submit,
-        ),
-      ),
+      submit: submit,
+      reset: reset,
     );
     final switcher = toggle == null
         ? null
-        : IconButton(
-            tooltip: gallery ? tr('切换到紧凑目录') : tr('切换到封面画廊'),
-            onPressed: toggle,
-            icon: Icon(
-              gallery
-                  ? CupertinoIcons.list_bullet
-                  : CupertinoIcons.square_grid_2x2,
-              size: 19,
-            ),
-          );
+        : WebComicLayoutButton(gallery: gallery, toggle: toggle!);
     return Padding(
       padding: const EdgeInsets.only(bottom: CNSpace.xs),
       child: LayoutBuilder(
@@ -69,7 +51,22 @@ class _CatalogHeader extends StatelessWidget {
               spacing: CNSpace.sm,
               children: [
                 Expanded(child: label),
-                SizedBox(width: 280, child: field),
+                SizedBox(width: 280, child: field()),
+                ?switcher,
+              ],
+            );
+          }
+          if (bounds.maxWidth < 420 &&
+              MediaQuery.textScalerOf(context).scale(14) > 20) {
+            // Keep the result count visible without stacking a large header
+            // above the input on small phones with accessibility text.
+            return Row(
+              children: [
+                Expanded(
+                  child: field(
+                    label: count == 0 ? heading : '$heading · $countLabel',
+                  ),
+                ),
                 ?switcher,
               ],
             );
@@ -84,7 +81,7 @@ class _CatalogHeader extends StatelessWidget {
                   ?switcher,
                 ],
               ),
-              field,
+              field(),
             ],
           );
         },
@@ -119,6 +116,7 @@ class _CatalogResults extends StatelessWidget {
       final rows = (books.length + columns - 1) ~/ columns;
       return ListView.builder(
         key: PageStorageKey((key, gallery)),
+        keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
         scrollCacheExtent: const ScrollCacheExtent.pixels(96),
         padding: const EdgeInsets.only(top: CNSpace.xs, bottom: CNSpace.lg),
         itemCount: rows + (more ? 1 : 0),

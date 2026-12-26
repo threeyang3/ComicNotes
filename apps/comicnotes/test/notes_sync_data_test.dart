@@ -1,3 +1,4 @@
+import 'dart:convert';
 import 'dart:io';
 import 'dart:typed_data';
 
@@ -31,6 +32,242 @@ void main() {
       attachments: NoteAttachments('${temp.path}/$name'),
     );
   }
+
+  NotesSyncManifest accountSnapshot(
+    NotesSyncData data, {
+    bool visible = true,
+  }) => NotesSyncManifest.decode(
+    data
+        .textSnapshot(
+          documents: visible ? {'volume-a'} : {},
+          publications: visible ? {'publication-a'} : {},
+          series: {},
+        )
+        .encode(),
+  );
+
+  Future<NotesSyncMergeResult> receive(
+    NotesSyncData data,
+    NotesSyncManifest incoming, {
+    Set<String> documents = const {'volume-a'},
+    Set<String> publications = const {'publication-a'},
+  }) => data.mergeText(
+    incoming,
+    documents: documents,
+    publications: publications,
+    series: {},
+  );
+
+  NotesSyncData accountTarget({
+    void Function(SqliteAnnotationStore)? beforeSave,
+  }) {
+    final database = sqlite3.openInMemory();
+    addTearDown(database.dispose);
+    return NotesSyncData(
+      store: _InterleavedStore(database)..beforeSave = beforeSave,
+      attachments: _NoImageReads('${temp.path}/target'),
+    );
+  }
+
+  test(
+    'account text applies a whole batch without waiting for images',
+    () async {
+      final a = device('a'), b = accountTarget();
+      final first = _note(), last = _note(id: 'z');
+      a.store.saveAll([first, last]);
+      final incoming = accountSnapshot(a);
+      final pending = receive(b, incoming);
+      expect(b.store.noteForSync(last.id)?.toJson(), last.toJson());
+      final result = await pending;
+      expect(result.changed, 2);
+      expect(result.pendingAttachments, 0);
+      final replay = await receive(b, incoming);
+      expect(replay.changed, 0);
+      expect(replay.pendingAttachments, 0);
+      expect(accountSnapshot(b).encode(), incoming.encode());
+    },
+  );
+
+  test(
+    'an account write race stops the batch and retry retains both edits',
+    () async {
+      final local = _note(title: 'Local edit', revision: 2);
+      final remote = _note(title: 'Remote edit', revision: 2);
+      final later = _note(id: 'z');
+      final a = device('a');
+      final b = accountTarget(beforeSave: (store) => store.save(local));
+      a.store.save(_note());
+      b.store.save(_note());
+      a.store.saveAll([remote, later]);
+      final incoming = accountSnapshot(a);
+      await expectLater(
+        receive(b, incoming),
+        throwsA(isA<NotesSyncInterrupted>()),
+      );
+      expect(b.store.noteForSync(local.id)?.title, local.title);
+      expect(b.store.noteForSync(later.id), isNull);
+
+      final retry = await receive(b, incoming);
+      expect(retry.conflicts, 1);
+      expect(
+        b.conflicts.single.contentVersions.map((r) => r.note.title),
+        unorderedEquals([local.title, remote.title]),
+      );
+      expect(b.store.noteForSync(later.id)?.toJson(), later.toJson());
+    },
+  );
+
+  test('a concurrent edit interrupts a verified account page repair', () async {
+    final a = device('a');
+    final remote = _note();
+    a.store.save(remote);
+    Annotation foreign(Annotation note) =>
+        Annotation.fromJson({...note.toJson(), 'pageId': 'foreign'});
+    final local = foreign(_note(title: 'Local edit', revision: 2));
+    final b = accountTarget(beforeSave: (store) => store.save(local));
+    b.store.save(foreign(remote));
+    final incoming = accountSnapshot(a);
+    Future<NotesSyncMergeResult> repair() => b.mergeText(
+      incoming,
+      documents: {'volume-a'},
+      publications: {'publication-a'},
+      series: {},
+      verifiedPages: {('volume-a', 'foreign'): remote.pageId.value},
+    );
+    await expectLater(repair(), throwsA(isA<NotesSyncInterrupted>()));
+    expect(b.store.noteForSync(local.id)?.toJson(), local.toJson());
+    expect(b.store.conflictForSync(local.id), isNull);
+    expect((await repair()).conflicts, 0);
+    expect(b.store.noteForSync(local.id)?.pageId, remote.pageId);
+    expect(b.store.noteForSync(local.id)?.title, local.title);
+  });
+
+  test(
+    'account deletes bind a public document and survive out-of-order delivery',
+    () async {
+      final a = device('a'), b = device('b'), c = device('c');
+      final initial = _note(bookmark: true);
+      a.store.save(initial);
+      final old = accountSnapshot(a);
+      expect(old.version, 2);
+      await receive(b, old);
+      a.store.delete(initial.id);
+      final deletion = accountSnapshot(a);
+      expect(deletion.version, 5);
+      expect(deletion.deletionDocuments, {initial.id: 'volume-a'});
+      expect(
+        accountSnapshot(a, visible: false).encode(),
+        isNot(contains(initial.id.value)),
+      );
+      expect((await a.snapshot(uploadAsset: (_, _) async {})).version, 2);
+      expect(await receive(b, deletion).then((r) => r.changed), 1);
+      expect(b.store.noteForSync(initial.id), isNull);
+      expect(accountSnapshot(b).encode(), deletion.encode());
+      await receive(c, deletion);
+      await receive(c, old);
+      expect(c.store.noteForSync(initial.id), isNull);
+      expect(accountSnapshot(c).encode(), deletion.encode());
+    },
+  );
+
+  test(
+    'account deletion cannot remove hidden or differently bound notes or their conflicts',
+    () async {
+      final a = device('a'), b = device('b');
+      final note = _note(bookmark: true);
+      a.store.save(note);
+      b.store.save(note);
+      a.store.delete(note.id);
+      final deletion = accountSnapshot(a);
+      final conflict = jsonEncode([b.store.readForSync(note.id)!.toJson()]);
+      b.store.saveSyncConflict(note.id, conflict);
+      await receive(b, deletion, documents: {});
+      await receive(b, deletion, publications: {});
+      final wrong = NotesSyncManifest.fromJson({
+        ...deletion.toJson(),
+        'deleted': [
+          {'id': note.id.value, 'documentId': 'other'},
+        ],
+      });
+      await receive(b, wrong, documents: {'other', 'volume-a'});
+      expect(b.store.noteForSync(note.id)?.tags, ['A', 'B']);
+      expect(b.store.conflictForSync(note.id), conflict);
+      expect(b.store.permanentDeletions(), isEmpty);
+
+      final alternate = jsonEncode([
+        {
+          ...b.store.readForSync(note.id)!.toJson(),
+          'note': {...note.toJson(), 'documentId': 'private'},
+        },
+      ]);
+      b.store.saveSyncConflict(note.id, alternate);
+      await receive(b, deletion);
+      expect(b.store.noteForSync(note.id)?.body, note.body);
+      expect(b.store.conflictForSync(note.id), alternate);
+      expect(b.store.permanentDeletions(), isEmpty);
+      b.store.delete(note.id);
+      expect(b.store.permanentDeletions(), {note.id});
+      expect(accountSnapshot(b).deletions, isEmpty);
+    },
+  );
+
+  test(
+    'unscoped legacy deletes remain pending and never enter folder sync',
+    () async {
+      final a = device('a'), b = device('b'), c = device('c');
+      final note = _note(bookmark: true);
+      a.store.save(note);
+      b.store.save(note);
+      final old = accountSnapshot(a);
+      a.store.delete(note.id);
+      final legacy = NotesSyncManifest.decode(
+        (await a.snapshot(uploadAsset: (_, _) async {})).encode(),
+      );
+      await receive(b, legacy);
+      expect(b.store.noteForSync(note.id)?.body, note.body);
+      expect(b.store.permanentDeletions(), isEmpty);
+      expect(b.store.pendingAccountDeletions(), {note.id});
+      expect(accountSnapshot(b).encode(), isNot(contains(note.id.value)));
+      expect(
+        (await b.snapshot(uploadAsset: (_, _) async {})).records,
+        hasLength(1),
+      );
+      await receive(c, legacy);
+      await receive(c, old);
+      expect(c.store.noteForSync(note.id), isNull);
+      await receive(c, accountSnapshot(a));
+      expect(c.store.pendingAccountDeletions(), isEmpty);
+      expect(c.store.permanentDeletions(), {note.id});
+    },
+  );
+
+  test(
+    'scoped tombstones reject missing, duplicate and malformed document ids',
+    () {
+      for (final deleted in [
+        [],
+        ['note'],
+        [
+          {'id': 'note', 'documentId': ''},
+        ],
+        [
+          {'id': 'note', 'documentId': 'a'},
+          {'id': 'note', 'documentId': 'b'},
+        ],
+      ]) {
+        expect(
+          () => NotesSyncManifest.fromJson({
+            'version': 5,
+            'format': 'manjian-notes-sync',
+            'records': [],
+            'conflicts': [],
+            'deleted': deleted,
+          }),
+          throwsFormatException,
+        );
+      }
+    },
+  );
 
   Future<void> saveImage(NotesSyncData data, Annotation note) =>
       data.attachments.restoreExact(
@@ -402,6 +639,38 @@ void main() {
       expect(await b.attachments.read(note), isNull);
     },
   );
+}
+
+class _NoImageReads extends NoteAttachments {
+  const _NoImageReads(super.directory);
+
+  @override
+  Future<ResolvedAnnotationImage?> read(Annotation note) =>
+      throw StateError('Account sync tried to read a local attachment');
+}
+
+class _InterleavedStore extends SqliteAnnotationStore {
+  _InterleavedStore(super.database);
+
+  void Function(SqliteAnnotationStore)? beforeSave;
+
+  @override
+  bool saveFromSync(
+    AnnotationSyncState state, {
+    required AnnotationSyncState? expected,
+    required String? expectedConflict,
+    bool notify = false,
+  }) {
+    final edit = beforeSave;
+    beforeSave = null;
+    edit?.call(this);
+    return super.saveFromSync(
+      state,
+      expected: expected,
+      expectedConflict: expectedConflict,
+      notify: notify,
+    );
+  }
 }
 
 Annotation _note({

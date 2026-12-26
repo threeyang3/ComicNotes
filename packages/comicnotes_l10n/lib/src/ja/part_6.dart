@@ -1,4 +1,8 @@
 const jaPart6 = <String, String>{
+  '漫画书源': 'マンガ配信元',
+  '搜索作品或章节': '作品名・チャプター名を検索',
+  '搜索作品或书源': '作品名・配信元を検索',
+  '定位上次阅读': '前回読んだ章に移動',
   '末页': '最終ページ',
   '没有找到相关作品': '関連する作品が見つかりませんでした',
   '无法启动章节加载器。': 'チャプターローダーを起動できません。',
@@ -34,8 +38,6 @@ const jaPart6 = <String, String>{
   '拷贝漫画（国内）': 'コピーマンガ（中国本土）',
   '拷贝漫画（海外）': 'コピーマンガ（海外）',
   '包子漫画': '包子マンガ',
-  '\n    (() => {\n      const copy = {copy};\n      const nodes = document.querySelectorAll(copy ? \'.comicContent-list li img\' :\n        \'amp-img.comic-contain__item[id^="chapter-img-"]\');\n      if (!nodes.length || nodes.length > 2000) return null;\n      const images = Array.from(nodes, img => {\n        const raw = copy ? img.getAttribute(\'data-src\') || img.getAttribute(\'src\') :\n          img.getAttribute(\'src\') || img.getAttribute(\'data-src\');\n        return raw ? new URL(raw, document.baseURI).href : \'\';\n      });\n      const titles = document.title.split(\' - \');\n      titles.pop();\n      const label = (copy ? titles.pop() : titles.shift()) || \'\';\n      const title = titles.join(\' - \') || document.querySelector(\'h1\')?.textContent.trim() || \'{title}\';\n      const links = Array.from(document.querySelectorAll(\'a[href]\')).filter(a => a.getAttribute(\'href\').trim());\n      const prior = links.find(a => /上一[頁页]/.test(a.textContent)) ||\n        links.find(a => /上一[話话]/.test(a.textContent));\n      const next = links.find(a => /下一[頁页]/.test(a.textContent)) ||\n        links.find(a => /下一[話话]/.test(a.textContent));\n      const count = copy ? Number(document.querySelector(\'.comicCount\')?.textContent) : nodes.length;\n      return JSON.stringify({url:location.href, images, title, label, total:count,\n        previous:prior?.href, next:next?.href,\n        previousTitle:prior?.textContent.trim(), nextTitle:next?.textContent.trim()});\n    })()\n    ':
-      '\n    (() => {\n      const copy = {copy};\n      const nodes = document.querySelectorAll(copy ? \'.comicContent-list li img\' :\n        \'amp-img.comic-contain__item[id^="chapter-img-"]\');\n      if (!nodes.length || nodes.length > 2000) return null;\n      const images = Array.from(nodes, img => {\n        const raw = copy ? img.getAttribute(\'data-src\') || img.getAttribute(\'src\') :\n          img.getAttribute(\'src\') || img.getAttribute(\'data-src\');\n        return raw ? new URL(raw, document.baseURI).href : \'\';\n      });\n      const titles = document.title.split(\' - \');\n      titles.pop();\n      const label = (copy ? titles.pop() : titles.shift()) || \'\';\n      const title = titles.join(\' - \') || document.querySelector(\'h1\')?.textContent.trim() || \'{title}\';\n      const links = Array.from(document.querySelectorAll(\'a[href]\')).filter(a => a.getAttribute(\'href\').trim());\n      const prior = links.find(a => /上一[頁页]/.test(a.textContent)) ||\n        links.find(a => /上一[話话]/.test(a.textContent));\n      const next = links.find(a => /下一[頁页]/.test(a.textContent)) ||\n        links.find(a => /下一[話话]/.test(a.textContent));\n      const count = copy ? Number(document.querySelector(\'.comicCount\')?.textContent) : nodes.length;\n      return JSON.stringify({url:location.href, images, title, label, total:count,\n        previous:prior?.href, next:next?.href,\n        previousTitle:prior?.textContent.trim(), nextTitle:next?.textContent.trim()});\n    })()\n    ',
   '阅读已结束。': '閲覧が終了しました。',
   '网站已提供前 {offset} 页，暂未载入第 {offset2} 页。请稍后重试。':
       'サイトは先頭 {offset} ページまで提供しており、{offset2} ページ目はまだ読み込めていません。しばらくしてから再試行してください。',

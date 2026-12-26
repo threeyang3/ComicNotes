@@ -30,6 +30,45 @@ void main() {
     return cache;
   }
 
+  test('warming the index respects cleanup and holds no page leases', () async {
+    var generation = 0, acquired = 0, released = 0;
+    final cache = PersistentRangeCache(
+      directory,
+      acquire: () async {
+        acquired++;
+        return () => released++;
+      },
+      generation: () => generation,
+    );
+    await cache.warmIndex();
+    await cache.warmIndex();
+    expect((acquired, released), (1, 1));
+    expect(await directory.list().toList(), isEmpty);
+
+    Future<PersistentRangeCacheSession> session() => cache.open(
+      identity: 'work',
+      revision: 'first',
+      length: 3,
+      blockSize: 3,
+    );
+    final write = await session();
+    write.write(0, Uint8List.fromList([1, 2, 3]));
+    await write.close();
+    expect((acquired, released), (2, 2));
+    await directory.delete(recursive: true);
+    generation++;
+    await Future.wait([cache.warmIndex(), cache.warmIndex()]);
+    expect(acquired, released);
+    expect(await directory.exists(), isTrue);
+    final read = await session();
+    try {
+      expect(await read.read(0), isNull);
+    } finally {
+      await read.close();
+    }
+    expect(acquired, released);
+  });
+
   test(
     'closed readers and a new manager reuse only requested blocks',
     () async {

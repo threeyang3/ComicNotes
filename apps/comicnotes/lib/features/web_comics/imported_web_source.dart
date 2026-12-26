@@ -37,7 +37,7 @@ enum _Failure implements Exception {
 
 /// Only user imports run in QuickJS. Each instance owns a single worker,
 /// memory-limited heap and anonymous HTTP client.
-final class ImportedWebSource implements WebSourceSession {
+final class ImportedWebSource implements SerialWebSourceSession {
   final _events = ReceivePort();
   final _ready = Completer<SendPort>();
   final _pending = <int, Completer<Object?>>{};

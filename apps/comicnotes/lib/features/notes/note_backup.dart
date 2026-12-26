@@ -4,6 +4,8 @@ import 'dart:typed_data';
 
 import 'package:comicnotes_annotations/comicnotes_annotations.dart';
 import 'package:comicnotes_core/comicnotes_core.dart';
+import 'package:comicnotes_database/comicnotes_database.dart'
+    show SqliteAnnotationStore;
 import 'package:comicnotes_l10n/comicnotes_l10n.dart';
 import 'package:comicnotes_library/comicnotes_library.dart';
 import 'package:crypto/crypto.dart';
@@ -25,10 +27,14 @@ class NoteRestoreResult {
     required this.created,
     required this.skipped,
     required this.conflicts,
+    this.deletionConflicts = const [],
     required this.warnings,
   });
   final int created, skipped;
   final List<String> conflicts, warnings;
+
+  /// The subset of conflicts where restoring would undo a permanent deletion.
+  final List<String> deletionConflicts;
 }
 
 class _BackupRecord {
@@ -330,11 +336,23 @@ class NoteBackup {
     final current = {for (final note in _allNotes()) note.id: note};
     final incoming = <_BackupRecord>[];
     final conflicts = <String>[];
+    final deleted = <String>[];
+    bool deletionConflict(_BackupRecord record) {
+      final id = record.note.id;
+      if (store case SqliteAnnotationStore db
+          when db.isPermanentlyDeleted(id)) {
+        deleted.add(id.value);
+        conflicts.add(id.value);
+        return true;
+      }
+      return false;
+    }
+
     var skipped = 0;
     for (final record in records) {
       final existing = current[record.note.id];
       if (existing == null) {
-        incoming.add(record);
+        if (!deletionConflict(record)) incoming.add(record);
       } else if (_sameNote(existing, record.note)) {
         final image = record.image;
         if (image != null) {
@@ -355,7 +373,7 @@ class NoteBackup {
         conflicts.add(existing.id.value);
       }
     }
-    final installed = <_BackupRecord>[];
+    final installed = <_BackupRecord>{};
     final warnings = <String>[];
     try {
       for (final record in incoming) {
@@ -363,14 +381,11 @@ class NoteBackup {
           if (await attachments.restoreExact(record.note, await image.read())) {
             installed.add(record);
           }
-        } else if (record.note.kind != AnnotationKind.bookmark) {
-          warnings.add(
-            trf('{id}：备份没有图片，文字和出处已恢复', {'id': record.note.id.value}),
-          );
         }
       }
       // Recheck after async image installation. Never overwrite a note created
       // by another screen while this restore was preparing its attachments.
+      incoming.removeWhere(deletionConflict);
       final ids = incoming.map((r) => r.note.id).toList();
       if (ids.isNotEmpty &&
           store.count(
@@ -382,8 +397,10 @@ class NoteBackup {
               0) {
         throw StateError(tr('恢复期间笔记已变化，请重试；已有记录未覆盖'));
       }
-      store.saveAll(incoming.map((r) => r.note));
-    } catch (_) {
+      if (incoming.isNotEmpty) store.saveAll(incoming.map((r) => r.note));
+      // Only uncommitted images need cleanup, including late deletions.
+      installed.removeAll(incoming);
+    } finally {
       for (final record in installed) {
         // A newer committed record is authoritative, even during rollback.
         if (store.count(
@@ -398,17 +415,31 @@ class NoteBackup {
               record.note,
               expectedSha256: record.image!.digest,
             );
-          } on FileSystemException {
-            // Continue rolling back remaining attachments on cleanup errors.
+          } catch (error) {
+            if (error is! FileSystemException &&
+                error is! FormatException &&
+                error is! StateError) {
+              rethrow;
+            }
+            // A changed attachment is not ours to remove. Leave it for
+            // maintenance, and still clean the rest of the batch.
+            warnings.add(
+              trf('{id}：附件未清理，请检查笔记附件', {'id': record.note.id.value}),
+            );
           }
         }
       }
-      rethrow;
+    }
+    for (final record in incoming) {
+      if (record.image == null && record.note.kind != AnnotationKind.bookmark) {
+        warnings.add(trf('{id}：备份没有图片，文字和出处已恢复', {'id': record.note.id.value}));
+      }
     }
     return NoteRestoreResult(
       created: incoming.length,
       skipped: skipped,
       conflicts: List.unmodifiable(conflicts),
+      deletionConflicts: List.unmodifiable(deleted),
       warnings: List.unmodifiable(warnings),
     );
   }

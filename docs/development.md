@@ -41,7 +41,7 @@ bash tools/install_manjian_local.sh --release
 
 ### iPhone 预览
 
-iPhone 和 iPad 共用 iOS Runner。iPhone 使用底部的「在读」「书库」「网盘」「笔记」「设置」标签，阅读与网盘来源沿用现有资料模型。系统版本下限为 iOS 15，连接真机时需配置签名。
+iPhone 和 iPad 共用 iOS Runner，维护者可生成[两端通用的未签名 IPA](release/IPADOS.md)。iPhone 使用底部的「在读」「书库」「网盘」「笔记」「设置」标签，阅读与网盘来源沿用现有资料模型。系统版本下限为 iOS 15，连接真机时需配置签名。
 
 ```sh
 cd apps/comicnotes
@@ -61,10 +61,10 @@ cd apps/comicnotes
 flutter devices
 flutter run -d <android-device-id>
 flutter test integration_test/android_document_smoke_test.dart -d <android-device-id>
-flutter build apk --release --target-platform android-arm64 --split-per-abi --build-number=36 --dart-define=MANJIAN_BUILD=36
+flutter build apk --release --target-platform android-arm64 --split-per-abi
 ```
 
-示例命令使用 Android 预览 2 的构建号。通过 `--build-number` 设置 Android 的构建号，沿用应用清单中的共享版本名。正式发布需要单独配置签名。测试用 APK 可用本机开发密钥签名，升级安装须继续使用同一签名。Android Runner 位于 `apps/comicnotes/android`，文档桥接位于 `packages/comicnotes_editorial_native/android`。模拟器的测试资料使用一次性路径，完成后移除测试样本和临时包。[Android 预览指南](guide/android-tablet-testing.md)
+沿用应用清单中的共享版本名和构建号。ARM64 分包会在构建号上加 2000，例如 `1.0.4+62` 对应 Android `versionCode=2062`。正式发布需要单独配置签名。测试用 APK 可用本机开发密钥签名，升级安装须继续使用同一签名。交付前通过 Android SDK 的 `apksigner verify --print-certs` 核对签名和证书指纹。Android Runner 位于 `apps/comicnotes/android`，文档桥接位于 `packages/comicnotes_editorial_native/android`。模拟器的测试资料使用一次性路径，完成后移除测试样本和临时包。[Android 预览指南](guide/android-tablet-testing.md)
 
 发布构建保留默认的依赖解析步骤，以便 Flutter 重新生成适用于发布模式的插件注册代码。产物位于 `apps/comicnotes/build/app/outputs/flutter-apk/app-arm64-v8a-release.apk`。仓库的常规质量检查覆盖 Dart 与桥接资源，Android 原生构建和设备验收使用上面的本地命令。
 

@@ -1,4 +1,5 @@
 import 'dart:convert';
+import 'dart:io' show File;
 
 import 'package:comicnotes_sources/comicnotes_sources.dart'
     show PersistentRangeCache;
@@ -10,6 +11,7 @@ import 'baozi_publisher_covers.dart';
 part 'web_favorites_store.dart';
 part 'web_account_sync.dart';
 part 'web_archive_store.dart';
+part 'web_backup.dart';
 
 typedef WebReadingPosition = ({int page, int? half});
 
@@ -133,13 +135,36 @@ class WebComicStore {
     'SELECT * FROM history WHERE source=? ORDER BY seen DESC,rowid DESC LIMIT 8',
     [source],
   );
+
+  // Read from the recent index, even when the reader finished many
+  // chapters in the same work. Keep removed sources in the full history.
+  List<WebHistoryEntry> continueReading(
+    Iterable<String> sources, {
+    int limit = 3,
+  }) => _db
+      .select(
+        '''
+      SELECT h.rowid,h.* FROM history h
+      WHERE h.source IN (SELECT value FROM json_each(?))
+      AND h.rowid=(SELECT rowid FROM history
+        WHERE source=h.source AND comic=h.comic ORDER BY seen DESC,rowid DESC LIMIT 1)
+      ORDER BY h.seen DESC,h.rowid DESC LIMIT ?
+    ''',
+        [jsonEncode(sources.toList()), limit],
+      )
+      .map(WebHistoryEntry.new)
+      .toList(growable: false);
+
   List<WebHistoryEntry> history({
     WebHistoryEntry? before,
     int limit = 40,
     String? source,
+    String query = '',
   }) {
     final conditions = [
       if (source != null) 'source=?',
+      if (query.isNotEmpty)
+        '(instr(lower(title),lower(?))>0 OR instr(lower(chapter),lower(?))>0)',
       if (before != null) '(seen,rowid) < (?,?)',
     ];
     return _db
@@ -147,6 +172,7 @@ class WebComicStore {
           'SELECT rowid,* FROM history ${conditions.isEmpty ? "" : "WHERE ${conditions.join(" AND ")}"} ORDER BY seen DESC,rowid DESC LIMIT ?',
           [
             ?source,
+            if (query.isNotEmpty) ...[query, query],
             if (before != null) ...[before.seen, before.id],
             limit,
           ],

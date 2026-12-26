@@ -653,6 +653,88 @@ void main() {
       );
     },
   );
+
+  for (final scenario in [
+    'storage restored',
+    'moved',
+    'previously quarantined',
+    'replaced bytes',
+    'wrong fingerprint',
+    'wrong page map',
+  ]) {
+    test('recovery verifies legacy direct downloads ($scenario)', () async {
+      final source = StreamedRemote(remoteArchive(count: 2));
+      final id = (await f.registerStreamed(source)).document.id;
+      final downloaded = await f.coordinator.download(id);
+      final original = File(await f.files.path(downloaded.target));
+      final moved = scenario != 'storage restored';
+      final newRoot = moved
+          ? '${f.dir.path}/new-container/offline'
+          : '${f.dir.path}/offline';
+      final target = File('$newRoot/${downloaded.target}');
+      if (moved) {
+        await target.parent.create(recursive: true);
+        await original.copy(target.path);
+      }
+      // Recreate the exact draft identity left in older completed SQLite rows.
+      f.db.execute(
+        "UPDATE offline_operations SET fingerprint='',page_map='[]' WHERE id=?",
+        [downloaded.id],
+      );
+      if (!moved) {
+        f.store.locationUnavailable(f.store.latest(id)!);
+      } else if (scenario == 'previously quarantined') {
+        f.store.quarantine(f.store.latest(id)!);
+      } else if (scenario == 'replaced bytes') {
+        final bytes = await target.readAsBytes();
+        bytes[0] ^= 1;
+        await target.writeAsBytes(bytes);
+      } else if (scenario == 'wrong fingerprint') {
+        f.db.execute(
+          "UPDATE documents SET fingerprint='different' WHERE id=?",
+          [id.value],
+        );
+      } else if (scenario == 'wrong page map') {
+        f.db.execute(
+          "UPDATE document_pages SET source_name='other.png' WHERE document_id=?",
+          [id.value],
+        );
+      }
+      f.registry.unregister(source.id);
+      f.db.dispose();
+      f.openDb(offlineRoot: newRoot);
+      await f.coordinator.recover();
+      final latest = f.store.latest(id)!;
+      final replica = f.documents
+          .replicasForDocument(id)
+          .singleWhere((r) => r.id == downloaded.replicaId);
+      expect(await target.length(), downloaded.size);
+      if (!moved ||
+          scenario == 'moved' ||
+          scenario == 'previously quarantined') {
+        expect(latest.phase, OfflinePhase.completed);
+        expect(latest.fingerprint, downloaded.fingerprint);
+        expect(latest.pageMap, downloaded.pageMap);
+        expect(replica.location, target.path);
+        expect(replica.availability, DocumentAvailability.available);
+        f.files.beforeRead = () async =>
+            fail('identity should be repaired once');
+        await f.coordinator.recover();
+        expect(f.store.latest(id)!.phase, OfflinePhase.completed);
+        final opened = await f.open(id);
+        try {
+          await checkImage(await opened.readPage(1));
+        } finally {
+          await opened.close();
+        }
+      } else {
+        expect(latest.phase, OfflinePhase.quarantined);
+        expect(latest.fingerprint, isEmpty);
+        expect(replica.availability, DocumentAvailability.unavailable);
+        expect(replica.location, original.path);
+      }
+    });
+  }
   for (final (error, reason, label) in [
     (
       Pan115StorageSource.originalUnavailable,

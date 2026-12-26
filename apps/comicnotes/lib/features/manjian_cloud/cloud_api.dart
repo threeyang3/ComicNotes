@@ -1,7 +1,10 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
+import 'dart:isolate';
 import 'dart:typed_data';
+
+import 'package:crypto/crypto.dart';
 
 typedef CloudSession = ({
   String accountId,
@@ -43,10 +46,112 @@ class CloudApiException implements Exception {
   final String code;
 }
 
+/// Optional transport capability. A null payload acknowledges a cached copy
+/// only when the server confirms the exact revision in this account session.
+abstract interface class IncrementalLibraryApi implements CloudApi {
+  /// Optional evidence comes from the same checkpoint as [knownRevision].
+  /// [prefixLength] counts complete Base64 groups ending inside the catalog.
+  Future<({int revision, String? payload, bool canPatch})> readLibrarySince(
+    String token,
+    int? knownRevision, {
+    String? basePayload,
+    int? prefixLength,
+    String? prefixDigest,
+  });
+
+  /// Replace `[start, end)` in the previous Base64 text. The digest covers
+  /// the entire resulting Base64 text.
+  Future<void> writeLibraryPatch(
+    String token,
+    int revision, {
+    required int start,
+    required int end,
+    required String replacement,
+    required String digest,
+  });
+}
+
+typedef LibraryPatch = ({
+  int start,
+  int end,
+  String replacement,
+  String digest,
+});
+
+/// Recheck the caller's session and privacy rules at the last synchronous
+/// point before sending a snapshot, even after async encoding and connection.
+Future<void> publishLibrary(
+  CloudApi api,
+  String token,
+  int revision,
+  String payload,
+  void Function() guard, {
+  LibraryPatch? patch,
+}) async {
+  guard();
+  if (api is _HttpCloudApi) {
+    return api._writeLibrary(
+      token,
+      revision,
+      payload: payload,
+      patch: patch,
+      beforeSend: guard,
+    );
+  }
+  if (api is IncrementalLibraryApi && patch != null) {
+    return api.writeLibraryPatch(
+      token,
+      revision,
+      start: patch.start,
+      end: patch.end,
+      replacement: patch.replacement,
+      digest: patch.digest,
+    );
+  }
+  return api.writeLibrary(token, revision, payload);
+}
+
+// Keep the HTTP client and bearer token on the caller's isolate. Small
+// splices and revision acknowledgements don't need a background worker.
+const _largeEnvelope = 128 * 1024;
+Future<Uint8List> _encodeLibraryEnvelope(Map<String, Object> body) =>
+    Isolate.run(() => utf8.encode(jsonEncode(body)));
+Future<Object?> _decodeLibraryEnvelope(Uint8List bytes) =>
+    Isolate.run(() => jsonDecode(utf8.decode(bytes)));
+
+// An idle exchange never enters this worker. Verify both the exact cached
+// prefix and the reconstructed snapshot before exposing bytes to the merger.
+Future<String?> _restoreLibraryTail(
+  String base,
+  int length,
+  String prefixDigest,
+  String suffix,
+  String digest,
+) => Isolate.run(() {
+  final payload = base.substring(0, length) + suffix;
+  // Avoid backtracking over a potential 4 MiB match on the isolate stack.
+  final padding = payload.endsWith('==')
+      ? 2
+      : payload.endsWith('=')
+      ? 1
+      : 0;
+  if (!payload.startsWith('H4sI') ||
+      RegExp(r'[^A-Za-z0-9+/=]').hasMatch(payload) ||
+      payload.indexOf('=') != (padding == 0 ? -1 : payload.length - padding)) {
+    return null;
+  }
+  final bytes = utf8.encode(payload);
+  final prefix = Uint8List.sublistView(bytes, 0, length);
+  if (sha256.convert(prefix).toString() != prefixDigest) return null;
+  return sha256.convert(bytes).toString() == digest ? payload : null;
+});
+
 /// Dedicated transport for one account service. Locations from a response
 /// can never change the destination of credentials or progress.
 class CloudApi {
-  CloudApi(Uri origin)
+  factory CloudApi(Uri origin) = _HttpCloudApi;
+
+  CloudApi._(Uri origin)
     : _base = _validateOrigin(origin),
       _client = _newClient();
 
@@ -410,10 +515,18 @@ class CloudApi {
 
   Future<({int revision, String payload})> readLibrary(String token) async {
     final data = await _request('library', token: token);
+    return _librarySnapshot(data);
+  }
+
+  static ({int revision, String payload}) _librarySnapshot(
+    Map<String, Object?> data,
+  ) {
     if (data
         case {'revision': final int revision, 'payload': final String payload}
         when data.length == 2 &&
             revision >= 0 &&
+            revision <= _maxRevision &&
+            payload.length <= _maxPayload &&
             (revision == 0) == payload.isEmpty) {
       return (revision: revision, payload: payload);
     }
@@ -462,20 +575,66 @@ class CloudApi {
     return base64Decode(image);
   }
 
-  Future<void> writeLibrary(String token, int revision, String payload) async {
+  Future<void> writeLibrary(String token, int revision, String payload) =>
+      _writeLibrary(token, revision, payload: payload);
+
+  static const _maxPayload = 4194304;
+  static const _maxRevision = 9007199254740991;
+
+  Future<void> _writeLibrary(
+    String token,
+    int revision, {
+    String? payload,
+    LibraryPatch? patch,
+    void Function()? beforeSend,
+  }) async {
+    if (revision < 0 || revision >= _maxRevision) {
+      throw const CloudApiException('invalid');
+    }
+    if (payload != null && payload.length > _maxPayload) {
+      throw const CloudApiException('libraryCapacity');
+    }
+    if (patch != null &&
+        (revision == 0 ||
+            patch.start < 0 ||
+            patch.start > patch.end ||
+            patch.end > _maxPayload ||
+            patch.replacement.length > _maxPayload ||
+            !_hex.hasMatch(patch.digest))) {
+      throw const CloudApiException('invalid');
+    }
     final data = await _request(
       'library',
       token: token,
-      body: {'revision': revision, 'payload': payload},
+      beforeSend: beforeSend,
+      body: {
+        'revision': revision,
+        if (patch == null)
+          'payload': payload!
+        else ...{
+          'patch': _HttpCloudApi._patch,
+          'start': patch.start,
+          'end': patch.end,
+          'replacement': patch.replacement,
+          'digest': patch.digest,
+        },
+      },
     );
-    if (data['revision'] != revision + 1) throw _unavailable;
+    if (data.length != 1 ||
+        data['revision'] is! int ||
+        data['revision'] != revision + 1) {
+      throw _unavailable;
+    }
   }
 
   Future<Map<String, Object?>> _request(
     String path, {
     String? token,
     String? after,
+    String? libraryOffer,
+    String? libraryPrefix,
     Map<String, Object>? body,
+    void Function()? beforeSend,
   }) async {
     if (_closed) throw _unavailable;
     if (token != null && !_hex.hasMatch(token)) {
@@ -489,8 +648,15 @@ class CloudApi {
         ? (_optionsClient ??= _newClient())
         : (_client ??= _newClient());
     try {
-      // Serialize now so a mutable batch cannot change after validation.
-      final payload = body == null ? null : utf8.encode(jsonEncode(body));
+      // Mutable progress batches must be serialized synchronously. Library
+      // writes use a detached envelope containing only strings and integers.
+      final text = body?['payload'] ?? body?['replacement'];
+      final payload = body == null
+          ? null
+          : path == 'library' && text is String && text.length > _largeEnvelope
+          ? await _encodeLibraryEnvelope(body)
+          : utf8.encode(jsonEncode(body));
+      if (_closed) throw _unavailable;
       if (payload != null &&
           payload.length >
               (path == 'library' || path == 'covers'
@@ -511,6 +677,9 @@ class CloudApi {
             : progressPage
             ? 96 * 1024
             : 4096,
+        libraryOffer: libraryOffer,
+        libraryPrefix: libraryPrefix,
+        beforeSend: beforeSend,
       ).timeout(const Duration(seconds: 20));
     } on CloudApiException {
       rethrow;
@@ -533,16 +702,33 @@ class CloudApi {
     Uri uri,
     String? token,
     List<int>? payload,
-    int limit,
-  ) async {
+    int limit, {
+    String? libraryOffer,
+    String? libraryPrefix,
+    void Function()? beforeSend,
+  }) async {
     final request = await client.openUrl(payload == null ? 'GET' : 'POST', uri);
-    if (_closed ||
-        !identical(client, _client) && !identical(client, _optionsClient)) {
+    try {
+      if (_closed ||
+          !identical(client, _client) && !identical(client, _optionsClient)) {
+        throw _unavailable;
+      }
+      beforeSend?.call();
+    } catch (_) {
+      // abort() completes done with an error, but this request will never
+      // be closed or awaited. Preserve the original privacy/session error.
+      request.done.ignore();
       request.abort();
-      throw _unavailable;
+      rethrow;
     }
     request.followRedirects = false;
     request.headers.set(HttpHeaders.acceptHeader, 'application/json');
+    if (libraryOffer != null) {
+      request.headers.set('X-Manjian-Library', libraryOffer);
+    }
+    if (libraryPrefix != null) {
+      request.headers.set('X-Manjian-Library-Prefix', libraryPrefix);
+    }
     if (const {
       '/v1/login',
       '/v1/register',
@@ -575,7 +761,9 @@ class CloudApi {
       if (_closed || bytes.length + chunk.length > limit) throw _unavailable;
       bytes.add(chunk);
     }
-    final data = jsonDecode(utf8.decode(bytes.takeBytes()));
+    final data = uri.path == '/v1/library' && bytes.length > _largeEnvelope
+        ? await _decodeLibraryEnvelope(bytes.takeBytes())
+        : jsonDecode(utf8.decode(bytes.takeBytes()));
     if (_closed || data is! Map<String, Object?>) throw _unavailable;
     if (status < 200 || status >= 300) {
       final code = data['error'];
@@ -595,4 +783,100 @@ class CloudApi {
     _optionsClient?.close(force: true);
     _optionsClient = null;
   }
+}
+
+final class _HttpCloudApi extends CloudApi implements IncrementalLibraryApi {
+  _HttpCloudApi(super.origin) : super._();
+  static const _patch = 'splice-v1';
+
+  @override
+  Future<({int revision, String? payload, bool canPatch})> readLibrarySince(
+    String token,
+    int? knownRevision, {
+    String? basePayload,
+    int? prefixLength,
+    String? prefixDigest,
+  }) async {
+    if (knownRevision != null &&
+        (knownRevision < 0 || knownRevision > CloudApi._maxRevision)) {
+      throw const CloudApiException('invalid');
+    }
+    // Keep the prefix offer separate so servers supporting only uploads
+    // still recognize the original revision negotiation.
+    final offerPrefix =
+        knownRevision != null &&
+        knownRevision > 0 &&
+        basePayload != null &&
+        basePayload.length <= CloudApi._maxPayload &&
+        prefixLength != null &&
+        prefixLength > 192 &&
+        prefixLength % 4 == 0 &&
+        prefixLength < basePayload.length &&
+        prefixDigest != null &&
+        CloudApi._hex.hasMatch(prefixDigest);
+    final data = await _request(
+      'library',
+      token: token,
+      libraryOffer: knownRevision == null ? _patch : '$_patch/$knownRevision',
+      libraryPrefix: offerPrefix ? '$prefixLength/$prefixDigest' : null,
+    );
+    // Older servers ignore the request header. Their normal two-field
+    // response is usable, but cannot authorize an incremental write.
+    final canPatch = data.containsKey('patch');
+    if (canPatch && data.remove('patch') != _patch) throw CloudApi._unavailable;
+    if (data case {'revision': final int revision, 'payload': null}
+        when data.length == 2 &&
+            canPatch &&
+            revision > 0 &&
+            revision == knownRevision) {
+      return (revision: revision, payload: null, canPatch: true);
+    }
+    if (data
+        case {
+          'revision': final int revision,
+          'prefixLength': final int length,
+          'suffix': final String suffix,
+          'digest': final String digest,
+        }
+        when data.length == 4 &&
+            canPatch &&
+            offerPrefix &&
+            revision > knownRevision &&
+            revision <= CloudApi._maxRevision &&
+            length == prefixLength &&
+            suffix.isNotEmpty &&
+            suffix.length % 4 == 0 &&
+            length + suffix.length <= CloudApi._maxPayload &&
+            CloudApi._hex.hasMatch(digest)) {
+      final payload = await _restoreLibraryTail(
+        basePayload,
+        length,
+        prefixDigest,
+        suffix,
+        digest,
+      );
+      if (_closed || payload == null) throw CloudApi._unavailable;
+      return (revision: revision, payload: payload, canPatch: true);
+    }
+    final snapshot = CloudApi._librarySnapshot(data);
+    return (
+      revision: snapshot.revision,
+      payload: snapshot.payload,
+      canPatch: canPatch,
+    );
+  }
+
+  @override
+  Future<void> writeLibraryPatch(
+    String token,
+    int revision, {
+    required int start,
+    required int end,
+    required String replacement,
+    required String digest,
+  }) => _writeLibrary(
+    token,
+    revision,
+    patch: (start: start, end: end, replacement: replacement, digest: digest),
+  );
 }

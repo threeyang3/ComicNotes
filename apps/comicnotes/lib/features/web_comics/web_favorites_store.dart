@@ -66,7 +66,7 @@ class WebFavoritesStore {
     [work.source, work.comic],
   );
 
-  List<WebFavoriteEntry> entries({required int limit}) => _db
+  List<WebFavoriteEntry> entries({required int limit, String query = ''}) => _db
       .select(
         '''
     SELECT f.source, f.comic, f.title AS work_title, f.source_name, f.work_url, f.cover,
@@ -75,9 +75,13 @@ class WebFavoritesStore {
       SELECT rowid FROM history WHERE source=f.source AND comic=f.comic
       ORDER BY seen DESC, rowid DESC LIMIT 1
     )
+    ${query.isEmpty ? '' : 'WHERE instr(lower(f.title),lower(?))>0 OR instr(lower(f.source_name),lower(?))>0'}
     ORDER BY f.saved DESC, f.rowid DESC LIMIT ?
   ''',
-        [limit],
+        [
+          if (query.isNotEmpty) ...[query, query],
+          limit,
+        ],
       )
       .map(
         (row) => (

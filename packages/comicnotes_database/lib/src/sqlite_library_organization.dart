@@ -5,44 +5,170 @@ import 'package:sqlite3/sqlite3.dart';
 
 import 'catalog_sync_scope.dart';
 
+/// Read a flat sequence of JSON values without retaining an entire decoded
+/// array. Only delimiters outside strings and nested objects are cut points.
+/// Consume to completion to validate the whole input. Individual values and
+/// all JSON syntax (including escapes and numbers) use the standard decoder.
+Iterable<Object?> decodeLibraryJsonArray(String text) sync* {
+  const batchSize = 64 * 1024;
+  const invalid = FormatException('Invalid library JSON array');
+  List<Object?> parse(String source) {
+    final values = jsonDecode(source);
+    if (values is! List<Object?>) throw invalid;
+    return values;
+  }
+
+  if (text.length < batchSize) {
+    yield* parse(text);
+    return;
+  }
+  bool space(int c) => c == 32 || c == 9 || c == 10 || c == 13;
+  var left = 0, right = text.length - 1;
+  while (left < right && space(text.codeUnitAt(left))) {
+    left++;
+  }
+  while (right > left && space(text.codeUnitAt(right))) {
+    right--;
+  }
+  if (text.codeUnitAt(left) != 0x5b || text.codeUnitAt(right) != 0x5d) {
+    throw invalid;
+  }
+  var start = left + 1, depth = 0;
+  var quoted = false;
+  for (var i = start; i < right; i++) {
+    final c = text.codeUnitAt(i);
+    if (quoted) {
+      if (c == 0x5c) {
+        i++; // An escaped quote or backslash cannot end the string.
+      } else if (c == 0x22) {
+        quoted = false;
+      }
+    } else if (c == 0x22) {
+      quoted = true;
+    } else if (c == 0x5b || c == 0x7b) {
+      depth++;
+    } else if (c == 0x5d || c == 0x7d) {
+      if (--depth < 0) throw invalid;
+    } else if (c == 0x2c && depth == 0 && i - start >= batchSize) {
+      final batch = parse('[${text.substring(start, i)}]');
+      if (batch.isEmpty) throw invalid;
+      yield* batch;
+      start = i + 1;
+    }
+  }
+  if (start == left + 1) {
+    yield* parse(text);
+  } else {
+    final last = parse('[${text.substring(start, right)}]');
+    // A comma at the exact cut point must not hide an empty last item.
+    if (last.isEmpty) throw invalid;
+    yield* last;
+  }
+}
+
 /// Organization fields are independent registers. Each head carries the edits
 /// it has observed, so an old device snapshot cannot revive a removed value.
 final class OrganizationSnapshot {
-  const OrganizationSnapshot.empty() : _fields = const {};
-  const OrganizationSnapshot._(this._fields);
+  const OrganizationSnapshot.empty() : this._(const {});
+  const OrganizationSnapshot._(
+    this._fields, {
+    List<_Field>? order,
+    bool? validatedRemarks,
+    String? encoded,
+  }) : _encoded = encoded,
+       _order = order,
+       _validatedRemarks = validatedRemarks;
   final Map<_Field, List<_Version>> _fields;
+  final List<_Field>? _order;
+  final String? _encoded;
+
+  /// The just-written journal is already canonical. Filtering or remapping
+  /// creates a new snapshot without this text, so excluded fields stay local.
+  /// Otherwise encode one field at a time, without a second object graph.
+  String encodeJson() =>
+      _encoded ??
+      jsonEncode(
+        _keys,
+        toEncodable: (key) => _entry(key as _Field, detach: false),
+      );
+  // Only snapshots decoded from the wire (or subsets) have passed every path,
+  // clock and value check for this particular journal.
+  final bool? _validatedRemarks;
   bool get isEmpty => _fields.isEmpty;
 
   factory OrganizationSnapshot.fromJson(Object? json, {bool remarks = false}) {
     if (json is! List<Object?>) {
       throw const FormatException('Invalid organization snapshot');
     }
+    return OrganizationSnapshot._parse(json, remarks);
+  }
+
+  factory OrganizationSnapshot.fromJsonText(
+    String text, {
+    bool remarks = false,
+  }) => OrganizationSnapshot._parse(decodeLibraryJsonArray(text), remarks);
+
+  factory OrganizationSnapshot._parse(Iterable<Object?> json, bool remarks) {
     final fields = <_Field, List<_Version>>{};
+    Map<String, int>? singleWriter;
+    _Field? previous;
     for (final entry in json) {
       if (entry case [
         final List<Object?> path,
         final List<Object?> heads,
       ] when heads.isNotEmpty) {
-        final field = _Field.parse(path, remarks: remarks);
-        final versions = heads.map((v) => _Version.parse(field, v)).toList();
+        final field = _Field.parse(path, remarks: remarks, previous: previous);
+        previous = field;
         if (fields.containsKey(field)) {
           throw const FormatException('Duplicate organization field');
         }
-        fields[field] = _mergeHeads([], versions);
+        if (heads.length == 1) {
+          final version = _Version.parse(field, heads.single, singleWriter);
+          if (version.clock.length == 1) singleWriter = version.clock;
+          fields[field] = List.filled(1, version);
+        } else {
+          fields[field] = _mergeHeads(
+            [],
+            heads.map((head) => _Version.parse(field, head, singleWriter)),
+          );
+        }
       } else {
         throw const FormatException('Invalid organization field');
       }
     }
-    return OrganizationSnapshot._(fields);
+    return OrganizationSnapshot._(fields, validatedRemarks: remarks);
   }
 
-  Object toJson() {
-    final keys = _fields.keys.toList()..sort();
-    return [
-      for (final key in keys)
-        [key.path, _fields[key]!.map((v) => v.toJson()).toList()],
-    ];
-  }
+  OrganizationSnapshot _ordered() => OrganizationSnapshot._(
+    _fields,
+    order: _keys,
+    validatedRemarks: _validatedRemarks,
+  );
+
+  OrganizationSnapshot _withEncoding(String encoded) => OrganizationSnapshot._(
+    _fields,
+    order: _order,
+    validatedRemarks: _validatedRemarks,
+    encoded: encoded,
+  );
+
+  List<_Field> get _keys =>
+      _order ?? (_fields.keys.toList(growable: false)..sort());
+
+  Object toJson() => [for (final key in _keys) _entry(key, detach: true)];
+
+  // Private journal encoding is synchronous and read-only. For single-writer
+  // clocks it can reuse the canonical map and any existing link pairs.
+  Object _entry(_Field key, {required bool detach}) => [
+    key.path,
+    [
+      for (final v in _fields[key]!)
+        if (detach || v.clock.length != 1)
+          v.toJson()
+        else
+          [v.clock, v.value, v.manual],
+    ],
+  ];
 
   Map<String, String> get seriesCreationTimes => {
     for (final entry in _fields.entries)
@@ -60,6 +186,8 @@ final class OrganizationSnapshot {
   OrganizationSnapshot remapCatalogIdentities({
     required Map<String, String> series,
     required Map<String, String> publications,
+    Map<String, String> documents = const {},
+    Map<String, String> seriesCreation = const {},
   }) {
     final fields = <_Field, List<_Version>>{};
     for (final entry in _fields.entries) {
@@ -78,10 +206,13 @@ final class OrganizationSnapshot {
         ids[publicationIndex] =
             publications[ids[publicationIndex]] ?? ids[publicationIndex];
       }
-      final key = _Field(field.table, ids, field.name);
+      final key = _Field(field.table, ids, field.name).remapDocument(documents);
       final heads = entry.value.map((head) {
         var value = head.value;
-        if (table == 'publications' && field.name == 'series_id') {
+        if (table == 'series' && field.name == 'created_at') {
+          // Creation evidence belongs to the ID's original namespace.
+          value = seriesCreation[ids.single] ?? value;
+        } else if (table == 'publications' && field.name == 'series_id') {
           value = series[value] ?? value;
         } else if (field.table == _documentLinks) {
           final ordered = <String, int>{};
@@ -94,11 +225,44 @@ final class OrganizationSnapshot {
             for (final id in ordered.keys.toList()..sort()) [id, ordered[id]],
           ];
         }
-        return _Version(head.clock, value, head.manual);
+        return _Version(
+          head.clock,
+          value,
+          head.manual,
+        ).remapDocument(key, documents);
       });
       fields[key] = _mergeHeads(fields[key] ?? [], heads);
     }
     return OrganizationSnapshot._(fields);
+  }
+
+  /// Retain the causal heads without serializing and re-parsing each field.
+  /// A rejected URL also excludes all companion fields of the same link.
+  OrganizationSnapshot filtered({
+    required bool Function(List<String>) allow,
+    required bool Function(Object?) allowRelatedUrl,
+  }) {
+    final blocked = <(String, String)>{
+      for (final entry in _fields.entries)
+        if (entry.key.table.name == 'series_related_links' &&
+            entry.key.name == 'url' &&
+            entry.value.any((v) => !allowRelatedUrl(v.value)))
+          (entry.key.ids[0], entry.key.ids[1]),
+    };
+    bool keep(_Field key) =>
+        allow(key.path) &&
+        (key.table.name != 'series_related_links' ||
+            !blocked.contains((key.ids[0], key.ids[1])));
+    Map<_Field, List<_Version>>? selected;
+    for (final field in _fields.keys) {
+      if (!keep(field)) (selected ??= Map.of(_fields)).remove(field);
+    }
+    if (selected == null) return this;
+    return OrganizationSnapshot._(
+      selected,
+      order: _order?.where(selected.containsKey).toList(),
+      validatedRemarks: _validatedRemarks,
+    );
   }
 
   OrganizationSnapshot excludingDocuments(Set<String> excluded) =>
@@ -160,16 +324,13 @@ typedef _JournalState = ({
 
 _JournalState _decodeJournal(_JournalText text, bool remarks) => (
   baseline: {
-    for (final value in jsonDecode(text.materialized) as List)
+    for (final value in decodeLibraryJsonArray(text.materialized).cast<List>())
       _Field.parse(value[0] as List<Object?>, remarks: remarks): _Cell(
         value[1],
         value[2] as bool,
       ),
   },
-  snapshot: OrganizationSnapshot.fromJson(
-    jsonDecode(text.revisions),
-    remarks: remarks,
-  ),
+  snapshot: OrganizationSnapshot.fromJsonText(text.revisions, remarks: remarks),
   exists: true,
 );
 
@@ -182,6 +343,130 @@ Future<_JournalState> _decodeJournalInBackground(
   debugName: 'Decode organization journal',
 );
 
+// ResultSet is fully materialized, unlike a cursor. No native handle or
+// connection-owning object may be captured by the isolate entry point.
+typedef _OrganizationRows = ({
+  CatalogLocalScope local,
+  Map<String, ResultSet> tables,
+});
+
+/// Captures local changes before a catalog import without publishing an
+/// intermediate journal. Only valid for the same writer and transaction.
+final class PreparedOrganizationMerge {
+  PreparedOrganizationMerge._(
+    this._owner,
+    this._device,
+    this._expected,
+    this._state,
+    this._changed,
+  );
+  final Object _owner;
+  final String _device;
+  final _JournalText? _expected;
+  final _JournalState _state;
+  final bool _changed;
+}
+
+/// A one-shot destination for the final journal rows of a disposable
+/// in-memory merge. The writer binds these strings in the same transaction
+/// as the catalog. Avoid copying a multi-MiB journal into SQLite just to
+/// read it back out of that workspace.
+final class StagedOrganizationJournals {
+  final _rows = <String, _JournalText>{};
+  Database? _owner;
+
+  void _put(Database db, String table, _JournalText text) {
+    if (_owner == null) {
+      final main = db
+          .select('PRAGMA database_list')
+          .firstWhere((row) => row['name'] == 'main');
+      if ((main['file'] as String?)?.isNotEmpty == true) {
+        throw StateError('Expected an in-memory import workspace');
+      }
+      _owner = db;
+    }
+    if (!identical(_owner, db) || _rows.containsKey(table)) {
+      throw StateError('Journal already staged or owned by a different import');
+    }
+    _rows[table] = text;
+  }
+
+  Map<String, ({String materialized, String revisions})> rowsFor(Database db) {
+    if (_owner != null && !identical(_owner, db)) {
+      throw StateError('Journal owned by a different import');
+    }
+    return Map.unmodifiable(_rows);
+  }
+}
+
+/// A detached journal candidate. The caller owns the read version of the
+/// product tables and must verify it before committing this capture.
+final class PreparedOrganizationCapture {
+  PreparedOrganizationCapture._(
+    this._remarks,
+    this._expected,
+    this._replacement,
+    this._captured,
+    this.files,
+    this.projection,
+  );
+
+  final bool _remarks;
+  final OrganizationSnapshot? _captured;
+  final _JournalText? _expected, _replacement;
+  late final Object _owner;
+  final Map<String, String?> files;
+  final Object? projection;
+
+  /// Projected exchanges need not transfer or rebuild the entire field graph.
+  late final OrganizationSnapshot snapshot =
+      _captured ??
+      OrganizationSnapshot.fromJsonText(
+        (_replacement ?? _expected)!.revisions,
+        remarks: _remarks,
+      );
+}
+
+Future<PreparedOrganizationCapture> _prepareCapture(
+  String device,
+  bool remarks,
+  _JournalText? text,
+  _OrganizationRows source,
+  OrganizationCoverEncoder encodeCover,
+  Object? Function(OrganizationSnapshot)? project,
+) => Isolate.run(() {
+  final files = <String, String?>{};
+  String? encode(String path) => path.startsWith('file:')
+      ? files.putIfAbsent(path, () => encodeCover(path))
+      : encodeCover(path);
+
+  final current = SqliteLibraryOrganization._fields(source, remarks, encode);
+  final previous = SqliteLibraryOrganization._decode(text, remarks);
+  final snapshot = SqliteLibraryOrganization._capture(
+    device,
+    previous,
+    current,
+    source.local,
+  );
+  final changed = !identical(snapshot, previous.snapshot);
+  final ordered = changed && project != null ? snapshot._ordered() : snapshot;
+  final replacement = changed
+      ? SqliteLibraryOrganization._encode(current, ordered)
+      : null;
+  return PreparedOrganizationCapture._(
+    remarks,
+    text,
+    replacement,
+    project == null ? snapshot : null,
+    files,
+    project?.call(
+      replacement == null
+          ? ordered
+          : ordered._withEncoding(replacement.revisions),
+    ),
+  );
+}, debugName: 'Prepare organization sync');
+
 /// Reads the product tables directly so existing UI, Agent and discovery
 /// writes enter the same journal. The baseline is the last materialized view,
 /// including explicit nulls. Changes are recorded before applying incoming data.
@@ -191,6 +476,7 @@ final class SqliteLibraryOrganization {
   SqliteLibraryOrganization._(this._db, this._remarks, [this._prepared]);
   final Database _db;
   final bool _remarks;
+  final Object _owner = Object();
   final ({_JournalText text, _JournalState state})? _prepared;
   Map<String, _Table> get _activeTables => _remarks ? _remarkTables : _tables;
   String get _journal =>
@@ -213,96 +499,333 @@ final class SqliteLibraryOrganization {
     }
   }
 
+  /// Read one consistent set of rows, then release SQLite before sorting,
+  /// hashing covers, encoding the journal and computing the wire projection.
+  /// Both callbacks must be isolate-sendable and must not access the database.
+  Future<PreparedOrganizationCapture> prepareCapture(
+    String device, {
+    required OrganizationCoverEncoder encodeCover,
+    Object? Function(OrganizationSnapshot)? project,
+  }) async {
+    final (text, source) = _transaction(() => (_readJournal(), _rows()));
+    final prepared = await _prepareCapture(
+      device,
+      _remarks,
+      text,
+      source,
+      encodeCover,
+      project,
+    );
+    prepared._owner = _owner;
+    return prepared;
+  }
+
+  /// Compare against both original journal columns inside the write transaction.
+  /// An intervening folder sync or conflict resolution must win over stale work.
+  void commitCapture(PreparedOrganizationCapture prepared) => _transaction(() {
+    if (!identical(prepared._owner, _owner) ||
+        prepared._expected != _readJournal()) {
+      throw StateError('Organization journal changed during capture');
+    }
+    if (prepared._replacement case final text?) _write(text);
+  });
+
   OrganizationSnapshot capture(
     String device, {
     required OrganizationCoverEncoder encodeCover,
   }) => _transaction(() {
     final previous = _load();
-    final current = _read(encodeCover);
-    final local = CatalogLocalScope(_db);
-    final fields = {
-      for (final entry in previous.snapshot._fields.entries)
-        if (!_excludedField(local, entry.key)) entry.key: entry.value,
-    };
-    var needsSave =
-        !previous.exists || fields.length != previous.snapshot._fields.length;
-    for (final field in {...previous.baseline.keys, ...current.keys}) {
-      final before = previous.baseline[field];
-      final after = current[field];
-      if (before != null && before.sameValue(after)) continue;
-      needsSave = true;
+    final source = _rows();
+    final current = _fields(source, _remarks, encodeCover);
+    final snapshot = _capture(device, previous, current, source.local);
+    if (!identical(snapshot, previous.snapshot)) _save(current, snapshot);
+    return snapshot;
+  });
+
+  static OrganizationSnapshot _capture(
+    String device,
+    _JournalState previous,
+    Map<_Field, _Cell> current,
+    CatalogLocalScope local,
+  ) {
+    // A new library has one identical, immutable clock for every initial
+    // register. The rows have already been filtered by CatalogLocalScope.
+    if (!previous.exists) return _initialCapture(device, current);
+    // Most receivers have no local edits. Compare the two views directly
+    // and copy the causal map only on the first change.
+    final prior = previous.snapshot._fields;
+    Map<_Field, List<_Version>>? fields;
+    if (_hasExclusions(local)) {
+      for (final field in prior.keys) {
+        if (_excludedField(local, field)) {
+          (fields ??= Map.of(prior)).remove(field);
+        }
+      }
+    }
+    void record(_Field field, _Cell? after) {
+      // Losing an optional field (e.g. an unavailable cover) changes the
+      // baseline even if the remote head must remain intact.
+      final updated = fields ??= Map.of(prior);
       if (_excludedField(local, field) ||
           after == null && field.name != _exists) {
-        continue;
+        return;
       }
-      final heads = fields[field] ?? [];
-      fields[field] = [
+      updated[field] = [
         _Version.next(
           device,
-          heads,
+          updated[field] ?? const [],
           after == null ? false : after.value,
           after?.manual ?? false,
         ),
       ];
     }
-    if (!needsSave) return previous.snapshot;
-    final snapshot = OrganizationSnapshot._(fields);
-    _save(current, snapshot);
-    return snapshot;
-  });
+
+    for (final entry in previous.baseline.entries) {
+      final after = current[entry.key];
+      if (!entry.value.sameValue(after)) record(entry.key, after);
+    }
+    for (final entry in current.entries) {
+      if (!previous.baseline.containsKey(entry.key))
+        record(entry.key, entry.value);
+    }
+    return fields == null ? previous.snapshot : OrganizationSnapshot._(fields!);
+  }
+
+  static OrganizationSnapshot _initialCapture(
+    String device,
+    Map<_Field, _Cell> current,
+  ) {
+    final clock = {device: 1};
+    return OrganizationSnapshot._({
+      for (final entry in current.entries)
+        entry.key: [_Version(clock, entry.value.value, entry.value.manual)],
+    });
+  }
+
+  /// Call inside the transaction that imports the catalog. The captured
+  /// heads must be merged before releasing that transaction.
+  PreparedOrganizationMerge prepareMerge(
+    String device, {
+    required OrganizationCoverEncoder encodeCover,
+  }) {
+    if (_db.autocommit) throw StateError('Expected an import transaction');
+    final text = _readJournal();
+    final previous = _stateFor(text);
+    final source = _rows();
+    final current = _fields(source, _remarks, encodeCover);
+    final snapshot = _capture(device, previous, current, source.local);
+    final changed = !identical(snapshot, previous.snapshot);
+    // The ordinary capture -> merge path re-parses local changes from disk.
+    // Validate newly authored heads here too, without a JSON round trip.
+    if (changed) {
+      for (final entry in snapshot._fields.entries) {
+        if (identical(previous.snapshot._fields[entry.key], entry.value))
+          continue;
+        final key = _Field.parse(entry.key.path, remarks: _remarks);
+        _Version.parse(key, entry.value.single.toJson(), null);
+      }
+    }
+    return PreparedOrganizationMerge._(_owner, device, text, (
+      baseline: current,
+      snapshot: snapshot,
+      exists: true,
+    ), changed);
+  }
+
+  /// Merge and immediately publish the post-import state in one savepoint.
+  /// As with [merge], capture local edits *before* importing any peer rows.
+  /// Other writers and conflict resolution still use the full journal path.
+  OrganizationSnapshot mergeAndCapture(
+    Iterable<OrganizationSnapshot> incoming, {
+    required String device,
+    required OrganizationCoverEncoder encodeCover,
+    required OrganizationCoverDecoder decodeCover,
+    Map<String, String> documentAliases = const {},
+    Set<String> retiredDocuments = const {},
+    PreparedOrganizationMerge? prepared,
+    StagedOrganizationJournals? journals,
+  }) {
+    if (prepared != null &&
+        (_db.autocommit ||
+            !identical(_owner, prepared._owner) ||
+            prepared._device != device)) {
+      throw StateError('Organization merge does not belong to this import');
+    }
+    return _transaction(() {
+      final peer =
+          incoming is List<OrganizationSnapshot> && incoming.length == 1
+          ? incoming.single
+          : null;
+      final text = _readJournal();
+      if (prepared != null && prepared._expected != text) {
+        throw StateError('Organization journal changed during import');
+      }
+      if (peer != null &&
+          peer._validatedRemarks == _remarks &&
+          documentAliases.isEmpty) {
+        final previous = prepared?._state ?? _stateFor(text);
+        // Only unmodified, already validated paths can skip the journal
+        // round trip. Remapped IDs still go through the regular validators.
+        return _merge(
+          incoming,
+          previous: previous,
+          encodeCover: encodeCover,
+          decodeCover: decodeCover,
+          documentAliases: documentAliases,
+          retiredDocuments: retiredDocuments,
+          countChanges: false,
+          publishAs: device,
+          forceSave: prepared?._changed ?? false,
+          journals: journals,
+        ).snapshot;
+      }
+      if (prepared != null && prepared._changed) {
+        _save(prepared._state.baseline, prepared._state.snapshot);
+      }
+      merge(
+        incoming,
+        encodeCover: encodeCover,
+        decodeCover: decodeCover,
+        documentAliases: documentAliases,
+        retiredDocuments: retiredDocuments,
+        countChanges: false,
+      );
+      return capture(device, encodeCover: encodeCover);
+    });
+  }
 
   /// Call capture before a V1 bootstrap or any other incoming database writes.
   /// After materialization, rows introduced by V1 get a revision on publication.
+  /// Set [countChanges] to false to omit the pre-merge comparison and return 0.
   int merge(
     Iterable<OrganizationSnapshot> incoming, {
     required OrganizationCoverEncoder encodeCover,
     required OrganizationCoverDecoder decodeCover,
     Map<String, String> documentAliases = const {},
     Set<String> retiredDocuments = const {},
-  }) => _transaction(() {
-    final previous = _load();
-    final local = CatalogLocalScope(_db);
-    final fields = {
-      for (final entry in previous.snapshot._fields.entries)
-        if (!_excludedField(local, entry.key)) entry.key: entry.value,
-    };
+    bool countChanges = true,
+  }) => _transaction(
+    () => _merge(
+      incoming,
+      previous: _load(),
+      encodeCover: encodeCover,
+      decodeCover: decodeCover,
+      documentAliases: documentAliases,
+      retiredDocuments: retiredDocuments,
+      countChanges: countChanges,
+    ).changes,
+  );
+
+  ({int changes, OrganizationSnapshot snapshot}) _merge(
+    Iterable<OrganizationSnapshot> incoming, {
+    required _JournalState previous,
+    required OrganizationCoverEncoder encodeCover,
+    required OrganizationCoverDecoder decodeCover,
+    required Map<String, String> documentAliases,
+    required Set<String> retiredDocuments,
+    required bool countChanges,
+    String? publishAs,
+    bool forceSave = false,
+    StagedOrganizationJournals? journals,
+  }) {
+    final source = _rows(materializeOnly: !countChanges);
+    final local = source.local;
+    final fields = Map.of(previous.snapshot._fields);
+    if (_hasExclusions(local)) {
+      fields.removeWhere((key, _) => _excludedField(local, key));
+    }
     var headsChanged = fields.length != previous.snapshot._fields.length;
-    final localBefore = _read(encodeCover);
+    final localBefore = countChanges
+        ? _fields(source, _remarks, encodeCover)
+        : null;
     for (final snapshot in incoming) {
       for (final MapEntry(key: original, value: versions)
           in snapshot._fields.entries) {
-        final field = original.remapDocument(documentAliases);
+        final field = documentAliases.isEmpty
+            ? original
+            : original.remapDocument(documentAliases);
         if (_excludedField(local, field)) continue;
         final heads = fields[field] ?? const <_Version>[];
-        final mapped = versions.map(
-          (version) => version.remapDocument(field, documentAliases),
-        );
+        if (heads.isEmpty && documentAliases.isEmpty) {
+          fields[field] = versions;
+          headsChanged = true;
+          continue;
+        }
+        final mapped = documentAliases.isEmpty
+            ? versions
+            : versions.map(
+                (version) => version.remapDocument(field, documentAliases),
+              );
         final merged = _mergeHeads(heads, mapped);
         if (!identical(heads, merged)) headsChanged = true;
         fields[field] = merged;
       }
     }
-    _materialize(fields, encodeCover, decodeCover, retiredDocuments);
-    final current = _read(encodeCover);
-    final baseline = {
-      for (final MapEntry(key: field, value: value) in current.entries)
-        if (fields.containsKey(field) || previous.baseline.containsKey(field))
-          field: value,
-    };
-    if (!previous.exists ||
+    _materialize(
+      fields,
+      encodeCover,
+      decodeCover,
+      retiredDocuments,
+      before: source,
+    );
+    final after = _rows();
+    final current = _fields(after, _remarks, encodeCover);
+    if (publishAs != null) {
+      // An immediate capture would see the materialized values as its
+      // baseline. Only fields introduced by the book import, absent from
+      // both the old baseline and all heads, need a new local clock.
+      if (_hasExclusions(after.local)) {
+        final before = fields.length;
+        fields.removeWhere((key, _) => _excludedField(after.local, key));
+        if (fields.length != before) headsChanged = true;
+      }
+      final clock = {publishAs: 1};
+      for (final entry in current.entries) {
+        if (fields.containsKey(entry.key) ||
+            previous.baseline.containsKey(entry.key))
+          continue;
+        fields[entry.key] = [
+          _Version(clock, entry.value.value, entry.value.manual),
+        ];
+        headsChanged = true;
+      }
+    }
+    final baseline = publishAs != null
+        ? current
+        : {
+            for (final MapEntry(key: field, value: value) in current.entries)
+              if (fields.containsKey(field) ||
+                  previous.baseline.containsKey(field))
+                field: value,
+          };
+    final snapshot = OrganizationSnapshot._(fields);
+    var output = publishAs == null ? snapshot : snapshot._ordered();
+    if (forceSave ||
+        !previous.exists ||
         headsChanged ||
         baseline.length != previous.baseline.length ||
         !baseline.entries.every(
           (entry) => entry.value.sameValue(previous.baseline[entry.key]),
         )) {
-      _save(baseline, OrganizationSnapshot._(fields));
+      final text = _encode(baseline, output);
+      if (journals == null) {
+        _write(text);
+      } else {
+        journals._put(_db, _journal, text);
+      }
+      if (publishAs != null) {
+        output = output._withEncoding(text.revisions);
+      }
     }
-    return {
-      for (final field in {...current.keys, ...localBefore.keys})
-        if (current[field]?.sameValue(localBefore[field]) != true)
-          (field.table.name, field.rowKey),
-    }.length;
-  });
+    final changes = localBefore == null
+        ? 0
+        : {
+            for (final field in {...current.keys, ...localBefore.keys})
+              if (current[field]?.sameValue(localBefore[field]) != true)
+                (field.table.name, field.rowKey),
+          }.length;
+    return (changes: changes, snapshot: output);
+  }
 
   List<OrganizationConflict> get conflicts {
     final candidates = _db.select('''
@@ -362,8 +885,15 @@ final class SqliteLibraryOrganization {
           );
   }
 
-  _JournalState _load() {
-    final text = _readJournal();
+  _JournalState _load() => _stateFor(_readJournal());
+
+  _JournalState _stateFor(_JournalText? text) {
+    final prepared = _prepared;
+    if (prepared != null && prepared.text == text) return prepared.state;
+    return _decode(text, _remarks);
+  }
+
+  static _JournalState _decode(_JournalText? text, bool remarks) {
     if (text == null) {
       return (
         baseline: {},
@@ -371,42 +901,91 @@ final class SqliteLibraryOrganization {
         exists: false,
       );
     }
-    final prepared = _prepared;
-    if (prepared != null && prepared.text == text) return prepared.state;
-    return _decodeJournal(text, _remarks);
+    return _decodeJournal(text, remarks);
   }
 
-  void _save(Map<_Field, _Cell> baseline, OrganizationSnapshot snapshot) {
+  static _JournalText _encode(
+    Map<_Field, _Cell> baseline,
+    OrganizationSnapshot snapshot,
+  ) => (
+    materialized: jsonEncode(
+      baseline.keys.toList(growable: false),
+      toEncodable: (key) {
+        final field = key as _Field;
+        final cell = baseline[field]!;
+        return [field.path, cell.value, cell.manual];
+      },
+    ),
+    revisions: snapshot.encodeJson(),
+  );
+
+  void _save(Map<_Field, _Cell> baseline, OrganizationSnapshot snapshot) =>
+      _write(_encode(baseline, snapshot));
+
+  void _write(_JournalText text) {
     _db.execute(
       '''INSERT INTO $_journal VALUES (1,?,?)
          ON CONFLICT(singleton) DO UPDATE SET
          materialized=excluded.materialized,revisions=excluded.revisions''',
-      [
-        jsonEncode([
-          for (final entry in baseline.entries)
-            [entry.key.path, entry.value.value, entry.value.manual],
-        ]),
-        jsonEncode(snapshot.toJson()),
-      ],
+      [text.materialized, text.revisions],
     );
   }
 
-  Map<_Field, _Cell> _read(OrganizationCoverEncoder encodeCover) {
-    final local = CatalogLocalScope(_db);
-    final locked = _remarks
+  static const _indexedTables = {'series', 'publications', 'documents'};
+
+  _OrganizationRows _rows({bool materializeOnly = false}) => (
+    local: CatalogLocalScope(_db),
+    tables: {
+      for (final table in _activeTables.values)
+        if (!materializeOnly || _indexedTables.contains(table.name))
+          table.name: _db.select(
+            'SELECT ${[...table.ids, ...table.fields.keys].join(',')} FROM ${table.name}',
+          ),
+      if (!_remarks && !materializeOnly) 'publication_documents': _readLinks(),
+    },
+  );
+
+  ResultSet _readLinks() => _db.select(
+    'SELECT publication_id,document_id,sort_order FROM publication_documents ORDER BY publication_id',
+  );
+
+  static Map<String, List<List<Object?>>> _groupLinks(
+    ResultSet source, [
+    CatalogLocalScope? local,
+  ]) {
+    final links = <String, List<List<Object?>>>{};
+    for (final row in source) {
+      if (local?.excludes('publication_documents', row) ?? false) continue;
+      links.putIfAbsent(row['document_id'] as String, () => []).add([
+        row['publication_id'],
+        row['sort_order'],
+      ]);
+    }
+    return links;
+  }
+
+  Map<_Field, _Cell> _read(OrganizationCoverEncoder encodeCover) =>
+      _fields(_rows(), _remarks, encodeCover);
+
+  static Map<_Field, _Cell> _fields(
+    _OrganizationRows source,
+    bool remarks,
+    OrganizationCoverEncoder encodeCover,
+  ) {
+    final local = source.local;
+    final tables = source.tables;
+    final locked = remarks
         ? const <(String, String)>{}
         : <(String, String)>{
-            for (final row in _db.select(
-              'SELECT series_id,field FROM series_field_locks',
-            ))
+            for (final row in tables['series_field_locks']!)
               (row['series_id'] as String, row['field'] as String),
           };
     final result = <_Field, _Cell>{};
-    for (final table in _activeTables.values) {
+    for (final table in (remarks ? _remarkTables : _tables).values) {
       final series = table.name == 'series';
       final editions = table.name == 'document_editions';
       final metadata = table.name == 'series_metadata';
-      for (final row in _db.select('SELECT * FROM ${table.name}')) {
+      for (final row in tables[table.name]!) {
         if (local.excludes(table.name, row)) continue;
         final ids = [for (final id in table.ids) row[id] as String];
         result[_Field(table, ids, _exists)] = const _Cell(true, false);
@@ -420,25 +999,18 @@ final class SqliteLibraryOrganization {
             value = _metadataJson(value as String, encodeCover: encodeCover);
           }
           final manual =
-              _remarks ||
+              remarks ||
               (series && locked.contains((ids.single, name))) ||
               (editions && row['manual'] == 1);
-          result[_Field(table, ids, name)] = _Cell(value, manual);
+          result[_Field(table, ids, name)] = value == null && !manual
+              ? const _Cell(null, false)
+              : _Cell(value, manual);
         }
       }
     }
-    if (_remarks) return result;
-    final links = <String, List<List<Object?>>>{};
-    for (final row in _db.select(
-      'SELECT * FROM publication_documents ORDER BY publication_id',
-    )) {
-      if (local.excludes('publication_documents', row)) continue;
-      links.putIfAbsent(row['document_id'] as String, () => []).add([
-        row['publication_id'],
-        row['sort_order'],
-      ]);
-    }
-    for (final row in _db.select('SELECT id FROM documents')) {
+    if (remarks) return result;
+    final links = _groupLinks(tables['publication_documents']!, local);
+    for (final row in tables['documents']!) {
       final id = row['id'] as String;
       if (local.documents.contains(id)) continue;
       result[_Field(_documentLinks, [id], 'links')] = _Cell(
@@ -453,13 +1025,21 @@ final class SqliteLibraryOrganization {
     Map<_Field, List<_Version>> fields,
     OrganizationCoverEncoder encodeCover,
     OrganizationCoverDecoder decodeCover,
-    Set<String> retiredDocuments,
-  ) {
-    final local = CatalogLocalScope(_db);
+    Set<String> retiredDocuments, {
+    _OrganizationRows? before,
+  }) {
+    final local = before?.local ?? CatalogLocalScope(_db);
     final rowsByTable = <_Table, Map<String, Map<String, Object?>>>{};
+    final linksByDocument = <String, List<Object?>>{};
     for (final MapEntry(key: field, value: heads) in fields.entries) {
       final table = field.table;
-      if (table == _documentLinks) continue;
+      if (table == _documentLinks) {
+        final id = field.ids.single;
+        if (!local.documents.contains(id) && !retiredDocuments.contains(id)) {
+          linksByDocument[id] = heads.first.value as List<Object?>;
+        }
+        continue;
+      }
       final rows = rowsByTable.putIfAbsent(table, () => {});
       rows.putIfAbsent(
         field.rowKey,
@@ -478,6 +1058,16 @@ final class SqliteLibraryOrganization {
         final rows = rowsByTable[table];
         if (rows == null) continue;
         final filter = table.ids.map((k) => '$k=?').join(' AND ');
+        // These three tables are visited first, once per immutable ID. They
+        // cannot be deleted here, and their triggers only update revisions.
+        // _rows includes every editable field, with the original cover paths.
+        // Other tables can be affected by earlier deletes and need live reads.
+        final original = before != null && _indexedTables.contains(table.name)
+            ? {
+                for (final row in before.tables[table.name]!)
+                  row['id'] as String: row,
+              }
+            : null;
         for (final row in rows.values) {
           if (local.excludes(table.name, row)) continue;
           final exists = row.remove(_exists);
@@ -487,9 +1077,13 @@ final class SqliteLibraryOrganization {
           }
           if (exists != true) continue;
           final ids = table.ids.map((id) => row[id]).toList();
-          Row? readRow() => prepare(
-            'SELECT * FROM ${table.name} WHERE $filter',
-          ).select(ids).firstOrNull;
+          Row? readRow() {
+            if (original != null) return original[ids.single];
+            return prepare(
+              'SELECT * FROM ${table.name} WHERE $filter',
+            ).select(ids).firstOrNull;
+          }
+
           final transformsValues =
               row['cover_uri'] is String || table.name == 'series_metadata';
           final untransformed = transformsValues ? null : readRow();
@@ -528,10 +1122,16 @@ final class SqliteLibraryOrganization {
               return previous[key] != row[key];
             }).toList();
             if (changed.isEmpty) continue;
-            _db.execute(
-              'UPDATE ${table.name} SET ${changed.map((k) => "$k=?").join(",")} WHERE $filter',
-              [...changed.map((k) => row[k]), ...ids],
-            );
+            final sql =
+                'UPDATE ${table.name} SET ${changed.map((k) => "$k=?").join(",")} WHERE $filter';
+            final values = [...changed.map((k) => row[k]), ...ids];
+            // Reuse common edits such as restoring null titles after import.
+            // Keep the cache bounded independently of peer field order.
+            if (changed.length == 1) {
+              prepare(sql).execute(values);
+            } else {
+              _db.execute(sql, values);
+            }
           } else {
             if (!table.requiredFields.every(row.containsKey)) continue;
             if (table.name == 'series') {
@@ -545,19 +1145,22 @@ final class SqliteLibraryOrganization {
           }
         }
       }
-      if (_remarks) return;
-      for (final MapEntry(key: field, value: heads) in fields.entries) {
-        if (field.table != _documentLinks) continue;
-        final id = field.ids.single;
-        if (local.documents.contains(id)) continue;
-        final links = heads.first.value as List<Object?>;
-        if (retiredDocuments.contains(id)) continue;
-        final prior = [
-          for (final row in prepare(
-            'SELECT publication_id,sort_order FROM publication_documents WHERE document_id=? ORDER BY publication_id',
-          ).select([id]))
-            [row['publication_id'], row['sort_order']],
-        ];
+      // All parent updates are complete. Each document has exactly one
+      // register, so a full exchange can read its ordered relations once
+      // instead of executing an indexed query per volume. For sparse edits
+      // keep the indexed lookup to avoid scanning unrelated books.
+      final existing = linksByDocument.length >= 256
+          ? _groupLinks(_readLinks())
+          : null;
+      for (final MapEntry(key: id, value: links) in linksByDocument.entries) {
+        final prior = existing != null
+            ? existing[id] ?? const []
+            : [
+                for (final row in prepare(
+                  'SELECT publication_id,sort_order FROM publication_documents WHERE document_id=? ORDER BY publication_id',
+                ).select([id]))
+                  [row['publication_id'], row['sort_order']],
+              ];
         if (_sameWireValue(prior, links) ||
             !existsIn('documents', id) ||
             !links.every(
@@ -565,16 +1168,14 @@ final class SqliteLibraryOrganization {
             )) {
           continue;
         }
-        _db.execute('DELETE FROM publication_documents WHERE document_id=?', [
-          id,
-        ]);
+        prepare(
+          'DELETE FROM publication_documents WHERE document_id=?',
+        ).execute([id]);
         for (final link in links) {
           final values = link as List;
-          _db.execute('INSERT INTO publication_documents VALUES (?,?,?)', [
-            values[0],
-            id,
-            values[1],
-          ]);
+          prepare(
+            'INSERT INTO publication_documents VALUES (?,?,?)',
+          ).execute([values[0], id, values[1]]);
         }
       }
     } finally {
@@ -584,7 +1185,13 @@ final class SqliteLibraryOrganization {
     }
   }
 
+  static bool _hasExclusions(CatalogLocalScope local) =>
+      local.series.isNotEmpty ||
+      local.publications.isNotEmpty ||
+      local.documents.isNotEmpty;
+
   static bool _excludedField(CatalogLocalScope local, _Field field) =>
+      _hasExclusions(local) &&
       local.excludes(field.table.name, {
         for (var i = 0; i < field.table.ids.length; i++)
           field.table.ids[i]: field.ids[i],
@@ -654,7 +1261,11 @@ final class _Field implements Comparable<_Field> {
   final List<String> ids;
   final String name;
 
-  factory _Field.parse(List<Object?> path, {bool remarks = false}) {
+  factory _Field.parse(
+    List<Object?> path, {
+    bool remarks = false,
+    _Field? previous,
+  }) {
     if (path.length < 3 || path.any((id) => id is! String)) {
       throw const FormatException('Invalid organization identity');
     }
@@ -664,15 +1275,29 @@ final class _Field implements Comparable<_Field> {
         : tableName == _documentLinks.name
         ? _documentLinks
         : _tables[tableName];
-    final ids = path.sublist(1, path.length - 1).cast<String>();
     final name = path.last as String;
     if (table == null ||
-        ids.length != table.ids.length ||
-        ids.any(
-          (id) => id.isEmpty || id.length > 512 || id.contains('\u0000'),
-        ) ||
+        path.length != table.ids.length + 2 ||
         !(table.fields.containsKey(name) ||
             name == _exists && table != _documentLinks)) {
+      throw const FormatException('Unknown organization identity');
+    }
+    // Records for a single volume normally arrive together. Reuse the
+    // verified ID list and strings, never a view of caller-owned JSON.
+    final ids =
+        path.length == 3 &&
+            previous != null &&
+            previous.ids.length == 1 &&
+            previous.ids.single == path[1]
+        ? previous.ids
+        : List<String>.generate(
+            path.length - 2,
+            (i) => path[i + 1] as String,
+            growable: false,
+          );
+    if (ids.any(
+      (id) => id.isEmpty || id.length > 512 || id.contains('\u0000'),
+    )) {
       throw const FormatException('Unknown organization identity');
     }
     return _Field(table, ids, name);
@@ -695,6 +1320,10 @@ final class _Field implements Comparable<_Field> {
 
   List<String> get path => [table.name, ...ids, name];
   String get rowKey => ids.length == 1 ? ids.single : jsonEncode(ids);
+  // Table and field names are fixed schema identifiers. Preserve the exact
+  // JSON ordering for arbitrary user IDs, including quotes and Unicode.
+  static final _plainId = RegExp(r'^[a-zA-Z0-9_.-]+$');
+  late final _plain = ids.length == 1 && _plainId.hasMatch(ids.single);
   late final _sortKey = jsonEncode(path);
   late final int _hash = _computeHash();
 
@@ -727,7 +1356,19 @@ final class _Field implements Comparable<_Field> {
   @override
   int get hashCode => _hash;
   @override
-  int compareTo(_Field other) => _sortKey.compareTo(other._sortKey);
+  int compareTo(_Field other) {
+    // For plain IDs, each identifier character sorts after a JSON quote,
+    // so prefix comparisons preserve the canonical JSON order. Materialize
+    // full encoded strings only when escaping or composite IDs require it.
+    final byTable = table.name.compareTo(other.table.name);
+    if (byTable != 0) return byTable;
+    if (identical(ids, other.ids)) return name.compareTo(other.name);
+    if (_plain && other._plain) {
+      final byId = ids.single.compareTo(other.ids.single);
+      return byId != 0 ? byId : name.compareTo(other.name);
+    }
+    return _sortKey.compareTo(other._sortKey);
+  }
 }
 
 final class _Version {
@@ -736,7 +1377,11 @@ final class _Version {
   final Object? value;
   final bool manual;
 
-  factory _Version.parse(_Field field, Object? json) {
+  factory _Version.parse(
+    _Field field,
+    Object? json,
+    Map<String, int>? singleWriter,
+  ) {
     if (json
         case [final Map<String, Object?> clock, final value, final bool manual]
         when clock.isNotEmpty &&
@@ -748,7 +1393,22 @@ final class _Version {
             (field.name == _exists
                 ? value is bool
                 : field.table.fields[field.name]!(value))) {
-      return _Version(clock.cast<String, int>(), value, manual);
+      // The caller may retain and mutate the JSON after validation. Keep the
+      // verified clocks and document links private to this snapshot. A fresh
+      // library typically has the same single-writer clock on every field.
+      return _Version(
+        clock.length == 1 &&
+                singleWriter != null &&
+                singleWriter[clock.keys.first] == clock.values.first
+            ? singleWriter
+            : Map<String, int>.from(clock),
+        value is List<Object?>
+            ? [
+                for (final pair in value) [...pair as List<Object?>],
+              ]
+            : value,
+        manual,
+      );
     }
     throw const FormatException('Invalid organization revision');
   }
@@ -771,7 +1431,10 @@ final class _Version {
   }
 
   Object toJson() => [
-    {for (final key in clock.keys.toList()..sort()) key: clock[key]},
+    if (clock.length == 1)
+      {...clock}
+    else
+      {for (final key in clock.keys.toList()..sort()) key: clock[key]},
     // Links are the only list-valued register. Give JSON consumers their own pairs.
     if (value case final List<Object?> links)
       [
@@ -809,6 +1472,13 @@ final class _Version {
 final _uuid = RegExp(r'^[a-fA-F0-9-]{36}$');
 
 List<_Version> _mergeHeads(List<_Version> a, Iterable<_Version> b) {
+  if (a.length == 1 && b is List<_Version> && b.length == 1) {
+    final local = a.single, peer = b.single;
+    if (local.sameRevision(peer)) return a;
+    final seen = local.observes(peer), received = peer.observes(local);
+    // Equal clocks with different content are still concurrent heads.
+    if (seen != received) return seen ? a : b;
+  }
   final versions = [...a, ...b];
   if (versions.length < 2) return versions;
   if (a.length == 1 &&

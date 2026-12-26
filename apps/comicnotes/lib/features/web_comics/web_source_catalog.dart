@@ -24,7 +24,7 @@ enum BuiltInWebSource {
     browseCatalog: true,
     rightToLeft: true,
   ),
-  mangaDex('manga_dex', 'MangaDex', '多语言漫画 · 可选择译本');
+  mangaDex('manga_dex', 'MangaDex', '多语言漫画 · 可选择译本', browseCatalog: true);
 
   const BuiltInWebSource(
     this.id,
