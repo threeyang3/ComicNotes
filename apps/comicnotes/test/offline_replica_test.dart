@@ -17,6 +17,7 @@ import 'package:comicnotes_database/comicnotes_database.dart';
 import 'package:comicnotes_documents/comicnotes_documents.dart';
 import 'package:comicnotes_library/comicnotes_library.dart';
 import 'package:comicnotes_source_115/comicnotes_source_115.dart';
+import 'package:path/path.dart' as p;
 import 'package:sqlite3/sqlite3.dart';
 import 'remote_fixture.dart';
 
@@ -431,8 +432,11 @@ void main() {
       expect(external.target, startsWith('locations/$location/objects/'));
       final original = await f.files.path(external.target);
       expect(
-        original,
-        startsWith('${chosen.path}/Manjian Downloads/$location/'),
+        p.isWithin(
+          p.join(chosen.path, 'Manjian Downloads', location),
+          original,
+        ),
+        isTrue,
       );
       expect(await File(original).readAsBytes(), f.remote.bytes);
 
@@ -671,7 +675,7 @@ void main() {
       final newRoot = moved
           ? '${f.dir.path}/new-container/offline'
           : '${f.dir.path}/offline';
-      final target = File('$newRoot/${downloaded.target}');
+      final target = File(p.normalize('$newRoot/${downloaded.target}'));
       if (moved) {
         await target.parent.create(recursive: true);
         await original.copy(target.path);
@@ -1255,7 +1259,7 @@ void main() {
           .replicasForDocument(id)
           .singleWhere((replica) => replica.id == downloaded.replicaId);
       final newRoot = '${f.dir.path}/new-container/offline';
-      final target = File('$newRoot/${downloaded.target}');
+      final target = File(p.normalize('$newRoot/${downloaded.target}'));
       await target.parent.create(recursive: true);
       await original.copy(target.path);
       if (altered) {
