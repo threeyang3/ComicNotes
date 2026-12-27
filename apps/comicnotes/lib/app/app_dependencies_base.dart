@@ -448,9 +448,9 @@ Future<AppDependencies> openAppDependencies({
     ),
   );
   final usage = ReplicaUsage();
-  // iOS may spell its app container through a system path alias. Resolve the
-  // trusted container root before OfflineFiles validates its own directories.
-  final offlineRoot = Platform.isIOS
+  // Mobile app containers may use system aliases (including /data/user/0).
+  // Resolve only the trusted root. OfflineFiles still rejects links inside it.
+  final offlineRoot = Platform.isIOS || Platform.isAndroid
       ? await directory.resolveSymbolicLinks()
       : directory.path;
   final offline = OfflineCoordinator(
