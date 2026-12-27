@@ -38,6 +38,7 @@ import 'package:comicnotes_source_quark/comicnotes_source_quark.dart';
 import 'package:path/path.dart' as p;
 
 import '../accounts/cloud_accounts.dart' show quarkExperimentEnabled;
+import '../catalogs/online_catalog_service.dart';
 import '../documents/local_document_factory.dart';
 import '../documents/quark_reader_preview.dart';
 import '../../platform/ipad_original_files.dart';
@@ -1198,11 +1199,29 @@ class ReaderLauncher {
           page: verifiedContentPage,
         });
       }
+      final useScreens =
+          document.screenSource != null &&
+          entry.document.format == DocumentFormat.cbz &&
+          OnlineCatalogService.maybeOf(catalog)?.ownsDocument(document.id) ==
+              true;
       if (publication == null && cancellation != null && preflight) {
+        final screenWidth = useScreens
+            ? archiveOpeningWidth(
+                document,
+                archiveScreenWidth(
+                  viewport.width,
+                  devicePixelRatio,
+                  doublePage:
+                      readerPreferences.doublePage &&
+                      readerPreferences.layout != 'continuous',
+                ),
+              )
+            : null;
         final bytes = await prepareVolumeFirstScreen(
           document,
           page: page,
           preferences: readerPreferences,
+          screenWidth: screenWidth,
           standalonePages: standalonePages,
           viewport: viewport,
           devicePixelRatio: devicePixelRatio,
@@ -1210,8 +1229,13 @@ class ReaderLauncher {
           cancellation: cancellation,
         );
         ensureActive();
-        document = PreparedVolumeDocument(document, bytes);
+        document = PreparedVolumeDocument(
+          document,
+          bytes,
+          preparedScreenWidth: screenWidth,
+        );
       } else if (publication == null &&
+          !useScreens &&
           document is LeasedDocument &&
           document.replicaKind == DocumentReplicaKind.remote) {
         document = PreparedVolumeDocument.warming(
@@ -1629,6 +1653,22 @@ class ReaderLauncher {
         child: ComicReaderScreen(
           key: ValueKey(entry.document.id),
           document: opened,
+          preparedScreenWidth: opened is PreparedVolumeDocument
+              ? opened.preparedScreenWidth
+              : null,
+          takeInitialPages:
+              opened is PreparedVolumeDocument &&
+                  opened.preparedScreenWidth != null
+              ? opened.takeInitialPages
+              : null,
+          // The replica that actually opened is known before the document is
+          // wrapped for first-screen warm-up. A downloaded copy stays local.
+          prefetchRemotePages:
+              volume.remoteOpenClock != null &&
+              (entry.document.format == DocumentFormat.cbz ||
+                  entry.document.format == DocumentFormat.epub) &&
+              OnlineCatalogService.maybeOf(catalog)?.ownsDocument(opened.id) ==
+                  true,
           onTranslate: catalog is SqliteLibraryCatalog
               ? (request) async {
                   if (!isCurrentVolume() || !request.isCurrent()) return;

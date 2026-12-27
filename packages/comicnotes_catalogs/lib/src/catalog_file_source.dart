@@ -5,10 +5,12 @@ import 'dart:typed_data';
 
 import 'package:comicnotes_core/comicnotes_core.dart';
 import 'package:comicnotes_l10n/comicnotes_l10n.dart';
-import 'package:comicnotes_sources/comicnotes_sources.dart';
+import 'package:comicnotes_documents/comicnotes_documents.dart';
 
 import 'catalog_exception.dart';
 import 'catalog_http_client.dart';
+import 'range_throughput.dart';
+import 'remote_pages_document.dart' show inspectCatalogImage;
 
 SourceException get _rangeUnsupported => SourceException(
   kind: SourceErrorKind.rangeUnsupported,
@@ -32,7 +34,12 @@ final class CatalogFileDataSource
     implements
         CancellableRandomAccessDataSource,
         VersionedRandomAccessDataSource,
-        InitialSourceRevision {
+        InitialSourceRevision,
+        ArchiveScreenDocument,
+        ArchiveScreenHintSource,
+        ArchiveScreenTransfer,
+        RemoteReadThroughput,
+        RangeCacheBlockHint {
   CatalogFileDataSource._({
     required this.http,
     required this.uri,
@@ -79,7 +86,7 @@ final class CatalogFileDataSource
           if (range == null || range.first != 0 || range.last != 0) {
             throw _rangeUnsupported;
           }
-          final revision = _strongEtag(headers['etag']);
+          final revision = _fileRevision(headers);
           if (revision == null) throw _rangeUnsupported;
           final declared = _contentLength(headers);
           if (declared != null && declared != 1) throw _rangeUnsupported;
@@ -119,6 +126,24 @@ final class CatalogFileDataSource
   final void Function()? onClose;
   final int _length;
   final String _etag;
+  final _rate = RangeThroughput();
+
+  @override
+  int? get recentBytesPerSecond =>
+      _closed || _lifetime.token.isCancelled ? null : _rate.bytesPerSecond;
+
+  @override
+  int? get screenTransferBytesPerSecond =>
+      _closed || _lifetime.token.isCancelled
+      ? null
+      : _rate.transferBytesPerSecond;
+
+  // Only the built-in CDN's session-only bare tag uses finer alignment.
+  // Preserve existing cache keys and disk reuse for ordinary strong ETags.
+  @override
+  int get preferredBlockSize =>
+      _strongEtag(_etag) == null ? 32 * 1024 : 256 * 1024;
+
   final _lifetime = CancellationController();
   void Function()? _stopOnOwner;
   bool _closed = false;
@@ -138,7 +163,12 @@ final class CatalogFileDataSource
   }
 
   @override
-  Future<String?> initialContentRevision() => contentRevision();
+  Future<String?> initialContentRevision() async {
+    _check();
+    // A bare Baidu token pins one read, but does not authorize reusing
+    // persisted ranges from a previous open.
+    return _strongEtag(_etag);
+  }
 
   @override
   Future<Uint8List> read(int offset, int maxLength) =>
@@ -162,20 +192,19 @@ final class CatalogFileDataSource
       math.min(maxLength, _length - offset),
       4 * 1024 * 1024,
     );
-    final last = offset + count - 1;
     final operation = CancellationController();
     final stopOwner = _lifetime.token.onCancel(operation.cancel);
     final stopCaller = cancellation?.onCancel(operation.cancel);
+    final sample = _rate.begin();
+    int? validatedBytes;
     try {
-      final response = await http.get(
+      final last = offset + count - 1;
+      final response = await http.getFileRange(
         uri,
-        maxBytes: count,
-        expectedStatus: 206,
-        headers: {
-          'Range': 'bytes=$offset-$last',
-          'If-Match': _etag,
-          'Accept-Encoding': 'identity',
-        },
+        offset: offset,
+        count: count,
+        revision: _etag,
+        onProgress: sample.progress,
         cancellation: operation.token,
         validateHeaders: (headers) {
           _validateEncoding(headers);
@@ -185,7 +214,7 @@ final class CatalogFileDataSource
               range.first != offset ||
               range.last != last ||
               range.total != _length ||
-              _strongEtag(headers['etag']) != _etag) {
+              _fileRevision(headers) != _etag) {
             throw _changed;
           }
           final declared = _contentLength(headers);
@@ -195,10 +224,157 @@ final class CatalogFileDataSource
       _check();
       cancellation?.throwIfCancelled();
       if (response.body.length != count) throw _changed;
+      validatedBytes = count;
       return response.body;
     } catch (error) {
       throw _asSourceException(error, rangeRequest: true);
     } finally {
+      sample.finish(validatedBytes: validatedBytes);
+      stopOwner();
+      stopCaller?.call();
+    }
+  }
+
+  // Only a verified built-in file redirect can advertise this capability.
+  // Do not let a public feed, cached lookup or download opt in by suffix.
+  late final bool _screens =
+      http.supportsScreenImages(uri) &&
+      uri.queryParametersAll['path']?.length == 1 &&
+      uri.queryParameters['path']!.toLowerCase().endsWith('.cbz') &&
+      _length <= 1 << 32;
+  @override
+  ArchiveScreenSource? get archiveScreenSource => _screens ? this : null;
+
+  final _backoff = Stopwatch();
+  @override
+  Future<Uint8List?> readScreenEntry(
+    SourcePageLocator locator,
+    int width, {
+    CancellationToken? cancellation,
+  }) => _readScreenEntry(locator, width, null, cancellation);
+
+  @override
+  Future<Uint8List?> readScreenEntryWithHint(
+    SourcePageLocator locator,
+    int width,
+    SourcePageLocator adjacent, {
+    CancellationToken? cancellation,
+  }) => _readScreenEntry(locator, width, adjacent, cancellation);
+
+  static String? _nextEntry(
+    SourcePageLocator locator,
+    SourcePageLocator? next,
+  ) {
+    if (next == null ||
+        !next.isArchive ||
+        next.archiveOrder == locator.archiveOrder ||
+        next.archiveOrder < 0 ||
+        next.archiveOrder >= 65535 ||
+        next.uncompressedSize < 1 ||
+        next.uncompressedSize > 2 * 1024 * 1024 ||
+        next.crc32 < 0 ||
+        next.crc32 > 0xffffffff) {
+      return null;
+    }
+    return '${next.archiveOrder},${next.uncompressedSize},${next.crc32}';
+  }
+
+  Future<Uint8List?> _readScreenEntry(
+    SourcePageLocator locator,
+    int width,
+    SourcePageLocator? adjacent,
+    CancellationToken? cancellation,
+  ) async {
+    _check();
+    cancellation?.throwIfCancelled();
+    if (!_screens ||
+        !locator.isArchive ||
+        locator.archiveOrder < 0 ||
+        locator.archiveOrder >= 65535 ||
+        locator.crc32 < 0 ||
+        locator.crc32 > 0xffffffff ||
+        locator.uncompressedSize < 1 ||
+        locator.uncompressedSize > 32 * 1024 * 1024 ||
+        !const {800, 1024}.contains(width) ||
+        (_backoff.isRunning &&
+            _backoff.elapsed < const Duration(seconds: 30))) {
+      return null;
+    }
+    final target = uri.replace(
+      path: '/v1/opds/page',
+      queryParameters: {
+        'path': uri.queryParameters['path']!,
+        'length': '$_length',
+        'entry': '${locator.archiveOrder}',
+        'size': '${locator.uncompressedSize}',
+        'crc': '${locator.crc32}',
+        'width': '$width',
+      },
+    );
+    // The extra entry metadata may put a long UTF-8 path over the URL
+    // budget even when the original pinned file endpoint is still usable.
+    if (target.toString().length > CatalogHttpClient.maxUriLength) return null;
+    const limit = 16 * 1024 * 1024;
+    final operation = CancellationController();
+    final stopCaller = cancellation?.onCancel(operation.cancel);
+    final stopOwner = _lifetime.token.onCancel(operation.cancel);
+    final sample = _rate.begin();
+    int? validated;
+    try {
+      final response = await http.get(
+        target,
+        maxBytes: limit,
+        headers: {
+          'If-Match': _etag,
+          'Accept-Encoding': 'identity',
+          if (_nextEntry(locator, adjacent) case final hint?)
+            'X-Manjian-Next-Entry': hint,
+        },
+        cancellation: operation.token,
+        onProgress: sample.progress,
+        validateHeaders: (headers) {
+          _validateEncoding(headers);
+          if (headers['etag'] != _etag) throw _changed;
+          final length = _contentLength(headers);
+          if (length == null ||
+              length < 1 ||
+              length > limit ||
+              headers.containsKey('content-range') ||
+              !const {
+                'image/jpeg',
+                'image/png',
+              }.contains(headers['content-type']?.toLowerCase())) {
+            throw _badFile;
+          }
+        },
+      );
+      operation.token.throwIfCancelled();
+      if (response.body.length != _contentLength(response.headers))
+        throw _badFile;
+      final info = inspectCatalogImage(
+        response.body,
+        mediaType: response.header('content-type'),
+      );
+      if (info.width > width) throw _badFile;
+      validated = response.body.length;
+      return response.body;
+    } catch (error) {
+      operation.token.throwIfCancelled();
+      // A temporarily unavailable renderer may use the original pinned ZIP
+      // entry. Never bypass auth, a missing file, rate limits or revision errors.
+      if (error is CatalogException) {
+        if (const {413, 415}.contains(error.statusCode)) return null;
+        if (const {502, 503, 504}.contains(error.statusCode) ||
+            error.kind == CatalogErrorKind.timeout) {
+          _backoff
+            ..reset()
+            ..start();
+          return null;
+        }
+      }
+      throw _asSourceException(error);
+    } finally {
+      sample.finish(validatedBytes: validated);
       stopOwner();
       stopCaller?.call();
     }
@@ -329,6 +505,7 @@ final class CatalogFileStorageSource
       final resource = await _resolve(locator, operation.token);
       operation.token.throwIfCancelled();
       client = _client();
+      String? revision;
       final response = await client.head(
         resource.uri,
         headers: const {'Accept-Encoding': 'identity'},
@@ -336,6 +513,8 @@ final class CatalogFileStorageSource
         validateHeaders: (headers) {
           _validateEncoding(headers);
           _validateFileType(headers);
+          revision = _fileRevision(headers);
+          if (headers.fromBaiduCdn && revision == null) throw _changed;
         },
       );
       operation.token.throwIfCancelled();
@@ -345,7 +524,7 @@ final class CatalogFileStorageSource
         kind: SourceEntryKind.file,
         name: resource.name,
         size: _contentLength(response.headers),
-        revision: _strongEtag(response.header('etag')),
+        revision: revision,
       );
       _metadata.remove(locator);
       _metadata[locator] = result;
@@ -431,9 +610,11 @@ final class CatalogFileStorageSource
           _validateFileType(headers);
           final length = _contentLength(headers);
           if (length != null && length != size) throw _changed;
+          if (headers.fromBaiduCdn && before.revision == null) throw _changed;
           if (before.revision != null &&
-              _strongEtag(headers['etag']) != before.revision)
+              _fileRevision(headers) != before.revision) {
             throw _changed;
+          }
         },
       );
       // Validate the signature before forwarding any bytes to the queue. The
@@ -487,6 +668,9 @@ final class CatalogFileStorageSource
     return null;
   return (first: first, last: last, total: total);
 }
+
+String? _fileRevision(CatalogResponseHeaders headers) =>
+    headers.bareBaiduFileTag ?? _strongEtag(headers['etag']);
 
 String? _strongEtag(String? value) {
   if (value == null) return null;

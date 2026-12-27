@@ -41,6 +41,9 @@ class OnlineCatalogService {
   final Future<void> Function(String, String) writeSecret;
   final Future<void> Function(String) deleteSecret;
   final FutureOr<String?> Function()? readManjianBearerToken;
+  // A saved catalog ID alone cannot authorize an account token. The signed-in
+  // account must first confirm its own server for this application session.
+  Uri? _cloudCatalog;
   final DateTime Function() _now;
   final _sessions = <String, SourceSession>{};
   final _generations = <String, int>{};
@@ -74,6 +77,7 @@ class OnlineCatalogService {
     // does not require visiting the browser first. _activate performs no
     // credential reads, creates no HTTP client and starts no queue work.
     for (final connection in store.connections) {
+      if (isBuiltinCloudConnection(connection.id)) continue;
       if (store.isConnected(connection.id)) _activate(connection);
     }
   }
@@ -93,24 +97,40 @@ class OnlineCatalogService {
     required String origin,
   }) {
     if (_disposed) return null;
-    final trimmed = origin.trim().replaceAll(RegExp(r'/+$'), '');
-    if (signedIn && trimmed.startsWith('https://')) {
+    final base = signedIn ? Uri.tryParse(origin.trim()) : null;
+    final existing = store.connectionById(builtinCloudConnectionId);
+    if (base != null &&
+        base.scheme == 'https' &&
+        base.host.isNotEmpty &&
+        base.userInfo.isEmpty &&
+        !base.hasQuery &&
+        !base.hasFragment &&
+        (base.path.isEmpty || base.path == '/') &&
+        (existing == null ||
+            (existing.uri == base.resolve('/v1/opds/catalog') &&
+                existing.accountScope == builtinCloudAccountScope))) {
       final connection = CatalogConnection(
         id: builtinCloudConnectionId,
         name: tr('漫笺云端漫画库'),
-        uri: Uri.parse('$trimmed/v1/opds/catalog'),
+        uri: base.resolve('/v1/opds/catalog'),
         accountScope: builtinCloudAccountScope,
         allowInsecureHttp: false,
       );
-      store.saveConnection(connection, connected: true);
+      if (existing == null ||
+          existing.name != connection.name ||
+          existing.allowInsecureHttp ||
+          !store.isConnected(connection.id)) {
+        store.saveConnection(connection, connected: true);
+      }
+      _cloudCatalog = connection.uri;
       _activate(connection);
       return connection;
     }
-    final existing = store.connections
-        .where((c) => c.id == builtinCloudConnectionId)
-        .firstOrNull;
+    _cloudCatalog = null;
     if (existing != null && store.isConnected(builtinCloudConnectionId)) {
-      store.saveConnection(existing, connected: false);
+      store.disconnect(builtinCloudConnectionId);
+    }
+    if (_sessions.containsKey(builtinCloudConnectionId)) {
       _revoke(builtinCloudConnectionId);
     }
     return null;
@@ -170,7 +190,8 @@ class OnlineCatalogService {
     required String password,
   }) async {
     validateConnection(connection);
-    if (username.contains(':') ||
+    if (isBuiltinCloudConnection(connection.id) ||
+        username.contains(':') ||
         username.contains('\n') ||
         username.contains('\r') ||
         accountScope(username) != connection.accountScope) {
@@ -295,7 +316,11 @@ class OnlineCatalogService {
 
   SourceSession _activate(CatalogConnection connection) {
     _currentConnection(connection);
-    if (!store.isConnected(connection.id)) {
+    if (!store.isConnected(connection.id) ||
+        (isBuiltinCloudConnection(connection.id) &&
+            (connection.uri != _cloudCatalog ||
+                connection.accountScope != builtinCloudAccountScope ||
+                connection.allowInsecureHttp))) {
       throw CatalogException(
         kind: CatalogErrorKind.unauthorized,
         message: tr('连接已断开。请重新连接原账号；个人记录仍然保留。'),
@@ -364,10 +389,13 @@ class OnlineCatalogService {
     void Function(Future<String?>)? onAuthorizationRead,
   }) {
     final isBuiltinCloud = isBuiltinCloudConnection(connection.id);
+    final generation = _generations[connection.id] ?? 0;
     Future<String?>? cachedAuthorization;
     Future<String?> authorization() async {
       if (isBuiltinCloud) {
+        _checkGeneration(connection.id, generation);
         final token = await readManjianBearerToken?.call();
+        _checkGeneration(connection.id, generation);
         if (token == null || token.isEmpty) {
           throw CatalogException(
             kind: CatalogErrorKind.unauthorized,
@@ -420,7 +448,10 @@ class OnlineCatalogService {
       authorizationProvider: () {
         final cached = cachedAuthorization;
         if (cached != null) return cached;
-        final pending = cachedAuthorization = authorization();
+        final pending = authorization();
+        // Only user-configured OPDS credentials require a vault read. Cloud
+        // tokens live in memory and may rotate while a browser stays open.
+        if (!isBuiltinCloud) cachedAuthorization = pending;
         onAuthorizationRead?.call(pending);
         return pending;
       },

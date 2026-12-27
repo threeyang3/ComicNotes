@@ -139,6 +139,155 @@ void main() {
   );
 
   test(
+    'built-in cloud reads only the account token on demand and revokes on logout',
+    () async {
+      const origin = 'https://cloud.invalid';
+      String? token = 'fixture-token';
+      var reads = 0;
+      f.service.dispose();
+      f.service = f.newService(
+        readManjianBearerToken: () {
+          reads++;
+          return token;
+        },
+      )..attach();
+      final connection = f.service.syncBuiltinCloudConnection(
+        signedIn: true,
+        origin: origin,
+      )!;
+      final source = OnlineCatalogService.sourceId(connection.id);
+      expect(f.registry.contains(source), isTrue);
+      final browser = f.service.browser(connection);
+      addTearDown(browser.dispose);
+      expect(reads, 0);
+      expect(
+        await browser.http.authorizationProvider!(),
+        'Bearer fixture-token',
+      );
+      expect(reads, 1);
+
+      token = null;
+      final expired = f.service.browser(connection);
+      addTearDown(expired.dispose);
+      final unauthorized = throwsA(
+        isA<CatalogException>().having(
+          (e) => e.kind,
+          'kind',
+          CatalogErrorKind.unauthorized,
+        ),
+      );
+      await expectLater(expired.client.browse(), unauthorized);
+      expect(reads, 2);
+      expect(f.secretReads, isEmpty);
+      expect(f.secretWrites, isEmpty);
+
+      f.service.syncBuiltinCloudConnection(signedIn: false, origin: origin);
+      expect(f.service.store.isConnected(connection.id), isFalse);
+      expect(f.registry.contains(source), isFalse);
+      await expectLater(browser.client.browse(), _cancelled);
+      expect(() => f.service.browser(connection), unauthorized);
+    },
+  );
+
+  test(
+    'restored cloud connection waits for the matching account origin',
+    () async {
+      const id = OnlineCatalogService.builtinCloudConnectionId;
+      final saved = CatalogConnection(
+        id: id,
+        name: 'Cloud',
+        uri: Uri.parse('https://previous.invalid/v1/opds/catalog'),
+        accountScope: OnlineCatalogService.builtinCloudAccountScope,
+      );
+      f.service.store.saveConnection(saved);
+      f.service.dispose();
+      var reads = 0;
+      f.service = f.newService(
+        readManjianBearerToken: () {
+          reads++;
+          return 'fixture-token';
+        },
+      )..attach();
+      final source = OnlineCatalogService.sourceId(id);
+      expect(f.registry.contains(source), isFalse);
+      expect(() => f.service.browser(saved), throwsA(isA<CatalogException>()));
+      for (final origin in [
+        'https://other.invalid',
+        'https://user@previous.invalid',
+        'https://previous.invalid/extra',
+        'https://previous.invalid?query',
+      ]) {
+        expect(
+          f.service.syncBuiltinCloudConnection(signedIn: true, origin: origin),
+          isNull,
+        );
+        expect(f.registry.contains(source), isFalse);
+        expect(f.service.store.isConnected(id), isFalse);
+      }
+      expect(reads, 0);
+      expect(f.service.store.connectionById(id)!.uri, saved.uri);
+      final current = f.service.syncBuiltinCloudConnection(
+        signedIn: true,
+        origin: 'https://previous.invalid/',
+      )!;
+      final browser = f.service.browser(current);
+      addTearDown(browser.dispose);
+      expect(
+        await browser.http.authorizationProvider!(),
+        'Bearer fixture-token',
+      );
+      expect(
+        f.service.syncBuiltinCloudConnection(
+          signedIn: true,
+          origin: 'https://other.invalid',
+        ),
+        isNull,
+      );
+      await expectLater(browser.client.browse(), _cancelled);
+      expect(reads, 1);
+    },
+  );
+
+  test('manual connections cannot register the built-in account id', () async {
+    final reserved = CatalogConnection(
+      id: OnlineCatalogService.builtinCloudConnectionId,
+      name: 'Manual',
+      uri: Uri.parse('https://other.invalid/opds'),
+      accountScope: 'anonymous',
+    );
+    await expectLater(
+      f.service.saveConnection(reserved, username: '', password: ''),
+      throwsA(isA<CatalogException>()),
+    );
+    expect(f.service.store.connectionById(reserved.id), isNull);
+  });
+
+  test('cloud token reads track rotation and cannot cross logout', () async {
+    const origin = 'https://cloud.invalid';
+    final pending = Completer<String?>();
+    FutureOr<String?> token = 'initial';
+    f.service.dispose();
+    f.service = f.newService(readManjianBearerToken: () => token)..attach();
+    final connection = f.service.syncBuiltinCloudConnection(
+      signedIn: true,
+      origin: origin,
+    )!;
+    final browser = f.service.browser(connection);
+    addTearDown(browser.dispose);
+    final auth = browser.http.authorizationProvider!;
+    expect(await auth(), 'Bearer initial');
+    token = 'updated';
+    expect(await auth(), 'Bearer updated');
+    token = pending.future;
+    final delayed = Future<String?>.sync(auth);
+    f.service.syncBuiltinCloudConnection(signedIn: false, origin: origin);
+    f.service.syncBuiltinCloudConnection(signedIn: true, origin: origin);
+    pending.complete('stale');
+    await expectLater(delayed, _cancelled);
+    await expectLater(Future<String?>.sync(auth), _cancelled);
+  });
+
+  test(
     'simultaneous prepare is idempotent and does not create formal holdings',
     () async {
       final connection = _connection();

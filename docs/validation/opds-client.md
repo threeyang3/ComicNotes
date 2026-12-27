@@ -1,5 +1,9 @@
 # OPDS 客户端与外部阅读验证
 
+最新一轮见[源站连接复用、预生成与自动画质实测](opds-cbz-first-load-20261227.md)。
+
+内置云端漫画库的后续实测见[百度直链分段读取与离线验收](opds-baidu-range-20261227.md)、[在线翻页的弱网验收](opds-weak-network-20261227.md)、[持续低速与停留预取验收](opds-sustained-slow-20261227.md)、[服务端按页出图评估](opds-page-delivery-feasibility-20261227.md)和[内置 CBZ 按页服务实站验收](opds-cbz-page-delivery-20261227.md)（2026-12-27）。
+
 验证日期：2026-11-18。使用方式见[在线书库](../guide/online-catalogs.md)，数据与预算决策见 [ADR 0010](../adr/0010-opds-external-catalogs.md)。
 
 ## 真实基线与改动范围

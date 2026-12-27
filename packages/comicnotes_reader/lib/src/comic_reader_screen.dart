@@ -26,6 +26,8 @@ import 'reader_image_geometry.dart';
 import 'reader_line_enhancement.dart';
 import 'reader_navigator.dart';
 import 'reader_opening_indicator.dart';
+import 'archive_image_quality.dart';
+import 'archive_read_ahead.dart';
 import 'reader_page_cache.dart';
 import 'reader_page_curl.dart';
 import 'reader_page_rotation.dart';
@@ -132,12 +134,44 @@ typedef _NavigatorChapters = ({
   bool canRetry,
 });
 
+/// The host can warm the opening spread using the same pixel budget as
+/// the mounted reader. Continuous scrolling always displays a single page.
+int archiveScreenWidth(
+  double logicalWidth,
+  double devicePixelRatio, {
+  required bool doublePage,
+}) => logicalWidth * devicePixelRatio <= (doublePage ? 1600 : 800) ? 800 : 1024;
+
+enum _ArchiveQuality {
+  automatic,
+  economy,
+  high,
+  original;
+
+  static _ArchiveQuality fromWidth(int? width) => switch (width) {
+    800 => economy,
+    1024 => high,
+    0 => original,
+    _ => automatic,
+  };
+
+  String get label => switch (this) {
+    automatic => tr('自动'),
+    economy => tr('节省流量'),
+    high => tr('高清'),
+    original => tr('原图'),
+  };
+}
+
 class ComicReaderScreen extends StatefulWidget {
   const ComicReaderScreen({
     super.key,
     required this.document,
     this.initialPage = 0,
     this.conserveNetwork = false,
+    this.prefetchRemotePages = false,
+    this.initialScreenWidth,
+    this.preparedScreenWidth,
     this.takeInitialPages,
     this.initialSplitHalfFromLeft,
     this.sourceAnnotation,
@@ -243,6 +277,18 @@ class ComicReaderScreen extends StatefulWidget {
   final ReaderFullscreenSession? fullscreenSession;
   final ComicDocument document;
   final bool conserveNetwork;
+
+  /// Overlap just the next transfer when a turn catches a pending page of a
+  /// remote archive. Keep the normal reader controls and foreground budget.
+  final bool prefetchRemotePages;
+
+  /// This volume only. Null uses the display, 0 selects original images.
+  /// Explicit rendition widths are 800 and 1024 physical pixels.
+  final int? initialScreenWidth;
+
+  /// Width of [takeInitialPages] (0 for original, null for the current
+  /// width). A rotation during handoff can invalidate a prepared spread.
+  final int? preparedScreenWidth;
 
   /// Optional one-time handoff from the host's prepared opening spread.
   /// The page cache assumes ownership instead of retaining a second copy.
@@ -381,24 +427,172 @@ class _ComicReaderScreenState extends State<ComicReaderScreen>
   final _warmedPages = <_PageDecode>[];
   bool _decodingNextStep = false;
   int _nextDecodeGeneration = 0;
-  late final ReaderPageCache _pageCache = ReaderPageCache(
-    initialPages: widget.takeInitialPages?.call() ?? const {},
-    readPage: widget.document.readPage,
-    readPageCancellable: widget.document.cancellablePageRead,
-    pageCount: widget.document.pageCount,
-    ahead: widget.conserveNetwork ? 4 : 6,
-    behind: widget.conserveNetwork ? 1 : 2,
-    maxConcurrentReads: widget.conserveNetwork ? 2 : 3,
-    overlapAdjacentPage: widget.conserveNetwork,
-    onEvicted: _readerImages.evict,
-    onCached: _scheduleNextDecode,
+  bool get _overlapAdjacentPage =>
+      widget.conserveNetwork || widget.prefetchRemotePages;
+  bool get _hasScreenImages =>
+      widget.prefetchRemotePages && widget.document.screenSource != null;
+  late _ArchiveQuality _quality = _ArchiveQuality.fromWidth(
+    widget.initialScreenWidth,
   );
-  late final _previewCache = ReaderPreviewCache(pages: _pageCache);
+  int? _screenWidth;
+  ArchiveImageQuality? _imageQuality;
+  bool _cachesReady = false;
+  late ReaderPageCache _pageCache;
+  late ReaderPreviewCache _previewCache;
+
+  int? _displayWidth() {
+    if (!_hasScreenImages) return null;
+    return switch (_quality) {
+      _ArchiveQuality.automatic => archiveScreenWidth(
+        MediaQuery.sizeOf(context).width,
+        MediaQuery.devicePixelRatioOf(context),
+        doublePage: _usesSpreads,
+      ),
+      _ArchiveQuality.economy => 800,
+      _ArchiveQuality.high => 1024,
+      _ArchiveQuality.original => null,
+    };
+  }
+
+  // The same volume ID can reopen under a new session. Both the bytes
+  // and the callbacks that load more pages belong to one document instance.
+  bool _syncScreenImages({bool documentChanged = false}) {
+    final width = _displayWidth();
+    final automatic = _quality == _ArchiveQuality.automatic;
+    if (_cachesReady &&
+        !documentChanged &&
+        _screenWidth == width &&
+        (_imageQuality?.keepForMode(automatic: automatic) ?? true)) {
+      return false;
+    }
+    final opening = !_cachesReady || documentChanged;
+    final nextQuality = width == null
+        ? null
+        : ArchiveImageQuality(widget.document, width, automatic: automatic);
+    final target = nextQuality?.currentWidth ?? 0;
+    // Reuse the visible page only if its actual rendition matches the new
+    // choice. Automatic mode can hold all three sizes at the same time.
+    final retained = <int, Uint8List>{};
+    if (!opening && _hasScreenImages) {
+      for (final page in _pagesFor(_page)) {
+        final bytes = _pageCache.cachedPage(page);
+        if (bytes == null) continue;
+        final previous = _imageQuality;
+        final actual = previous == null ? 0 : previous.widthOf(bytes);
+        if (actual == target) retained[page] = bytes;
+      }
+    }
+    if (_cachesReady) {
+      if (!documentChanged) _preservePosition();
+      _stopPageTurn(resumeReadAhead: false, settlePosition: !documentChanged);
+      if (documentChanged) _resetDocumentViewport();
+      _clearPageDetail();
+      _clearNextDecodes();
+      _superResolution.setTargets(const []);
+      _openingPainted.clear();
+      _scrubPage = null;
+      _previewCache.dispose();
+      _pageCache.dispose();
+      _readerImages.clear();
+    }
+    final initial = opening ? widget.takeInitialPages?.call() : retained;
+    final prepared = opening ? widget.preparedScreenWidth : target;
+    _screenWidth = width;
+    _imageQuality = nextQuality;
+    // Preparing a page can change the speed estimate. In auto mode honor
+    // that completed transfer and adjust only subsequent cache misses.
+    final compatible =
+        prepared == null ||
+        prepared == target ||
+        (automatic &&
+            width != null &&
+            (prepared == 0 || prepared == 800 || prepared == width));
+    final ready = initial != null && compatible
+        ? initial
+        : const <int, Uint8List>{};
+    nextQuality?.prepared(ready.values, prepared);
+    _pageCache = _createPageCache(nextQuality, ready);
+    _previewCache = ReaderPreviewCache(pages: _pageCache);
+    _cachesReady = true;
+    _updateReadAheadPause();
+    _pageCache.focus(_pagesFor(_page));
+    return true;
+  }
+
+  void _resetDocumentViewport() {
+    _forgetAnchor();
+    _transform.value = Matrix4.identity();
+    _page = widget.initialPage.clamp(0, widget.document.pageCount - 1);
+    _continuousOrigin = _page;
+    _continuousLastImageReady = false;
+    _pendingReadingPosition = null;
+    _sourceAspectRatios.clear();
+    _pendingSpreadAspectRatios.clear();
+    _scanningGutter = null;
+    _detectedGutters.clear();
+    _pageRotations
+      ..clear()
+      ..addAll(widget.pageRotations);
+    _gutterMarks
+      ..clear()
+      ..addAll(widget.gutterMarks);
+    _standalonePages = _initialStandalonePages();
+    _spreadLayout = null;
+    _splitHalf = 0;
+    _startOpeningPage();
+    _replacePageController();
+    _reportReadingPosition(_page, reportProgress: true);
+  }
+
+  ReaderPageCache _createPageCache(
+    ArchiveImageQuality? quality,
+    Map<int, Uint8List> initial,
+  ) {
+    final document = widget.document;
+    final policy = switch (document) {
+      final RemoteReadThroughput source when widget.prefetchRemotePages =>
+        ArchiveReadAhead(
+          pageBytes: (page) => document.pageAt(page).size,
+          bytesPerSecond: () => source.recentBytesPerSecond,
+        ),
+      _ => null,
+    };
+    late final ReaderPageCache cache;
+    cache = ReaderPageCache(
+      initialPages: initial,
+      readPage: quality?.read ?? document.readPage,
+      readPageCancellable: quality == null
+          ? document.cancellablePageRead
+          : (page, token) => quality.read(
+              page,
+              adjacentPage: cache.adjacentHint(page),
+              cancellation: token,
+            ),
+      pageCount: document.pageCount,
+      archiveReadAhead: policy,
+      ahead: policy != null ? 6 : (_overlapAdjacentPage ? 4 : 6),
+      behind: policy != null ? 0 : (_overlapAdjacentPage ? 1 : 2),
+      maxConcurrentReads: widget.conserveNetwork ? 2 : 3,
+      overlapAdjacentPage: _overlapAdjacentPage,
+      overlapDelay: widget.prefetchRemotePages
+          ? const Duration(milliseconds: 1500)
+          : Duration.zero,
+      // Bound the combined image sizes: two medium entries can otherwise
+      // compete on a shared slow connection as much as one large entry.
+      canOverlapPages: widget.prefetchRemotePages
+          ? (visible, neighbor) =>
+                document.pageAt(visible).size + document.pageAt(neighbor).size <
+                1024 * 1024
+          : null,
+      onEvicted: _readerImages.evict,
+      onCached: _scheduleNextDecode,
+    );
+    return cache;
+  }
 
   @override
   void initState() {
     super.initState();
-    _openingPagePending = widget.showOpeningIndicator;
     _updateVolumeNotice();
     CNModalActivity.active.addListener(_modalActivityChanged);
     if (_isNativeMacOS) {
@@ -413,18 +607,7 @@ class _ComicReaderScreenState extends State<ComicReaderScreen>
     _transform.addListener(_onZoomChanged);
     WidgetsBinding.instance.addObserver(this);
     _applyPreferences(widget.preferences);
-    if (widget.initialSplitHalfFromLeft case final halfFromLeft?
-        when _usesSplitWidePages && widget.sourceAnnotation == null) {
-      _splitHalf = _firstSplitHalfIsLeft ? halfFromLeft : 1 - halfFromLeft;
-    }
-    _currentPageIsSplit = _isSplitPage(_page);
-    if (widget.onPageFrameReady != null) {
-      _pageTiming = (
-        fromPage: null,
-        page: _page,
-        clock: widget.openPageClock ?? (Stopwatch()..start()),
-      );
-    }
+    _startOpeningPage();
     final lifecycle = WidgetsBinding.instance.lifecycleState;
     _applicationActive =
         lifecycle == null || lifecycle == AppLifecycleState.resumed;
@@ -435,14 +618,30 @@ class _ComicReaderScreenState extends State<ComicReaderScreen>
       _superResolution.addListener(_superResolutionChanged);
       unawaited(_superResolution.initialize());
     }
-    _updateReadAheadPause();
-    _pageCache.focus(_pagesFor(_page));
     _reportReadingPosition(_page, reportProgress: true);
+  }
+
+  void _startOpeningPage() {
+    _openingPagePending = widget.showOpeningIndicator;
+    if (widget.initialSplitHalfFromLeft case final halfFromLeft?
+        when _usesSplitWidePages && widget.sourceAnnotation == null) {
+      _splitHalf = _firstSplitHalfIsLeft ? halfFromLeft : 1 - halfFromLeft;
+    }
+    _currentPageIsSplit = _isSplitPage(_page);
+    _pageTiming = widget.onPageFrameReady == null
+        ? null
+        : (
+            fromPage: null,
+            page: _page,
+            clock: widget.openPageClock ?? (Stopwatch()..start()),
+          );
   }
 
   @override
   void didChangeDependencies() {
     super.didChangeDependencies();
+    // Wait for the initial MediaQuery before requesting even the cover.
+    _syncScreenImages();
     if (_reducePageMotion &&
         (_animatedPosition != null ||
             _pageTurnFrame != null ||
@@ -464,10 +663,43 @@ class _ComicReaderScreenState extends State<ComicReaderScreen>
   @override
   void didUpdateWidget(covariant ComicReaderScreen oldWidget) {
     super.didUpdateWidget(oldWidget);
-    if (!identical(oldWidget.document, widget.document)) {
-      _superResolution.setTargets(const []);
+    final documentChanged = !identical(oldWidget.document, widget.document);
+    if (documentChanged) {
+      // A new file handle can have the same book and page IDs. Do not let
+      // the previous lookup, notes or layout govern its first frame.
+      _flushBrightnessSave(oldWidget);
+      _applyPreferences(widget.preferences);
+      _lookupOnly = widget.lookupOnly;
+      _annotations
+        ..clear()
+        ..addAll(widget.annotations);
+      _sourceHighlightTimer?.cancel();
+      _sourceHighlightTimer = null;
+      _sourceRevealGeneration++;
+      _revealingSource = false;
+      _sourceHighlightStarted = false;
+      _sourceHighlightVisible = true;
+      _sourceHighlightIsTranslation = false;
+      _highlightedSource = widget.sourceAnnotation;
+      _highlightedSourcePage = widget.sourceAnnotation?.pageId;
+      if (_draft case final draft? when draft.spread != null) {
+        oldWidget.onSpreadImageCaptured?.call(draft.id, null);
+      }
+      _draft = null;
+      _savingCapture = false;
+      _annotationMode = false;
     }
-    if (!identical(oldWidget.document, widget.document) ||
+    if (documentChanged ||
+        widget.initialScreenWidth != oldWidget.initialScreenWidth) {
+      _quality = _ArchiveQuality.fromWidth(widget.initialScreenWidth);
+    }
+    _syncScreenImages(documentChanged: documentChanged);
+    if (documentChanged) {
+      // The reader owns every handed-off document. Release the old source
+      // after detaching its cache, without marking the new session as leaving.
+      _observeDocumentClose(Future<void>.sync(oldWidget.document.close));
+    }
+    if (documentChanged ||
         (oldWidget.onTranslate != null && widget.onTranslate == null)) {
       _translationGeneration++;
       _lastTranslation = null;
@@ -770,12 +1002,13 @@ class _ComicReaderScreenState extends State<ComicReaderScreen>
     final create = widget.createAnnotation;
     if (create == null) {
       if (region == null) return;
+      final document = widget.document;
       final note = await widget.onRegionCreated?.call(
         pageIndex,
         _pageIdAt(pageIndex),
         region,
       );
-      if (mounted) {
+      if (mounted && identical(document, widget.document)) {
         setState(() {
           if (note != null) _annotations.add(note);
           _annotationMode = false;
@@ -801,10 +1034,12 @@ class _ComicReaderScreenState extends State<ComicReaderScreen>
       _savingCapture = saveImmediately;
     });
     if (!saveImmediately) return;
+    final document = widget.document;
+    bool isCurrent() => mounted && identical(document, widget.document);
     try {
       await widget.onSaveAnnotation!(draft);
     } catch (_) {
-      if (!mounted) return;
+      if (!isCurrent()) return;
       setState(() => _savingCapture = false);
       cnShowNotice(
         context,
@@ -812,14 +1047,14 @@ class _ComicReaderScreenState extends State<ComicReaderScreen>
       );
       return;
     }
-    if (!mounted) return;
+    if (!isCurrent()) return;
     _savedAnnotation(draft);
     final showNamingPrompt = widget.onQuickAnnotationSaved;
     if (showNamingPrompt != null) {
       showNamingPrompt(
         draft,
         (saved) {
-          if (!mounted ||
+          if (!isCurrent() ||
               saved.id != draft.id ||
               saved.documentId != draft.documentId) {
             return;
@@ -830,7 +1065,7 @@ class _ComicReaderScreenState extends State<ComicReaderScreen>
           });
         },
         () {
-          if (mounted) _focusNode.requestFocus();
+          if (isCurrent()) _focusNode.requestFocus();
         },
       );
       return;
@@ -961,14 +1196,16 @@ class _ComicReaderScreenState extends State<ComicReaderScreen>
       aspectRatio: bounds.width / bounds.height,
     );
     setState(() => _savingCapture = true);
+    final document = widget.document;
+    bool isCurrent() => mounted && identical(document, widget.document);
     final Annotation draft;
     try {
       final bytes = await Future.wait(
         parts.map((part) => _bytesForPage(part.page)),
       );
-      if (!mounted) return;
+      if (!isCurrent()) return;
       final png = await encodeReaderSpreadCapture(bytes, spread);
-      if (!mounted) return;
+      if (!isCurrent()) return;
       draft = create(
         primary.page,
         _pageIdAt(primary.page),
@@ -978,7 +1215,7 @@ class _ComicReaderScreenState extends State<ComicReaderScreen>
       );
       deliver(draft.id, png);
     } catch (_) {
-      if (!mounted) return;
+      if (!isCurrent()) return;
       setState(() => _savingCapture = false);
       _showSpreadCaptureError();
       return;
@@ -1151,18 +1388,29 @@ class _ComicReaderScreenState extends State<ComicReaderScreen>
     final draft = _draft;
     final builder = widget.annotationEditorBuilder;
     if (draft == null || builder == null || _savingCapture) return reader;
+    final document = widget.document;
     final editor = ColoredBox(
       color: Theme.of(context).colorScheme.surface,
       child: IgnorePointer(
         ignoring: _volumeBusy,
         child: ExcludeFocus(
           excluding: _volumeBusy,
-          child: builder(context, draft, () {
-            _preservePosition();
-            _releaseSpreadImage(draft);
-            setState(() => _draft = null);
-            _focusNode.requestFocus();
-          }, _savedAnnotation),
+          child: builder(
+            context,
+            draft,
+            () {
+              if (!mounted || !identical(document, widget.document)) return;
+              _preservePosition();
+              _releaseSpreadImage(draft);
+              setState(() => _draft = null);
+              _focusNode.requestFocus();
+            },
+            (note) {
+              if (mounted && identical(document, widget.document)) {
+                _savedAnnotation(note);
+              }
+            },
+          ),
         ),
       ),
     );
@@ -1213,9 +1461,10 @@ class _ComicReaderScreenState extends State<ComicReaderScreen>
   );
   final _sourceAspectRatios = <int, double>{};
   final _pendingSpreadAspectRatios = <int, double>{};
-  late List<int> _standalonePages =
+  late List<int> _standalonePages = _initialStandalonePages();
+  List<int> _initialStandalonePages() =>
       _pageRotations.isEmpty
-            ? []
+            ? <int>[]
             : [
                 for (final page in widget.document.documentPages)
                   if (_pageRotations[page.id]?.isWide ?? false) page.pageIndex,
@@ -2155,8 +2404,10 @@ class _ComicReaderScreenState extends State<ComicReaderScreen>
       if (_lookupOnly) widget.onLookupPageChanged?.call();
     }
     if (savePreferences) _savePreferences();
-    _pageCache.focus(_pagesFor(_page));
-    _updateReadAheadPause();
+    if (!_syncScreenImages()) {
+      _pageCache.focus(_pagesFor(_page));
+      _updateReadAheadPause();
+    }
   }
 
   RenderBox? get _viewportBox {
@@ -2738,12 +2989,12 @@ class _ComicReaderScreenState extends State<ComicReaderScreen>
     }
   }
 
-  void _flushBrightnessSave() {
+  void _flushBrightnessSave([ComicReaderScreen? previous]) {
     final timer = _brightnessSaveTimer;
     if (timer == null) return;
     timer.cancel();
     _brightnessSaveTimer = null;
-    _savePreferences();
+    (previous ?? widget).onPreferencesChanged?.call(_preferences);
   }
 
   void _setReadingTone(ReaderTone tone) {
@@ -3162,6 +3413,19 @@ class _ComicReaderScreenState extends State<ComicReaderScreen>
                   selected: _doublePage,
                   label: (value) => value ? tr('双页') : tr('单页'),
                   onChanged: (value) => change(() => _doublePage = value),
+                ),
+              if (_hasScreenImages)
+                _controlChoice(
+                  key: const ValueKey('reader-online-quality'),
+                  title: tr('在线画质（仅本卷）'),
+                  values: _ArchiveQuality.values,
+                  selected: _quality,
+                  label: (value) => value.label,
+                  onChanged: (value) {
+                    setState(() => _quality = value);
+                    _syncScreenImages();
+                    refresh(() {});
+                  },
                 ),
               if (_layout != ReaderLayout.continuous) ...[
                 _controlChoice<ReaderTurnEffect>(
@@ -5104,10 +5368,22 @@ class _ComicReaderScreenState extends State<ComicReaderScreen>
     return false;
   }
 
-  Future<Uint8List> _bytesForPage(int page) => _pageCache.get(page);
+  // Notes, sharing, export and translation always refer to the original.
+  Future<Uint8List> _bytesForPage(int page) {
+    final quality = _imageQuality;
+    if (quality == null) return _pageCache.get(page);
+    final cached = _pageCache.cachedPage(page);
+    if (cached != null && quality.isOriginal(cached))
+      return Future.value(cached);
+    return widget.document.readPage(page);
+  }
 
   void _resetPageController() {
     _stopPageTurn(resumeReadAhead: false);
+    _replacePageController();
+  }
+
+  void _replacePageController() {
     final oldController = _pageController;
     _pageController = PageController(initialPage: _positionForPage(_page));
     WidgetsBinding.instance.addPostFrameCallback(
@@ -5521,13 +5797,15 @@ class _ComicReaderScreenState extends State<ComicReaderScreen>
     _previewCache.dispose();
     _pageCache.dispose();
     _readerImages.dispose();
+    _observeDocumentClose(_exit.release(widget.document.close));
+    super.dispose();
+  }
+
+  void _observeDocumentClose(Future<void> closing) {
     // Source cleanup can fail synchronously or asynchronously. Keep it from
     // interrupting the widget tree's disposal, but retain the original error.
     unawaited(
-      _exit.release(widget.document.close).catchError((
-        Object error,
-        StackTrace stack,
-      ) {
+      closing.catchError((Object error, StackTrace stack) {
         FlutterError.reportError(
           FlutterErrorDetails(
             exception: error,
@@ -5538,7 +5816,6 @@ class _ComicReaderScreenState extends State<ComicReaderScreen>
         );
       }),
     );
-    super.dispose();
   }
 
   PreferredSizeWidget _readerToolbar(
@@ -5797,7 +6074,12 @@ class _ComicReaderScreenState extends State<ComicReaderScreen>
                               child: NotificationListener<ScrollNotification>(
                                 onNotification: _pagingNotification,
                                 child: PageView.builder(
-                                  key: ValueKey(_paging),
+                                  // A prepared spread can arrive synchronously.
+                                  // Don't reuse gapless Image states across sessions.
+                                  key: ValueKey((
+                                    ObjectKey(widget.document),
+                                    _paging,
+                                  )),
                                   controller: _pageController,
                                   // The viewport owns interactive trackpad paging.
                                   scrollBehavior: const MaterialScrollBehavior()
@@ -5957,6 +6239,7 @@ class _ComicReaderScreenState extends State<ComicReaderScreen>
                           if (_translationEnabled && widget.onTranslate != null)
                             _translationQuickTools(),
                           ReaderPageScrubber(
+                            key: ObjectKey(_previewCache),
                             compact: phone,
                             glass:
                                 liveGlass &&
@@ -6578,7 +6861,7 @@ class _ComicReaderScreenState extends State<ComicReaderScreen>
   }
 
   Future<void> _viewFullPage(List<int> pages) async {
-    final bytes = Future.wait(pages.map(_bytesForPage));
+    final bytes = Future.wait(pages.map(_pageCache.get));
     final width = _cacheWidth(context) ~/ pages.length;
     await showDialog<void>(
       context: context,
@@ -6915,8 +7198,9 @@ class _ComicReaderScreenState extends State<ComicReaderScreen>
         _canScanGutter &&
         listEquals(pages, _pagesFor(_page))) {
       _scanningGutter = key;
+      final document = widget.document;
       WidgetsBinding.instance.addPostFrameCallback(
-        (_) => unawaited(_scanGutter(key, pages, bytes)),
+        (_) => unawaited(_scanGutter(document, key, pages, bytes)),
       );
     }
     return null;
@@ -6964,12 +7248,14 @@ class _ComicReaderScreenState extends State<ComicReaderScreen>
       _animatedPosition == null;
 
   Future<void> _scanGutter(
+    ComicDocument document,
     String key,
     List<int> pages,
     List<Uint8List> bytes,
   ) async {
     bool isCurrent() =>
         mounted &&
+        identical(widget.document, document) &&
         _gutterMode == ReaderGutterMode.automatic &&
         _gutterKey(_pagesFor(_page)) == key;
     ReaderGutterBounds? result;
@@ -6999,9 +7285,9 @@ class _ComicReaderScreenState extends State<ComicReaderScreen>
     } catch (_) {
       // Unreadable samples leave the already decoded page available as-is.
     } finally {
-      _scanningGutter = null;
-      if (mounted && !_leavingReader) {
-        if (isCurrent() && _canScanGutter) {
+      if (mounted && identical(widget.document, document)) {
+        _scanningGutter = null;
+        if (!_leavingReader && isCurrent() && _canScanGutter) {
           if (result != null) _preservePosition();
           _detectedGutters[key] = result;
           if (_detectedGutters.length > 80) {
@@ -7520,8 +7806,13 @@ class _ComicReaderScreenState extends State<ComicReaderScreen>
 
   void _settleOpening(List<int> pages, {bool failed = false}) {
     if (!_openingPagePending) return;
+    final cache = _pageCache;
     WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (!mounted || !_openingPagePending || _leavingReader) return;
+      if (!mounted ||
+          !identical(cache, _pageCache) ||
+          !_openingPagePending ||
+          _leavingReader)
+        return;
       final visible = _layout == ReaderLayout.continuous
           ? [_page]
           : _pagesFor(_page);
@@ -7558,9 +7849,10 @@ class _ComicReaderScreenState extends State<ComicReaderScreen>
 
   void _onPagePaintReady(int page) {
     if (_openingPagePending) _settleOpening([page]);
+    final cache = _pageCache;
     final turnGeneration = _turnGeneration;
     WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (!mounted) return;
+      if (!mounted || !identical(cache, _pageCache)) return;
       if (page == _page || _pagesFor(_page).contains(page)) {
         _schedulePageDetail();
         _refreshSuperResolution();
@@ -7595,6 +7887,7 @@ class _ComicReaderScreenState extends State<ComicReaderScreen>
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!mounted ||
           _leavingReader ||
+          !identical(cache, _pageCache) ||
           _page != page ||
           !identical(_pageTiming?.clock, timing.clock)) {
         return;
@@ -7616,7 +7909,7 @@ class _ComicReaderScreenState extends State<ComicReaderScreen>
     final limitOpeningPages = _canCancelOpening && !_sourceCentered;
     if (!_sourceCentered && _continuousOrigin == 0) {
       return ListView.builder(
-        key: const ValueKey(0),
+        key: ObjectKey(widget.document),
         controller: _continuousController,
         padding: EdgeInsets.zero,
         physics: physics,
@@ -7628,7 +7921,7 @@ class _ComicReaderScreenState extends State<ComicReaderScreen>
     // so resolving a long page does not move the requested source out of view.
     final origin = _continuousOrigin;
     return CustomScrollView(
-      key: ValueKey(origin),
+      key: ValueKey((ObjectKey(widget.document), origin)),
       controller: _continuousController,
       physics: physics,
       scrollCacheExtent: const ScrollCacheExtent.pixels(0),

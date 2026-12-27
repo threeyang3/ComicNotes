@@ -13,6 +13,23 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:image/image.dart' as img;
 
 void main() {
+  testWidgets('same-ID reopened reader uses only the incoming annotations', (
+    tester,
+  ) async {
+    _viewport(tester);
+    for (final x in [.1, .3]) {
+      final document = _Document([(90, 120)]);
+      final note = _note(document, 0, NormalizedRect(x, .2, .7, .6));
+      await tester.pumpWidget(
+        MaterialApp(
+          home: ComicReaderScreen(document: document, annotations: [note]),
+        ),
+      );
+      await _settleImages(tester);
+      expect(_visibleRegion(tester).left, closeTo(x, .0001));
+    }
+  });
+
   testWidgets('continuous image keys live only as long as their viewport', (
     tester,
   ) async {

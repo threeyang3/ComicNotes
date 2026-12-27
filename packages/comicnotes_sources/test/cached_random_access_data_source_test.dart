@@ -7,6 +7,90 @@ import 'package:comicnotes_sources/comicnotes_sources_testing.dart';
 import 'package:test/test.dart';
 
 void main() {
+  test(
+    'fast range padding respects current rate, hits and caller limits',
+    () async {
+      const block = 32 * 1024;
+      final input = _FineRangeSource()..recentBytesPerSecond = 1024 * 1024;
+      final cache = CachedRandomAccessDataSource(input, blockSize: block);
+      addTearDown(cache.close);
+
+      expect(await cache.read(5 * block, 1), [5]);
+      expect(await cache.read(7 * block, 1), [7]);
+      expect(input.readSizes, [8 * block]);
+      input.recentBytesPerSecond = 112 * 1024;
+      expect(await cache.read(9 * block, 1), [9]);
+      expect(input.readSizes.last, block);
+      // A cached block in this window must not cause an extra request.
+      input.recentBytesPerSecond = 2 * 1024 * 1024;
+      expect(await cache.read(10 * block, 1), [10]);
+      expect(input.readSizes, [8 * block, block, block]);
+      expect(await cache.readCancellable(17 * block, 1, maxBlocksPerBatch: 4), [
+        17,
+      ]);
+      expect(input.readSizes.last, block);
+      input.recentBytesPerSecond = null;
+      expect(await cache.read(25 * block, 1), [25]);
+      expect(input.readSizes.last, block);
+    },
+  );
+
+  test('fast padding never crosses the last partial block', () async {
+    const block = 32 * 1024;
+    final input = _FineRangeSource()
+      ..recentBytesPerSecond = 2 * 1024 * 1024
+      ..size = 11 * block + 17;
+    final cache = CachedRandomAccessDataSource(input, blockSize: block);
+    addTearDown(cache.close);
+    final data = await cache.read(10 * block, 2 * block);
+    expect(data.length, block + 17);
+    expect(data.first, 10);
+    expect(data[block], 11);
+    expect(input.readSizes, [3 * block + 17]);
+  });
+
+  test(
+    'fine alignment preserves explicit batch limits and cache capacity',
+    () async {
+      const block = 32 * 1024;
+      final input = _FineRangeSource();
+      final cache = CachedRandomAccessDataSource(input, blockSize: block);
+      addTearDown(cache.close);
+      await cache.read(0, 33 * block);
+      expect(input.readSizes, [32 * block, block]);
+
+      input.readSizes.clear();
+      await cache.readCancellable(33 * block, 9 * block, maxBlocksPerBatch: 4);
+      expect(input.readSizes, [4 * block, 4 * block, block]);
+      await expectLater(
+        cache.readCancellable(0, 1, maxBlocksPerBatch: 0),
+        throwsArgumentError,
+      );
+
+      final small = _FineRangeSource();
+      final limited = CachedRandomAccessDataSource(
+        small,
+        blockSize: block,
+        maxCachedBytes: 3 * block,
+      );
+      addTearDown(limited.close);
+      await limited.read(0, 5 * block);
+      expect(small.readSizes, [3 * block, 2 * block]);
+    },
+  );
+
+  test(
+    'custom alignment still batches four blocks on a hinted source',
+    () async {
+      const block = 64 * 1024;
+      final input = _FineRangeSource();
+      final cache = CachedRandomAccessDataSource(input, blockSize: block);
+      addTearDown(cache.close);
+      await cache.read(0, 5 * block);
+      expect(input.readSizes, [4 * block, block]);
+    },
+  );
+
   test('coalesces contiguous page reads and shares their blocks', () async {
     final remote = FakeRemoteStorageSource(
       latency: const Duration(milliseconds: 10),
@@ -168,6 +252,37 @@ void main() {
       expect(await cache.initialContentRevision(), isNull);
     },
   );
+}
+
+final class _FineRangeSource
+    implements
+        RandomAccessDataSource,
+        RangeCacheBlockHint,
+        RemoteReadThroughput {
+  final readSizes = <int>[];
+  int size = 2 * 1024 * 1024;
+  @override
+  int? recentBytesPerSecond;
+  @override
+  int get preferredBlockSize => 32 * 1024;
+  @override
+  String get identifier => 'fine-ranges';
+  @override
+  bool get supportsRandomAccess => true;
+  @override
+  Future<int> length() async => size;
+  @override
+  Future<Uint8List> read(int offset, int maxLength) async {
+    readSizes.add(maxLength);
+    final result = Uint8List(maxLength);
+    for (var i = 0; i < maxLength; i += preferredBlockSize) {
+      result[i] = (offset + i) ~/ preferredBlockSize;
+    }
+    return result;
+  }
+
+  @override
+  Future<void> close() async {}
 }
 
 final class _WeakVersionedSource implements VersionedRandomAccessDataSource {

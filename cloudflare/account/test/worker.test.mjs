@@ -1,4 +1,5 @@
 import { mintLocalInvite } from '../src/local_invites.mjs';
+import { servePage } from '../src/opds_pages.mjs';
 import assert from 'node:assert/strict';
 import { createHash, randomBytes } from 'node:crypto';
 import { createRequire } from 'node:module';
@@ -19,7 +20,7 @@ const mail = {
   EMAIL_CODE_SECRET: randomBytes(32).toString('hex'),
 };
 
-async function setup(t, codes, bindings = {}) {
+async function setup(t, codes, bindings = {}, { origin, syncLimit = 180 } = {}) {
   const outbox = [];
   const config = {
     name: 'account-test',
@@ -28,12 +29,13 @@ async function setup(t, codes, bindings = {}) {
     compatibilityFlags: ['nodejs_compat'],
     compatibilityDate: '2026-12-01',
     modules: ['worker.mjs', 'accounts.mjs', 'progress.mjs', 'brevo.mjs', 'email_codes.mjs',
-      'local_invites.mjs', 'accounts.sql', 'progress.sql', 'catalog.html']
+      'local_invites.mjs', 'opds_pages.mjs', 'accounts.sql', 'progress.sql', 'catalog.html']
       .map(name => ({ path: 'src/' + name, type: name.endsWith('.mjs') ? 'ESModule' : 'Text' })),
     durableObjects: { ACCOUNTS: { className: 'AccountDirectory', useSQLite: true } },
     bindings: { INVITE_HASHES: JSON.stringify(codes), ...bindings },
     // Intercept every outbound request, including tests that expect no mail.
     async outboundService(request) {
+      if (origin && new URL(request.url).origin === 'https://books.invalid') return origin(request);
       if (request.method !== 'POST' || request.url !== 'https://api.brevo.com/v3/smtp/email' ||
           request.headers.get('api-key') !== mail.BREVO_API_KEY) {
         return new Response(null, { status: 403 });
@@ -43,7 +45,7 @@ async function setup(t, codes, bindings = {}) {
     },
     ratelimits: {
       AUTH_GATE: { namespace_id: '614101', simple: { limit: 100, period: 60 } },
-      SYNC_GATE: { namespace_id: '614102', simple: { limit: 180, period: 60 } },
+      SYNC_GATE: { namespace_id: '614102', simple: { limit: syncLimit, period: 60 } },
     },
   };
   const mf = new Miniflare(convertV4MiniflareOptions ? convertV4MiniflareOptions(config) : config);
@@ -430,4 +432,333 @@ test('new local codes and old invites coexist, and each local code is consumed a
   await request('register', 201, { ...identity, username: 'local_one', invite: first });
   await request('register', 403, { ...identity, username: 'local_other', invite: first });
   await request('register', 201, { ...identity, username: 'local_two', invite: second });
+});
+
+const sourceTag = '0aBcdEF01234567890abcdef01234567';
+const pageQuery = {
+  path: '卷 册/1+2&3.CBZ', entry: '0', width: '800',
+  size: '1234', crc: '4294967295', length: '5000000',
+};
+const redirect = 'https://d1.baidupcs.com/example.cbz?sign=private';
+const pageBytes = new Uint8Array([255, 216, 255, 217]);
+
+function mockPage(request, headers = {}) {
+  return new Response(pageBytes, { headers: {
+    'Content-Type': 'image/jpeg',
+    'Content-Length': String(pageBytes.length),
+    'ETag': request.headers.get('If-Match'),
+    'X-Manjian-Page-Cache': 'miss',
+    'X-Manjian-Source-Bytes': '1024',
+    'Cache-Control': 'public, max-age=600',
+    'Set-Cookie': 'private=1',
+    'X-Manjian-Scope': 'private',
+    'Location': redirect,
+    ...headers,
+  } });
+}
+
+async function pageFixture(t, { enabled = true, syncLimit } = {}) {
+  const first = invite(), second = invite();
+  const calls = [];
+  const mock = { page: mockPage, redirect };
+  const { request, mf } = await setup(t, {
+    [hash(first)]: Date.now() + 60000, [hash(second)]: Date.now() + 60000,
+  }, {
+    MANJIAN_OPDS_ORIGIN: 'https://books.invalid/',
+    MANJIAN_OPDS_ORIGIN_KEY: 'test-only',
+    ...(enabled ? { MANJIAN_OPDS_PAGES: '1' } : {}),
+  }, {
+    syncLimit,
+    origin(request) {
+      calls.push(request);
+      return new URL(request.url).pathname === '/manjian-opds/page'
+        ? mock.page(request)
+        : new Response(null, { status: 302, headers: { Location: mock.redirect } });
+    },
+  });
+  const user = await request('register', 201, { ...identity, invite: first });
+  function get({ method = 'GET', path = 'page', query = pageQuery, rawQuery, token = user.token,
+    tag = sourceTag, extra = {} } = {}) {
+    return mf.dispatchFetch('https://local.invalid/v1/opds/' + path + '?' +
+      (rawQuery ?? new URLSearchParams(query)), {
+      method, redirect: 'manual', headers: {
+        ...(token ? { Authorization: 'Bearer ' + token } : {}),
+        ...(tag ? { 'If-Match': tag } : {}),
+        ...extra,
+      },
+    });
+  }
+  return { get, request, user, second, calls, mock };
+}
+
+test('OPDS file redirects follow the same trusted CDN policy as page reads', async t => {
+  const { get, mock } = await pageFixture(t);
+  const query = { path: pageQuery.path };
+  for (const path of ['catalog', 'browse']) {
+    const response = await get({ path, query });
+    assert.equal(response.status, 502);
+    assert.equal(response.headers.has('Location'), false);
+  }
+  for (const location of [
+    'https://user@d1.baidupcs.com/book', 'https://d1.baidupcs.com:444/book',
+    'https://d1.baidupcs.com/book#fragment', 'https://d1.baidupcs.com/book?secret=example',
+    'https://d1.baidupcs.com/book?sign=x&Access%5FToken=example', 'https://d1.baidupcs.com/book?Cookie',
+    'https://d1.baidupcs.com/book?sign=' + 'a'.repeat(8192),
+  ]) {
+    mock.redirect = location;
+    const response = await get({ path: 'file', query });
+    assert.equal(response.status, 502);
+    assert.equal(response.headers.has('Location'), false);
+    assert.equal(response.headers.has('X-Manjian-Page-Widths'), false);
+  }
+  mock.redirect = 'https://d1.baidupcs.com:443/book?sign=preserve%2Bencoding&x=secret';
+  const accepted = await get({ path: 'file', query });
+  assert.equal(accepted.status, 302);
+  assert.equal(accepted.headers.get('Location'), mock.redirect);
+});
+
+for (const enabled of [false, true]) {
+  test('OPDS page widths only on opted-in CBZ redirects (enabled=' + enabled + ')', async t => {
+    const { get, calls } = await pageFixture(t, { enabled });
+    for (const path of ['卷/书.CBZ', 'book.epub', 'book.pdf', '../book.cbz']) {
+      const file = await get({ path: 'file', query: { path, refresh: '1' } });
+      assert.equal(file.status, 302);
+      assert.equal(file.headers.get('Location'), redirect);
+      assert.equal(file.headers.get('X-Manjian-Page-Widths'),
+        enabled && path === '卷/书.CBZ' ? '800,1024' : null);
+    }
+    if (!enabled) assert.equal((await get()).status, 404);
+    for (const method of ['HEAD', 'POST']) assert.equal((await get({ method })).status, 404);
+    assert.equal(calls.length, 4);
+  });
+}
+
+test('OPDS page checks the session on hits, scopes by account and filters headers both ways', async t => {
+  const { get, request, user, second, calls, mock } = await pageFixture(t);
+  for (const token of [null, 'fake']) assert.equal((await get({ token })).status, 401);
+  assert.equal(calls.length, 0);
+  const first = await get({ extra: {
+    'X-Manjian-Opds-Origin': 'forged', 'X-Manjian-Scope': 'forged',
+    'X-Debug': 'private', Range: 'bytes=0-1', Cookie: 'private=1',
+  } });
+  assert.equal(first.status, 200);
+  assert.deepEqual(new Uint8Array(await first.arrayBuffer()), pageBytes);
+  const origin = calls[0];
+  assert.equal(origin.method, 'GET');
+  assert.equal(origin.url, 'https://books.invalid/manjian-opds/page?' + new URLSearchParams(pageQuery));
+  assert.equal(origin.headers.get('X-Manjian-Opds-Origin'), 'test-only');
+  const scope = hash('opds-page/v1:' + user.accountId);
+  assert.equal(origin.headers.get('X-Manjian-Scope'), scope);
+  assert.equal(origin.headers.get('If-Match'), sourceTag);
+  for (const key of ['Cookie', 'Authorization', 'Range', 'X-Debug']) assert.ok(!origin.headers.has(key));
+  for (const key of ['Set-Cookie', 'Location', 'X-Manjian-Scope']) assert.ok(!first.headers.has(key));
+  assert.equal(first.headers.get('Cache-Control'), 'private, no-store');
+  assert.equal(first.headers.get('Content-Type'), 'image/jpeg');
+  assert.equal(first.headers.get('Content-Length'), String(pageBytes.length));
+  assert.equal(first.headers.get('ETag'), sourceTag);
+  assert.equal(first.headers.get('X-Manjian-Page-Cache'), 'miss');
+  assert.equal(first.headers.get('X-Manjian-Source-Bytes'), '1024');
+
+  mock.page = request => mockPage(request, {
+    'X-Manjian-Page-Cache': 'hit', 'Content-Type': 'image/png', 'X-Manjian-Source-Bytes': '0',
+  });
+  const login = await request('login', 200, identity);
+  const hit = await get({ token: login.token, tag: '"strong"', query: { ...pageQuery, width: '1024' } });
+  assert.equal(hit.status, 200);
+  assert.equal(hit.headers.get('ETag'), '"strong"');
+  assert.equal(hit.headers.get('Content-Type'), 'image/png');
+  assert.equal(hit.headers.get('X-Manjian-Page-Cache'), 'hit');
+  assert.equal(hit.headers.get('X-Manjian-Source-Bytes'), '0');
+  assert.equal(calls[1].headers.get('X-Manjian-Scope'), scope);
+  await hit.body.cancel();
+  const other = await request('register', 201, { ...identity, username: 'reader_2', invite: second });
+  const distinct = await get({ token: other.token });
+  assert.equal(distinct.status, 200);
+  assert.notEqual(calls[2].headers.get('X-Manjian-Scope'), scope);
+  await distinct.body.cancel();
+  await request('logout', 200, {}, user.token);
+  assert.equal((await get()).status, 401);
+  assert.equal(calls.length, 3);
+});
+
+test('OPDS page rejects malformed entry identities and unpinned reads before contacting origin', async t => {
+  const { get, calls } = await pageFixture(t);
+  for (const tag of [null, '*', 'bad', 'W/"weak"', '"a","b"', '"a b"', '"' + 'a'.repeat(1023) + '"']) {
+    assert.equal((await get({ tag })).status, 400);
+  }
+  for (const override of [
+    { path: 'file.epub' }, { path: '/1.cbz' }, { path: 'a/../x.cbz' }, { path: 'a//x.cbz' },
+    { path: 'a\\book.cbz' }, { path: 'a\0x.cbz' }, { path: 'a'.repeat(2048) + '.cbz' },
+    { entry: '-1' }, { entry: '65535' }, { width: '799' }, { width: '0800' },
+    { size: '33554433' }, { size: '0' }, { crc: '4294967296' }, { crc: '0xff' },
+    { length: '1e9' }, { length: '4294967297' }, { length: '0' }, { token: 'private' },
+  ]) {
+    assert.equal((await get({ query: { ...pageQuery, ...override } })).status, 400);
+  }
+  const valid = new URLSearchParams(pageQuery).toString();
+  for (const rawQuery of [valid + '&entry=0', valid.replace('&entry=0', ''), 'path=bad%X.cbz&' + valid.slice(valid.indexOf('entry='))]) {
+    assert.equal((await get({ rawQuery })).status, 400);
+  }
+  assert.equal(calls.length, 0);
+});
+
+test('OPDS page passes a single bounded neighbor under the current page scope and revision', async t => {
+  const { get, calls, user } = await pageFixture(t);
+  const hint = 'X-Manjian-Next-Entry';
+  for (const [entry, next, width] of [
+    ['0', '65534,2097152,4294967295', '800'],
+    ['7', '0,1,0', '1024'],
+  ]) {
+    const query = { ...pageQuery, entry, width };
+    const result = await get({ query, extra: {
+      [hint]: next, 'X-Manjian-Scope': 'forged', 'X-Manjian-Page-Ahead': 'queued',
+      'X-Manjian-Source-Reused': '1', 'X-Manjian-Page-Cache': 'ahead',
+    } });
+    assert.equal(result.status, 200);
+    assert.deepEqual(new Uint8Array(await result.arrayBuffer()), pageBytes);
+    const origin = calls.at(-1);
+    assert.equal(origin.url, 'https://books.invalid/manjian-opds/page?' + new URLSearchParams(query));
+    assert.equal(origin.headers.get(hint), next);
+    assert.equal(origin.headers.get('If-Match'), sourceTag);
+    assert.equal(origin.headers.get('X-Manjian-Scope'), hash('opds-page/v1:' + user.accountId));
+    for (const key of ['X-Manjian-Page-Ahead', 'X-Manjian-Source-Reused', 'X-Manjian-Page-Cache']) {
+      assert.equal(origin.headers.has(key), false);
+    }
+    assert.equal(result.headers.has(hint), false);
+    assert.equal(result.headers.has('X-Manjian-Page-Ahead'), false);
+    assert.equal(result.headers.has('X-Manjian-Source-Reused'), false);
+  }
+  assert.equal(calls.length, 2);
+  const file = await get({ path: 'file', query: { path: pageQuery.path }, extra: { [hint]: '1,2,3' } });
+  assert.equal(file.status, 302);
+  assert.equal(calls[2].headers.has(hint), false);
+});
+
+test('OPDS page rejects self, repeated and malformed next entries without hitting the origin', async t => {
+  const { get, calls } = await pageFixture(t);
+  const hint = 'X-Manjian-Next-Entry';
+  for (const next of [
+    '0,1,1', '1,2', '1,2,3,4', '1,2,3,4,5,6', '1,,3', '1, 2,3', '1,2,\t3',
+    '-1,1,1', '01,1,1', '65535,1,1', '1,0,1', '1,2097153,1', '1,001,1',
+    '1,1,-1', '1,1,4294967296', '1,1,00', '1,1,0xff', '1,1e4,2', '1,2,3&width=800',
+  ]) {
+    assert.equal((await get({ extra: { [hint]: next } })).status, 400, JSON.stringify(next));
+  }
+  for (const [first, second] of [['1,2,3', '1,2,3'], ['1,2', '3']]) {
+    const duplicate = { [hint]: first, [hint.toLowerCase()]: second };
+    assert.equal((await get({ extra: duplicate })).status, 400);
+  }
+  assert.equal(calls.length, 0);
+});
+
+// Miniflare dispatchFetch can omit empty header fields on the loopback hop.
+// Also exercise the exact input seen by the handler when a field is present.
+test('OPDS page rejects an explicitly empty or combined next-entry header', async t => {
+  const url = new URL('https://local.invalid/v1/opds/page?' + new URLSearchParams(pageQuery));
+  t.mock.method(globalThis, 'fetch', () => assert.fail('unexpected origin request'));
+  for (const values of [[''], ['1,2', '3'], ['1,2,3', '4,5,6']]) {
+    const headers = new Headers({ 'If-Match': sourceTag });
+    for (const value of values) headers.append('X-Manjian-Next-Entry', value);
+    const request = new Request(url, { headers });
+    assert.equal((await servePage(request, url, 'reader', 'https://books.invalid', 'test-only')).status, 400);
+  }
+});
+
+test('OPDS page passes only recognized pre-generation and source diagnostics', async t => {
+  const { get, mock, calls } = await pageFixture(t);
+  for (const [cache, ahead, reused, valid] of [
+    ['ahead', 'queued', '1', true], ['joined', 'skipped', '0', true], ['hit', 'none', '1', true],
+    ['miss', 'queued, skipped', '2', false], ['miss', 'private', '0, 1', false],
+  ]) {
+    mock.page = request => mockPage(request, {
+      'X-Manjian-Page-Cache': cache, 'X-Manjian-Page-Ahead': ahead,
+      'X-Manjian-Source-Reused': reused, 'X-Manjian-Next-Entry': 'private',
+    });
+    const result = await get();
+    assert.equal(result.status, 200);
+    assert.equal(calls.at(-1).headers.has('X-Manjian-Next-Entry'), false);
+    assert.equal(result.headers.has('X-Manjian-Next-Entry'), false);
+    assert.equal(result.headers.get('X-Manjian-Page-Cache'), cache);
+    assert.equal(result.headers.get('X-Manjian-Page-Ahead'), valid ? ahead : null);
+    assert.equal(result.headers.get('X-Manjian-Source-Reused'), valid ? reused : null);
+    assert.equal(result.headers.get('X-Manjian-Source-Bytes'), '1024');
+    assert.equal(result.headers.get('Cache-Control'), 'private, no-store');
+    await result.body.cancel();
+  }
+});
+
+test('OPDS volume byte accounting is optional, origin-only and bounded to safe integers', async t => {
+  const { get, mock, calls } = await pageFixture(t);
+  const field = 'X-Manjian-Volume-Bytes';
+  for (const value of [null, '0', '9007199254740991', '9007199254740992', '-1', '01', '1e5', '1, 2']) {
+    mock.page = request => mockPage(request, value === null ? {} : { [field]: value });
+    const result = await get({ extra: { [field]: '999' } });
+    assert.equal(result.status, 200);
+    assert.equal(calls.at(-1).headers.has(field), false);
+    assert.equal(result.headers.get(field), ['0', '9007199254740991'].includes(value) ? value : null);
+    assert.equal(result.headers.get('X-Manjian-Source-Bytes'), '1024');
+    await result.body.cancel();
+  }
+  const file = await get({ path: 'file', query: { path: pageQuery.path }, extra: { [field]: '999' } });
+  assert.equal(file.headers.has(field), false);
+  assert.equal(calls.at(-1).headers.has(field), false);
+});
+
+test('OPDS page rejects redirects, partial images, mislabeled responses and revision changes', async t => {
+  const { get, calls, mock } = await pageFixture(t);
+  for (const code of [302, 307, 400, 401, 403, 404, 412, 413, 415, 416, 422, 429, 500, 503, 504]) {
+    mock.page = () => new Response('private details', { status: code, headers: { Location: redirect } });
+    const response = await get();
+    assert.equal(response.status, [302, 307, 500].includes(code) ? 502 : code);
+    assert.equal(await response.text(), '');
+    assert.equal(response.headers.get('Location'), null);
+    assert.equal(response.headers.get('Cache-Control'), 'private, no-store');
+  }
+  assert.equal(calls.length, 15);
+  for (const headers of [
+    { 'Content-Type': 'image/svg+xml' }, { 'Content-Range': 'bytes 0-3/20' },
+    { 'X-Manjian-Page-Cache': 'secret' }, { ETag: 'W/"weak"' },
+  ]) {
+    mock.page = request => mockPage(request, headers);
+    assert.equal((await get()).status, 502);
+  }
+  mock.page = request => mockPage(request, { ETag: '"another-file"' });
+  assert.equal((await get()).status, 412);
+  mock.page = request => mockPage(request, { 'X-Manjian-Source-Bytes': 'not-a-count' });
+  const response = await get();
+  assert.equal(response.headers.get('X-Manjian-Source-Bytes'), null);
+  await response.body.cancel();
+});
+
+test('OPDS page rate limits do not exhaust file requests', async t => {
+  const { get, calls } = await pageFixture(t, { syncLimit: 1 });
+  const first = await get();
+  assert.equal(first.status, 200);
+  await first.body.cancel();
+  assert.equal((await get()).status, 429);
+  assert.equal((await get({ path: 'file', query: { path: 'book.cbz' } })).status, 302);
+  assert.equal(calls.length, 2);
+});
+
+// workerd computes Content-Length for fixed bodies. Use a stream to exercise
+// invalid origin declarations, and prove we cancel without buffering the image.
+test('OPDS page cancels unbounded, encoded and oversized streams and bypasses shared caching', async t => {
+  const url = new URL('https://local.invalid/v1/opds/page?' + new URLSearchParams(pageQuery));
+  const request = new Request(url, { headers: { 'If-Match': sourceTag } });
+  let headers, cancelled = 0;
+  t.mock.method(globalThis, 'fetch', async (target, init) => {
+    assert.equal(init.cache, 'no-store');
+    assert.equal(init.redirect, 'manual');
+    assert.equal(init.signal, request.signal);
+    return new Response(new ReadableStream({ cancel() { cancelled++; } }), {
+      headers: { ...headers, 'Content-Type': 'image/jpeg', ETag: sourceTag, 'X-Manjian-Page-Cache': 'miss' },
+    });
+  });
+  const invalid = [{}, { 'Content-Length': '0' }, { 'Content-Length': '16777217' },
+    { 'Content-Length': '1e4' }, { 'Content-Length': '10', 'Content-Encoding': 'gzip' }];
+  for (headers of invalid) {
+    const response = await servePage(request, url, 'reader', 'https://books.invalid', 'test-only');
+    assert.equal(response.status, 502);
+  }
+  assert.equal(cancelled, invalid.length);
 });

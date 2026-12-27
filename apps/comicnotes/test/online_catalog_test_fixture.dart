@@ -81,6 +81,7 @@ class CatalogTestFixture {
 
   OnlineCatalogService newService({
     DownloadQueue? downloadQueue,
+    FutureOr<String?> Function()? readManjianBearerToken,
     DateTime Function()? now,
   }) => OnlineCatalogService(
     catalog: catalog,
@@ -88,6 +89,7 @@ class CatalogTestFixture {
     registry: registry,
     opener: opener,
     downloadQueue: downloadQueue ?? queue,
+    readManjianBearerToken: readManjianBearerToken,
     now: now,
     readSecret: (key) async {
       secretReads.add(key);

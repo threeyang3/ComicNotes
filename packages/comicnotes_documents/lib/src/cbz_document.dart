@@ -972,6 +972,10 @@ class ZipResourceArchive {
       ..sort((a, b) => a.localHeaderOffset.compareTo(b.localHeaderOffset));
     final fileEnd = await source.length();
     final block = source.blockSize;
+    final maxRunBytes = math.min(
+      source.defaultMaxBlocksPerBatch * block,
+      1024 * 1024,
+    );
     var remaining = math.min(8 * 1024 * 1024, source.maxCachedBytes ~/ 2);
     int start = 0, end = 0, count = 0;
 
@@ -1006,8 +1010,7 @@ class ZipResourceArchive {
       }
       if (count > 0 &&
           (offset - end > 4096 ||
-              cacheBytes(start, estimatedEnd) >
-                  math.min(4 * block, 1024 * 1024))) {
+              cacheBytes(start, estimatedEnd) > maxRunBytes)) {
         await warmRun();
         count = 0;
       }

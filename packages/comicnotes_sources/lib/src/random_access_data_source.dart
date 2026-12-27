@@ -19,6 +19,18 @@ abstract interface class RandomAccessDataSource {
   Future<void> close();
 }
 
+/// Recent useful network throughput of this open file, in bytes per second.
+/// Unknown or stale measurements return null. Reading this never starts I/O.
+abstract interface class RemoteReadThroughput {
+  int? get recentBytesPerSecond;
+}
+
+/// Optional upper bound in bytes for default archive cache blocks. A smaller
+/// alignment can avoid downloading unused parts of neighboring entries.
+abstract interface class RangeCacheBlockHint {
+  int get preferredBlockSize;
+}
+
 /// Optional capability for transports that can abort or observe cancellation
 /// while a read is in flight. Keeping this separate preserves compatibility
 /// with simple/local data sources while remote adapters can opt in.

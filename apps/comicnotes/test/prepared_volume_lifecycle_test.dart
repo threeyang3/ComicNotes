@@ -26,6 +26,240 @@ void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
 
   test(
+    'prepared spread transfers screen bytes once and keeps original reads independent',
+    () async {
+      final raw = _Document();
+      final screens = _Screens();
+      final lease = LeasedDocument(
+        raw,
+        () {},
+        replicaKind: DocumentReplicaKind.remote,
+        screenSource: screens,
+      );
+      addTearDown(lease.close);
+      final pages = await prepareVolumeFirstScreen(
+        lease,
+        page: 0,
+        preferences: _spread,
+        viewport: const Size(1600, 1000),
+        devicePixelRatio: 1,
+        cancellation: CancellationController().token,
+        screenWidth: 800,
+      );
+      expect(screens.reads, [(0, 800), (1, 800)]);
+      expect(screens.hints, [(1, 2)]);
+      expect(raw.reads, isEmpty);
+      final prepared = PreparedVolumeDocument(
+        lease,
+        pages,
+        preparedScreenWidth: 800,
+      );
+      addTearDown(() async {
+        raw.releaseAll();
+        await prepared.close();
+      });
+      expect(prepared.screenSource, same(screens));
+      final original = prepared.readPage(0);
+      expect(raw.reads, [0]);
+      raw.release(0);
+      expect(await original, same(_Document.bytes));
+      final initial = prepared.takeInitialPages();
+      expect(initial.keys, [0, 1]);
+      expect(initial[0], same(screens.image));
+      expect(prepared.takeInitialPages(), isEmpty);
+      expect(await prepared.readForScreen(2, 1024), same(screens.image));
+      expect(screens.reads.last, (2, 1024));
+      prepared.stopPendingReads();
+      expect(prepared.screenSource, isNull);
+      expect(prepared.takeInitialPages, throwsStateError);
+    },
+  );
+
+  test(
+    'mixed prepared spread keeps a fallback original separate from the rendition',
+    () async {
+      final raw = _Document();
+      final screens = _Screens()..unsupportedEntry = 1;
+      final lease = LeasedDocument(
+        raw,
+        () {},
+        replicaKind: DocumentReplicaKind.remote,
+        screenSource: screens,
+      );
+      addTearDown(lease.close);
+      final warming = prepareVolumeFirstScreen(
+        lease,
+        page: 0,
+        preferences: _spread,
+        viewport: const Size(1600, 1000),
+        devicePixelRatio: 1,
+        cancellation: CancellationController().token,
+        screenWidth: 800,
+      );
+      await Future<void>.delayed(Duration.zero);
+      raw.releaseAll();
+      final prepared = PreparedVolumeDocument(
+        lease,
+        await warming,
+        preparedScreenWidth: 800,
+      );
+      addTearDown(prepared.close);
+      expect(raw.reads, [1]);
+      expect(await prepared.readPage(1), same(_Document.bytes));
+      expect(raw.reads, [1]);
+      final initial = prepared.takeInitialPages();
+      expect(initial.keys, [0]);
+      expect(initial[0], same(screens.image));
+      expect(ComicScreenRead.usedOriginalFallback(initial[0]!), isFalse);
+    },
+  );
+
+  test(
+    'fast opening prepares original bytes without a hint or extra read',
+    () async {
+      final raw = _Document();
+      final screens = _Screens()
+        ..screenTransferBytesPerSecond = 5 * 1024 * 1024;
+      final lease = LeasedDocument(
+        raw,
+        () {},
+        replicaKind: DocumentReplicaKind.remote,
+        readThroughput: _Meter()..recentBytesPerSecond = 256 * 1024,
+        screenSource: screens,
+      );
+      addTearDown(lease.close);
+      final width = archiveOpeningWidth(lease, 800);
+      expect(width, 0);
+      final warming = prepareVolumeFirstScreen(
+        lease,
+        page: 0,
+        preferences: _spread,
+        viewport: const Size(1600, 1000),
+        devicePixelRatio: 1,
+        cancellation: CancellationController().token,
+        screenWidth: width,
+      );
+      raw.releaseAll();
+      final prepared = PreparedVolumeDocument(
+        lease,
+        await warming,
+        preparedScreenWidth: width,
+      );
+      addTearDown(prepared.close);
+      expect(prepared.preparedScreenWidth, 0);
+      final first = prepared.takeInitialPages();
+      expect(first.keys, [0, 1]);
+      expect(first[0], same(_Document.bytes));
+      expect(prepared.takeInitialPages(), isEmpty);
+      expect(raw.reads, [0, 1]);
+      expect(screens.reads, isEmpty);
+      expect(screens.hints, isEmpty);
+    },
+  );
+
+  test(
+    'spread hints stop at the end and respect the actual visible pages',
+    () async {
+      final raw = _Document();
+      final screens = _Screens();
+      final lease = LeasedDocument(
+        raw,
+        () {},
+        replicaKind: DocumentReplicaKind.remote,
+        screenSource: screens,
+      );
+      addTearDown(lease.close);
+      for (final (page, standalone, hints) in [
+        (0, const <int>[1], [(0, 1)]),
+        (2, const <int>[], const <(int, int)>[]),
+      ]) {
+        screens.hints.clear();
+        await prepareVolumeFirstScreen(
+          lease,
+          page: page,
+          preferences: const ReaderPreferences(
+            doublePage: true,
+            coverAlone: false,
+            direction: 'rightToLeft',
+          ),
+          standalonePages: standalone,
+          viewport: const Size(1600, 1000),
+          devicePixelRatio: 1,
+          cancellation: CancellationController().token,
+          screenWidth: 1024,
+        );
+        expect(screens.hints, hints);
+      }
+      expect(raw.reads, isEmpty);
+      expect(screens.reads, [(0, 1024), (2, 1024), (3, 1024)]);
+    },
+  );
+
+  test(
+    'unsupported rendition falls back to original, cancelled read does not',
+    () async {
+      final raw = _Document();
+      final screens = _Screens()..supported = false;
+      final lease = LeasedDocument(
+        raw,
+        () {},
+        replicaKind: DocumentReplicaKind.remote,
+        screenSource: screens,
+      );
+      addTearDown(lease.close);
+      final cancelled = CancellationController()..cancel();
+      await expectLater(
+        lease.readForScreen(1, 800, cancellation: cancelled.token),
+        _cancelledRead,
+      );
+      expect(screens.reads, isEmpty);
+      expect(raw.reads, isEmpty);
+      final page = lease.readForScreen(1, 800);
+      await Future<void>.delayed(Duration.zero);
+      expect(screens.reads, [(1, 800)]);
+      expect(raw.reads, [1]);
+      raw.release(1);
+      expect(await page, same(_Document.bytes));
+    },
+  );
+
+  test(
+    'warm and prepared wrappers expose live throughput until shutdown',
+    () async {
+      final raw = _Document();
+      final meter = _Meter();
+      final lease = LeasedDocument(
+        raw,
+        () {},
+        replicaKind: DocumentReplicaKind.remote,
+        readThroughput: meter,
+      );
+      final warm = PreparedVolumeDocument.warming(
+        LeasedDocument(lease, () {}),
+        page: 0,
+        preferences: const ReaderPreferences(doublePage: false),
+      );
+      final prepared = PreparedVolumeDocument(warm, {});
+      try {
+        expect(prepared.recentBytesPerSecond, isNull);
+        meter.recentBytesPerSecond = 112 * 1024;
+        expect(prepared.recentBytesPerSecond, 112 * 1024);
+        raw.releaseAll();
+        await prepared.readPage(0);
+        meter.recentBytesPerSecond = 512 * 1024;
+        expect(prepared.recentBytesPerSecond, 512 * 1024);
+        expect(raw.reads, [0]);
+        prepared.stopPendingReads();
+        expect(prepared.recentBytesPerSecond, isNull);
+      } finally {
+        raw.releaseAll();
+        await prepared.close();
+      }
+      expect(raw.closes, 1);
+    },
+  );
+
+  test(
     'a warm spread transfers finished bytes once and keeps pending reads',
     () async {
       final raw = _Document();
@@ -436,6 +670,11 @@ void main() {
   );
 }
 
+final class _Meter implements RemoteReadThroughput {
+  @override
+  int? recentBytesPerSecond;
+}
+
 class _Document extends ComicDocument {
   final reads = <int>[];
   final pending = <int, Completer<Uint8List>>{};
@@ -573,5 +812,37 @@ final class _ZipBudgetSource implements RandomAccessDataSource {
   @override
   Future<void> close() async {
     closes++;
+  }
+}
+
+final class _Screens implements ArchiveScreenHintSource, ArchiveScreenTransfer {
+  final image = Uint8List.fromList(_Document.bytes);
+  final reads = <(int, int)>[];
+  final hints = <(int, int)>[];
+  @override
+  int? screenTransferBytesPerSecond;
+  bool supported = true;
+  int? unsupportedEntry;
+
+  @override
+  Future<Uint8List?> readScreenEntryWithHint(
+    SourcePageLocator locator,
+    int width,
+    SourcePageLocator adjacent, {
+    CancellationToken? cancellation,
+  }) {
+    hints.add((locator.archiveOrder, adjacent.archiveOrder));
+    return readScreenEntry(locator, width, cancellation: cancellation);
+  }
+
+  @override
+  Future<Uint8List?> readScreenEntry(
+    SourcePageLocator locator,
+    int width, {
+    CancellationToken? cancellation,
+  }) async {
+    cancellation?.throwIfCancelled();
+    reads.add((locator.archiveOrder, width));
+    return supported && unsupportedEntry != locator.archiveOrder ? image : null;
   }
 }

@@ -1,6 +1,7 @@
 library;
 
 export 'src/comic_reader_screen.dart';
+export 'src/archive_image_quality.dart' show archiveOpeningWidth;
 export 'src/annotation_canvas.dart';
 export 'src/reader_core.dart';
 export 'src/reader_image.dart';

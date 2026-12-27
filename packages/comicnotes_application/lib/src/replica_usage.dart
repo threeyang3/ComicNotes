@@ -38,13 +38,22 @@ class LeasedDocument
         DeferredComicInfoDocument,
         ComicReadShutdown,
         CancellableComicPageReads,
+        ArchiveScreenDocument,
+        RemoteReadThroughput,
         EpubResourceDocument {
   LeasedDocument(
     this.inner,
     this.release, {
     DocumentReplicaKind? replicaKind,
     SourceLocator? replicaLocator,
-  }) : replicaKind =
+    RemoteReadThroughput? readThroughput,
+    ArchiveScreenSource? screenSource,
+  }) : _screens =
+           screenSource ??
+           (inner is LeasedDocument ? inner.archiveScreenSource : null),
+       _readThroughput =
+           readThroughput ?? (inner is LeasedDocument ? inner : null),
+       replicaKind =
            replicaKind ?? (inner is LeasedDocument ? inner.replicaKind : null),
        replicaLocator =
            replicaLocator ??
@@ -55,7 +64,19 @@ class LeasedDocument
   /// The replica that actually opened, including after a fallback.
   final DocumentReplicaKind? replicaKind;
   final SourceLocator? replicaLocator;
+  final ArchiveScreenSource? _screens;
+  @override
+  ArchiveScreenSource? get archiveScreenSource =>
+      replicaKind == DocumentReplicaKind.remote && _closing == null
+      ? _screens
+      : null;
+  final RemoteReadThroughput? _readThroughput;
   Future<void>? _closing;
+  @override
+  int? get recentBytesPerSecond =>
+      replicaKind == DocumentReplicaKind.remote && _closing == null
+      ? _readThroughput?.recentBytesPerSecond
+      : null;
   @override
   EpubPublication? get epubPublication => inner.epubPublication;
   @override

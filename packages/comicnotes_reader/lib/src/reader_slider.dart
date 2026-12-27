@@ -18,6 +18,7 @@ class ReaderPageScrubber extends StatefulWidget {
       (compact ? _phoneBarHeight : _barHeight) + _barPadding.vertical;
 
   const ReaderPageScrubber({
+    super.key,
     this.compact = false,
     required this.glass,
     required this.previews,

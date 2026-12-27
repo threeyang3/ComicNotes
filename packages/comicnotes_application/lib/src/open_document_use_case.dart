@@ -490,6 +490,19 @@ final class OpenDocumentUseCase {
             release,
             replicaKind: replica.kind,
             replicaLocator: replica.locator,
+            screenSource: switch (raw) {
+              final ArchiveScreenDocument source
+                  when replica.kind == DocumentReplicaKind.remote &&
+                      document.format == DocumentFormat.cbz =>
+                source.archiveScreenSource,
+              _ => null,
+            },
+            readThroughput: switch (raw) {
+              final RemoteReadThroughput meter
+                  when replica.kind == DocumentReplicaKind.remote =>
+                meter,
+              _ => null,
+            },
           ),
           before,
         );
@@ -522,11 +535,19 @@ final class OpenDocumentUseCase {
     var input = raw;
     try {
       if (replica.kind == DocumentReplicaKind.remote) {
+        var blockSize = remoteCacheBlockSize;
+        if (blockSize == defaultRemoteCacheBlockSize &&
+            (document.format == DocumentFormat.cbz ||
+                document.format == DocumentFormat.epub) &&
+            raw is RangeCacheBlockHint) {
+          final hint = (raw as RangeCacheBlockHint).preferredBlockSize;
+          if (hint > 0 && hint < blockSize) blockSize = hint;
+        }
         input = cacheRemoteDocumentSource(
           raw,
           sourceId: storage.id,
           locator: replica.locator,
-          blockSize: remoteCacheBlockSize,
+          blockSize: blockSize,
           maxCachedBytes: remoteCacheMaxBytes,
           cancellation: cancellation,
           persistentCache: persistentCache,

@@ -866,6 +866,137 @@ void main() {
     },
   );
 
+  testWidgets(
+    'archive turns adopt one slow read and cancel both stale reads on a jump',
+    (tester) async {
+      final starts = <int>[];
+      final tokens = <int, CancellationToken>{};
+      final blocked = Completer<Uint8List>();
+      addTearDown(() => blocked.complete(Uint8List(1)));
+      final cache = ReaderPageCache(
+        pageCount: 60,
+        ahead: 4,
+        behind: 1,
+        overlapAdjacentPage: true,
+        overlapDelay: const Duration(milliseconds: 1500),
+        readPage: (_) => throw StateError('expected cancellable reads'),
+        readPageCancellable: (page, token) {
+          starts.add(page);
+          tokens[page] = token;
+          return page == 40 || page == 10
+              ? Future.value(Uint8List.fromList([page]))
+              : token.wait(blocked.future);
+        },
+      );
+      addTearDown(cache.dispose);
+      cache.focus([40]);
+      await tester.pump();
+      final preview = cache.request(5, priority: ReaderPagePriority.preview);
+      addTearDown(preview.dispose);
+      expect(starts, [40, 41, 5]);
+      cache.focus([41]);
+      await tester.pump(const Duration(milliseconds: 1499));
+      expect(starts, [40, 41, 5]);
+      await tester.pump(const Duration(milliseconds: 1));
+      expect(starts, [40, 41, 5, 42]);
+
+      // One preview and two archive reads occupy the three source slots.
+      // A reverse jump must not wait for either obsolete archive transfer.
+      cache.focus([10], backwards: true);
+      await tester.pump();
+      expect(tokens[41]!.isCancelled, isTrue);
+      expect(tokens[42]!.isCancelled, isTrue);
+      expect(tokens[5]!.isCancelled, isFalse);
+      expect(starts, [40, 41, 5, 42, 10, 9]);
+      cache.focus([9], backwards: true);
+      await tester.pump(const Duration(milliseconds: 1500));
+      expect(starts, [40, 41, 5, 42, 10, 9, 8]);
+      expect(cache.cachedPage(41), isNull);
+      expect(cache.cachedPage(42), isNull);
+    },
+  );
+
+  group('delayed archive overlap', () {
+    const window = Duration(milliseconds: 1500);
+    final starts = <int>[];
+    late Completer<Uint8List> visible;
+    late ReaderPageCache cache;
+
+    Future<void> catchUp(WidgetTester tester, {bool failNext = false}) async {
+      starts.clear();
+      visible = Completer<Uint8List>();
+      cache = ReaderPageCache(
+        pageCount: 30,
+        ahead: 2,
+        behind: 0,
+        overlapAdjacentPage: true,
+        overlapDelay: window,
+        readPage: (page) async {
+          starts.add(page);
+          if (page == 1) return visible.future;
+          if (failNext && page == 2) throw StateError('slow neighbor');
+          return Uint8List.fromList([page]);
+        },
+      );
+      addTearDown(cache.dispose);
+      cache.focus([0]);
+      await tester.pump();
+      cache.focus([1]);
+      await tester.pump(const Duration(milliseconds: 300));
+      expect(starts, [0, 1]);
+    }
+
+    testWidgets('fast completion releases the queue without waiting', (
+      tester,
+    ) async {
+      await catchUp(tester);
+      // Only speculation is delayed. A new viewport still gets a slot.
+      expect(await cache.get(20), [20]);
+      visible.complete(Uint8List.fromList([1]));
+      await tester.pump();
+      expect(starts, [0, 1, 20, 2, 3]);
+      await tester.pump(window);
+      expect(starts, [0, 1, 20, 2, 3]);
+    });
+
+    testWidgets('pause resets the window and a failed neighbor stays idle', (
+      tester,
+    ) async {
+      await catchUp(tester, failNext: true);
+      cache.setReadAheadPaused(true);
+      await tester.pump(window);
+      cache.setReadAheadPaused(false);
+      await tester.pump(const Duration(milliseconds: 1499));
+      expect(starts, [0, 1]);
+      await tester.pump(const Duration(milliseconds: 1));
+      expect(starts, [0, 1, 2]);
+      visible.complete(Uint8List.fromList([1]));
+      await tester.pump();
+      expect(starts, [0, 1, 2, 3]);
+    });
+
+    for (final event in ['error', 'jump', 'trim', 'dispose']) {
+      testWidgets('$event clears delayed speculation', (tester) async {
+        await catchUp(tester);
+        switch (event) {
+          case 'error':
+            visible.completeError(StateError('failed foreground'));
+          case 'jump':
+            cache.focus([18]);
+          case 'trim':
+            cache.trimMemory();
+          case 'dispose':
+            cache.dispose();
+        }
+        await tester.pump();
+        await tester.pump(window);
+        if (!visible.isCompleted) visible.complete(Uint8List(1));
+        await tester.pump();
+        expect(starts, event == 'jump' ? [0, 1, 18, 19, 20] : [0, 1]);
+      });
+    }
+  });
+
   test('turning pages retains an in-flight read still ahead', () async {
     final reads = <int>[];
     final slowPage = Completer<void>();

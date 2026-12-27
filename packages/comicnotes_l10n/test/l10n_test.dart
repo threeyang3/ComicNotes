@@ -52,6 +52,15 @@ void main() {
     expect(tr('__untranslated_fallback__'), '__untranslated_fallback__');
   });
 
+  test('online reader quality controls have Japanese labels', () {
+    AppLocale.current = AppLanguage.ja;
+    expect(tr('在线画质（仅本卷）'), 'オンライン画質（この巻のみ）');
+    expect(tr('自动'), '自動');
+    expect(tr('节省流量'), 'データ通信量を節約');
+    expect(tr('高清'), '高画質');
+    expect(tr('原图'), '元画像');
+  });
+
   test('AppLocale notifies listeners only when language changes', () {
     var notifications = 0;
     void listener() => notifications++;
