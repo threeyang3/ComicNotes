@@ -8,15 +8,15 @@
 
 ## 获取正式版
 
-从 [GitHub Releases 1.0.4](https://github.com/threeyang3/ComicNotes/releases/tag/v1.0.4) 下载对应设备的安装包。五个平台的版本号均为 `1.0.4+63`。安装前请核对文件名，并与同一发行页的 `SHA256SUMS.txt` 比对校验值。
+从 [GitHub Releases 1.0.5](https://github.com/threeyang3/ComicNotes/releases/tag/v1.0.5) 下载对应设备的安装包。五个平台的版本号均为 `1.0.5+64`。安装前请核对文件名和 [SHA-256 校验值](https://github.com/threeyang3/ComicNotes/releases/download/v1.0.5/SHA256SUMS.txt)。签名和构建信息见[发行清单](https://github.com/threeyang3/ComicNotes/releases/download/v1.0.5/release-manifest.json)。
 
 | 设备 | 系统要求 | 安装包 |
 | --- | --- | --- |
-| Mac | macOS 12 及以上，Apple Silicon 或 Intel | `Manjian-1.0.4+63-macOS-universal.dmg` · [首次打开](#在-mac-安装并首次打开) |
-| Windows 电脑 | Windows 10 / 11 x64 | `Manjian-1.0.4+63-windows-x64-setup.exe` · [安装指南](windows-desktop-preview.md) |
-| Android 手机与平板 | Android 8.0 及以上，ARM64 | `Manjian-1.0.4+63-android-arm64.apk` · [安装指南](android-tablet-testing.md) |
-| iPhone | iOS 15 及以上，arm64 | 与 iPad 共用未签名 IPA · [签名安装](#在-iphone-与-ipad-安装) |
-| iPad | iPadOS 15 及以上，arm64 | 与 iPhone 共用未签名 IPA · [签名安装](#在-iphone-与-ipad-安装) |
+| Mac | macOS 12 及以上，Apple Silicon 或 Intel | [`Manjian-1.0.5+64-macOS-universal.dmg`](https://github.com/threeyang3/ComicNotes/releases/download/v1.0.5/Manjian-1.0.5%2B64-macOS-universal.dmg) · [首次打开](#在-mac-安装并首次打开) |
+| Windows 电脑 | Windows 10 / 11 x64 | [`Manjian-1.0.5+64-windows-x64-setup.exe`](https://github.com/threeyang3/ComicNotes/releases/download/v1.0.5/Manjian-1.0.5%2B64-windows-x64-setup.exe) · [安装指南](windows-desktop-preview.md) |
+| Android 手机与平板 | Android 8.0 及以上，ARM64 | [`Manjian-1.0.5+64-android-arm64.apk`](https://github.com/threeyang3/ComicNotes/releases/download/v1.0.5/Manjian-1.0.5%2B64-android-arm64.apk) · [安装指南](android-tablet-testing.md) |
+| iPhone | iOS 15 及以上，arm64 | [下载未签名 IPA](https://github.com/threeyang3/ComicNotes/releases/download/v1.0.5/Manjian-1.0.5%2B64-iOS-iPadOS-arm64-unsigned.ipa)（与 iPad 共用） · [签名安装](#在-iphone-与-ipad-安装) |
+| iPad | iPadOS 15 及以上，arm64 | [下载未签名 IPA](https://github.com/threeyang3/ComicNotes/releases/download/v1.0.5/Manjian-1.0.5%2B64-iOS-iPadOS-arm64-unsigned.ipa)（与 iPhone 共用） · [签名安装](#在-iphone-与-ipad-安装) |
 
 **升级前请先备份资料，参与同步的设备都升级后再合并。** 旧版无法合并含永久删除记录的 V5 账号笔记清单。[覆盖更新步骤](#覆盖安装新版会不会覆盖我的数据) · [平台功能对照](features.md#平台功能对照)
 
@@ -36,7 +36,7 @@
 
 ## 在 iPhone 与 iPad 安装
 
-从 [1.0.4 发行页](https://github.com/threeyang3/ComicNotes/releases/tag/v1.0.4) 下载 `Manjian-1.0.4+63-iOS-iPadOS-arm64-unsigned.ipa`，核对 `SHA256SUMS.txt`。通用 IPA 需要个人 Apple 开发签名和匹配设备的描述文件，签名后再安装。按设备提示开启开发者模式并信任开发者证书。[签名安装步骤](../release/IPADOS.md#安装)
+从 [1.0.5 发行页](https://github.com/threeyang3/ComicNotes/releases/tag/v1.0.5) 下载 `Manjian-1.0.5+64-iOS-iPadOS-arm64-unsigned.ipa`，核对 `SHA256SUMS.txt`。通用 IPA 需要个人 Apple 开发签名和匹配设备的描述文件，签名后再安装。按设备提示开启开发者模式并信任开发者证书。[签名安装步骤](../release/IPADOS.md#安装)
 
 两种设备都可以从「文件」选漫画。文件提供器允许授权时，可选择「直接读取原文件」保留原位置。要稳定离线阅读，先下载原件或选「复制到漫笺」。iPad 还可通过局域网从电脑接收漫画。[iPhone 与 iPad 操作指南](ipad-private-testing.md)
 
@@ -58,7 +58,9 @@
 
 还可以导入 PDF、图片 EPUB、无 DRM 的可重排文字 EPUB 2 / 3 和经典图片 MOBI。文字书使用独立阅读器，见[文字阅读指南](epub-reading.md)与[格式说明](library-and-reading.md)。
 
-想先读网站上的作品，可从导入菜单选择「漫画网站…」，打开拷贝漫画或包子漫画，搜索作品并选章。阅读时会按需加载图片，翻过末页可以接读下一章。自有 OPDS 目录请用[在线书库](online-catalogs.md)。
+想先读网站上的作品，可从导入菜单选择「漫画网站…」，打开拷贝漫画或包子漫画，搜索作品并选章。阅读时会按需加载图片，翻过末页可以接读下一章。
+
+也可从「导入漫画 → 在线书库（OPDS）…」连接自己的目录。登录漫笺账号后，点书库工具栏的云朵图标进入「漫笺云端漫画库」。打开支持按页取图的 CBZ，点「阅读 → 在线画质（仅本卷）」选择「节省流量」或「原图」。[在线书库指南](online-catalogs.md#内置书库的在线画质)
 
 ### 2. 调整一次阅读习惯
 
@@ -118,13 +120,13 @@ Apple 设备签名身份变化后，系统可能重新询问钥匙串访问权�
 
 ## 提交一次有用的反馈
 
-在「设置 → 通用 → 关于」的「当前版本」旁点「复制信息」，即可复制应用版本与系统信息（例如 `漫笺 1.0.4 (63)`）。反馈时附上该信息、文件格式和来源、预期结果、实际现象及最短复现步骤。截图请遮挡账号、个人路径和登录凭据。若遇到启动恢复异常，可先在启动界面点击「重新尝试」或「取消待执行恢复并保留原资料」。
+在「设置 → 通用 → 关于」的「当前版本」旁点「复制信息」，即可复制应用版本与系统信息（例如 `漫笺 1.0.5 (64)`）。反馈时附上该信息、文件格式和来源、预期结果、实际现象及最短复现步骤。截图请遮挡账号、个人路径和登录凭据。若遇到启动恢复异常，可先在启动界面点击「重新尝试」或「取消待执行恢复并保留原资料」。
 
 ---
 
 ### 文档依据
 
-安装与操作说明对应[漫笺 1.0.4 正式版](https://github.com/threeyang3/ComicNotes/releases/tag/v1.0.4)（`1.0.4+63`）。使用旧版时请参考对应版本的发行说明。
+安装与操作说明对应[漫笺 1.0.5 正式版](https://github.com/threeyang3/ComicNotes/releases/tag/v1.0.5)（`1.0.5+64`）。使用旧版时请参考对应版本的发行说明。
 
 - [应用初始化与资料路径](../../apps/comicnotes/lib/app/app_dependencies.dart)、[应用身份](../../apps/comicnotes/macos/Runner/Configs/AppInfo.xcconfig)
 - [资料库备份实现](../../apps/comicnotes/lib/features/backup/library_backup.dart)、[平台格式边界](../../apps/comicnotes/lib/features/documents/document_capabilities.dart)

@@ -4,7 +4,7 @@
 
 [在线说明网站](https://manjian.threeyang.top/) · [备用站](https://threeyang.top/ComicNotes/) · [项目首页](../README.md) · [功能地图](guide/features.md) · [当前开发状态](project-status.md) · [静态网站源码](../website/README.md)
 
-> [漫笺 1.0.4 正式版](https://github.com/threeyang3/ComicNotes/releases/tag/v1.0.4)（`1.0.4+63`）适用于 Mac、Windows、iPhone、iPad 和 Android。iPhone 与 iPad 共用一份未签名 IPA，需自行签名。安装前请核对[平台功能对照](guide/features.md#平台功能对照)和[系统要求与签名说明](guide/getting-started.md#获取正式版)。实测范围见[当前开发状态](project-status.md)。
+> [漫笺 1.0.5 正式版](https://github.com/threeyang3/ComicNotes/releases/tag/v1.0.5)（`1.0.5+64`）适用于 Mac、Windows、iPhone、iPad 和 Android。iPhone 与 iPad 共用一份未签名 IPA，需自行签名。安装前请核对[平台功能对照](guide/features.md#平台功能对照)和[系统要求与签名说明](guide/getting-started.md#获取正式版)。实测范围见[当前开发状态](project-status.md)。
 
 ## 使用指南
 
@@ -26,7 +26,7 @@
 | 收藏画面、整理笔记，导出到自己的资料库 | [画面笔记与导出](guide/notes-and-export.md) |
 | 在 Mac 或 Windows 上用 Codex 查询系列、编辑笔记或批量整理资料 | [MCP 与 Agent 接入](manjian-agent.md) |
 | 连接网盘、整册下载、选择漫笺账号或文件夹同步、备份资料库 | [数据与同步](guide/data-and-sync.md) |
-| 浏览 OPDS 目录、保留外部收藏、按需阅读或明确加入馆藏 | [在线书库（OPDS）](guide/online-catalogs.md) |
+| 浏览 OPDS 目录、调整内置 CBZ 在线画质、保留外部收藏或加入馆藏 | [在线书库（OPDS）](guide/online-catalogs.md) |
 | 查格式、升级、来源失联和平台限制 | [常见问题](guide/faq.md) |
 
 ## 进一步了解
@@ -51,6 +51,7 @@
 - [代码来源与发布核查](architecture/code-provenance.md)记录参考实现、独立改写、OpenList 授权范围和离线比对方法。
 - [在线书源接口](architecture/web-sources.md)介绍内置站点、用户脚本和旧版升级。
 - [第三方许可与来源](third-party-notices.md)：随包声明、应用内查看入口及需要独立核对的素材范围。
+- [内置书库实站验收](validation/opds-cbz-first-load-20261227.md)记录按页出图、连续翻页、自动画质和流量对照。
 - [OPDS 外部书库决策](adr/0010-opds-external-catalogs.md)：目录、外部记录与馆藏边界，访问预算、schema 38、同步和回退限制。
 - [原生整理验证记录](validation/native-editorial-20261111.md)：本轮章节、资料、OCR 与 CBZ 副本的测试证据和平台限制。
 - [历史开发记录](development-status.md)：保留各阶段提交、测试和未完成事项；“当前／未推送”只对应记录当时。

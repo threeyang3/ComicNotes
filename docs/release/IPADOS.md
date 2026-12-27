@@ -17,12 +17,14 @@ python3 tools/release/build_ipad_beta.py --channel release --device-family unive
 
 ## 安装
 
+在 [GitHub Releases 1.0.5](https://github.com/threeyang3/ComicNotes/releases/tag/v1.0.5) 下载 `Manjian-1.0.5+64-iOS-iPadOS-arm64-unsigned.ipa`。在自行签名前，先与同页 `SHA256SUMS.txt` 核对下载文件。
+
 未签名 IPA 需要用自己的 Apple 开发签名和适配目标设备的描述文件签名，再安装使用。自用设备可用 Xcode 的 Personal Team，按设备提示开启开发者模式并信任开发者证书。Personal Team 描述文件有效期为 7 天。 [苹果开发者账户说明](https://developer.apple.com/help/account/basics/about-your-developer-account)
 
 本地真机测试可以从同一个提交按 [iPad 本机签名步骤](../guide/ipad-private-testing.md#本机检查和运行) 安装。上传的 IPA 与本机签名使用的描述文件分开保管。
 
 ## 网盘入口
 
-在「设置 → 账号 → 管理网盘账号」添加来源。私有测试包启用百度和 115 的网页快捷授权，夸克使用应用内网页登录。OneDrive 需要可用的 Microsoft 应用客户端 ID。WebDAV 用服务器地址和账号连接，坚果云使用独立账号入口。远程漫画需获得文件访问权限，离线阅读前先下载对应卷册。
+内置[漫笺云端漫画库](../guide/online-catalogs.md#使用漫笺云端漫画库)使用漫笺账号。连接自己的网盘请在「设置 → 账号 → 管理网盘账号」添加来源。正式版不提供部分私有测试包中的百度和 115 网页快捷授权，夸克使用应用内网页登录。OneDrive 需要可用的 Microsoft 应用客户端 ID。WebDAV 用服务器地址和账号连接，坚果云使用独立账号入口。远程漫画需获得文件访问权限，离线阅读前先下载对应卷册。
 
 正式发布使用 `--channel release`，关闭 `MANJIAN_IPAD_PRIVATE_TEST` 和 `MANJIAN_CLOUD_AUTH_PREVIEW`，不提供私测包的百度和 115 网页快捷授权。私有测试如需沿用原有授权入口，使用 `--channel beta`（默认）。两种模式都使用常规资料库。 [网盘授权说明](../validation/cloud-auth-ipad.md)

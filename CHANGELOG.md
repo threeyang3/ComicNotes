@@ -4,7 +4,10 @@ All notable changes to **Manjian (漫笺 / ComicNotes)** will be documented in t
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
-## [1.0.5] - Unreleased
+## [1.0.5] - 2026-12-27
+
+- Released build 64 for macOS Universal, Windows x64 and Android arm64, with a shared unsigned arm64 IPA for iPhone and iPad.
+- Fixed a failure when saving verified offline downloads on Windows and Android. A failed item can be retried from the download queue. Existing files are protected from replacement.
 
 - Build 64 improves online reading in the built-in OPDS library. Baidu file links now support range requests with the original file version tag, including when a signed link expires.
 - The reader uses recent transfer speeds and page sizes to prepare the next pages while reading. Changing direction or jumping to another page cancels unnecessary work.

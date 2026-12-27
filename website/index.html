@@ -4,9 +4,9 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width,initial-scale=1">
   <meta name="theme-color" content="#fafbfd">
-  <meta name="description" content="漫笺 {{VERSION}} 支持 macOS、Windows、iPhone、iPad 和 Android。查看各平台安装包、在线漫画、画面摘录、日语翻译、同步与导出功能。">
+  <meta name="description" content="漫笺 {{VERSION}} 支持 macOS、Windows、iPhone、iPad 和 Android。查看各平台安装包、OPDS 在线书库、漫画网站、画面摘录、翻译与同步功能。">
   <meta property="og:title" content="漫笺 {{VERSION}} · 阅读漫画，留下自己的注脚">
-  <meta property="og:description" content="漫笺 {{VERSION}} 支持 macOS、Windows、iPhone、iPad 和 Android。查看各平台安装包、在线漫画、画面摘录、日语翻译、同步与导出功能。">
+  <meta property="og:description" content="漫笺 {{VERSION}} 支持 macOS、Windows、iPhone、iPad 和 Android。查看各平台安装包、OPDS 在线书库、漫画网站、画面摘录、翻译与同步功能。">
   <meta property="og:type" content="website">
   <title>漫笺 {{VERSION}} · 阅读漫画，留下自己的注脚</title>
   <link rel="icon" href="assets/app-icon.png">
@@ -185,7 +185,7 @@
             <span class="bento-tag"><i class="mod-dot dot-mint" aria-hidden="true"></i>在线漫画与跨设备续读</span>
           </div>
           <h3>在路上追新话，回家接着读藏书</h3>
-          <p>在包子漫画、拷贝漫画等书源搜索作品、选章、收藏，翻到末页可接读下一章。自己的藏书可以从网盘整册下载，用坚果云或受邀的漫笺账号同步进度。Apple 设备间也可选 iCloud Drive。</p>
+          <p>在包子漫画、拷贝漫画等书源搜索作品、选章、收藏。在漫笺云端漫画库读部分 CBZ 时，可按网速选图。自己的藏书可以从网盘整册下载，用坚果云或受邀的漫笺账号同步进度。</p>
           <div class="mini-viz viz-sync" aria-hidden="true">
             <span class="sync-node">搜索作品</span>
             <span class="sync-wire"><i></i></span>
@@ -501,7 +501,7 @@
           <span class="kicker-num kicker-light"><i class="kicker-bar" aria-hidden="true"></i>05 DOWNLOADS · {{BUILD}} 正式版</span>
           <h2>选择你的设备</h2>
         </div>
-        <p>五个平台现已同步至 {{VERSION}}。iPhone 和 iPad 共用一个 IPA。升级前请先备份书库，核对应用标识、签名和<a href="{{SUMS}}">文件校验值</a>。</p>
+        <p>五个平台均为 {{VERSION}}，iPhone 和 iPad 共用一个 IPA。升级前请备份书库，核对应用标识、签名和<a href="{{SUMS}}">文件校验值</a>。<a href="guide/online-catalogs.html#内置书库的在线画质">查看云端漫画库画质设置</a></p>
       </div>
 
       <div class="download-grid" data-stagger>
@@ -524,7 +524,7 @@
             <span class="build-badge">x64 Setup · +{{NUMBER}}</span>
           </div>
           <h3>Windows 10 / 11 桌面版</h3>
-          <p>在线漫画使用集成标题栏，窄窗口也能返回书源和拖动窗口。在线阅读与文字 EPUB 需要 WebView2。安装程序未做 Authenticode 签名。</p>
+          <p>在线漫画使用集成标题栏，窄窗口也能返回书源和拖动窗口。漫画网站与文字 EPUB 需要 WebView2。安装程序未做 Authenticode 签名。</p>
           <div class="download-actions">
             <a class="button primary" href="{{WINDOWS}}">下载 EXE 安装程序 · {{WINDOWS_SIZE}} <span aria-hidden="true">↓</span></a>
             <a class="text-link" href="guide/windows-desktop-preview.html">Windows 使用说明 <span class="arrow-ne" aria-hidden="true">↗</span></a>
@@ -582,8 +582,8 @@
           <li class="rail-step is-current" data-rail-step="0.98">
             <span class="rail-node" aria-hidden="true"></span>
             <span class="rail-ver">v{{BUILD}} · 正式版</span>
-            <strong>同步与在线阅读</strong>
-            <p>电脑、手机和平板均可用漫笺账号接续阅读。支持大书库增量同步、在线连续翻章和弱网重试。</p>
+            <strong>云端漫画库按页阅读</strong>
+            <p>阅读时提前准备相邻页。网络慢时自动选用小图，放大看细节时可以切回原图。</p>
           </li>
         </ol>
 
@@ -591,7 +591,7 @@
         <div class="decode-gate" data-decode-gate>
           <div class="decode-bar">
             <div class="decode-matrix" aria-hidden="true">
-              <span>0x10</span><span>SYNC</span><span>MCP</span><span>JPUI</span><span>CLOUD</span><span>CFDO</span>
+              <span>OPDS</span><span>CBZ</span><span>EPUB</span><span>800</span><span>1024</span><span>AUTO</span>
             </div>
             <button type="button" class="decode-btn" id="decode-btn" aria-expanded="false" aria-controls="decode-reveal">
               <span class="decode-btn-dot" aria-hidden="true"></span>
@@ -602,23 +602,23 @@
           <div class="decode-reveal vf-frame" id="decode-reveal" hidden>
             <div class="decode-reveal-head">
               <span class="mono-tag">{{BUILD}} · 正式版</span>
-              <h4 class="decode-title" data-decode-title="{{BUILD}} 的阅读与同步更新">0x4D 0x41 0x4E 0x4A 0x49 0x41 0x4E</h4>
+              <h4 class="decode-title" data-decode-title="{{BUILD}} 的在线书库更新">0x4D 0x41 0x4E 0x4A 0x49 0x41 0x4E</h4>
             </div>
             <div class="decode-cards">
               <div>
                 <span class="mono-num">01</span>
-                <strong>可选的漫笺账号</strong>
-                <p>邀请注册后可单独同步进度，也可选择同步书库与个人资料。原漫画和摘录图片不会随账号上传。</p>
+                <strong>在线打开与整册下载</strong>
+                <p>修复部分百度网盘文件无法分段读取、Windows 和 Android 整册下载后无法保存离线副本的问题。</p>
               </div>
               <div>
                 <span class="mono-num">02</span>
-                <strong>连续翻章与重试</strong>
-                <p>包子漫画和拷贝漫画可提前准备相邻图片。切章遇到慢响应时，保留当前画面，失败后可原地重试。</p>
+                <strong>边读边准备下一页</strong>
+                <p>在线读 CBZ 和图片 EPUB 时，阅读器会根据网速、图片大小和停留时间提前加载。跳页后优先读当前页。</p>
               </div>
               <div>
                 <span class="mono-num">03</span>
-                <strong>大书库增量同步</strong>
-                <p>首次合并分批写入，后续同步优先处理变动的书目，减少少量编辑后重复处理整座书库的时间。</p>
+                <strong>按需切换在线画质</strong>
+                <p>内置书库的部分 CBZ 可自动选图。用移动数据时可选「节省流量」，放大看小字时可选「原图」。</p>
               </div>
             </div>
           </div>
@@ -667,7 +667,7 @@
         <article data-category="library"><h3>欲读清单尊重你的安排</h3><p>由你主动加入和移除；开始阅读或读完，作品都不会被擅自移走。</p></article>
         <article data-category="reader"><h3>进度条拖动先看一眼</h3><p>缩略图单独缓存，快速拖动时合并过时请求，优先保证正文可见页清晰加载。</p></article>
         <article data-category="reader"><h3>翻译未配置，一步直达</h3><p>弹窗内直接进入 DeepL 或 AI 配置，识别为空一键重试，支持 <code>Cmd/Ctrl+Enter</code> 保存修订。</p></article>
-        <article data-category="reader"><h3>OPDS 与多站点在线阅读</h3><p>在 OPDS 目录浏览藏书，或从在线书源搜索、选章、收藏与续读。在线记录和本地馆藏分开保存。</p></article>
+        <article data-category="reader"><h3>OPDS 在线书库</h3><p>登录漫笺账号后，点云朵图标进入云端漫画库。部分 CBZ 可切换画质，离线阅读可下载原文件。也可连接自己的 OPDS 目录。</p></article>
         <article data-category="notes"><h3>清空间，不丢阅读痕迹</h3><p>移除本机下载不连带删除书目、进度、笔记和摘录图片；下载队列重启后保留。</p></article>
         <article data-category="notes"><h3>启动异常有自救入口</h3><p>1.0 新增启动失败重试与「取消待执行恢复并保留原资料」按钮，设置页一键复制诊断版本。</p></article>
         <article data-category="notes"><h3>笔记回收站防止误删</h3><p>删除笔记进入持久回收站并支持独立备份，到期清理必须由你明确确认。</p></article>
@@ -691,7 +691,7 @@
         <a href="guide/japanese-translation.html"><h3>日语阅读辅助</h3><p>OCR 框选识别、按需翻译、AI 短语解释与生词本。</p><b aria-hidden="true">↗</b></a>
         <a href="guide/notes-and-export.html"><h3>笔记与导出</h3><p>画面摘录、点批注、连续回顾与 Obsidian / Eagle 导出。</p><b aria-hidden="true">↗</b></a>
         <a href="guide/data-and-sync.html"><h3>网盘、同步与备份</h3><p>漫笺账号、网盘离线下载、坚果云、iCloud Drive 与整库备份。</p><b aria-hidden="true">↗</b></a>
-        <a href="guide/features.html#平台功能对照"><h3>平台功能对照</h3><p>按设备对照系统要求、在线漫画、翻译、导出和同步方式。</p><b aria-hidden="true">↗</b></a>
+        <a href="guide/features.html#平台功能对照"><h3>平台功能对照</h3><p>按设备对照系统要求、在线书库、漫画网站、翻译、导出和同步方式。</p><b aria-hidden="true">↗</b></a>
         <a href="guide/features.html#在线漫画与自定义书源"><h3>在线漫画与续读</h3><p>选择书源、搜索作品、查找章节、收藏并从上次读到的地方继续。</p><b aria-hidden="true">↗</b></a>
         <a href="guide/ipad-private-testing.html"><h3>iPhone 与 iPad</h3><p>通用 IPA 签名安装、文件授权、手机导航和 iPad 局域网传书。</p><b aria-hidden="true">↗</b></a>
         <a href="guide/manjian-agent.html"><h3>本机 MCP 接入</h3><p>Mac 和 Windows 可查书库、导出资料。将目录写入漫画新副本需用 Mac。</p><b aria-hidden="true">↗</b></a>
@@ -713,8 +713,12 @@
             <p>可以。本地导入、阅读、做笔记和导出都无需漫笺账号。网盘、账号同步和外部翻译服务按需配置。</p>
           </details>
           <details>
+            <summary>读云端漫画时如何减少流量？</summary>
+            <p>在线打开内置书库中支持按页取图的 CBZ，点「阅读 → 在线画质（仅本卷）→ 节省流量」。自动模式在网速快时可能选用原图，流量会增加。<a href="guide/online-catalogs.html#内置书库的在线画质">查看画质设置</a></p>
+          </details>
+          <details>
             <summary>如何在电脑、手机和平板之间接着读？</summary>
-            <p>在 {{VERSION}} 中，可用受邀的漫笺账号同步进度，或另外同步书库与个人资料。需要同步摘录图片时，各平台可选坚果云，Apple 设备之间还可选 iCloud Drive。各台设备需分别导入同版原件或连接同一网盘。<a href="guide/data-and-sync.html">查看同步范围</a></p>
+            <p>在 {{VERSION}} 中，可用受邀的漫笺账号同步进度，或另外同步书库与个人资料。需要同步摘录图片时，各平台可选坚果云，Apple 设备之间还可选 iCloud Drive。各台设备需分别导入同版原件或连接同一网盘。OPDS 外部记录与进度保存在本机。<a href="guide/data-and-sync.html">查看同步范围</a></p>
           </details>
           <details>
             <summary>遇到问题怎么快速反馈？</summary>
@@ -742,7 +746,7 @@
     </div>
   </div>
   <div class="container footer-meta">
-    <span>漫笺 {{BUILD}} 正式版 · 2026-12-26</span>
+    <span>漫笺 {{BUILD}} 正式版 · 2026-12-27</span>
     <span>实拍来自 macOS 演示书库 · Mac / Windows / iPhone / iPad / Android</span>
   </div>
 </footer>

@@ -58,8 +58,12 @@ const releaseRow = rows.find(([, name]) => name === '公开下载');
 const packages = cells(releaseRow?.[2] ?? '');
 const suffixes = ['macOS-universal.dmg', 'windows-x64-setup.exe', 'iOS-iPadOS-arm64-unsigned.ipa',
   'iOS-iPadOS-arm64-unsigned.ipa', 'android-arm64.apk'];
-const downloads = [...home.matchAll(/href="https:\/\/github\.com\/threeyang3\/ComicNotes\/releases\/download\/([^"]+)"/g)]
+const releaseLinks = page => [...page.matchAll(/href="https:\/\/github\.com\/threeyang3\/ComicNotes\/releases\/download\/([^"]+)"/g)]
   .map(m => m[1]);
+const downloads = releaseLinks(home);
+const install = contents.get(path.join(dist, 'guide/getting-started.html')) ?? '';
+const installRows = [...install.matchAll(/<tr>([\s\S]*?)<\/tr>/g)].map(m => cells(m[1]));
+const installDevices = ['Mac', 'Windows 电脑', 'iPhone', 'iPad', 'Android 手机与平板'];
 const expected = new Set(['SHA256SUMS.txt', 'release-manifest.json']);
 const labels = ['DMG', 'EXE', '未签名 IPA', '未签名 IPA', 'APK'];
 suffixes.forEach((suffix, i) => {
@@ -67,6 +71,11 @@ suffixes.forEach((suffix, i) => {
   expected.add(file);
   const asset = assets.find(item => item.name === file);
   const link = `/download/v${version}/${encodeURIComponent(file)}"`;
+  const row = installRows.find(([device]) => device === installDevices[i]);
+  const links = releaseLinks(row?.[2] ?? '');
+  if (links.length !== 1 || links[0] !== `v${version}/${encodeURIComponent(file)}`) {
+    errors.push(`Check installation guide download for ${installDevices[i]}`);
+  }
   const button = home.split(link)[1]?.split('</a>')[0];
   if (packages[i] !== `${version} ${labels[i]}` || !asset ||
       !button?.includes(`${(asset.size / 1_000_000).toFixed(1)} MB`)) {
@@ -77,6 +86,11 @@ if (assets.length !== expected.size || assets.some(a => !expected.has(a.name))
     || new Set(downloads).size !== expected.size
     || [...expected].some(file => !downloads.includes(`v${version}/${encodeURIComponent(file)}`))) {
   errors.push('Homepage downloads must match the published release inventory');
+}
+const installLinks = releaseLinks(install);
+if (!install.includes(build) || ['SHA256SUMS.txt', 'release-manifest.json'].some(
+    file => !installLinks.includes(`v${version}/${file}`))) {
+  errors.push('Check the installation guide version, checksums and release manifest');
 }
 if (errors.length) { console.error(errors.join('\n')); process.exitCode = 1; }
 else console.log(`Checked ${pages.length} pages and ${checked} local links/assets: all targets and anchors exist.`);
