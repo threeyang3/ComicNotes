@@ -66,7 +66,7 @@ class OfflineFiles {
     final directory = authorizedRoot == null
         ? root
         : p.join(authorizedRoot, 'Manjian Downloads', id);
-    final full = p.join(directory, location.relative);
+    final full = p.joinAll([directory, ...location.relative.split('/')]);
     var current = p.rootPrefix(full);
     final pieces = p.split(full).skip(1).toList();
     for (var i = 0; i < pieces.length; i++) {
@@ -272,10 +272,11 @@ class OfflineFiles {
     }
   }
 
-  /// Darwin's exclusive rename works across the supported Apple filesystems
-  /// even when a selected filesystem declines to create hard links.
+  /// Selected drives can lack hard links. Record exclusive moves separately
+  /// so recovery can recognize a committed file after a crash.
   bool movesStagingOnPublish(String target) =>
-      _parse(target).locationId != null && (Platform.isMacOS || Platform.isIOS);
+      _parse(target).locationId != null &&
+      (Platform.isMacOS || Platform.isIOS || Platform.isWindows);
 
   Future<void> publish(String staging, String target) async {
     final stage = _parse(staging), object = _parse(target);
@@ -288,6 +289,10 @@ class OfflineFiles {
     }
     final to = await _prepare(target);
     final from = await path(staging);
+    if (Platform.isWindows) {
+      _publishWindows(from, to, move: movesStagingOnPublish(target));
+      return;
+    }
     final a = from.toNativeUtf8(), b = to.toNativeUtf8();
     try {
       if (movesStagingOnPublish(target)) {
@@ -311,21 +316,67 @@ class OfflineFiles {
         }
       } else {
         // Keep the default staging hard link until final ownership is stored.
-        if (!Platform.isMacOS && !Platform.isIOS && !Platform.isLinux) {
+        if (!Platform.isMacOS &&
+            !Platform.isIOS &&
+            !Platform.isLinux &&
+            !Platform.isAndroid) {
           throw UnsupportedError('POSIX offline publication');
         }
-        final link = DynamicLibrary.process()
-            .lookupFunction<
-              Int32 Function(Pointer<Utf8>, Pointer<Utf8>),
-              int Function(Pointer<Utf8>, Pointer<Utf8>)
-            >('link');
-        if (link(a, b) != 0) {
+        if (_link(a, b) != 0) {
           throw const FileSystemException('Offline publication failed');
         }
       }
     } finally {
       malloc.free(a);
       malloc.free(b);
+    }
+  }
+
+  static final _link =
+      (Platform.isAndroid
+              ? DynamicLibrary.open('libc.so')
+              : DynamicLibrary.process())
+          .lookupFunction<
+            Int32 Function(Pointer<Utf8>, Pointer<Utf8>),
+            int Function(Pointer<Utf8>, Pointer<Utf8>)
+          >('link');
+  static final _kernel = DynamicLibrary.open('kernel32.dll');
+  static final _moveFile = _kernel
+      .lookupFunction<
+        Int32 Function(Pointer<Utf16>, Pointer<Utf16>, Uint32),
+        int Function(Pointer<Utf16>, Pointer<Utf16>, int)
+      >('MoveFileExW');
+  static final _createLink = _kernel
+      .lookupFunction<
+        Int32 Function(Pointer<Utf16>, Pointer<Utf16>, Pointer<Void>),
+        int Function(Pointer<Utf16>, Pointer<Utf16>, Pointer<Void>)
+      >('CreateHardLinkW');
+  static final _lastError = _kernel
+      .lookupFunction<Uint32 Function(), int Function()>('GetLastError');
+
+  static void _publishWindows(String from, String to, {required bool move}) {
+    final error = _lastError;
+    final source = from.toNativeUtf16();
+    final target = to.toNativeUtf16();
+    try {
+      // Neither operation replaces a pre-existing file. MoveFileExW with
+      // flags zero also refuses cross-volume copy-and-delete.
+      final result = move
+          ? _moveFile(source, target, 0)
+          : _createLink(target, source, nullptr);
+      if (result == 0) {
+        throw FileSystemException(
+          'Offline publication failed',
+          to,
+          OSError(
+            move ? 'MoveFileExW failed' : 'CreateHardLinkW failed',
+            error(),
+          ),
+        );
+      }
+    } finally {
+      malloc.free(source);
+      malloc.free(target);
     }
   }
 
@@ -339,6 +390,9 @@ class OfflineFiles {
     }
   }
 
-  static bool _missing(FileSystemException error) =>
-      error.osError?.errorCode == 2 || error.osError?.errorCode == 20;
+  static bool _missing(FileSystemException error) {
+    final code = error.osError?.errorCode;
+    // Windows distinguishes a missing file (2) from a missing parent (3).
+    return code == 2 || code == (Platform.isWindows ? 3 : 20);
+  }
 }

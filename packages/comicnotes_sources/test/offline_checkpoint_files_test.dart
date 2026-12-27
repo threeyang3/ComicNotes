@@ -16,14 +16,63 @@ void main() {
     files = OfflineFiles(await root.resolveSymbolicLinks());
   });
 
-  Future<void> stage(List<int> bytes) async {
-    final writer = await files.create(_stage);
+  Future<void> stage(List<int> bytes, [String path = _stage]) async {
+    final writer = await files.create(path);
     try {
       await writer.write(Uint8List.fromList(bytes));
       await writer.flush();
     } finally {
       await writer.close();
     }
+  }
+
+  for (final selected in [false, true]) {
+    final mode = selected ? 'selected volume' : 'private storage';
+    group('offline publication in $mode', () {
+      const location = '00000000-0000-4000-8000-000000000002';
+      final prefix = selected ? 'locations/$location/' : '';
+      final staging = '${prefix}$_stage';
+      final target = '${prefix}objects/$_id.cbz';
+
+      setUp(() async {
+        final dir = await Directory('${root.path}/离线 漫画').create();
+        final path = await dir.resolveSymbolicLinks();
+        files = OfflineFiles(
+          path,
+          resolveLocation: (id) async => id == location ? path : null,
+        );
+      });
+
+      test('publishes verified bytes with recoverable ownership', () async {
+        expect(await files.length(target), isNull);
+        expect(await files.readCheckpoint(staging), isNull);
+        await files.deleteCheckpoint(staging);
+        await stage([1, 2, 3], staging);
+        await files.publish(staging, target);
+        final moved = files.movesStagingOnPublish(target);
+        expect(
+          moved,
+          selected &&
+              (Platform.isWindows || Platform.isMacOS || Platform.isIOS),
+        );
+        expect(await files.length(staging), moved ? isNull : 3);
+        if (!moved) await files.delete(staging);
+        expect(await File(await files.path(target)).readAsBytes(), [1, 2, 3]);
+      });
+
+      test('a collision preserves both files', () async {
+        await stage([1, 2, 3], staging);
+        final existing = File(await files.path(target));
+        await existing.parent.create(recursive: true);
+        await existing.writeAsBytes([4, 5]);
+        await expectLater(
+          files.publish(staging, target),
+          throwsA(isA<FileSystemException>()),
+        );
+        expect(await existing.readAsBytes(), [4, 5]);
+        expect(await File(await files.path(staging)).readAsBytes(), [1, 2, 3]);
+      });
+    });
   }
 
   test(
