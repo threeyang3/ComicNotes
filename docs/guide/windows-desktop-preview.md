@@ -2,13 +2,13 @@
 
 [平台功能对照](features.md#平台功能对照) · [安装与更新](getting-started.md) · [数据与同步](data-and-sync.md)
 
-Windows 10 / 11 x64 用户可下载 [漫笺 1.0.4 正式版](https://github.com/threeyang3/ComicNotes/releases/tag/v1.0.4)（`1.0.4+63`）。在线漫画与文字 EPUB 需要 Microsoft Edge WebView2 Evergreen Runtime。
+Windows 10 / 11 x64 用户可下载 [漫笺 1.0.5 正式版](https://github.com/threeyang3/ComicNotes/releases/tag/v1.0.5)（`1.0.5+64`）。漫画网站与文字 EPUB 需要 Microsoft Edge WebView2 Evergreen Runtime。
 
 Windows 版沿用桌面书库、侧栏、作品详情和阅读工具栏。文件选择、窗口按钮和全屏由 Windows 处理。界面使用 Windows 自带的 Segoe UI 和微软雅黑 UI。
 
 ## 安装并开始阅读
 
-1. 下载 `Manjian-1.0.4+63-windows-x64-setup.exe`。安装程序未做 Authenticode 签名，先[核对校验值](../release/WINDOWS.md)再安装。从开始菜单打开「漫笺」。若仍用历史[预览 4](https://github.com/threeyang3/ComicNotes/releases/tag/v0.1.0-windows-preview.4) 的便携 ZIP，请先解压完整目录再双击 `manjian.exe`。
+1. 下载 `Manjian-1.0.5+64-windows-x64-setup.exe`。安装程序未做 Authenticode 签名，先[核对校验值](../release/WINDOWS.md)再安装。从开始菜单打开「漫笺」。若仍用历史[预览 4](https://github.com/threeyang3/ComicNotes/releases/tag/v0.1.0-windows-preview.4) 的便携 ZIP，请先解压完整目录再双击 `manjian.exe`。
 2. 点击窗口顶部「导入漫画」，选择「导入本地文件…」或「导入本地文件夹…」。支持 CBZ、PDF、图片或可重排文字 EPUB，以及无 DRM 的经典图片 MOBI。选「复制到漫笺」会保存离线副本，选「直接读取原文件」需保持原路径可访问。
 3. 打开一卷，用方向键或 Page Up / Page Down 翻页。在「添加笔记」中保存书签、画面或点批注，之后可从侧栏「笔记」回到原页。右键漫画页可导出原页 PNG 或添加笔记。
 4. 使用 Ctrl+O 导入、Ctrl+F 搜索、Ctrl+, 打开设置。「设置 → 通用」可以切换深浅色、皮肤、侧栏和书库布局。
@@ -21,7 +21,11 @@ Windows 版沿用桌面书库、侧栏、作品详情和阅读工具栏。文件
 
 ## 在线漫画与跨设备续读
 
-从侧栏进入「在线漫画」，或在「导入漫画 → 漫画网站…」中选择包子漫画或拷贝漫画（国内、海外），搜索作品后点章节。阅读器会预读相邻页，翻过末页可接读下一章。自有 OPDS 目录请使用[在线书库](online-catalogs.md)。
+从侧栏进入「在线漫画」，或在「导入漫画 → 漫画网站…」中选择包子漫画或拷贝漫画（国内、海外），搜索作品后点章节。阅读器会预读相邻页，翻过末页可接读下一章。
+
+登录漫笺账号后，点书库工具栏的云朵图标进入「漫笺云端漫画库」。打开支持按页取图的 CBZ 后，点「阅读 → 在线画质（仅本卷）」可切换高清或原图。自动模式会按网速和每页显示宽度选图。[在线书库与自建目录](online-catalogs.md)
+
+1.0.5 修复了整册下载在最后保存文件时可能失败的问题。若之前文件已传完却无法离线阅读，升级后可在「下载队列」对失败的任务点「重试」。等卷册详情显示「已有经过校验的完整离线副本」后再断网。[下载完整文件](online-catalogs.md#明确下载完整文件)
 
 在线漫画的返回按钮、页面标题和常用操作与窗口标题栏合为一行。拖动中间的空白区可移动窗口，右侧保留最小化、最大化和关闭按钮。窗口变窄时，长标题会自动省略。回到书库可用顶栏的「收起侧栏」「展开侧栏」调整空间，侧栏仅显示图标时仍可切换到阅读统计、网盘来源和设置。
 

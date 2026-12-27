@@ -10,7 +10,7 @@
 
 把文件夹和网盘中的漫画按系列收纳、管理和阅读，用聚合目录跨卷找章节。整理书目与版别，记下喜欢的分镜，再从笔记回到原页。Mac 和 Windows 还可用本机 MCP 接入 Codex，查询和管理书库。
 
-**[漫笺 1.0.4 正式版](https://github.com/threeyang3/ComicNotes/releases/tag/v1.0.4)**（`1.0.4+63`）通过 GitHub Releases 自行分发。Mac 使用通用 DMG，Windows 使用 x64 安装程序，Android 使用 ARM64 APK。iPhone 和 iPad 共用一份未签名 IPA，需自行签名后安装。
+**[漫笺 1.0.5 正式版](https://github.com/threeyang3/ComicNotes/releases/tag/v1.0.5)**（`1.0.5+64`）于 2026-12-27 通过 GitHub Releases 发布。Mac 使用通用 DMG，Windows 使用 x64 安装程序，Android 使用 ARM64 APK。iPhone 和 iPad 共用一份未签名 IPA，需自行签名后安装。
 
 安装前请核对发行页的 `SHA256SUMS.txt`。Mac 使用 Ad Hoc 签名，未经 Apple 公证。Windows 安装程序未做 Authenticode 签名。Android 沿用构建 62 的开发签名，从 1.0.0 或 1.0.2 升级前请[备份并核对原机签名](docs/guide/android-tablet-testing.md#安装并导入第一本漫画)。[更新日志](CHANGELOG.md) · [安全政策](SECURITY.md)
 
@@ -22,7 +22,9 @@
 
 ## 功能概览
 
-开发版新增可选的[漫笺账号](docs/guide/data-and-sync.md#漫笺账号)，目前仅限邀请注册。账号服务使用 [Cloudflare Workers 与 Durable Objects](cloudflare/account/README.md)，支持手动或自动同步阅读进度，也可单独启用书库与个人资料的自动同步。本地阅读无需登录。
+**1.0.5 更新了[在线书库（OPDS）](docs/guide/online-catalogs.md)。** 登录漫笺账号后，点书库工具栏的云朵图标进入云端漫画库。部分 CBZ 支持按页取图。自动模式根据网速和屏幕选图，停留时提前准备相邻页。移动网络下可选「节省流量」，放大看小字可选「原图」。整册离线仍下载原文件。Windows 和 Android 用户升级后可在[下载队列](docs/guide/online-catalogs.md#明确下载完整文件)重试此前保存失败的任务。
+
+[漫笺账号](docs/guide/data-and-sync.md#漫笺账号)目前仅限邀请注册。账号服务使用 [Cloudflare Workers 与 Durable Objects](cloudflare/account/README.md)，支持手动或自动同步阅读进度，也可单独启用书库与个人资料的自动同步。本地阅读无需登录。
 
 | 你的需要 | 漫笺的处理方式 |
 | --- | --- |
@@ -34,6 +36,7 @@
 | 在 Obsidian 或 Eagle 中整理自己的资料 | 导出图片与文字，主动追加到作品随记，并保留回到原页的链接 |
 | 想读日文原版漫画或轻小说，同时顺手查词记生词 | 按需框选/整页 OCR 与对照翻译（按平台提供 Apple 或 Google 本机翻译，也可配置 DeepL 或 AI 服务），支持人工修订、短语解释与本机生词本 |
 | 习惯使用日语界面与日语书目资料 | 设置中一键切换简体中文 / 日本語（含 macOS 原生菜单与设置窗口），新增元数据时自动按界面语言选用日文维基百科与 openBD / NDL 封面，不覆盖已有资料 |
+| 想在线读云端漫画或自己的 OPDS 目录 | 登录后点云朵图标打开[漫笺云端漫画库](docs/guide/online-catalogs.md#使用漫笺云端漫画库)，或从「导入漫画 → 在线书库（OPDS）…」连接自己的目录 |
 | 想在线追更或在另一台设备续读 | [在线漫画](docs/guide/features.md#在线漫画与自定义书源)可按作品搜索、收藏与翻章。通过漫笺账号的「同步书库与个人资料…」可接续支持的在线阅读记录 |
 | 想在 Codex 里查书库或批量整理卷册 | 在 Mac 或 Windows 启用本机 MCP，查询作品、版本、进度和笔记，预览导入或整理计划 |
 
@@ -112,7 +115,7 @@ Markdown、作品随记、HTML 和 Eagle 的结果保留稳定的 `manjian://` �
 
 ## 从一本本地漫画开始
 
-1. 从 [GitHub Releases 1.0.4](https://github.com/threeyang3/ComicNotes/releases/tag/v1.0.4) 选择设备对应的安装包。首次打开和更新前请先看[安装指南](docs/guide/getting-started.md)。
+1. 从 [GitHub Releases 1.0.5](https://github.com/threeyang3/ComicNotes/releases/tag/v1.0.5) 选择设备对应的安装包。首次打开和更新前请先看[安装指南](docs/guide/getting-started.md)。
 2. 打开「导入漫画」，选择「导入本地文件…」或「导入本地文件夹…」。本地阅读不需要网盘账号。
 3. 打开一卷，收藏一格画面，再从侧栏或手机底部导航打开「笔记」，查看、补充感想或导出。
 
@@ -152,6 +155,7 @@ Mac 最低支持 macOS 12，Windows 需要 Windows 10 / 11 x64，Android 需要 
 | 聚合目录、章节编辑与卷册元数据 | [聚合目录与卷册元数据](docs/guide/metadata-and-chapters.md) |
 | 画面摘录、连续回顾、随记与 Eagle | [笔记与导出](docs/guide/notes-and-export.md) |
 | 从 Codex 查询或整理本机书库 | [MCP 与 Agent 接入](docs/manjian-agent.md) |
+| 云端漫画库、自动画质、OPDS 目录 | [在线书库](docs/guide/online-catalogs.md) |
 | 网盘、离线、同步范围、恢复 | [数据与同步](docs/guide/data-and-sync.md) |
 | 平台差异与常见问题 | [FAQ](docs/guide/faq.md) |
 | 开发、架构与贡献 | [开发说明](docs/development.md) · [依赖架构](docs/architecture/dependencies.md) · [贡献指南](CONTRIBUTING.md) |

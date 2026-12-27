@@ -1,21 +1,21 @@
 {
-  "build": "1.0.4+63",
+  "build": "1.0.5+64",
   "assets": [
     {
-      "name": "Manjian-1.0.4+63-android-arm64.apk",
-      "size": 69076021
+      "name": "Manjian-1.0.5+64-android-arm64.apk",
+      "size": 69207093
     },
     {
-      "name": "Manjian-1.0.4+63-iOS-iPadOS-arm64-unsigned.ipa",
-      "size": 21968223
+      "name": "Manjian-1.0.5+64-iOS-iPadOS-arm64-unsigned.ipa",
+      "size": 21995403
     },
     {
-      "name": "Manjian-1.0.4+63-macOS-universal.dmg",
-      "size": 49384983
+      "name": "Manjian-1.0.5+64-macOS-universal.dmg",
+      "size": 49471848
     },
     {
-      "name": "Manjian-1.0.4+63-windows-x64-setup.exe",
-      "size": 20194049
+      "name": "Manjian-1.0.5+64-windows-x64-setup.exe",
+      "size": 20215477
     },
     {
       "name": "SHA256SUMS.txt",
@@ -23,7 +23,7 @@
     },
     {
       "name": "release-manifest.json",
-      "size": 4965
+      "size": 5548
     }
   ]
 }

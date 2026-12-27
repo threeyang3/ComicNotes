@@ -2,7 +2,7 @@
 
 [说明目录](README.md) · [项目首页](../README.md)
 
-安装应用请先看[开始使用](guide/getting-started.md)。本页面向从源码运行或维护漫笺的开发者。1.0.4（`1.0.4+63`）使用 GitHub Releases 自分发，各端签名和实际验证范围见[发行与验收](release/README.md)。
+安装应用请先看[开始使用](guide/getting-started.md)。本页面向从源码运行或维护漫笺的开发者。1.0.5（`1.0.5+64`）使用 GitHub Releases 自分发，各端签名和实际验证范围见[发行与验收](release/README.md)。
 
 ## 从源码运行
 
@@ -68,9 +68,9 @@ flutter test integration_test/android_document_smoke_test.dart -d "ANDROID_DEVIC
 flutter build apk --release --target-platform android-arm64 --split-per-abi
 ```
 
-ARM64 分包的 Android `versionCode` 为共享构建号加 2000。漫笺 `1.0.4+63` 对应 `versionCode=2063`，沿用构建 62 的开发签名。仓库不提供签名密钥。交付前请对**最终签名后的 APK** 运行 Android SDK 的 `apksigner verify --print-certs <APK路径>`，核对签名和证书指纹。构建命令成功不代表签名已通过验证。
+ARM64 分包的 Android `versionCode` 为共享构建号加 2000。漫笺 `1.0.5+64` 对应 `versionCode=2064`，沿用构建 62 的开发签名。仓库不提供签名密钥。交付前请对**最终签名后的 APK** 运行 Android SDK 的 `apksigner verify --print-certs <APK路径>`，核对签名和证书指纹。构建命令成功不代表签名已通过验证。
 
-1.0.0 和 1.0.2 的发布 APK 未通过 `apksigner` 验证，不能据此确认已安装应用与 1.0.4 的签名兼容。实机升级前先备份，核对原机包名与签名，遇到冲突时保留原应用和资料。[Android 安装指南](guide/android-tablet-testing.md)
+1.0.0 和 1.0.2 的发布 APK 未通过 `apksigner` 验证，不能据此确认已安装应用与 1.0.5 的签名兼容。实机升级前先备份，核对原机包名与签名，遇到冲突时保留原应用和资料。[Android 安装指南](guide/android-tablet-testing.md)
 
 Android Runner 位于 `apps/comicnotes/android`，原生文档桥接位于 `packages/comicnotes_editorial_native/android`。模拟器验收使用一次性路径，完成后移除测试样本和临时包。
 
@@ -87,7 +87,7 @@ flutter run -d windows
 flutter build windows --release
 ```
 
-保留 `apps/comicnotes/build/windows/x64/runner/Release` 下完整的运行文件，按 [Windows 安装包说明](release/WINDOWS.md)打包。1.0.4 安装程序未做 Authenticode 签名。首次编译会下载 SQLite 源码和 WebView2 SDK。在线漫画与文字 EPUB 使用系统安装的 WebView2，OCR 需要相应语言组件。从仓库根目录运行 `powershell -ExecutionPolicy Bypass -File tools/run_manjian_windows_acceptance.ps1` 可用独立临时资料库验收。[Windows 桌面指南](guide/windows-desktop-preview.md)
+保留 `apps/comicnotes/build/windows/x64/runner/Release` 下完整的运行文件，按 [Windows 安装包说明](release/WINDOWS.md)打包。1.0.5 安装程序未做 Authenticode 签名。首次编译会下载 SQLite 源码和 WebView2 SDK。在线漫画与文字 EPUB 使用系统安装的 WebView2，OCR 需要相应语言组件。从仓库根目录运行 `powershell -ExecutionPolicy Bypass -File tools/run_manjian_windows_acceptance.ps1` 可用独立临时资料库验收。[Windows 桌面指南](guide/windows-desktop-preview.md)
 
 ## 代码分工
 
