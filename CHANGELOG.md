@@ -4,6 +4,13 @@ All notable changes to **Manjian (漫笺 / ComicNotes)** will be documented in t
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [1.0.5] - Unreleased
+
+- Build 64 improves online reading in the built-in OPDS library. Baidu file links now support range requests with the original file version tag, including when a signed link expires.
+- The reader uses recent transfer speeds and page sizes to prepare the next pages while reading. Changing direction or jumping to another page cancels unnecessary work.
+- Built-in CBZ volumes support automatic image quality, 800 px, 1024 px and original images. The page service can prepare an adjacent page and keeps its short-lived cache separate for each account and file version. Sharing, translation and offline downloads continue to use the original files.
+- Automatic mode can use more data on fast connections. Select the 800 px option to limit data use.
+
 ## [1.0.4] - 2026-12-26
 
 - Build 63 covers macOS Universal, Windows x64, Android arm64, and one unsigned iOS / iPadOS arm64 package. The public Apple builds leave private OpenList quick authorization disabled.
