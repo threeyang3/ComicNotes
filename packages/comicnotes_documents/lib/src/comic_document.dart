@@ -251,3 +251,98 @@ extension ComicInfoAccess on ComicDocument {
       this is DeferredComicInfoDocument &&
       (this as DeferredComicInfoDocument).hasDeferredComicInfo;
 }
+
+/// A transport may offer a screen-sized rendition of a verified ZIP entry.
+/// Returning null explicitly permits the ordinary version-pinned page read.
+/// Authentication and revision failures must throw, never silently fall back.
+abstract interface class ArchiveScreenSource {
+  Future<Uint8List?> readScreenEntry(
+    SourcePageLocator locator,
+    int width, {
+    CancellationToken? cancellation,
+  });
+}
+
+abstract interface class ArchiveScreenDocument {
+  ArchiveScreenSource? get archiveScreenSource;
+}
+
+/// Optional capabilities of the authenticated file handle. Archive order
+/// need not match the reader's natural sort order (or even be contiguous).
+abstract interface class ArchiveScreenHintSource
+    implements ArchiveScreenSource {
+  Future<Uint8List?> readScreenEntryWithHint(
+    SourcePageLocator locator,
+    int width,
+    SourcePageLocator adjacent, {
+    CancellationToken? cancellation,
+  });
+}
+
+abstract interface class ArchiveScreenTransfer {
+  int? get screenTransferBytesPerSecond;
+}
+
+extension ComicScreenRead on ComicDocument {
+  // A prepared spread can mix a rendition with an unsupported entry's
+  // original. Mark only those fallback buffers, without retaining them or
+  // assuming that the requested width describes both pages.
+  static final _fallbacks = Expando<bool>();
+  static bool usedOriginalFallback(Uint8List bytes) =>
+      _fallbacks[bytes] == true;
+
+  ArchiveScreenSource? get screenSource => switch (this) {
+    final ArchiveScreenDocument document => document.archiveScreenSource,
+    _ => null,
+  };
+
+  int? get screenTransferBytesPerSecond => switch (screenSource) {
+    final ArchiveScreenTransfer source => source.screenTransferBytesPerSecond,
+    _ => null,
+  };
+
+  /// Only display reads may use screen images. The regular document contract
+  /// (including covers, notes and exports) continues to return original bytes.
+  Future<Uint8List> readForScreen(
+    int index,
+    int? width, {
+    int? adjacentPage,
+    CancellationToken? cancellation,
+  }) async {
+    cancellation?.throwIfCancelled();
+    if (width != null && width != 0) {
+      final source = screenSource;
+      if (source != null) {
+        final locator = pageAt(index).locator;
+        final rendered =
+            source is ArchiveScreenHintSource &&
+                adjacentPage != null &&
+                (index - adjacentPage).abs() == 1 &&
+                adjacentPage >= 0 &&
+                adjacentPage < pageCount
+            ? await source.readScreenEntryWithHint(
+                locator,
+                width,
+                pageAt(adjacentPage).locator,
+                cancellation: cancellation,
+              )
+            : await source.readScreenEntry(
+                locator,
+                width,
+                cancellation: cancellation,
+              );
+        cancellation?.throwIfCancelled();
+        if (rendered != null) return rendered;
+      }
+    }
+    final read = cancellablePageRead;
+    // An uncancellable source still owns its file until this read settles.
+    // In particular, spread preparation must drain both pages before closing.
+    final original = read != null && cancellation != null
+        ? await read(index, cancellation)
+        : await readPage(index);
+    cancellation?.throwIfCancelled();
+    if (width != null && width != 0) _fallbacks[original] = true;
+    return original;
+  }
+}

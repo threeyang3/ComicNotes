@@ -267,6 +267,31 @@ void main() {
     await expected;
   });
 
+  test(
+    'a synchronous cancellation on progress stops before the next chunk',
+    () async {
+      final server = await serve((request) async {
+        request.response.write('body');
+        await request.response.close();
+      });
+      final http = client(server);
+      final controller = CancellationController();
+      final progress = <int>[];
+      await expectLater(
+        http.get(
+          address(server),
+          cancellation: controller.token,
+          onProgress: (n) {
+            progress.add(n);
+            controller.cancel();
+          },
+        ),
+        failsWith(CatalogErrorKind.cancelled),
+      );
+      expect(progress, [0]);
+    },
+  );
+
   test('timeouts and transport disposal close pending waits', () async {
     final received = Completer<void>();
     final server = await serve((request) {

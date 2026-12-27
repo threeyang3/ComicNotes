@@ -4,6 +4,7 @@ import accountSchema from './accounts.sql';
 import progressSchema from './progress.sql';
 import { Accounts, Rejection } from './accounts.mjs';
 import { EmailCodes, optionsFor } from './email_codes.mjs';
+import { pageCapabilities, servePage } from './opds_pages.mjs';
 import { coverExchange, librarySnapshot, readProgress, writeProgress } from './progress.mjs';
 
 function reply(data, status = 200) {
@@ -41,10 +42,22 @@ async function bodyOf(request, limit) {
 }
 
 const opdsPaths = new Set(['/v1/opds/catalog', '/v1/opds/browse', '/v1/opds/file']);
-const baiduHostRe = /^[a-z0-9-]{1,32}\.baidupcs\.com$/;
+const baiduFileRe = /^https:\/\/[a-z0-9-]{1,32}\.baidupcs\.com(?::443)?\//;
+const privateQuery = /access.?token|refresh.?token|authorization|cookie|password|secret|credential/i;
+
+function trustedFileRedirect(location) {
+  if (location.length > 8192 || !baiduFileRe.test(location) || /[^\x21-\x7e]|#/.test(location)) return false;
+  // Match the page resolver and app. Decode names for validation only.
+  for (const name of new URL(location).searchParams.keys()) {
+    if (privateQuery.test(name)) return false;
+  }
+  return true;
+}
 
 async function handleOpds(request, env, url) {
-  const key = request.headers.get('CF-Connecting-IP') ?? 'unknown';
+  const page = url.pathname === '/v1/opds/page';
+  const ip = request.headers.get('CF-Connecting-IP') ?? 'unknown';
+  const key = page ? 'opds-page:' + ip : ip;
   if (!(await env.SYNC_GATE.limit({ key })).success) return reply({ error: 'limited' }, 429);
   const authHeader = request.headers.get('Authorization');
   if (!authHeader) return reply({ error: 'unauthorized' }, 401);
@@ -58,11 +71,13 @@ async function handleOpds(request, env, url) {
     await sessionCheck.body?.cancel();
     return reply({ error: 'unauthorized' }, 401);
   }
-  await sessionCheck.body?.cancel();
+  const accountId = page ? (await sessionCheck.json()).accountId : null;
+  if (!page) await sessionCheck.body?.cancel();
 
   const originKey = env.MANJIAN_OPDS_ORIGIN_KEY;
   if (!originKey) return reply({ error: 'unavailable' }, 503);
   const originBase = (env.MANJIAN_OPDS_ORIGIN || 'https://muse-oci.threeyang.top').replace(/\/+$/, '');
+  if (page) return servePage(request, url, accountId, originBase, originKey);
   const target = originBase + '/manjian-opds' + url.pathname.slice('/v1/opds'.length) + url.search;
   const outHeaders = new Headers({
     'X-Manjian-Opds-Origin': originKey,
@@ -75,22 +90,19 @@ async function handleOpds(request, env, url) {
     method: request.method,
     headers: outHeaders,
     redirect: 'manual',
+    cache: 'no-store',
     signal: request.signal,
   });
   if (upstream.status === 302) {
     await upstream.body?.cancel();
     const loc = upstream.headers.get('Location') ?? '';
-    try {
-      const parsed = new URL(loc);
-      if (parsed.protocol !== 'https:' || !baiduHostRe.test(parsed.hostname)) {
-        return reply({ error: 'unavailable' }, 502);
-      }
-    } catch {
+    if (url.pathname !== '/v1/opds/file' || !trustedFileRedirect(loc)) {
       return reply({ error: 'unavailable' }, 502);
     }
     return new Response(null, {
       status: 302,
       headers: {
+        ...pageCapabilities(url, env),
         Location: loc,
         'Cache-Control': 'private, no-store',
         'Referrer-Policy': 'no-referrer',
@@ -134,7 +146,8 @@ export default {
     if (url.pathname === '/health' && request.method === 'GET') {
       return reply({ api: 1, registration: optionsFor(env).inviteRequired ? 'invite' : 'open' });
     }
-    if ((request.method === 'GET' || request.method === 'HEAD') && opdsPaths.has(url.pathname)) {
+    if (((request.method === 'GET' || request.method === 'HEAD') && opdsPaths.has(url.pathname)) ||
+        (request.method === 'GET' && url.pathname === '/v1/opds/page' && env.MANJIAN_OPDS_PAGES === '1')) {
       try {
         return await handleOpds(request, env, url);
       } catch {

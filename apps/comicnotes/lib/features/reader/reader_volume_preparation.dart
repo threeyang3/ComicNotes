@@ -44,6 +44,7 @@ Future<Map<int, Uint8List>> prepareVolumeFirstScreen(
   List<int> standalonePages = const [],
   Map<int, Uint8List> availablePages = const {},
   Future<void>? foreground,
+  int? screenWidth,
 }) async {
   cancellation.throwIfCancelled();
   final pages = _firstScreenPages(
@@ -53,6 +54,10 @@ Future<Map<int, Uint8List>> prepareVolumeFirstScreen(
     standalonePages: standalonePages,
   );
   final continuous = preferences.layout == 'continuous';
+  // Source order, including RTL spreads. Never request another image on the
+  // client; only the last visible page may suggest its immediate successor.
+  final next = pages.last + 1;
+  final scaled = screenWidth != null && screenWidth != 0;
   final slot = Size(
     continuous ? math.min(viewport.width, 1100) : viewport.width / pages.length,
     viewport.height,
@@ -78,6 +83,8 @@ Future<Map<int, Uint8List>> prepareVolumeFirstScreen(
       cancellation,
       availablePages[index],
       providers,
+      scaled ? screenWidth : null,
+      scaled && index == pages.last && next < document.pageCount ? next : null,
     );
     // A speculative spread leaves one connection for the visible chapter.
     // Once the user turns, start its other half even if page one is slow.
@@ -111,16 +118,20 @@ Future<MapEntry<int, Uint8List>> _preparePage(
   CancellationToken cancellation,
   Uint8List? available,
   List<ImageProvider> providers,
+  int? screenWidth,
+  int? adjacentPage,
 ) async {
   cancellation.throwIfCancelled();
   final Uint8List data;
   try {
-    final read = document.cancellablePageRead;
     data =
         available ??
-        await (read == null
-            ? document.readPage(index)
-            : read(index, cancellation));
+        await document.readForScreen(
+          index,
+          screenWidth,
+          adjacentPage: adjacentPage,
+          cancellation: cancellation,
+        );
   } on SourceException {
     rethrow;
   } on ComicDocumentFingerprintMismatch {
@@ -171,11 +182,23 @@ class PreparedVolumeDocument extends ComicDocument
         ComicInfoDocument,
         DeferredComicInfoDocument,
         ComicReadShutdown,
+        ArchiveScreenDocument,
+        RemoteReadThroughput,
         CancellableComicPageReads {
-  PreparedVolumeDocument(this._inner, Map<int, Uint8List> firstScreen) {
+  PreparedVolumeDocument(
+    this._inner,
+    Map<int, Uint8List> firstScreen, {
+    this.preparedScreenWidth,
+  }) {
     for (final entry in firstScreen.entries) {
       _checkPage(entry.key);
-      _ready[entry.key] = entry.value;
+      // A prepared rendition is only handed to the display cache. Raw reads
+      // (notably annotation exports) must always see the original entry.
+      final original =
+          preparedScreenWidth == null ||
+          preparedScreenWidth == 0 ||
+          ComicScreenRead.usedOriginalFallback(entry.value);
+      (original ? _ready : _displayOnly)[entry.key] = entry.value;
     }
   }
 
@@ -184,7 +207,7 @@ class PreparedVolumeDocument extends ComicDocument
     required int page,
     required ReaderPreferences preferences,
     List<int> standalonePages = const [],
-  }) {
+  }) : preparedScreenWidth = null {
     for (final index in _firstScreenPages(
       _inner,
       page: page,
@@ -205,6 +228,11 @@ class PreparedVolumeDocument extends ComicDocument
   }
 
   final ComicDocument _inner;
+  final int? preparedScreenWidth;
+  final _displayOnly = <int, Uint8List>{};
+  @override
+  ArchiveScreenSource? get archiveScreenSource =>
+      _readsStopped ? null : _inner.screenSource;
   final _firstScreen = <int, Future<Uint8List>>{};
   final _ready = <int, Uint8List>{};
 
@@ -212,7 +240,8 @@ class PreparedVolumeDocument extends ComicDocument
   /// belong to their original future and remain available to the viewport.
   Map<int, Uint8List> takeInitialPages() {
     _ensureOpen();
-    final pages = Map<int, Uint8List>.of(_ready);
+    final pages = <int, Uint8List>{..._ready, ..._displayOnly};
+    _displayOnly.clear();
     _ready.clear();
     return pages;
   }
@@ -222,6 +251,13 @@ class PreparedVolumeDocument extends ComicDocument
   bool _readsStopped = false;
   Completer<void>? _drained;
   Future<void>? _closing;
+
+  @override
+  int? get recentBytesPerSecond => switch (_inner) {
+    final RemoteReadThroughput meter when !_readsStopped =>
+      meter.recentBytesPerSecond,
+    _ => null,
+  };
 
   @override
   DocumentId get id => _inner.id;
@@ -349,6 +385,7 @@ class PreparedVolumeDocument extends ComicDocument
     if (_readsStopped) return;
     _readsStopped = true;
     _firstScreen.clear();
+    _displayOnly.clear();
     _ready.clear();
     _inner.stopPendingReads();
   }

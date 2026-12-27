@@ -11,7 +11,7 @@ import 'source_exception.dart';
 
 /// Bounded LRU block cache with shared loads and contiguous-miss coalescing.
 /// Requests load only intersecting blocks. Batches fit within cache capacity,
-/// with at most four blocks per batch by default.
+/// with a default limit of [defaultMaxBlocksPerBatch] blocks per batch.
 final class CachedRandomAccessDataSource
     implements
         CancellableRandomAccessDataSource,
@@ -60,6 +60,51 @@ final class CachedRandomAccessDataSource
   int get persistentHitBlocks => _disk?.hitBlocks ?? 0;
   int upstreamReadBytes = 0;
   int upstreamReadRequests = 0;
+
+  /// A finer alignment requested by the transport should reduce over-read
+  /// without splitting one contiguous MiB into many smaller round trips.
+  /// Preserve four-block batches for other sources and custom alignments.
+  int get defaultMaxBlocksPerBatch {
+    final input = _upstream;
+    if (blockSize < 256 * 1024 &&
+        input is RangeCacheBlockHint &&
+        (input as RangeCacheBlockHint).preferredBlockSize == blockSize) {
+      return (1024 * 1024) ~/ blockSize;
+    }
+    return 4;
+  }
+
+  // Keep the normal 256 KiB read window on a fast link, without changing
+  // cache keys. A slow or stale sample restores fine alignment on the next
+  // miss. Never wait on unrelated cached or in-flight padding blocks.
+  (int, int) _readWindow(int first, int last, int limit, int length) {
+    const alignment = 256 * 1024;
+    final input = _upstream;
+    if (blockSize >= alignment ||
+        alignment % blockSize != 0 ||
+        input is! RangeCacheBlockHint ||
+        (input as RangeCacheBlockHint).preferredBlockSize != blockSize ||
+        input is! RemoteReadThroughput ||
+        ((input as RemoteReadThroughput).recentBytesPerSecond ?? 0) <
+            1024 * 1024) {
+      return (first, last);
+    }
+    final group = alignment ~/ blockSize;
+    final start = first - first % group;
+    final end = math.min(
+      (last ~/ group + 1) * group - 1,
+      (length - 1) ~/ blockSize,
+    );
+    if ((start == first && end == last) || end - start + 1 > limit) {
+      return (first, last);
+    }
+    for (var i = start; i <= end; i++) {
+      if (_blocks.containsKey(i) || _inFlight.containsKey(i)) {
+        return (first, last);
+      }
+    }
+    return (start, end);
+  }
 
   @override
   Future<String?> initialContentRevision() async {
@@ -147,11 +192,11 @@ final class CachedRandomAccessDataSource
     int offset,
     int maxLength, {
     CancellationToken? cancellation,
-    int maxBlocksPerBatch = 4,
+    int? maxBlocksPerBatch,
   }) async {
     _ensureOpen();
     cancellation?.throwIfCancelled();
-    if (maxBlocksPerBatch <= 0) {
+    if (maxBlocksPerBatch != null && maxBlocksPerBatch <= 0) {
       throw ArgumentError.value(maxBlocksPerBatch, 'maxBlocksPerBatch');
     }
     if (offset < 0 || maxLength < 0) {
@@ -175,7 +220,7 @@ final class CachedRandomAccessDataSource
     var firstBlock = offset ~/ blockSize;
     final lastBlock = (offset + targetLength - 1) ~/ blockSize;
     final batchBlocks = math.min(
-      maxBlocksPerBatch,
+      maxBlocksPerBatch ?? defaultMaxBlocksPerBatch,
       maxCachedBytes ~/ blockSize,
     );
     void copyBlock(int index, Uint8List bytes) {
@@ -216,16 +261,18 @@ final class CachedRandomAccessDataSource
         _ensureOpen();
         cancellation?.throwIfCancelled();
         final endBlock = math.min(stop - 1, firstBlock + batchBlocks - 1);
-        final blocks = await _batch(
+        final (start, end) = _readWindow(
           firstBlock,
           endBlock,
+          batchBlocks,
           sourceLength,
-          cancellation,
         );
+        final blocks = await _batch(start, end, sourceLength, cancellation);
         _ensureOpen();
         cancellation?.throwIfCancelled();
-        for (final bytes in blocks) {
-          copyBlock(firstBlock++, bytes);
+        while (firstBlock <= endBlock) {
+          copyBlock(firstBlock, blocks[firstBlock - start]);
+          firstBlock++;
         }
       }
       firstBlock = stop + 1;

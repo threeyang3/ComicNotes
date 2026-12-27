@@ -8,6 +8,31 @@
 
 网页会话令牌仅保留在页面内存中。退出时请求撤销当前会话，离开页面也会尝试撤销。网页不会请求正文或第三方封面。不要将私人网盘的直链当作公共分发服务，Worker 请求统计不包含设备直接从网盘读取的数据。
 
+仅 `/v1/opds/file` 可将源站返回的 302 交给客户端。Worker 核对百度 HTTPS 文件节点和端口，并拒绝带用户信息、片段或凭据参数名的链接。合法签名参数保持原样。目录、文件跳转及按页请求均绕开共享缓存。
+
+### 可选的 CBZ 阅读图
+
+先配置受信源站的 `/manjian-opds/page`，确认只有通过服务密钥验证的请求才能获取图片。账号 Worker 使用现有 `MANJIAN_OPDS_ORIGIN` 和 `MANJIAN_OPDS_ORIGIN_KEY`。仅在 `MANJIAN_OPDS_PAGES=1` 时，内置书库 CBZ 的文件跳转会附带 `X-Manjian-Page-Widths: 800,1024`。撤下开关后不再宣告能力，按页接口返回 404，原文件仍通过原来的文件入口打开或整册下载。
+
+源站安装和资源边界见[独立按页服务](../../services/opds_pages/README.md)。部署命令使用 `--keep-vars` 保留已设置的远端开关。需要明确更改时，在获准部署的命令上追加 `--var MANJIAN_OPDS_PAGES:1` 或 `--var MANJIAN_OPDS_PAGES:0`。回退时先停止宣告，再移除源站专用路由。已打开的卷册如果仍使用旧能力，可以切换为「原图」或关闭后重新打开。
+
+- `GET /v1/opds/page` 需要 Bearer 会话。查询参数只允许相对路径 `path`、ZIP 中央目录序号 `entry`（从零开始）、宽度上限 `width`（800 或 1024）、条目原始字节数 `size`、十进制 CRC32 `crc` 及整册字节数 `length`，每个参数出现一次。用 `If-Match` 传入打开卷册时获得的原始强 ETag 或百度直链的 32 位十六进制标签。版本不符返回 412。
+- 客户端可以用一个 `X-Manjian-Next-Entry` 请求头提示下一阅读页。格式为 `entry,size,crc`，例如 `17,152000,30411908`。三项只接受十进制非负整数，不带空格或多余前导零。序号范围 0 至 65534，必须与当前页不同。原始大小 1 至 2097152 字节，CRC32 范围 0 至 4294967295。重复或非法的提示返回 400。阅读顺序可能与 ZIP 条目顺序不同，因此序号可以不连续。提示复用当前卷册、宽度和版本，不能指定另一条路径或改变权限范围。
+- 每张图都先检查会话。限流沿用 `SYNC_GATE` 并使用独立的阅读计数键。Worker 只向源站传服务密钥、由账号标识派生的缓存范围、版本条件、编码要求和校验过的下一页提示。账号令牌、Cookie、客户端指定的范围标识和流量计数不转发。源站按权限范围、修订、条目和尺寸隔离缓存。按页子请求[绕开共享缓存](https://developers.cloudflare.com/workers/examples/cache-using-fetch/)，响应使用 `private, no-store`，不得配置公开缓存规则。
+- 成功时返回 JPEG 或 PNG，最大 16 MiB，附带原文件 `ETag` 和 `Content-Length`。拒绝跳转、部分响应和无界正文。验收只记录匿名计数和耗时，避免记录路径、请求头或图片内容。
+
+仅按页响应提供以下状态。除缓存状态外，其余字段均为可选，缺失不能当作零。
+
+| 响应头 | 含义 |
+| --- | --- |
+| `X-Manjian-Page-Cache` | `hit` 表示缓存命中，`miss` 表示按需生成，`ahead` 表示已提前生成，`joined` 表示等待正在生成的预取任务。 |
+| `X-Manjian-Page-Ahead` | 下一页提示的处理结果，`queued` 为已排队，`skipped` 为跳过，`none` 为无提示。 |
+| `X-Manjian-Source-Reused` | 此次取源是否复用连接，`1` 表示复用，`0` 表示未复用。 |
+| `X-Manjian-Source-Bytes` | 本次请求取源正文的字节数。 |
+| `X-Manjian-Volume-Bytes` | 同一账号、卷册、版本和宽度在源站计数周期内的累计取源字节数，包含已结算的后台和取消任务。比较同一周期内的增量，不要逐页相加或与单次取源计数叠加。 |
+
+两个字节计数均须为 0 至 9007199254740991 的十进制整数。统计额外预取开销时，应考虑尚未结算的任务和计数周期重置。
+
 ## 部署与维护
 
 使用 Node.js 22.13 以上版本，在本目录执行本地检查。测试使用内存 SQLite 和本机 workerd，使用模拟账号，不读取日常资料库。
@@ -22,7 +47,7 @@ npm run check
 
 ```sh
 npx wrangler whoami
-npx wrangler deploy
+npx wrangler deploy --keep-vars
 ```
 
 部署后检查 HTTPS 域名下的 `/health` 和 `/v1/options`。默认分别返回 `{"api":1,"registration":"invite"}` 和 `{"emailEnabled":false,"inviteRequired":true}`。客户端默认使用项目运营的邀请制服务。自行部署时，通过 Flutter 构建参数 `--dart-define=MANJIAN_ACCOUNT_ORIGIN=https://你的服务域名` 指向自己的纯 HTTPS 源，传入空值可隐藏账号入口。其他域名无法读取原服务的本机会话。

@@ -1,0 +1,32 @@
+[Unit]
+Description=Manjian private CBZ page renderer
+After=manjian-opds.service network-online.target
+Wants=manjian-opds.service
+
+[Service]
+DynamicUser=yes
+User=manjian-opds-pages
+LoadCredential=origin.key:/etc/muse-openlist-public/manjian-opds-origin.key
+Environment=MANJIAN_OPDS_ORIGIN_KEY_FILE=%d/origin.key
+Environment=MANJIAN_OPDS_PAGE_PORT=15948
+ExecStart=/opt/manjian-opds-pages/venv/bin/python3 -I -B /opt/manjian-opds-pages/server.py
+Restart=on-failure
+RestartSec=3
+NoNewPrivileges=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectSystem=strict
+ProtectHome=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+CapabilityBoundingSet=
+LimitCORE=0
+MemoryMax=768M
+CPUQuota=200%
+TasksMax=32
+UMask=0077
+
+[Install]
+WantedBy=multi-user.target

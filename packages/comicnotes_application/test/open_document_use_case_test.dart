@@ -7,6 +7,123 @@ import 'package:comicnotes_library/comicnotes_library.dart';
 import 'package:test/test.dart';
 
 void main() {
+  Future<LeasedDocument> open(
+    _TrackingDataSource raw, {
+    DocumentFormat format = DocumentFormat.cbz,
+    DocumentReplicaKind kind = DocumentReplicaKind.remote,
+    int? configuredBlockSize,
+  }) async {
+    final storage = _TrackingStorageSource(raw);
+    final book = Document(
+      id: const DocumentId('archive'),
+      format: format,
+      pageCount: 1,
+    );
+    final store = MemoryDocumentStore(
+      documents: [book],
+      replicas: [
+        DocumentReplica(
+          id: const DocumentReplicaId('archive-file'),
+          documentId: book.id,
+          sourceId: storage.id,
+          locator: SourceLocator('/archive.${format.name}'),
+          kind: kind,
+        ),
+      ],
+    );
+    final opener = OpenDocumentUseCase(
+      documents: store,
+      replicas: store,
+      pageMaps: MemoryLibraryCatalog(),
+      sources: SourceRegistry([storage]),
+      factory: _ProbeFactory(),
+      remoteCacheBlockSize: configuredBlockSize ?? 256 * 1024,
+    );
+    final leased = await opener.execute(book.id, includeSidecar: false);
+    addTearDown(leased.close);
+    return leased as LeasedDocument;
+  }
+
+  for (final (format, hint, configured, expected) in [
+    (DocumentFormat.cbz, 64, null, 64),
+    (DocumentFormat.epub, 32, null, 32),
+    (DocumentFormat.cbz, 512, null, 256),
+    (DocumentFormat.cbz, 0, null, 256),
+    (DocumentFormat.pdf, 64, null, 256),
+    (DocumentFormat.cbz, 32, 128, 128),
+    (DocumentFormat.epub, 64, 16, 16),
+  ]) {
+    test(
+      'cache alignment for $format hint=$hint configured=$configured',
+      () async {
+        final raw = _MeteredSource(hint * 1024);
+        final leased = await open(
+          raw,
+          format: format,
+          configuredBlockSize: configured == null ? null : configured * 1024,
+        );
+        // A one-byte access should issue a single aligned miss, then hit RAM.
+        await leased.readPage(0);
+        await leased.readPage(0);
+        expect(raw.readSizes, [expected * 1024]);
+      },
+    );
+  }
+
+  for (final (format, kind, supported) in [
+    (DocumentFormat.cbz, DocumentReplicaKind.remote, true),
+    (DocumentFormat.epub, DocumentReplicaKind.remote, false),
+    (DocumentFormat.pdf, DocumentReplicaKind.remote, false),
+    (DocumentFormat.cbz, DocumentReplicaKind.local, false),
+  ]) {
+    test(
+      'screen source follows opened $kind $format through nested leases',
+      () async {
+        final raw = _Screens();
+        final first = await open(raw, format: format, kind: kind);
+        final outer = LeasedDocument(first, () {});
+        expect(first.screenSource, supported ? same(raw) : isNull);
+        expect(outer.screenSource, supported ? same(raw) : isNull);
+        expect(await outer.readPage(0), [0]);
+        await outer.close();
+        expect(first.screenSource, isNull);
+        expect(outer.screenSource, isNull);
+        expect(raw.closeCount, 1);
+      },
+    );
+  }
+
+  test('leases retain a live per-open meter without starting reads', () async {
+    final raw = _MeteredSource(64 * 1024);
+    final first = await open(raw);
+    final wrapped = LeasedDocument(first, () {});
+    final other = await open(_MeteredSource(64 * 1024));
+    expect(wrapped.recentBytesPerSecond, isNull);
+    raw.recentBytesPerSecond = 112 * 1024;
+    expect(wrapped.recentBytesPerSecond, 112 * 1024);
+    expect(other.recentBytesPerSecond, isNull);
+    raw.recentBytesPerSecond = 512 * 1024;
+    expect(wrapped.recentBytesPerSecond, 512 * 1024);
+    expect(raw.readSizes, isEmpty);
+    await wrapped.close();
+    expect(wrapped.recentBytesPerSecond, isNull);
+    expect(first.recentBytesPerSecond, isNull);
+    expect(raw.closeCount, 1);
+  });
+
+  test(
+    'local and unmetered replicas do not report remote throughput',
+    () async {
+      final local = _MeteredSource(64 * 1024)..recentBytesPerSecond = 1000;
+      final leased = await open(local, kind: DocumentReplicaKind.local);
+      expect(leased.recentBytesPerSecond, isNull);
+      await leased.readPage(0);
+      expect(local.readSizes, [1]);
+      final remote = await open(_TrackingDataSource());
+      expect(remote.recentBytesPerSecond, isNull);
+    },
+  );
+
   test('factory owns the source after document creation starts', () async {
     final document = Document(
       id: const DocumentId('document'),
@@ -151,7 +268,8 @@ final class _ThrowingDocumentFactory implements DocumentFactory {
 }
 
 final class _TrackingStorageSource implements StorageSource {
-  _TrackingStorageSource() : opened = _TrackingDataSource();
+  _TrackingStorageSource([_TrackingDataSource? raw])
+    : opened = raw ?? _TrackingDataSource();
 
   @override
   final SourceId id = const SourceId('tracked');
@@ -196,6 +314,49 @@ final class _TrackingStorageSource implements StorageSource {
   }
 }
 
+final class _MeteredSource extends _TrackingDataSource
+    implements RangeCacheBlockHint, RemoteReadThroughput {
+  _MeteredSource(this.preferredBlockSize);
+  @override
+  final int preferredBlockSize;
+  @override
+  int? recentBytesPerSecond;
+  final readSizes = <int>[];
+  @override
+  Future<int> length() async => 1024 * 1024;
+  @override
+  Future<Uint8List> read(int offset, int maxLength) async {
+    readSizes.add(maxLength);
+    return Uint8List(maxLength);
+  }
+}
+
+final class _ProbeFactory implements DocumentFactory {
+  @override
+  Future<ComicDocument> open({
+    required Document document,
+    required RandomAccessDataSource source,
+    required List<DocumentPage> pageMap,
+  }) async => _ProbeDocument(document.id, source);
+}
+
+final class _ProbeDocument extends ComicDocument {
+  _ProbeDocument(this.id, this.source);
+  final RandomAccessDataSource source;
+  @override
+  final DocumentId id;
+  @override
+  String get fingerprint => 'probe';
+  @override
+  List<ComicPage> get pages => const [];
+  @override
+  List<DocumentPage> get documentPages => const [];
+  @override
+  Future<Uint8List> readPage(int index) => source.read(index, 1);
+  @override
+  Future<void> close() => source.close();
+}
+
 final class _TrackingDataSource implements RandomAccessDataSource {
   bool closed = false;
   int closeCount = 0;
@@ -217,4 +378,16 @@ final class _TrackingDataSource implements RandomAccessDataSource {
     closeCount++;
     closed = true;
   }
+}
+
+final class _Screens extends _TrackingDataSource
+    implements ArchiveScreenSource, ArchiveScreenDocument {
+  @override
+  ArchiveScreenSource get archiveScreenSource => this;
+  @override
+  Future<Uint8List?> readScreenEntry(
+    SourcePageLocator locator,
+    int width, {
+    CancellationToken? cancellation,
+  }) async => throw StateError('Original reads must not fetch screen images');
 }

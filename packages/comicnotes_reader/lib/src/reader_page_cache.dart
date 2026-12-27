@@ -5,6 +5,8 @@ import 'dart:typed_data';
 import 'package:comicnotes_documents/comicnotes_documents.dart'
     show CancellableComicPageRead, CancellationController;
 
+import 'archive_read_ahead.dart';
+
 enum ReaderPagePriority { foreground, preview }
 
 /// A mounted viewport's interest in a page. Releasing it never cancels another
@@ -35,6 +37,9 @@ class ReaderPageCache {
     this.maxPages = 12,
     this.maxConcurrentReads = 3,
     this.overlapAdjacentPage = false,
+    this.overlapDelay = Duration.zero,
+    this.canOverlapPages,
+    this.archiveReadAhead,
     this.ahead = 6,
     this.behind = 2,
     this.onEvicted,
@@ -65,6 +70,15 @@ class ReaderPageCache {
 
   /// For sources where each page is an independent transfer.
   final bool overlapAdjacentPage;
+
+  /// Give a newly visible transfer exclusive access before starting its
+  /// neighbor. Finishing the visible spread always releases the queue early.
+  final Duration overlapDelay;
+
+  /// Optional admission check for the visible read and its neighbor. This
+  /// never blocks an explicit foreground request or a completed spread.
+  final bool Function(int visible, int neighbor)? canOverlapPages;
+  final ArchiveReadAhead? archiveReadAhead;
   final int ahead;
   final int behind;
   final void Function(Uint8List)? onEvicted;
@@ -76,10 +90,17 @@ class ReaderPageCache {
   final _activeReads = <_PageRead>{};
   List<int> _queue = [];
   List<int> _visible = [];
+  int _leadingPage = 0;
+  int _step = 1;
   List<ReaderPageRequest> _focusRequests = [];
   int _bytes = 0;
   int _generation = 0;
   _PageRead? _speculation;
+  Timer? _overlapTimer;
+  bool _waitingToOverlap = false;
+  List<int>? _dwellPages;
+  int _dwellStep = 0;
+  Timer? _dwellTimer;
   bool _readAheadPaused = false;
   bool _closed = false;
 
@@ -89,11 +110,31 @@ class ReaderPageCache {
   /// Observe read-ahead bytes without issuing a new read or changing priority.
   Uint8List? cachedPage(int page) => _ready[page];
 
+  /// Hint only from the leading edge of the visible spread or its immediate
+  /// speculative neighbor. Deep speculation and scrubber previews must not
+  /// recursively generate extra pages on the server.
+  int? adjacentHint(int page) {
+    if (_closed || _readAheadPaused || _visible.isEmpty) return null;
+    if (page != _leadingPage &&
+        !(page == _leadingPage + _step && page == _speculation?.page)) {
+      return null;
+    }
+    final next = page + _step;
+    if (next < 0 ||
+        next >= pageCount ||
+        _ready.containsKey(next) ||
+        _pending.containsKey(next))
+      return null;
+    return next;
+  }
+
   /// Release offscreen data after a system memory warning without making the
   /// current page reload. Abandoned read-ahead may finish at the source, but
   /// cannot refill the cache. The next committed focus restarts speculation.
   void trimMemory() {
     if (_closed) return;
+    _cancelOverlap();
+    _resetDwell();
     _queue.clear();
     final generation = ++_generation;
     for (final read in _pending.values.toList()) {
@@ -114,7 +155,66 @@ class ReaderPageCache {
   void setReadAheadPaused(bool paused) {
     if (_closed || _readAheadPaused == paused) return;
     _readAheadPaused = paused;
-    if (!paused) _pump();
+    if (paused) {
+      _overlapTimer?.cancel();
+      _overlapTimer = null;
+      _dwellTimer?.cancel();
+      _dwellTimer = null;
+      _dwellStep = 0;
+    } else {
+      _scheduleDwell();
+      _armOverlap();
+      _pump();
+    }
+  }
+
+  void _resetDwell() {
+    _dwellTimer?.cancel();
+    _dwellTimer = null;
+    _dwellPages = null;
+    _dwellStep = 0;
+  }
+
+  void _scheduleDwell() {
+    if (_dwellPages == null ||
+        _dwellStep >= ArchiveReadAhead.steps.length ||
+        _dwellTimer != null ||
+        _queue.isEmpty ||
+        _closed ||
+        _readAheadPaused) {
+      return;
+    }
+    _dwellTimer = Timer(ArchiveReadAhead.steps[_dwellStep], () {
+      _dwellTimer = null;
+      _dwellStep++;
+      _pump();
+      _scheduleDwell();
+    });
+  }
+
+  bool _admitSpeculation(int page) {
+    final policy = archiveReadAhead;
+    if (policy == null) return true;
+    final pages = _dwellPages;
+    if (pages != null) return policy.admits(pages, page, _dwellStep);
+    // The visible group is still pending. Only an adopted single page
+    // may share its connection budget with one neighbor.
+    return _visible.length == 1 && policy.canOverlap(_visible.single, page);
+  }
+
+  void _armOverlap() {
+    if (!_waitingToOverlap || _readAheadPaused) return;
+    _overlapTimer = Timer(overlapDelay, () {
+      _overlapTimer = null;
+      _waitingToOverlap = false;
+      _pump();
+    });
+  }
+
+  void _cancelOverlap() {
+    _overlapTimer?.cancel();
+    _overlapTimer = null;
+    _waitingToOverlap = false;
   }
 
   Future<Uint8List> get(int page) {
@@ -222,10 +322,17 @@ class ReaderPageCache {
         request = _nextDemand(preview: true);
       }
       if (request == null) {
-        if (_readAheadPaused || _speculation != null) return;
+        if (_readAheadPaused || _waitingToOverlap || _speculation != null) {
+          return;
+        }
         while (_queue.isNotEmpty) {
-          final page = _queue.removeAt(0);
-          if (_ready.containsKey(page) || _pending.containsKey(page)) continue;
+          final page = _queue.first;
+          if (_ready.containsKey(page) || _pending.containsKey(page)) {
+            _queue.removeAt(0);
+            continue;
+          }
+          if (!_admitSpeculation(page)) return;
+          _queue.removeAt(0);
           request = _PageRead(page, _generation)..speculative = true;
           _pending[page] = request;
           _speculation = request;
@@ -272,6 +379,13 @@ class ReaderPageCache {
         _queue.clear();
       }
     } catch (error, stack) {
+      if (archiveReadAhead != null &&
+          identical(_speculation, request) &&
+          request.generation == _generation) {
+        // A rejected range must not fan out into more background requests.
+        _resetDwell();
+        _queue.clear();
+      }
       request.result.completeError(error, stack);
     } finally {
       if (identical(_pending[page], request)) _pending.remove(page);
@@ -304,12 +418,16 @@ class ReaderPageCache {
   /// Call only for committed reading positions, never for slider hover.
   void focus(List<int> visible, {bool backwards = false}) {
     if (_closed || visible.isEmpty) return;
+    _cancelOverlap();
+    _resetDwell();
     _visible = List.of(visible);
     final generation = ++_generation;
     _queue = [];
     final sorted = [...visible]..sort();
     final first = sorted.first;
     final last = sorted.last;
+    _leadingPage = backwards ? first : last;
+    _step = backwards ? -1 : 1;
     final candidates = <int>[
       for (var distance = 1; distance <= ahead; distance++)
         backwards ? first - distance : last + distance,
@@ -330,7 +448,7 @@ class ReaderPageCache {
           ahead >= 2 &&
           page >= first - keepDistance &&
           page <= last + keepDistance;
-      if (nearby || candidates.contains(page)) {
+      if ((archiveReadAhead == null && nearby) || candidates.contains(page)) {
         activeReadAhead.generation = generation;
       }
     }
@@ -351,6 +469,7 @@ class ReaderPageCache {
     // The reader has caught up with the transfer. Give its ownership to the
     // visible group and use a spare slot for just the next page in this turn's
     // direction. The full queue still waits for the group to succeed.
+    int? delayedNeighbor;
     if (overlapAdjacentPage &&
         maxConcurrentReads > 1 &&
         ahead > 0 &&
@@ -360,24 +479,70 @@ class ReaderPageCache {
       activeReadAhead.speculative = false;
       _speculation = null;
       final next = backwards ? first - 1 : last + 1;
-      if (next >= 0 && next < pageCount) _queue = [next];
+      if (next >= 0 &&
+          next < pageCount &&
+          (canOverlapPages?.call(activeReadAhead.page, next) ?? true)) {
+        _queue = [next];
+        if (overlapDelay > Duration.zero) {
+          delayedNeighbor = next;
+          _waitingToOverlap = true;
+          _armOverlap();
+        }
+      }
       _pump();
     }
     unawaited(() async {
       try {
         // Do not compete with the initial visible spread's network requests.
-        await Future.wait(current.map((interest) => interest.future));
+        await Future.wait(
+          current.map((interest) => interest.future),
+          eagerError: delayedNeighbor != null,
+        );
       } catch (_) {
+        if (generation == _generation) {
+          if (delayedNeighbor != null) {
+            _cancelOverlap();
+            _queue.clear();
+          }
+          final neighbor = _speculation;
+          if (archiveReadAhead != null &&
+              neighbor != null &&
+              neighbor.generation == generation) {
+            // Release the connection for a retry. An independent viewer
+            // or preview keeps its own interest in the neighbor.
+            neighbor.speculative = false;
+            _dropUnused(neighbor);
+          }
+        }
         return;
       }
       if (_closed || generation != _generation) return;
+      if (delayedNeighbor != null) {
+        _cancelOverlap();
+        // An empty one-item queue was already consumed. Do not speculate
+        // twice if that neighbor failed before the visible page completed.
+        if (_queue.isEmpty) {
+          if (archiveReadAhead == null) {
+            candidates.remove(delayedNeighbor);
+          } else if (!_ready.containsKey(delayedNeighbor) &&
+              !_pending.containsKey(delayedNeighbor)) {
+            // A failed or discarded transfer must not turn the second
+            // neighbor into an unconditional read when the first finishes.
+            return;
+          }
+        }
+      }
+      if (archiveReadAhead != null) _dwellPages = List.of(candidates);
       _queue = candidates;
       _pump();
+      _scheduleDwell();
     }());
   }
 
   void dispose() {
     if (_closed) return;
+    _cancelOverlap();
+    _resetDwell();
     _closed = true;
     _generation++;
     _queue.clear();

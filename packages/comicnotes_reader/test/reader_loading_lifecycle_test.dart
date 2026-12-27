@@ -10,6 +10,69 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:image/image.dart' as img;
 
 void main() {
+  const limit = 1024 * 1024;
+  for (final (remote, currentSize, nextSize, rate, overlaps) in [
+    (false, 16, 16, null, false),
+    (true, limit ~/ 2, limit ~/ 2 - 1, null, true),
+    (true, limit ~/ 2, limit ~/ 2, null, false),
+    (true, limit, 16, null, false),
+    (true, 16, limit, null, false),
+    (true, limit, limit, null, false),
+    (true, 16, 16, 112 * 1024, false),
+    (true, 16, 16, 512 * 1024, true),
+  ]) {
+    testWidgets(
+      'overlap for remote=$remote rate=$rate and entries $currentSize → $nextSize',
+      (tester) async {
+        final sizes = {1: currentSize, 2: nextSize};
+        final book = rate == null
+            ? _DelayedDocument(sizes: sizes)
+            : _MeteredDocument(rate, sizes: sizes);
+        addTearDown(() async {
+          await tester.pumpWidget(const SizedBox.shrink());
+          book.finishAll();
+          await tester.pump();
+        });
+        await tester.pumpWidget(
+          MaterialApp(
+            home: ComicReaderScreen(
+              document: book,
+              prefetchRemotePages: remote,
+              preferences: const ReaderPreferences(turnEffect: 'none'),
+            ),
+          ),
+        );
+        await tester.pump();
+        expect(book.started, [0]);
+        book.finish(0);
+        await tester.pumpAndSettle();
+        await _decodeImages(tester);
+        await tester.pumpAndSettle();
+        expect(book.started, [0, 1]);
+
+        await tester.tap(find.byTooltip('下一页'));
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 1499));
+        expect(book.started, [0, 1]);
+        await tester.pump(const Duration(milliseconds: 1));
+        expect(book.started, overlaps ? [0, 1, 2] : [0, 1]);
+        if (!overlaps) {
+          await tester.pump(const Duration(seconds: 16));
+          expect(book.started, [0, 1]);
+        } else {
+          book.finish(2);
+          await tester.pump();
+          // The slow page still gates the rest of the speculative queue.
+          expect(book.started, [0, 1, 2]);
+        }
+        book.finish(1);
+        await tester.pump();
+        expect(book.started, overlaps ? [0, 1, 2, 3] : [0, 1, 2]);
+        await tester.pumpWidget(const SizedBox.shrink());
+      },
+    );
+  }
+
   for (final spread in [false, true]) {
     testWidgets(
       'failed last page preserves progress until retry paints (spread: $spread)',
@@ -508,6 +571,8 @@ class _OversizedDocument implements ComicDocument {
 }
 
 class _DelayedDocument implements ComicDocument {
+  _DelayedDocument({this.sizes = const {}});
+  final Map<int, int> sizes;
   final started = <int>[];
   final _pending = <int, Completer<Uint8List>>{};
   final _bytes = Uint8List.fromList(
@@ -538,7 +603,7 @@ class _DelayedDocument implements ComicDocument {
     id: PageId('delayed-page-$index'),
     index: index,
     name: '$index.png',
-    size: _bytes.length,
+    size: sizes[index] ?? _bytes.length,
     locator: SourcePageLocator(
       entryName: '$index.png',
       entryOccurrence: 0,
@@ -555,6 +620,13 @@ class _DelayedDocument implements ComicDocument {
 
   @override
   void close() {}
+}
+
+class _MeteredDocument extends _DelayedDocument
+    implements RemoteReadThroughput {
+  _MeteredDocument(this.recentBytesPerSecond, {super.sizes});
+  @override
+  final int recentBytesPerSecond;
 }
 
 class _FailedLastPage extends _DelayedDocument {
