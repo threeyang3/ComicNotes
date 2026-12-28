@@ -1270,3 +1270,92 @@ test('OPDS mirror stores a large, chunked directory atomically and never enrolls
   assert.equal(calls.length, 4);
   assert.equal((await db.exec('SELECT route FROM items WHERE route=?', '/v1/opds/' + unknown)).length, 0);
 });
+
+function subdirectories(paths) {
+  const entries = paths.map(path => '<entry><title>版别</title>' +
+    '<link rel="subsection" href="/v1/opds/browse?path=' + path + '"/>' +
+    '<link rel="http://opds-spec.org/image/thumbnail" href="/v1/opds/cover?series=' + path + '"/></entry>');
+  return directoryXML(true, { missing: true }).replace('</feed>', entries.join('') + '</feed>');
+}
+
+test('OPDS mirror borrows an available child jacket without storing it, and honors parent refresh', async t => {
+  const { fetchBook, mock, show, calls, user, other, storage } = await mirrorFixture(t);
+  const ten = 'A+B%2FEdition10', two = 'A+B%2FEdition2', one = 'A+B%2FEdition1';
+  const image = Buffer.from(coverBytes);
+  image[8] = 17;
+  let folders = [ten, two, one], real = false;
+  mock.load = req => {
+    if (req.url.endsWith(folderPath)) return bookResponse(subdirectories(folders));
+    if (req.url.endsWith(jacketPath)) return real ? bookResponse(image) : new Response(null, { status: 404 });
+    if (req.url.endsWith('series=' + two)) return bookResponse(image);
+    return show(req);
+  };
+  await fetchBook('catalog');
+  await fetchBook(folderPath);
+  assert.equal((await fetchBook(jacketPath)).status, 404);
+  await fetchBook('cover?series=' + ten);
+  const before = calls.length;
+  assert.equal((await fetchBook(jacketPath, null)).status, 401);
+  const borrowed = await fetchBook(jacketPath, other.token);
+  assert.equal(borrowed.state, 'HIT');
+  assert.deepEqual(borrowed.bytes, coverBytes);
+  assert.equal(calls.length, before);
+  await fetchBook('cover?series=' + two);
+  assert.deepEqual((await fetchBook(jacketPath)).bytes, image);
+  assert.equal(calls.length, before + 1);
+  const db = await storage();
+  const alias = '/v1/opds/' + jacketPath;
+  assert.equal((await db.exec('SELECT signature FROM items WHERE route=?', alias))[0].signature, null);
+  assert.equal((await db.exec('SELECT seq FROM parts WHERE route=?', alias)).length, 0);
+  folders = [ten, one];
+  await fetchBook(folderPath, user.token, refresh);
+  assert.deepEqual((await fetchBook(jacketPath)).bytes, coverBytes);
+  assert.equal(calls.length, before + 2);
+  real = true;
+  assert.equal((await fetchBook(jacketPath, user.token, refresh)).state, 'REFRESH');
+  assert.deepEqual((await fetchBook(jacketPath)).bytes, image);
+  assert.equal(calls.length, before + 3);
+});
+
+test('OPDS mirror reuses a grandchild volume but rejects unrelated, skipped and stale images', async t => {
+  const { fetchBook, mock, show, calls, user, storage } = await mirrorFixture(t);
+  const skip = 'A+B%2FOther%2FSkipped', child = 'A+B%2FChild', second = child + '%2FSecond';
+  const book = 'cover?path=' + second + '%2F1.pdf';
+  mock.load = req => {
+    if (req.url.endsWith(folderPath)) return bookResponse(subdirectories(['A+BB%2FElsewhere', skip, child]));
+    if (req.url.endsWith('path=' + child)) return bookResponse(subdirectories([second]));
+    if (req.url.endsWith('path=' + second)) return bookResponse(directoryXML(true).replaceAll(/A%20B|A\+B/g, second));
+    if (req.url.endsWith(jacketPath)) return new Response(null, { status: 404 });
+    return show(req);
+  };
+  for (const route of ['catalog', folderPath, 'cover?series=' + skip, 'browse?path=' + child, 'browse?path=' + second]) {
+    assert.equal((await fetchBook(route)).state, 'MISS', route);
+  }
+  assert.equal((await fetchBook('cover?series=A+BB%2FElsewhere')).state, null);
+  assert.equal((await fetchBook(jacketPath)).status, 404);
+  await fetchBook(book);
+  const before = calls.length;
+  const borrowed = await fetchBook(jacketPath);
+  assert.equal(borrowed.state, 'HIT');
+  assert.deepEqual(borrowed.bytes, coverBytes);
+  assert.equal(calls.length, before);
+  const db = await storage();
+  await db.exec('UPDATE items SET due=0 WHERE route=?', '/v1/opds/' + book);
+  assert.equal((await fetchBook(jacketPath)).status, 404);
+  await fetchBook(book, user.token, refresh);
+  await db.exec("UPDATE parts SET data=x'00' WHERE route=?", '/v1/opds/' + book);
+  assert.equal((await fetchBook(jacketPath)).status, 404);
+  assert.equal(calls.length, before + 3);
+});
+
+test('OPDS mirror consults the origin for a mixed parent even when its direct book has no image', async t => {
+  const { fetchBook, mock, show, calls } = await mirrorFixture(t);
+  const child = 'A+B%2FSpecial';
+  const body = subdirectories([child]).replace('</feed>', '<entry><title>第 1 册</title>' +
+    '<link rel="http://opds-spec.org/acquisition" href="/v1/opds/file?path=A+B%2F1.epub"/></entry></feed>');
+  mock.load = req => req.url.endsWith(folderPath) ? bookResponse(body) : show(req);
+  for (const route of ['catalog', folderPath, 'cover?series=' + child]) await fetchBook(route);
+  assert.equal((await fetchBook(jacketPath)).state, 'MISS');
+  assert.ok(calls.at(-1).url.endsWith(jacketPath));
+  assert.equal(calls.length, 4);
+});

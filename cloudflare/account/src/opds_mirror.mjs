@@ -10,6 +10,31 @@ const hour = 60 * minute;
 const batch = 8;
 const chunk = 256 * 1024;
 const browse = 1, series = 2, volume = 3;
+const maxCoverFolders = 5, maxCoverDepth = 2;
+const natural = new Intl.Collator('zh', { numeric: true, sensitivity: 'base' });
+const folderRoute = path => '/v1/opds/browse?' + new URLSearchParams({ path });
+
+// Read the stored Atom as well as the index. A direct book may have an
+// acquisition link without an image, in which case it has no items row.
+function coverCandidates(data, folder, env) {
+  const directories = [], books = [];
+  let directoriesOnly = true;
+  const inspectEntry = (links, xml) => {
+    const targets = links.filter(u => ['/v1/opds/browse', '/v1/opds/file'].includes(u.pathname));
+    const directory = targets.length === 1 && targets[0].pathname === '/v1/opds/browse';
+    if (!directory) directoriesOnly = false;
+    if (targets.length !== 1) return;
+    const path = targets[0].searchParams.get('path');
+    if (!path.includes('/') || path.slice(0, path.lastIndexOf('/')) !== folder) return;
+    const image = links.find(u => u.pathname === '/v1/opds/cover' &&
+      u.searchParams.get(directory ? 'series' : 'path') === path);
+    const row = { path, stamp: digest(xml), image: image && canonicalRoute(image) };
+    (directory ? directories : books).push(row);
+  };
+  if (!approvedBody(data, false, publicOrigin(env), env.MANJIAN_OPDS_ORIGIN_KEY, inspectEntry)) return null;
+  const order = (a, b) => natural.compare(a.path, b.path);
+  return { directoriesOnly, directories: directories.sort(order), books: books.sort(order) };
+}
 
 // A directory owns its immediate children. No external URLs, file downloads,
 // headers, client-provided arbitrary paths or page images enter the work list.
@@ -77,6 +102,56 @@ export class OpdsMirror extends DurableObject {
     return this.sql.exec('SELECT * FROM items WHERE route=?', route).toArray()[0];
   }
 
+  #body(item) {
+    if (!item?.signature || !item.due) return;
+    const parts = this.sql.exec('SELECT data FROM parts WHERE route=? ORDER BY seq', item.route).toArray();
+    const bytes = new Uint8Array(parts.reduce((size, part) => size + part.data.byteLength, 0));
+    let offset = 0;
+    for (const part of parts) {
+      bytes.set(new Uint8Array(part.data), offset);
+      offset += part.data.byteLength;
+    }
+    return bytes.buffer;
+  }
+
+  #descendantCover(item) {
+    const origin = publicOrigin(this.env);
+    const path = new URL(item.route, origin).searchParams.get('series');
+    const parent = path.includes('/') ? folderRoute(path.slice(0, path.lastIndexOf('/'))) : root;
+    if (parent !== item.parent) return;
+    const owner = this.#item(folderRoute(path));
+    if (owner?.kind !== browse || owner.parent !== item.parent || owner.stamp !== item.stamp) return;
+    const pending = [{ owner, path, depth: 0 }];
+    for (const current of pending) {
+      const feed = this.#body(current.owner);
+      if (!feed) continue;
+      const refs = coverCandidates(feed, current.path, this.env);
+      if (!refs || (!current.depth && !refs.directoriesOnly)) continue;
+      const children = new Map(this.sql.exec('SELECT * FROM items WHERE parent=?', current.owner.route)
+        .toArray().map(row => [row.route, row]));
+      const read = (ref, kind) => {
+        const image = children.get(ref.image);
+        if (image?.kind !== kind || image.stamp !== ref.stamp) return;
+        const data = this.#body(image);
+        if (data && digest(new Uint8Array(data)) === image.signature && approvedBody(data, true, origin)) return data;
+      };
+      for (const book of refs.books) {
+        const data = read(book, volume);
+        if (data) return data;
+      }
+      if (current.depth >= maxCoverDepth) continue;
+      for (const sub of refs.directories) {
+        const child = children.get(folderRoute(sub.path));
+        if (child?.kind !== browse || child.stamp !== sub.stamp) continue;
+        const data = read(sub, series);
+        if (data) return data;
+        if (pending.length < maxCoverFolders && child.signature && child.due) {
+          pending.push({ owner: child, path: sub.path, depth: current.depth + 1 });
+        }
+      }
+    }
+  }
+
   lookup(route, refresh) {
     if (!this.#active()) return null;
     const item = this.#item(route);
@@ -84,17 +159,10 @@ export class OpdsMirror extends DurableObject {
       const removed = this.sql.exec('SELECT 1 FROM retired WHERE id=?', digest(route)).toArray();
       return removed.length ? { gone: true } : null;
     }
-    let data;
-    if (item.signature && item.due !== 0 && !refresh) {
-      const parts = this.sql.exec('SELECT data FROM parts WHERE route=? ORDER BY seq', route).toArray();
-      const bytes = new Uint8Array(parts.reduce((size, part) => size + part.data.byteLength, 0));
-      let offset = 0;
-      for (const part of parts) {
-        bytes.set(new Uint8Array(part.data), offset);
-        offset += part.data.byteLength;
-      }
-      data = bytes.buffer;
-    }
+    // Never persist a borrowed image. A child edit or removal takes effect
+    // immediately, and refreshes still reach the origin for the real cover.
+    let data = refresh ? undefined : this.#body(item);
+    if (!refresh && item.kind === series && !item.signature) data = this.#descendantCover(item);
     return { generation: item.generation, data };
   }
 
