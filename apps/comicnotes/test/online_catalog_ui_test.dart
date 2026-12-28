@@ -238,6 +238,79 @@ CatalogResource _addVersion(
 }
 
 void main() {
+  testWidgets(
+    'a sync updates the open catalog and its saved view without contacting the new source',
+    (tester) async {
+      final fixture = await _fixture(tester);
+      await _mount(tester, fixture, size: const Size(1000, 800));
+      expect(find.text('从在线书库开始'), findsOneWidget);
+      final store = fixture.service.store;
+      store.saveConnection(_connection, connected: false);
+      fixture.catalog.organizationDidMerge();
+      await tester.pumpAndSettle();
+      expect(find.text('catalog.example'), findsOneWidget);
+      await tester.tap(find.text('重新连接'));
+      await tester.pumpAndSettle();
+      final address = tester.widget<TextField>(
+        find.widgetWithText(TextField, 'OPDS 1.2 地址'),
+      );
+      expect(address.controller!.text, _connection.uri.toString());
+      expect(address.readOnly, isTrue);
+      expect(find.widgetWithText(TextField, '密码'), findsNothing);
+      await tester.tap(find.text('取消'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('外部收藏'));
+      await tester.pumpAndSettle();
+      expect(find.text('还没有外部收藏'), findsOneWidget);
+      final resource = _seedResource(fixture);
+      fixture.catalog.organizationDidMerge();
+      await tester.pumpAndSettle();
+      await tester.tap(
+        find.byKey(ValueKey('saved-${_connection.id}-${resource.entryId}')),
+      );
+      await tester.pumpAndSettle();
+      expect(find.text('读到第 1 页'), findsOneWidget);
+      expect(_button(tester, '重新连接').onPressed, isNotNull);
+      expect(_readButton(tester).onPressed, isNull);
+      expect(fixture.secretReads, isEmpty);
+      expect(fixture.secretWrites, isEmpty);
+      expect(tester.takeException(), isNull);
+    },
+  );
+
+  testWidgets(
+    'a synced HTTP connection requires fresh device consent before reconnecting',
+    (tester) async {
+      final fixture = await _fixture(tester);
+      final local = CatalogConnection(
+        id: 'public-catalog',
+        name: '本地公开书库',
+        uri: Uri.parse('http://books.example/opds'),
+        accountScope: 'anonymous',
+        allowInsecureHttp: true,
+      );
+      final source = await _fixture(tester);
+      source.service.store.saveConnection(local);
+      fixture.service.store.mergeSyncSnapshots([
+        source.service.store.syncSnapshot(),
+      ]);
+      expect(fixture.service.store.connections.single.needsHttpConsent, isTrue);
+      await _mount(tester, fixture, size: const Size(1000, 800));
+      await tester.tap(find.text('重新连接'));
+      await tester.pumpAndSettle();
+      final checkbox = find.byType(CheckboxListTile);
+      expect(tester.widget<CheckboxListTile>(checkbox).value, isFalse);
+      await tester.tap(find.text('保存并浏览'));
+      await tester.pumpAndSettle();
+      expect(fixture.service.store.isConnected(local.id), isFalse);
+      expect(fixture.secretReads, isEmpty);
+      expect(fixture.secretWrites, isEmpty);
+      expect(fixture.secretDeletes, isEmpty);
+      expect(find.text('允许此连接使用 HTTP'), findsOneWidget);
+      expect(tester.takeException(), isNull);
+    },
+  );
+
   testWidgets('cloud shelf never falls back to another connected source', (
     tester,
   ) async {

@@ -40,6 +40,48 @@ List<Object?> _journal(Database db, String table) => db
     .toList();
 
 void main() {
+  test('review reads the live value without recording a new edit', () {
+    final db = _seed(), store = SqliteLibraryOrganization(db);
+    store.capture(_first, encodeCover: _cover);
+    store.merge(
+      [
+        OrganizationSnapshot.fromJson([
+          [
+            ['series', 's', 'title'],
+            [
+              [
+                {_peer: 1},
+                'Another title',
+                false,
+              ],
+            ],
+          ],
+        ]),
+      ],
+      encodeCover: _cover,
+      decodeCover: _cover,
+    );
+    final field = store.conflicts.single;
+    OrganizationConflictContext? review(Set<String> hidden) =>
+        store.reviewSubject([field], hiddenSeries: hidden, encodeCover: _cover);
+
+    db.execute("UPDATE series SET title=? WHERE id='s'", [field.values.last]);
+    final changes = db.select('SELECT total_changes()').single[0];
+    final live = review({})!;
+    expect(live.inUse(field, 0), false);
+    expect(live.inUse(field, 1), true);
+    expect(live.series['s'], field.values.last);
+    expect(review({'s'}), isNull);
+    expect(db.select('SELECT total_changes()').single[0], changes);
+
+    db.execute("UPDATE series SET title='Unsynced edit' WHERE id='s'");
+    final local = review({})!;
+    expect(local.current[field], 'Unsynced edit');
+    expect(local.inUse(field, 0), false);
+    expect(local.inUse(field, 1), false);
+    expect(store.conflicts.single.values, field.values);
+  });
+
   for (final remarks in [false, true]) {
     test(
       'staging skips journal writeback and preserves the canonical row, remarks=$remarks',

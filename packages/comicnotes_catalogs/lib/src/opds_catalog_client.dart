@@ -19,12 +19,14 @@ final class OpdsCatalogClient {
   Future<CatalogFeed> browse({
     Uri? uri,
     CancellationToken? cancellation,
+    bool revalidate = false,
   }) async {
     final response = await http.get(
       uri ?? http.connection.uri,
       maxBytes: parser.maxBytes,
-      headers: const {
+      headers: {
         'Accept': 'application/atom+xml, application/xml;q=0.9, text/xml;q=0.8',
+        if (revalidate) 'Cache-Control': 'no-cache',
       },
       cancellation: cancellation,
     );

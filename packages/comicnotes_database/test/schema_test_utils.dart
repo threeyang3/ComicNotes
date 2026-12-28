@@ -35,6 +35,10 @@ void dropVocabularySchema(Database database) {
 }
 
 void dropCatalogSchema(Database database) {
+  database.execute('DROP TABLE IF EXISTS catalog_entry_sync');
+  database.execute('DROP TABLE IF EXISTS catalog_membership_sync');
+  database.execute('DROP TABLE IF EXISTS catalog_previous_memberships');
+  database.execute('DROP TABLE IF EXISTS catalog_vocabulary_owners');
   database.execute('DROP INDEX IF EXISTS publication_documents_by_document');
   database.execute('DROP TABLE IF EXISTS catalog_local_annotation_ids');
   database.execute('DROP TABLE IF EXISTS catalog_local_objects');

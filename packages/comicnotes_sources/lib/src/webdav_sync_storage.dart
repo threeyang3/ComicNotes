@@ -41,6 +41,9 @@ final class WebDavSyncStorage {
   static final _remarkManifestName = RegExp(
     r'^manjian-remarks-[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}\.json$',
   );
+  static final _opdsManifestName = RegExp(
+    r'^manjian-opds-[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}\.json$',
+  );
   static final _relocationManifestName = RegExp(
     r'^manjian-relocations-[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}\.json$',
   );
@@ -150,6 +153,7 @@ final class WebDavSyncStorage {
       List<String> chapterEdits,
       List<String> remarks,
       List<String> relocations,
+      List<String> opds,
       List<String> quark,
       List<String> quarkLocal,
       List<String> quarkAccounts,
@@ -187,6 +191,7 @@ final class WebDavSyncStorage {
       chapters: names.where(_chapterManifestName.hasMatch).toList(),
       chapterEdits: names.where(_chapterEditsManifestName.hasMatch).toList(),
       remarks: names.where(_remarkManifestName.hasMatch).toList(),
+      opds: names.where(_opdsManifestName.hasMatch).toList(),
       relocations: names.where(_relocationManifestName.hasMatch).toList(),
       quark: names.where(_quarkManifestName.hasMatch).toList(),
       quarkLocal: names.where(_quarkLocalManifestName.hasMatch).toList(),
@@ -402,6 +407,23 @@ final class WebDavSyncStorage {
     CancellationToken? cancellation,
   }) => _writeManifest(
     _checkManifest(name, _chapterEditsManifestName),
+    bytes,
+    replaceExisting: replaceExisting,
+    cancellation: cancellation,
+  );
+
+  Future<Uint8List?> readOpdsManifest(
+    String name, {
+    CancellationToken? cancellation,
+  }) => _readManifest(_checkManifest(name, _opdsManifestName), cancellation);
+
+  Future<void> writeOpdsManifest(
+    String name,
+    Uint8List bytes, {
+    bool replaceExisting = false,
+    CancellationToken? cancellation,
+  }) => _writeManifest(
+    _checkManifest(name, _opdsManifestName),
     bytes,
     replaceExisting: replaceExisting,
     cancellation: cancellation,

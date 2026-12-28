@@ -26,9 +26,11 @@ import 'package:comicnotes/features/reviews/personal_review.dart';
 import 'package:comicnotes/features/settings/app_preferences.dart';
 import 'package:comicnotes/features/sync/epub_study_sync_data.dart';
 import 'package:comicnotes/features/sync/notes_sync_data.dart';
+import 'package:comicnotes/features/sync/opds_sync.dart';
 import 'package:comicnotes/features/sync/organization_cover_assets.dart';
 import 'package:comicnotes/features/web_comics/web_comic_store.dart';
 import 'package:comicnotes_annotations/comicnotes_annotations.dart';
+import 'package:comicnotes_catalogs/comicnotes_catalogs.dart';
 import 'package:comicnotes_core/comicnotes_core.dart';
 import 'package:comicnotes_database/comicnotes_database.dart';
 import 'package:comicnotes_library/comicnotes_library.dart';
@@ -38,6 +40,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:sqlite3/sqlite3.dart';
 import 'support/cloud_fixtures.dart';
+import 'support/cloud_opds_fixture.dart';
 import 'support/library_scale_fixture.dart';
 
 class _Remote extends Fake implements CloudApi {
@@ -323,6 +326,327 @@ _Device _initialCatalog() {
 }
 
 void main() {
+  test('OPDS keeps one version when folder and account sync overlap', () async {
+    final original = _Device(), bridge = _Device(), reader = _Device();
+    final remote = _Incremental();
+    OpdsSync folder(_Device device) => OpdsSync(
+      device.catalog,
+      NotesSyncData(
+        store: device.notes,
+        attachments: NoteAttachments(device.root.path),
+      ),
+      device.stores.syncData,
+    );
+    final resource = addOpdsEdition(
+      original.catalog,
+      pse: true,
+      readAt: DateTime.utc(2026, 1, 1),
+    );
+    final id = resource.documentId;
+    final initial = (await folder(original).snapshot(account: false))!;
+    await folder(bridge).merge(initial, account: false, guard: () {});
+    await bridge.sync(remote);
+    await reader.sync(remote);
+    expect(reader.catalog.onlineCatalogs.progressForDocument(id)?.pageIndex, 1);
+    reader.catalog.updateProgress(
+      DocumentProgress(
+        documentId: id,
+        pageIndex: 0,
+        pageId: PageId('${id.value}-page-0'),
+        updatedAt: DateTime.utc(2026, 1, 2),
+      ),
+    );
+    reader.catalog.onlineCatalogs.setFavorite(
+      resource.connectionId,
+      resource.entryId,
+      false,
+    );
+    await reader.sync(remote);
+    await bridge.sync(remote);
+    await folder(bridge).merge(initial, account: false, guard: () {});
+    final updated = (await folder(bridge).snapshot(account: false))!;
+    await folder(original).merge(updated, account: false, guard: () {});
+    for (final device in [original, bridge, reader]) {
+      final books = device.catalog.onlineCatalogs;
+      expect(
+        books
+            .resourcesForEntry(resource.connectionId, resource.entryId)
+            .single
+            .documentId,
+        id,
+      );
+      expect(books.progressForDocument(id)?.pageIndex, 0);
+      expect(books.savedEntries().single.favorite, isFalse);
+      expect(books.isConnected(resource.connectionId), device == original);
+    }
+  });
+
+  test('OPDS feed recovery cannot publish after a privacy change', () async {
+    final a = _Device(), remote = _Incremental();
+    addOpdsEdition(a.catalog);
+    await a.sync(remote);
+    final payload = remote.payload;
+    a.catalog.onlineCatalogs.backfillSyncFeedUris = ({required guard}) async {
+      _hide(a, 'unrelated');
+      guard();
+    };
+    await expectLater(
+      a.sync(remote),
+      throwsA(
+        isA<CloudApiException>().having((e) => e.code, 'code', 'privacy'),
+      ),
+    );
+    expect(remote.payload, payload);
+    expect(remote.bases, [null]);
+  });
+
+  test(
+    'OPDS can be added to a shared V2 catalog, updated and removed from favorites',
+    () async {
+      final a = _Device(),
+          b = _Device(persistent: true),
+          remote = _Incremental();
+      a.add('a');
+      await a.sync(remote);
+      await b.sync(remote);
+      expect(remote.snapshot, isNot(contains('opds')));
+      final book = addOpdsEdition(
+        a.catalog,
+        scope: 'basic:${'a' * 64}',
+        readAt: DateTime.utc(2026, 1, 2),
+      );
+      final id = book.documentId.value;
+      final source = a.catalog.onlineCatalogs;
+      source.saveLocalMetadata(
+        book.connectionId,
+        book.entryId,
+        title: 'Custom title',
+        summary: 'Personal summary',
+        coverUri: Uri.file('/private/cover.jpg'),
+      );
+      for (final kind in [AnnotationKind.bookmark, AnnotationKind.pageNote]) {
+        a.notes.save(
+          Annotation(
+            id: 'opds-${kind.name}',
+            documentId: id,
+            pageId: '$id-page-1',
+            pageIndex: 1,
+            kind: kind,
+            coordinateSpaceVersion: 2,
+            body: 'OPDS text',
+            createdAt: DateTime.utc(2026, 1, 2),
+            updatedAt: DateTime.utc(2026, 1, 2),
+          ),
+        );
+      }
+      await a.sync(remote);
+      final frame = remote.snapshot;
+      expect(frame['opds'], isA<Map>());
+      expect(frame.keys, hasLength(13));
+      expect(jsonEncode(frame), isNot(contains('temporary-secret')));
+      expect(jsonEncode(frame), isNot(contains('/private/')));
+      expect(jsonEncode(frame['notes']), isNot(contains('OPDS text')));
+      expect(frame['books'], hasLength(1));
+      await b.sync(remote);
+      final other = b.catalog.onlineCatalogs;
+      expect(other.connectionById(book.connectionId)!.name, 'My OPDS shelf');
+      expect(other.isConnected(book.connectionId), isFalse);
+      final entry = other.savedEntry(book.connectionId, book.entryId)!;
+      expect(entry.favorite, isTrue);
+      expect(entry.title, 'Custom title');
+      expect(entry.summary, 'Personal summary');
+      expect(other.isInCollection(book.documentId), isFalse);
+      expect(other.progressForDocument(book.documentId)!.pageIndex, 1);
+      expect(b.notes.forPage(id, '$id-page-1'), hasLength(2));
+      other.setFavorite(book.connectionId, book.entryId, false);
+      b.catalog.updateProgress(
+        DocumentProgress(
+          documentId: book.documentId,
+          pageIndex: 3,
+          pageId: PageId('$id-page-3'),
+          updatedAt: DateTime.utc(2026, 1, 3),
+        ),
+      );
+      b.notes.delete('opds-bookmark');
+      await b.sync(remote);
+      await a.sync(remote);
+      expect(
+        source.savedEntry(book.connectionId, book.entryId)!.favorite,
+        isFalse,
+      );
+      expect(source.progressForDocument(book.documentId)!.pageIndex, 3);
+      expect(a.notes.forPage(id, '$id-page-1').single.body, 'OPDS text');
+      expect(
+        a.notes.forPage(id, '$id-page-1').single.kind,
+        AnnotationKind.pageNote,
+      );
+      final stable = remote.payload;
+      await a.sync(remote);
+      expect(a.cloud.lastEncodedSections, isEmpty);
+      expect(remote.payload, stable);
+
+      // A progress-only edit in an existing catalog must refresh the OPDS
+      // section even when the ordinary book prefix can be reused.
+      a.catalog.updateProgress(
+        DocumentProgress(
+          documentId: book.documentId,
+          pageIndex: 0,
+          pageId: PageId('$id-page-0'),
+          updatedAt: DateTime.utc(2026, 1, 4),
+        ),
+      );
+      await a.sync(remote);
+      expect(a.cloud.lastEncodedSections, {'opds', 'history'});
+      await b.sync(remote);
+      expect(other.progressForDocument(book.documentId)!.pageIndex, 0);
+      final count = b.cloud.fullExchanges;
+      b.app.setTheme(ThemeMode.dark);
+      await b.sync(remote, local: true);
+      expect(b.cloud.lastEncodedSections, {'settings'});
+      expect(b.cloud.fullExchanges, count);
+      // While the peer publishes only a settings delta, an older local
+      // progress timestamp must not replace the newer OPDS position.
+      a.catalog.updateProgress(
+        DocumentProgress(
+          documentId: book.documentId,
+          pageIndex: 2,
+          pageId: PageId('$id-page-2'),
+          updatedAt: DateTime.utc(2026, 1, 2),
+        ),
+      );
+      expect(source.progressForDocument(book.documentId)!.pageIndex, 2);
+      await a.sync(remote);
+      expect(a.app.value.theme, ThemeMode.dark);
+      expect(source.progressForDocument(book.documentId)!.pageIndex, 0);
+    },
+  );
+
+  test(
+    'OPDS collection membership, reviews and reading time travel together',
+    () async {
+      final a = _Device(), b = _Device(), remote = _Incremental();
+      final resource = addOpdsEdition(a.catalog);
+      final linked = a.catalog.onlineCatalogs.promote(
+        resource.documentId,
+        newSeriesTitle: 'Promoted',
+      );
+      final target = ReviewTarget.publication(linked.publication.id);
+      a.stores.personalReviews.save(
+        target,
+        rating: 8,
+        comment: 'A good read',
+        expectedRevision: 0,
+      );
+      final start = DateTime.utc(2026, 1, 2, 12);
+      a.stores.readingStatistics.save(
+        ReadingTimeSession(
+          id: 'reading-opds',
+          localDay: '2026-01-02',
+          target: ReadingActivityTarget(
+            documentId: resource.documentId.value,
+            publicationId: linked.publication.id.value,
+            seriesId: linked.series.id.value,
+            documentTitle: linked.publication.title,
+            seriesTitle: linked.series.title,
+          ),
+          startedAt: start,
+          updatedAt: start.add(const Duration(minutes: 1)),
+          elapsedMilliseconds: 60000,
+        ),
+      );
+      await a.sync(remote);
+      expect(remote.snapshot['books'], isEmpty);
+      await b.sync(remote);
+      expect(
+        b.catalog.onlineCatalogs.isInCollection(resource.documentId),
+        isTrue,
+      );
+      expect(b.stores.personalReviews.get(target)?.comment, 'A good read');
+      expect(b.stores.readingStatistics.totalMilliseconds(), 60000);
+      await a.sync(remote);
+      await b.sync(remote);
+      expect(a.stores.readingStatistics.totalMilliseconds(), 60000);
+      expect(b.stores.readingStatistics.totalMilliseconds(), 60000);
+    },
+  );
+
+  test(
+    'OPDS connections alone sync without transferring connection authority',
+    () async {
+      final a = _Device(), b = _Device(), remote = _Remote();
+      final config = CatalogConnection(
+        id: 'opds-config',
+        name: 'Office',
+        uri: Uri.parse('https://example.org/catalog'),
+        accountScope: 'anonymous',
+      );
+      a.catalog.onlineCatalogs.saveConnection(config);
+      await a.sync(remote);
+      await b.sync(remote);
+      final copy = b.catalog.onlineCatalogs.connectionById(config.id)!;
+      expect(copy.name, config.name);
+      expect(copy.uri, config.uri);
+      expect(b.catalog.onlineCatalogs.isConnected(config.id), isFalse);
+      expect(b.catalog.onlineCatalogs.savedEntries(), isEmpty);
+    },
+  );
+
+  test(
+    'OPDS private records never reach the account or ordinary sections',
+    () async {
+      final a = _Device(), remote = _Remote();
+      final book = addOpdsEdition(a.catalog, readAt: DateTime.utc(2026));
+      final linked = a.catalog.onlineCatalogs.promote(
+        book.documentId,
+        newSeriesTitle: 'private series',
+      );
+      a.privacy
+        ..saveCredentials(
+          pinVerifier: 'pbkdf2-sha256-v1:${'a' * 32}:${'b' * 64}',
+          recoveryVerifier: 'pbkdf2-sha256-v1:${'c' * 32}:${'d' * 64}',
+        )
+        ..setHidden(linked.series.id, true);
+      a.notes.save(
+        Annotation(
+          id: 'private-note',
+          documentId: book.documentId.value,
+          pageId: 'opds-book-page-1',
+          pageIndex: 1,
+          kind: AnnotationKind.pageNote,
+          body: 'Private annotation',
+          createdAt: DateTime.utc(2026),
+          updatedAt: DateTime.utc(2026),
+        ),
+      );
+      await a.sync(remote);
+      final wire = jsonEncode(remote.snapshot);
+      for (final value in [
+        'A secret book',
+        'private series',
+        'Private annotation',
+        book.entryId,
+        book.documentId.value,
+      ]) {
+        expect(wire, isNot(contains(value)));
+      }
+    },
+  );
+
+  test(
+    'unknown OPDS snapshot version stops before any merge or publication',
+    () async {
+      final a = _Device(), b = _Device(), remote = _Remote();
+      a.add('a');
+      await a.sync(remote);
+      final bad = remote.snapshot..['opds'] = {'version': 999};
+      final bytes = base64Encode(gzip.encode(utf8.encode(jsonEncode(bad))));
+      remote.payload = bytes;
+      await expectLater(b.sync(remote), throwsFormatException);
+      expect(b.catalog.exportLibraryEntries(includeSynced: true), isEmpty);
+      expect(remote.payload, bytes);
+    },
+  );
+
   test(
     '10k cold restore and two-way deltas reuse the exact catalog',
     () async {

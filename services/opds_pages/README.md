@@ -1,12 +1,12 @@
-# 漫笺内置书库的 CBZ 按页服务
+# 漫笺内置书库的封面与图片按页服务
 
 [server.py](server.py) 是源站上的独立进程，默认只监听 `127.0.0.1:15948`。[账号 Worker](../../cloudflare/account/src/opds_pages.mjs) 在每次取图前验证会话，使用服务凭据和账号隔离标识访问源站。生成服务从本机原有 `127.0.0.1:15947/manjian-opds/file` 取得临时直链，再用带版本条件的分段请求提取一张图。它不需要用户口令、账号令牌或 OpenList 管理凭据。
 
-客户端仍使用原 CBZ 的页序、文件版本和原始页面身份。源站仅按 ZIP 中央目录序号取数据，保留同名条目的区别。按页接口独立于目录浏览、原图读取和整册离线下载。普通 OPDS、EPUB、第三方 PSE 和本地副本均不经过本服务。
+客户端仍使用原 CBZ 或图片 EPUB 的页序、文件版本和原始页面身份。源站仅按 ZIP 中央目录序号取数据，保留同名条目的区别。按页接口独立于目录浏览、原图读取和整册离线下载。普通 OPDS、文字 EPUB 正文阅读、第三方 PSE 和本地副本均不经过按页接口。
 
 ## 离线回归
 
-在仓库根目录运行。测试现场生成 ZIP 和图片，使用回环 HTTP 模拟文件节点，无需真实账号和漫画。示例用临时虚拟环境，需提前备好 [requirements.txt](requirements.txt) 中的 Pillow 安装包。
+在仓库根目录运行。测试现场生成 ZIP 和图片，使用回环 HTTP 模拟文件节点，无需真实账号和漫画。示例用临时虚拟环境，需提前备好 [requirements.txt](requirements.txt) 中的 Pillow 和 pypdfium2 安装包。
 
 ```sh
 (
@@ -24,22 +24,57 @@
 
 ## 接入与停用
 
-1. 用 Python 3.12 和 [requirements.txt](requirements.txt) 建立独立虚拟环境，按 [manjian-opds-pages.service](manjian-opds-pages.service) 将程序与依赖放在 `/opt/manjian-opds-pages/` 下。由管理员持有程序，确保动态用户只能读程序与执行虚拟环境。禁止将凭据放入仓库、启动参数或测试日志。
+1. 用 Python 3.12 和 [requirements.txt](requirements.txt) 建立独立虚拟环境，按 [manjian-opds-pages.service](manjian-opds-pages.service) 将 [server.py](server.py)、[showcase.py](showcase.py)、[pdf_thumbnail.py](pdf_thumbnail.py) 与依赖放在 `/opt/manjian-opds-pages/` 下。由管理员持有程序，确保动态用户只能读程序与执行虚拟环境。禁止将凭据放入仓库、启动参数或测试日志。
 2. 该 systemd 单元通过 `LoadCredential` 读取现有 OPDS 源站密钥，并将私有副本路径交给 `MANJIAN_OPDS_ORIGIN_KEY_FILE`。文件内容为 16 至 1024 个非空格可见 ASCII 字符，应与 Worker 的 `MANJIAN_OPDS_ORIGIN_KEY` 一致。独立运行时也兼容同名环境变量，优先读取文件。端口由 `MANJIAN_OPDS_PAGE_PORT` 设置。服务没有公网监听或共享磁盘缓存。
 3. 部署前检查单元内的路径、依赖、动态用户和资源限制。安装到系统单元目录后先验证单元配置，再重载并启动该服务。确认本地原目录服务可用。Caddy 仅需在已有源站鉴权块内将精确路径 `/manjian-opds/page` 转至本机 15948，保留请求参数、服务密钥、账号隔离标识和版本条件。保留其余路径原来的转发规则。禁用该路由的共享缓存及包含书名、直链或认证信息的访问日志。
 4. 先确认无凭据、无账号范围、缺失版本或不支持的图像均不会泄露内容，并验证不同账号的图片缓存相互隔离，再开启 Worker 的 `MANJIAN_OPDS_PAGES=1`。新版客户端可从内置书库的文件跳转响应发现宽度档。旧客户端仍可读取原文件。停用时先关闭此标志，再撤回单独的页面路由和服务。重启或停止服务会清空进程缓存。
 
+## 系列和卷册封面
+
+本功能可独立开启。沿用相同的鉴权块、服务密钥和动态用户，安装两个 Python 文件并重启服务。将下表的三个精确路径分别转到 `127.0.0.1:15948`，保留请求参数、`X-Manjian-Opds-Origin` 和 `X-Manjian-Scope`。禁用共享缓存、内容压缩和含私人路径的访问日志，保留响应的 `Content-Length`。原有目录与文件路由继续指向 15947。
+
+| 源站路径 | 用途 |
+| --- | --- |
+| `/manjian-opds/showcase/catalog` | 读取原根目录，为系列补齐可用资料与缩略图链接 |
+| `/manjian-opds/showcase/browse?path=…` | 读取对应分目录，补齐卷册资料与缩略图链接 |
+| `/manjian-opds/showcase/cover` | 指定 `series` 或 `path`，按需返回一张 JPEG |
+
+部署前验证无密钥、无作用域时拒绝访问，确认目录中的 ID、导航与获取链接保持不变。用专用测试目录验证系列封面、EPUB 与 CBZ 封面，再在账号 Worker 开启 `MANJIAN_OPDS_SHOWCASE=1`。回退时先将此开关改为 `0`，确认原目录可用后再撤下专用路由。第三方 OPDS 及整册下载不受此开关影响。
+
+浏览目录不展开子目录或访问漫画文件。原有封面和书目信息优先。缺图时添加标准 OPDS 缩略图链接，只有请求该链接才生成图片。系列优先用当前目录按文件名自然排序的首个 EPUB、CBZ 或 PDF，管理员也可以指定其中一卷。没有同级卷册时，在 18 秒总时限内向下最多两层查找，合计最多请求 5 个目录。PDF 使用独立子进程按需分段读取首页，达到读取预算即停止。EPUB 优先按包文档的 `cover-image` 或封面 ID 找图。通用规则优先使用文件名为 cover、folder、front 或「封面」的图片，随后按文件名自然顺序选第一张。
+
+服务先在受信文件节点用一字节请求核对访问权限、长度和强版本标签，即使命中内存缓存也会复核。其余请求按版本和字节范围读取，拒绝整册回退。封面按比例缩到不超过 480 × 800，去除 EXIF 并重新编码，单张最多 2 MiB。源站仅在内存缓存缩略图，按作用域、相对路径、版本和长度分隔，预算 8 MiB，有效期 300 秒。至多一路封面生成，共用两路图像生成额度。
+
+默认使用账号作用域。若所有读者有相同的内置书库权限，可在账号 Worker 另行开启[Cloudflare 目录和缩略图缓存](../../cloudflare/account/README.md#可选的-cloudflare-目录和缩略图缓存)。此时符合条件的目录和缩略图共用书库作用域，Worker 仍逐次鉴权，命中时不访问本服务。按页请求继续按账号隔离。源站和反向代理仍需禁用公开缓存。
+
+如有已整理且可向所有书库读者展示的资料，可选用 `MANJIAN_OPDS_METADATA` 指向管理员持有、服务只读的 UTF-8 JSON 文件。以书库下的完整相对目录或相对文件路径精确匹配，最多 2 MiB。修改后重启服务。未配置时只使用目录中已有的资料。文件只放允许公开给书库读者的文字和卷册相对路径，勿放链接、凭据、个人笔记或私人书库导出。
+
+```json
+{
+  "series": {
+    "示例作品": {
+      "authors": ["示例作者"],
+      "summary": "作品简介",
+      "cover": "示例作品/第 2 卷.epub"
+    }
+  },
+  "volumes": {
+    "示例作品/第 2 卷.epub": {"summary": "本卷简介"}
+  }
+}
+```
+
 ## 请求和响应
 
-仅接收 `GET /manjian-opds/page`。Worker 提供 `X-Manjian-Opds-Origin`、`X-Manjian-Scope` 和 `If-Match`，分别对应源站密钥、64 位小写十六进制账号范围标识和原文件版本。版本取自文件探测，支持区分大小写的 32 位百度裸标签和标准可见 ASCII 强标签。拒绝弱标签、通配符和多版本列表。每个查询参数只能出现一次。
+CBZ 和图片 EPUB 阅读图接口仅接收 `GET /manjian-opds/page`。Worker 提供 `X-Manjian-Opds-Origin`、`X-Manjian-Scope` 和 `If-Match`，分别对应源站密钥、64 位小写十六进制账号范围标识和原文件版本。版本取自文件探测，支持区分大小写的 32 位百度裸标签和标准可见 ASCII 强标签。拒绝弱标签、通配符和多版本列表。每个查询参数只能出现一次。
 
 | 参数 | 含义 |
 | --- | --- |
-| `path` | 内置书库根下的 UTF-8 相对路径，至多 2048 个字符，扩展名为 .cbz。禁止绝对路径、空段、点段、反斜杠及控制字符 |
+| `path` | 内置书库根下的 UTF-8 相对路径，至多 2048 个字符，扩展名为 .cbz 或 .epub。禁止绝对路径、空段、点段、反斜杠及控制字符 |
 | `entry` | ZIP 中央目录原始条目序号，从 0 开始，计入非图片条目 |
 | `size` | 原始图像文件解压后的字节数 |
 | `crc` | 原始图像文件的 CRC32，无符号十进制 |
-| `length` | 整个 CBZ 的字节数，最多 4 GiB |
+| `length` | 整个 ZIP 容器的字节数，最多 4 GiB |
 | `width` | 输出宽度上限，800 或 1024 像素 |
 
 成功响应为 JPEG 或 PNG，并提供精确的 `Content-Length`。响应 `ETag` 表示被锁定的原文件版本，避免拼接不同版本的页面。响应使用 `private, no-store`，不用于公共 CDN 复用。

@@ -48,11 +48,20 @@ for (const [, name, row] of rows) {
   const values = cells(row);
   if (values.length !== headers.length - 1 || values.some(value => !value.trim())) errors.push(`Incomplete row: ${name}`);
 }
-const { build, assets } = JSON.parse(await readFile(path.resolve(dist, '../release.json'), 'utf8'));
+const { build, assets, otherBuild = build } = JSON.parse(await readFile(path.resolve(dist, '../release.json'), 'utf8'));
 const [version, number] = build.split('+');
-if (!home.includes(build) || !features.includes(build) || /\{\{[A-Z_]+\}\}/.test(home)
+const [otherVersion, otherNumber] = otherBuild.split('+');
+const versions = [...new Set([version, otherVersion])];
+const guide = contents.get(path.join(dist, 'guide/index.html')) ?? '';
+if (![build, otherBuild].every(id => [home, features, guide].every(page => page.includes(id))) ||
+    /\{\{[A-Z_]+\}\}/.test(home) || !home.includes(`/releases/tag/v${otherVersion}"`)
     || !home.includes(`/releases/tag/v${version}"`) || !home.includes(`漫笺 ${version} (${number})`)) {
   errors.push('Check the published version and unresolved template fields');
+}
+for (const platform of ['macOS', 'Windows', 'Android', 'iPhone + iPad']) {
+  const [targetVersion, targetNumber] = platform === 'macOS' ? [version, number] : [otherVersion, otherNumber];
+  const card = home.split(`class="platform-tag">${platform} · v${targetVersion}</span>`)[1]?.split('</article>')[0];
+  if (!card?.includes(` · +${targetNumber}</span>`)) errors.push(`Check build label for ${platform}`);
 }
 const releaseRow = rows.find(([, name]) => name === '公开下载');
 const packages = cells(releaseRow?.[2] ?? '');
@@ -64,32 +73,57 @@ const downloads = releaseLinks(home);
 const install = contents.get(path.join(dist, 'guide/getting-started.html')) ?? '';
 const installRows = [...install.matchAll(/<tr>([\s\S]*?)<\/tr>/g)].map(m => cells(m[1]));
 const installDevices = ['Mac', 'Windows 电脑', 'iPhone', 'iPad', 'Android 手机与平板'];
-const expected = new Set(['SHA256SUMS.txt', 'release-manifest.json']);
+const metadata = ['SHA256SUMS.txt', 'release-manifest.json'];
+const expected = new Set(metadata);
+const updateName = `Manjian-${build}-macOS-universal.pkg`;
+const update = assets.find(item => item.name === updateName);
+const updateLink = `v${version}/${encodeURIComponent(updateName)}`;
+if (update) {
+  expected.add(updateName);
+  const label = home.split(`/download/${updateLink}"`)[1]?.split('</a>')[0];
+  if (!Number.isSafeInteger(update.size) || update.size < 1 ||
+      !label?.includes(`未签名 PKG · ${(update.size / 1_000_000).toFixed(1)} MB`)) {
+    errors.push('Check the macOS update package link and size');
+  }
+}
 const labels = ['DMG', 'EXE', '未签名 IPA', '未签名 IPA', 'APK'];
 suffixes.forEach((suffix, i) => {
-  const file = `Manjian-${build}-${suffix}`;
+  const targetBuild = i === 0 ? build : otherBuild;
+  const targetVersion = targetBuild.split('+')[0];
+  const file = `Manjian-${targetBuild}-${suffix}`;
   expected.add(file);
   const asset = assets.find(item => item.name === file);
-  const link = `/download/v${version}/${encodeURIComponent(file)}"`;
+  const link = `/download/v${targetVersion}/${encodeURIComponent(file)}"`;
   const row = installRows.find(([device]) => device === installDevices[i]);
   const links = releaseLinks(row?.[2] ?? '');
-  if (links.length !== 1 || links[0] !== `v${version}/${encodeURIComponent(file)}`) {
+  const requireUpdate = i === 0 && update && otherBuild !== build;
+  const updateLinkValid = i === 0 && update && links.length === 2 && links[1] === updateLink &&
+    row?.[2].includes('未签名 PKG');
+  if ((!updateLinkValid && (requireUpdate || links.length !== 1)) ||
+      links[0] !== `v${targetVersion}/${encodeURIComponent(file)}`) {
     errors.push(`Check installation guide download for ${installDevices[i]}`);
   }
   const button = home.split(link)[1]?.split('</a>')[0];
-  if (packages[i] !== `${version} ${labels[i]}` || !asset ||
+  if (packages[i] !== `${targetVersion} ${labels[i]}` || !asset ||
       !button?.includes(`${(asset.size / 1_000_000).toFixed(1)} MB`)) {
     errors.push(`Check release links for ${headers[i + 1]}`);
   }
 });
-if (assets.length !== expected.size || assets.some(a => !expected.has(a.name))
-    || new Set(downloads).size !== expected.size
-    || [...expected].some(file => !downloads.includes(`v${version}/${encodeURIComponent(file)}`))) {
+const requiredDownloads = new Set(versions.flatMap(v => metadata.map(file => `v${v}/${file}`)));
+for (const file of expected) {
+  if (!metadata.includes(file)) {
+    const tag = file.includes('-macOS-') ? version : otherVersion;
+    requiredDownloads.add(`v${tag}/${encodeURIComponent(file)}`);
+  }
+}
+if (assets.length !== expected.size || new Set(assets.map(a => a.name)).size !== expected.size ||
+    assets.some(a => !expected.has(a.name)) || new Set(downloads).size !== requiredDownloads.size ||
+    [...requiredDownloads].some(link => !downloads.includes(link))) {
   errors.push('Homepage downloads must match the published release inventory');
 }
 const installLinks = releaseLinks(install);
-if (!install.includes(build) || ['SHA256SUMS.txt', 'release-manifest.json'].some(
-    file => !installLinks.includes(`v${version}/${file}`))) {
+if (![build, otherBuild].every(id => install.includes(id)) || versions.some(v => metadata.some(
+    file => !installLinks.includes(`v${v}/${file}`))) || installLinks.some(link => !requiredDownloads.has(link))) {
   errors.push('Check the installation guide version, checksums and release manifest');
 }
 if (errors.length) { console.error(errors.join('\n')); process.exitCode = 1; }

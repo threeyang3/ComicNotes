@@ -4,6 +4,10 @@
 
 首页与指南共用[平台功能对照](../docs/guide/features.md#平台功能对照)。表中第一列名为「功能」，其余列按设备排列，脚本根据列标题生成筛选按钮。关闭 JavaScript 后仍可横向滚动查看全部列。首页与说明目录的正式版本、下载地址和体积取自 `website/release.json`。每次正式发布完成后，按 GitHub Releases 的实际附件更新 `build`（版本号加构建号）和 `assets`（每项含 `name` 与字节数 `size`），同步更新安装指南中五个平台的直接下载链接、校验值和发行清单，核对功能对照表。开发分支改版号不会提前替换公开下载链接。
 
+若仅 Mac 更新，`build` 写 Mac 版本，`otherBuild` 写其他平台的版本，如 `1.0.6+65` 和 `1.0.5+64`。两组安装包各取对应发行页的文件名和字节数。列表中仅登记一次 `SHA256SUMS.txt` 和 `release-manifest.json`，使用 Mac 发行页的数据。网站会另行链接旧版的校验值与清单。五个平台同版时省略 `otherBuild`。
+
+若公开发行包含覆盖更新用的 `Manjian-版本号+构建号-macOS-universal.pkg`，将其与同版本的 DMG 一起列入 `assets`。首页会在 DMG 下方显示未签名 PKG 的下载链接和体积。安装指南的 Mac 一行以 DMG 为首次安装入口。仅更新 Mac 时，将未签名 PKG 列为第二个下载链接。仅有 DMG 的历史版本保持原样。发布前先按[发行说明](../docs/development.md#合并更新包与最终校验值)核对多平台清单和校验值。
+
 ## 构建与检查
 
 需要 Node.js **20 或更新版本**。Markdown 解析器 Marked 17.0.5 已作为构建期文件随仓库保存，不需要 `npm install`，也不访问网络。

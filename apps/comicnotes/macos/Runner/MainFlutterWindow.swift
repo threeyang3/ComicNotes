@@ -356,6 +356,44 @@ class MainFlutterWindow: NSWindow, NSWindowDelegate, NSSharingServicePickerDeleg
 
     RegisterGeneratedPlugins(registry: flutterViewController)
     delegate = self
+    let updates = FlutterMethodChannel(name: "comicnotes/update", binaryMessenger: flutterViewController.engine.binaryMessenger)
+    updates.setMethodCallHandler { call, result in
+      guard call.method == "install" else { result(FlutterMethodNotImplemented); return }
+      let app = Bundle.main
+      guard ManjianUpdatePackage.supportsInstall(app),
+            let cache = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask).first,
+            let version = app.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String,
+            let number = app.object(forInfoDictionaryKey: "CFBundleVersion") as? String,
+            let build = Int(number) else {
+        result(FlutterError(code: "unsupported", message: nil, details: nil)); return
+      }
+      let invalid = FlutterError(code: "invalid_package", message: nil, details: nil)
+      guard let arguments = call.arguments as? [String: Any],
+            let package = ManjianUpdatePackage(arguments: arguments, cache: cache,
+                                                currentVersion: version, currentBuild: build) else {
+        result(invalid); return
+      }
+      DispatchQueue.global(qos: .userInitiated).async {
+        guard (try? package.verify()) == true else {
+          DispatchQueue.main.async { result(invalid) }
+          return
+        }
+        DispatchQueue.main.async {
+          let installer = URL(fileURLWithPath: "/System/Library/CoreServices/Installer.app")
+          NSWorkspace.shared.open([package.file], withApplicationAt: installer,
+                                  configuration: NSWorkspace.OpenConfiguration()) { application, error in
+            DispatchQueue.main.async {
+              guard error == nil, application?.bundleIdentifier == "com.apple.installer" else {
+                result(FlutterError(code: "installer", message: nil, details: nil)); return
+              }
+              result(nil)
+              // Use the normal app exit lifecycle so pending settings can flush.
+              NSApp.terminate(nil)
+            }
+          }
+        }
+      }
+    }
     let kindleImages = FlutterMethodChannel(name: "comicnotes/kindle-images", binaryMessenger: flutterViewController.engine.binaryMessenger)
     kindleImages.setMethodCallHandler { call, result in
       guard call.method == "render", let args = call.arguments as? [String: Any],
@@ -633,6 +671,7 @@ class MainFlutterWindow: NSWindow, NSWindowDelegate, NSSharingServicePickerDeleg
         let providerTabs = items.first { $0["type"] as? String == "providerTabs" }
         let panel = ManjianLivePanel(
           title: args["title"] as? String ?? "", channel: panelChannel,
+          closeLabel: args["closeLabel"] as? String,
           navigator: navigator, providerTabs: providerTabs,
           glassBackground: args["glassBackground"] as? Bool == true)
         self.livePanel = panel
@@ -2568,7 +2607,7 @@ private final class ManjianLivePanel: NSObject {
   private let horizontalInset: CGFloat = 24
   private let documentBottomInset: CGFloat = 12
 
-  init(title: String, channel: FlutterMethodChannel, navigator: [String: Any]?,
+  init(title: String, channel: FlutterMethodChannel, closeLabel: String?, navigator: [String: Any]?,
        providerTabs: [String: Any]?, glassBackground: Bool) {
     self.channel = channel
     navigatorEditorialDestination = navigator?["editorialAction"] as? String
@@ -2649,7 +2688,7 @@ private final class ManjianLivePanel: NSObject {
     if let readerNavigator = content as? ManjianReaderNavigator {
       window.initialFirstResponder = readerNavigator.initialFocus
     }
-    done.title = "完成"
+    done.title = closeLabel ?? "完成"
     done.bezelStyle = .rounded
     done.target = self
     done.action = #selector(closePanel)
@@ -2764,6 +2803,8 @@ private final class ManjianLivePanel: NSObject {
         providerTabs?.selectedSegment = providerValues.firstIndex(of: item["value"] as? String ?? "") ?? 0
         providerTabs?.isEnabled = enabled
         continue
+      } else if kind == "review" {
+        view = makeReviewCard(item, title: title)
       } else if kind == "account" {
         let card = NSStackView()
         card.orientation = .vertical
@@ -2958,6 +2999,74 @@ private final class ManjianLivePanel: NSObject {
     let restored = clip.constrainBoundsRect(NSRect(origin: offset, size: clip.bounds.size))
     clip.scroll(to: restored.origin)
     scroll.reflectScrolledClipView(clip)
+  }
+
+  private func makeReviewCard(_ item: [String: Any], title: String) -> NSBox {
+    let current = item["current"] as? Bool == true
+    let surface = NSBox()
+    surface.boxType = .custom
+    surface.titlePosition = .noTitle
+    surface.cornerRadius = 10
+    surface.borderWidth = 1
+    surface.borderColor = current ? .controlAccentColor : .separatorColor
+    surface.fillColor = .controlBackgroundColor
+
+    func label(_ text: String, heading: Bool) -> NSTextField {
+      let field = NSTextField(wrappingLabelWithString: text)
+      field.isSelectable = true
+      field.maximumNumberOfLines = 0
+      field.font = .systemFont(ofSize: 13, weight: heading ? .semibold : .regular)
+      field.textColor = .labelColor
+      field.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+      field.setContentCompressionResistancePriority(.required, for: .vertical)
+      return field
+    }
+
+    let header = NSStackView()
+    header.orientation = .horizontal
+    header.alignment = .centerY
+    header.distribution = .fill
+    header.spacing = 8
+    header.translatesAutoresizingMaskIntoConstraints = false
+    if current, let image = NSImage(systemSymbolName: "checkmark.circle.fill", accessibilityDescription: nil) {
+      let mark = NSImageView(image: image)
+      mark.contentTintColor = .controlAccentColor
+      mark.setContentHuggingPriority(.required, for: .horizontal)
+      header.addArrangedSubview(mark)
+    }
+    let heading = label(title, heading: true)
+    heading.setContentHuggingPriority(.defaultLow, for: .horizontal)
+    header.addArrangedSubview(heading)
+    if let action = item["action"] as? String, !action.isEmpty,
+       let id = item["id"] as? String, !id.isEmpty {
+      let button = makeButton(["id": id, "label": action, "enabled": item["enabled"] as? Bool ?? true])
+      button.setAccessibilityLabel("\(title) · \(action)")
+      button.setContentHuggingPriority(.required, for: .horizontal)
+      button.setContentCompressionResistancePriority(.required, for: .horizontal)
+      header.addArrangedSubview(button)
+    }
+    surface.addSubview(header)
+    let inset: CGFloat = 12
+    NSLayoutConstraint.activate([
+      header.leadingAnchor.constraint(equalTo: surface.leadingAnchor, constant: inset),
+      header.trailingAnchor.constraint(equalTo: surface.trailingAnchor, constant: -inset),
+      header.topAnchor.constraint(equalTo: surface.topAnchor, constant: 10),
+    ])
+    var bottom = header.bottomAnchor
+    if let text = item["detail"] as? String, !text.isEmpty {
+      // Give differences the full width even when the action label is long.
+      let detail = label(text, heading: false)
+      detail.translatesAutoresizingMaskIntoConstraints = false
+      surface.addSubview(detail)
+      NSLayoutConstraint.activate([
+        detail.leadingAnchor.constraint(equalTo: header.leadingAnchor),
+        detail.trailingAnchor.constraint(equalTo: header.trailingAnchor),
+        detail.topAnchor.constraint(equalTo: header.bottomAnchor, constant: 6),
+      ])
+      bottom = detail.bottomAnchor
+    }
+    bottom.constraint(equalTo: surface.bottomAnchor, constant: -10).isActive = true
+    return surface
   }
 
   private func makeButton(_ item: [String: Any]) -> NSButton {

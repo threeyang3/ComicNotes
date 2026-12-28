@@ -5,12 +5,19 @@
   "compatibility_flags": ["nodejs_compat"],
   "workers_dev": true,
   "preview_urls": false,
+  "triggers": { "crons": ["*/15 * * * *"] },
   "observability": { "enabled": false },
   "rules": [{ "type": "Text", "globs": ["**/*.sql", "**/*.html"], "fallthrough": true }],
   "durable_objects": {
-    "bindings": [{ "name": "ACCOUNTS", "class_name": "AccountDirectory" }]
+    "bindings": [
+      { "name": "ACCOUNTS", "class_name": "AccountDirectory" },
+      { "name": "MANJIAN_OPDS_MIRROR_DB", "class_name": "OpdsMirror" }
+    ]
   },
-  "migrations": [{ "tag": "v1", "new_sqlite_classes": ["AccountDirectory"] }],
+  "migrations": [
+    { "tag": "v1", "new_sqlite_classes": ["AccountDirectory"] },
+    { "tag": "v2", "new_sqlite_classes": ["OpdsMirror"] }
+  ],
   "ratelimits": [
     { "name": "AUTH_GATE", "namespace_id": "614101", "simple": { "limit": 12, "period": 60 } },
     { "name": "SYNC_GATE", "namespace_id": "614102", "simple": { "limit": 180, "period": 60 } }

@@ -493,7 +493,9 @@ final class OpenDocumentUseCase {
             screenSource: switch (raw) {
               final ArchiveScreenDocument source
                   when replica.kind == DocumentReplicaKind.remote &&
-                      document.format == DocumentFormat.cbz =>
+                      (document.format == DocumentFormat.cbz ||
+                          (document.format == DocumentFormat.epub &&
+                              opened.epubPublication == null)) =>
                 source.archiveScreenSource,
               _ => null,
             },

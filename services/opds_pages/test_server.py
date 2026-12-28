@@ -81,6 +81,7 @@ class Check(unittest.TestCase):
 class Contract(Check):
     def test_bare_and_strong_opaque_tags(self):
         self.assertEqual(parse(), PAGE)
+        self.assertEqual(parse(target(path="series/1.epub")), replace(PAGE, path="series/1.epub"))
         self.assertEqual(parse(**{"If-Match": '"opaque"'}).revision, '"opaque"')
 
     def test_untrusted_headers_and_tags(self):
@@ -93,7 +94,7 @@ class Contract(Check):
 
     def test_duplicate_and_ambiguous_paths(self):
         for path in ["/a.cbz", "a//b.cbz", "a/./c.cbz", "../a.cbz", "a\\b.cbz",
-                     "x.epub", "https://files/x.cbz", "a\x00.cbz", "x" * 2048 + ".cbz"]:
+                     "x.pdf", "https://files/x.cbz", "a\x00.cbz", "x" * 2048 + ".cbz"]:
             with self.subTest(path=path), self.failure(400):
                 parse(target(path=path))
         for bad in [target() + "&entry=3", target() + "&unknown=0", target().replace("path=", "path=%GG"),

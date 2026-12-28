@@ -1,4 +1,5 @@
 import { createHash } from 'node:crypto';
+import { catalogFetch, relativePath, sharedScope } from './opds_cache.mjs';
 
 const widths = new Set(['800', '1024']);
 const cacheStates = new Set(['hit', 'miss', 'ahead', 'joined']);
@@ -10,9 +11,7 @@ const pageHeaders = {
 const allowedErrors = new Set([400, 401, 403, 404, 412, 413, 415, 416, 422, 429, 503, 504]);
 
 function comicPath(path) {
-  return path && [...path].length <= 2048 && /\.cbz$/i.test(path) &&
-    !/[\\\x00-\x1f\x7f-\x9f\ufffd]/.test(path) &&
-    path.split('/').every(part => part && part !== '.' && part !== '..');
+  return relativePath(path) && /\.(?:cbz|epub)$/i.test(path);
 }
 
 export function pageCapabilities(url, env) {
@@ -109,4 +108,44 @@ export async function servePage(request, url, accountId, originBase, originKey) 
   const ahead = headers.get('X-Manjian-Page-Ahead');
   if (['queued', 'skipped', 'none'].includes(ahead)) out.set('X-Manjian-Page-Ahead', ahead);
   return new Response(upstream.body, { headers: out });
+}
+
+// Authenticated OPDS Atom feeds and thumbnails use a separate, optional
+// origin route. Never forward credentials, arbitrary URLs or CDN hops.
+export async function serveShowcase(request, url, accountId, originBase, originKey, env) {
+  if (typeof accountId !== 'string' || !accountId) return empty(401);
+  const route = url.pathname.slice('/v1/opds/'.length);
+  const cover = route === 'cover';
+  const args = url.searchParams;
+  const series = cover && args.has('series');
+  const path = args.get(series ? 'series' : 'path');
+  if (/%(?![\da-f]{2})/i.test(url.search) || !['catalog', 'browse', 'cover'].includes(route) ||
+      (route === 'catalog' ? args.size !== 0 : args.size !== 1 || !relativePath(path)) ||
+      (cover && !series && !/\.(epub|cbz|pdf)$/i.test(path))) return empty(400);
+  const target = originBase + '/manjian-opds/showcase/' + route + (args.size ? '?' + args : '');
+  const { response: upstream, diagnostics } = await catalogFetch(
+    request, env, url, originBase, true, shared => fetch(target, {
+      headers: {
+        'X-Manjian-Opds-Origin': originKey,
+        'X-Manjian-Scope': shared ? sharedScope :
+          createHash('sha256').update('opds-showcase/v1:' + accountId).digest('hex'),
+        'Accept-Encoding': 'identity',
+      },
+      redirect: 'manual',
+      cache: 'no-store',
+      signal: request.signal,
+    }),
+  );
+  const type = cover ? 'image/jpeg' : 'application/atom+xml; charset=utf-8';
+  const length = upstream.headers.get('Content-Length');
+  if (upstream.status !== 200 || !upstream.body || !unsigned(length, 2 * 1024 * 1024, 1) ||
+      upstream.headers.get('Content-Type')?.toLowerCase() !== type ||
+      upstream.headers.has('Content-Range') ||
+      ![null, 'identity'].includes(upstream.headers.get('Content-Encoding'))) {
+    await upstream.body?.cancel();
+    return empty(allowedErrors.has(upstream.status) ? upstream.status : 502);
+  }
+  return new Response(upstream.body, { headers: {
+    ...pageHeaders, ...diagnostics, 'Content-Type': type, 'Content-Length': length,
+  } });
 }

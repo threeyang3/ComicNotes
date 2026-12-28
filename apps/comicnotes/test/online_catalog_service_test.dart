@@ -190,6 +190,54 @@ void main() {
   );
 
   test(
+    'synced built-in directories remain disconnected until Manjian signs in',
+    () async {
+      const origin = 'https://cloud.invalid';
+      final connection = f.service.syncBuiltinCloudConnection(
+        signedIn: true,
+        origin: origin,
+      )!;
+      final directory = connection.uri
+          .resolve('/v1/opds/browse')
+          .replace(queryParameters: {'path': '漫画/第一卷'});
+      final book = _pse(connection, sourceUri: directory);
+      f.service.store.remember(connection, book, favorite: true);
+      f.service.store.remember(
+        connection,
+        CatalogEntry(
+          id: 'urn:book:2',
+          title: '私有地址',
+          sourceUri: directory.replace(
+            queryParameters: {'path': '漫画', 'token': 'private'},
+          ),
+        ),
+        favorite: true,
+      );
+      final payload = jsonEncode(f.service.store.syncSnapshot().toJson());
+      expect(payload, isNot(contains('private')));
+      expect(payload, isNot(contains('signature')));
+      final receiver = await CatalogTestFixture.create();
+      addTearDown(receiver.close);
+      final service = receiver.service..attach();
+      service.store.mergeSyncSnapshots([
+        CatalogSyncSnapshot.decode(jsonDecode(payload)),
+      ]);
+      final restored = service.store.connections.single;
+      expect(service.store.syncFeedUri(restored.id, book.id), directory);
+      expect(service.store.syncFeedUri(restored.id, 'urn:book:2'), isNull);
+      expect(service.store.isConnected(restored.id), isFalse);
+      expect(() => service.browser(restored), throwsA(isA<CatalogException>()));
+      expect(
+        service.syncBuiltinCloudConnection(signedIn: true, origin: origin)?.id,
+        restored.id,
+      );
+      expect(service.store.isConnected(restored.id), isTrue);
+      expect(receiver.secretReads, isEmpty);
+      expect(receiver.vault, isEmpty);
+    },
+  );
+
+  test(
     'restored cloud connection waits for the matching account origin',
     () async {
       const id = OnlineCatalogService.builtinCloudConnectionId;
@@ -999,6 +1047,266 @@ void main() {
   );
 
   test(
+    'a device without a vault snapshot reopens a retained version only after reconnecting to the same account',
+    () async {
+      final requests = <String>[];
+      final authorization = <String?>[];
+      final server = await _serve((request) async {
+        requests.add(request.uri.toString());
+        authorization.add(
+          request.headers.value(HttpHeaders.authorizationHeader),
+        );
+        if (request.uri.path == '/shelf/nested') {
+          request.response.headers.contentType = ContentType(
+            'application',
+            'atom+xml',
+            charset: 'utf-8',
+          );
+          request.response.write(_pseXml(token: 'current'));
+        } else if (request.uri.path == '/pages/1') {
+          request.response.headers.contentType = ContentType('image', 'png');
+          request.response.add(_png);
+        } else {
+          request.response.statusCode = HttpStatus.notFound;
+        }
+        await request.response.close();
+      });
+      final connection = _connection(uri: _uri(server), username: 'reader');
+      await f.service.saveConnection(
+        connection,
+        username: 'reader',
+        password: 'old',
+      );
+      final page = _uri(server, '/shelf/nested');
+      final entry = _pse(connection, sourceUri: page);
+      final resource = await f.service.prepare(
+        connection,
+        entry,
+        f.service.choices(entry).single,
+      );
+      final pageId = f.catalog.pagesForDocument(resource.documentId)[1].id;
+      f.catalog.updateProgress(
+        DocumentProgress(
+          documentId: resource.documentId,
+          pageIndex: 1,
+          pageId: pageId,
+          updatedAt: DateTime.utc(2026, 12),
+        ),
+      );
+      final receiver = await CatalogTestFixture.create();
+      addTearDown(receiver.close);
+      final payload = jsonEncode(f.service.store.syncSnapshot().toJson());
+      expect(payload, isNot(contains('signature=')));
+      expect(payload, isNot(contains('reader')));
+      final service = receiver.service..attach();
+      service.store.mergeSyncSnapshots([
+        CatalogSyncSnapshot.decode(jsonDecode(payload)),
+      ]);
+      final restored = service.store.connections.single;
+      expect(restored.id, connection.id);
+      expect(restored.allowInsecureHttp, isFalse);
+      expect(service.store.isConnected(restored.id), isFalse);
+      expect(receiver.vault, isEmpty);
+      expect(service.store.syncFeedUri(connection.id, entry.id), page);
+      await expectLater(
+        service.open(resource.documentId, null),
+        throwsA(isA<CatalogException>()),
+      );
+      await expectLater(
+        service.saveConnection(
+          _connection(uri: _uri(server), username: 'other'),
+          username: 'other',
+          password: 'other',
+        ),
+        throwsA(isA<CatalogException>()),
+      );
+      expect(requests, isEmpty);
+      await service.saveConnection(
+        connection,
+        username: 'reader',
+        password: 'new',
+      );
+      final opened = await service.open(resource.documentId, null);
+      try {
+        expect(opened.documentPages[1].id, pageId);
+        expect(await opened.readPage(1), _png);
+      } finally {
+        await opened.close();
+      }
+      expect(requests, ['/shelf/nested', '/pages/1?signature=current']);
+      expect(
+        authorization,
+        everyElement('Basic ${base64Encode(utf8.encode('reader:new'))}'),
+      );
+      expect(
+        service.store.progressForDocument(resource.documentId)?.pageId,
+        pageId,
+      );
+      expect(
+        service.store.savedEntries(recentOnly: true).single.lastReadDocumentId,
+        resource.documentId,
+      );
+    },
+  );
+
+  test(
+    'a nested directory can issue fresh signed detail links across devices',
+    () async {
+      final requests = <String>[];
+      var token = 'first';
+      final server = await _serve((request) async {
+        requests.add(request.uri.toString());
+        request.response.headers.contentType = ContentType(
+          'application',
+          'atom+xml',
+          charset: 'utf-8',
+        );
+        if (request.uri.path == '/shelf/nested') {
+          request.response.write('''<feed xmlns="$atomNamespace">
+            <entry><id>urn:book:1</id><title>漫画</title>
+            <link rel="http://opds-spec.org/acquisition"
+              type="application/vnd.comicbook+zip" href="/file.cbz"/>
+            <link rel="alternate" type="application/atom+xml;type=entry"
+              href="/details?signature=$token"/></entry></feed>''');
+        } else if (request.uri.toString() == '/details?signature=$token') {
+          final details = _pseXml(token: token, standalone: true);
+          request.response.write(
+            token == 'unidentified'
+                ? details.replaceAll('<id>urn:book:1</id>', '')
+                : details,
+          );
+        } else {
+          request.response.statusCode = HttpStatus.forbidden;
+        }
+        await request.response.close();
+      });
+      final connection = _connection(uri: _uri(server));
+      await f.service.saveConnection(connection, username: '', password: '');
+      final browser = f.service.browser(connection);
+      addTearDown(browser.dispose);
+      final feedUri = _uri(server, '/shelf/nested');
+      final feed = await browser.client.browse(uri: feedUri);
+      final book = await browser.client.details(feed.entries.single);
+      await f.service.remember(connection, book, favorite: true);
+      final snapshot = f.service.store.syncSnapshot();
+      expect(jsonEncode(snapshot.toJson()), isNot(contains('signature=')));
+      final receiver = await CatalogTestFixture.create();
+      addTearDown(receiver.close);
+      final service = receiver.service;
+      service.store.mergeSyncSnapshots([snapshot]);
+      expect(service.store.syncFeedUri(connection.id, book.id), feedUri);
+      await service.saveConnection(connection, username: '', password: '');
+      for (final fresh in ['second', 'third']) {
+        requests.clear();
+        token = fresh;
+        final entry = await service.refreshAccessEntry(connection, book.id);
+        expect(requests, ['/shelf/nested', '/details?signature=$fresh']);
+        expect(entry.pse!.template, endsWith('signature=$fresh'));
+        expect(service.store.syncFeedUri(connection.id, book.id), feedUri);
+      }
+      token = 'unidentified';
+      await expectLater(
+        service.refreshAccessEntry(connection, book.id),
+        throwsA(isA<CatalogException>()),
+      );
+      expect(receiver.vault.values.single, isNot(contains('unidentified')));
+    },
+  );
+
+  test(
+    'a signed feed and a different Atom ID cannot restore access by title',
+    () async {
+      final requests = <Uri>[];
+      final server = await _serve((request) async {
+        requests.add(request.uri);
+        request.response.headers.contentType = ContentType(
+          'application',
+          'atom+xml',
+          charset: 'utf-8',
+        );
+        request.response.write(
+          _pseXml(token: 'other').replaceAll('urn:book:1', 'urn:book:2'),
+        );
+        await request.response.close();
+      });
+      final connection = _connection(uri: _uri(server));
+      await f.service.saveConnection(connection, username: '', password: '');
+      final entry = _pse(
+        connection,
+        sourceUri: _uri(server, '/nested?signature=private'),
+      );
+      f.service.store.remember(connection, entry, favorite: true);
+      expect(f.service.store.syncFeedUri(connection.id, entry.id), isNull);
+      await expectLater(
+        f.service.refreshAccessEntry(connection, entry.id),
+        throwsA(
+          isA<CatalogException>().having(
+            (e) => e.kind,
+            'kind',
+            CatalogErrorKind.unavailable,
+          ),
+        ),
+      );
+      expect(requests.map((e) => e.toString()), ['/opds']);
+      expect(
+        f.service.store.savedEntries(favoritesOnly: true).single.entryId,
+        entry.id,
+      );
+      expect(f.vault, isEmpty);
+      expect(f.secretWrites, isEmpty);
+    },
+  );
+
+  test(
+    'sync can recover an old protected feed hint once without reading credentials or publishing secrets',
+    () async {
+      final connection = _connection(username: 'reader');
+      await f.service.saveConnection(
+        connection,
+        username: 'reader',
+        password: 'test-only',
+      );
+      final page = connection.uri.resolve('/shelf/nested');
+      final entry = _pse(connection, sourceUri: page, token: 'private');
+      await f.service.remember(connection, entry, favorite: true);
+      f.db.execute(
+        'UPDATE catalog_entry_sync SET feed_checked=0,feed_uri=NULL',
+      );
+      f.service.attach();
+      expect(f.secretReads, isEmpty);
+      final store = f.service.store;
+      expect(store.syncFeedUri(connection.id, entry.id), isNull);
+      var cancelled = false;
+      f.beforeRead = (_) async {
+        cancelled = true;
+      };
+      await expectLater(
+        store.backfillSyncFeedUris!(
+          guard: () {
+            if (cancelled) throw StateError('cancelled');
+          },
+        ),
+        throwsStateError,
+      );
+      expect(store.syncFeedUri(connection.id, entry.id), isNull);
+      f.beforeRead = null;
+      await store.backfillSyncFeedUris!(guard: () {});
+      expect(store.syncFeedUri(connection.id, entry.id), page);
+      await store.backfillSyncFeedUris!(guard: () {});
+      expect(f.secretReads, hasLength(2));
+      expect(f.secretReads, everyElement(contains('/entries/')));
+      expect(
+        f.db
+            .select('SELECT snapshot_json FROM catalog_entries')
+            .single['snapshot_json'],
+        isNot(contains('private')),
+      );
+      f.service.dispose();
+      expect(store.backfillSyncFeedUris, isNull);
+    },
+  );
+
+  test(
     'PSE reopen refreshes one source page, rotates signed URL and preserves IDs',
     () async {
       var token = 'old';
@@ -1273,6 +1581,35 @@ void main() {
             .availability,
         DocumentAvailability.missing,
       );
+
+      // A second device receives neither the local path nor the signed
+      // acquisition link. Reopening via its remote replica must perform an
+      // authenticated observation and keep the original page map.
+      final receiver = await CatalogTestFixture.create();
+      addTearDown(receiver.close);
+      final payload = jsonEncode(f.service.store.syncSnapshot().toJson());
+      expect(payload, isNot(contains('kept-copy')));
+      expect(payload, isNot(contains('signature=')));
+      receiver.service.store.mergeSyncSnapshots([
+        CatalogSyncSnapshot.decode(jsonDecode(payload)),
+      ]);
+      expect(receiver.service.hasOfflineCopy(resource.documentId), isFalse);
+      await receiver.service.saveConnection(
+        connection,
+        username: '',
+        password: '',
+      );
+      token = 'other-device';
+      signatures.clear();
+      final imported = await receiver.service.open(resource.documentId, null);
+      try {
+        expect(imported.pages.map((page) => page.id), ids);
+        expect(await imported.readPage(1), _png);
+      } finally {
+        await imported.close();
+      }
+      expect(signatures, isNotEmpty);
+      expect(signatures, everyElement(token));
     },
   );
 

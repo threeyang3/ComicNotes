@@ -214,6 +214,7 @@ void main() {
       'notes': true,
       'nutstoreSyncNow': false,
       'appVersion': true,
+      'appUpdate': true,
     });
     await change('appearance', 'dark');
     await change('startupPage', 'lastRead');

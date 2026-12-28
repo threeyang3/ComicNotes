@@ -1,15 +1,16 @@
 import 'dart:math' as math;
 
-/// Admission policy only. One speculative reader still owns all sequential
-/// lookahead. A user turn, preview or jump never has to wait for the timer.
+/// Admission policy only. A turn, preview or jump never waits for a timer.
 final class ArchiveReadAhead {
   const ArchiveReadAhead({
     required this.pageBytes,
     required this.bytesPerSecond,
+    this.renditionBytes,
   });
 
   final int Function(int page) pageBytes;
   final int? Function() bytesPerSecond;
+  final int? Function(int page)? renditionBytes;
 
   // Additional delays, measured from the current spread becoming available.
   static const steps = [
@@ -18,6 +19,30 @@ final class ArchiveReadAhead {
     Duration(seconds: 3),
   ];
   static const _mib = 1024 * 1024;
+
+  /// Give the visible transfer a head start. Recheck the link on adoption
+  /// and on resuming from the background, not just when opening the book.
+  Duration gracePeriod(Duration limit) {
+    const fast = Duration(milliseconds: 200);
+    return (bytesPerSecond() ?? 0) >= _mib && limit > fast ? fast : limit;
+  }
+
+  /// After a committed turn, overlap two small reads to hide the next
+  /// round trip. Even if both renditions fall back to the pinned archive,
+  /// at most 4 MiB of original entries are involved in the pair.
+  bool canPair(int first, int next) {
+    final rate = bytesPerSecond() ?? 0;
+    if (rate < _mib ~/ 2) return false;
+    final size = pageBytes(first);
+    final other = pageBytes(next);
+    if (size < 1 || other < 1 || math.max(size, other) > 2 * _mib) {
+      return false;
+    }
+    final total =
+        math.min(size, renditionBytes?.call(first) ?? size) +
+        math.min(other, renditionBytes?.call(next) ?? other);
+    return total <= math.min(rate, 2 * _mib);
+  }
 
   bool canOverlap(int current, int next) {
     final rate = bytesPerSecond();
@@ -32,9 +57,14 @@ final class ArchiveReadAhead {
     // Always start the immediate neighbor. Avoid going deep into a volume
     // the reader just skimmed, but spend idle time on upcoming large images.
     if (pages.isEmpty || next == pages.first) return true;
+    // Only the immediate pair may use measured screen sizes. Charge all
+    // deeper speculation against full originals, including the first pair.
+    if (pages.length > 1 && next == pages[1] && canPair(pages.first, next)) {
+      return true;
+    }
     final rate = bytesPerSecond() ?? 0;
     final (depth, seconds, minimum, maximum) = switch (step) {
-      0 => (2, 1, 0, _mib),
+      0 => (2, 1, 0, 2 * _mib),
       // A fast connection can finish two scans during the first hold.
       // Avoid idling until the two-second mark with the third still cold.
       1 => (3, 4, _mib, rate >= _mib ? 4 * _mib : 2 * _mib),

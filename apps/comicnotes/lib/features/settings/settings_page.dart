@@ -7,6 +7,7 @@ import '../../app/app_version.dart';
 import '../library/library_window_toolbar.dart'
     show LibraryPageHeading, LibraryPageToolsBuilder;
 import '../reader/reader_preferences_store.dart';
+import '../updates/app_update_panel.dart';
 import 'app_preferences.dart';
 import 'app_shortcuts.dart';
 import 'file_associations.dart';
@@ -136,6 +137,7 @@ class _SettingsPageState extends State<SettingsPage>
     'backup' => widget.onBackup,
     'notes' => widget.onNotes,
     'appVersion' => _copyVersionInfo,
+    'appUpdate' => () => showAppUpdateDialog(context),
     'thirdPartyLicenses' => widget.onThirdPartyLicenses,
     'userGuide' => widget.onUserGuide,
     'guideWebsite' => widget.onGuideWebsite,
@@ -1302,6 +1304,7 @@ class _SettingsPageState extends State<SettingsPage>
     'keyboard' => CupertinoIcons.keyboard,
     'arrow.triangle.2.circlepath' => CupertinoIcons.arrow_2_circlepath,
     'arrow.clockwise' => CupertinoIcons.arrow_clockwise,
+    'arrow.down.circle' => CupertinoIcons.arrow_down_circle,
     'book' || 'book.closed' => CupertinoIcons.book,
     'text.book.closed' => CupertinoIcons.doc_text,
     'arrow.up.right.square' => CupertinoIcons.arrow_up_right_square,

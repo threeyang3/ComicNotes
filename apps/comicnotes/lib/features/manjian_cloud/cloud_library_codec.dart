@@ -77,6 +77,7 @@ const _snapshotKeys = [
   'organization',
   'remarks',
   'extras',
+  'opds',
   ..._sections,
 ];
 
@@ -133,11 +134,13 @@ Future<_Encoded> _encodeChanges(
 ) async {
   final sections = {...input.previous};
   for (final MapEntry(key: key, value: value) in input.changes.entries) {
+    if (key == 'opds') OpdsSync.validate(value, account: true);
     sections[key] = _Chunk.text(_fragment(key, value));
   }
   final combined = _Chunk.join([
     input.prefix,
     sections['pages']!,
+    ?sections['opds'],
     for (final key in _sections) sections[key]!,
   ]);
   const limit = 3 * 1024 * 1024;
@@ -150,7 +153,10 @@ Future<_Encoded> _encodeChanges(
   var digestOfLegacy = input.legacyDigest;
   if (input.compareLegacy && value != input.peer) {
     final raw = await _inflate(base64Decode(input.peer));
-    final canonical = jsonEncode({for (final k in _snapshotKeys) k: raw[k]});
+    final canonical = jsonEncode({
+      for (final k in _snapshotKeys)
+        if (raw.containsKey(k)) k: raw[k],
+    });
     digestOfLegacy = sha256.convert(utf8.encode(canonical)).toString();
   }
   final plain = compact || (digestOfLegacy != null && value != input.peer)
@@ -277,8 +283,9 @@ Future<_Incoming> _decodeIncoming(
       prefixSize: prefix.size,
       opening: '{"extras":{"base":true',
     );
+    final hasOpds = delta.containsKey('opds');
     final extra = delta['extras'];
-    if (delta.length != _sections.length + 1 ||
+    if (delta.length != _sections.length + (hasOpds ? 2 : 1) ||
         !_sections.every(delta.containsKey) ||
         extra is! _Json ||
         extra['base'] != true ||
@@ -291,6 +298,12 @@ Future<_Incoming> _decodeIncoming(
     bool differs(String key, Object? value) =>
         _fragment(key, value) !=
         utf8.decode(gzip.decode(input.previous![key]!.bytes));
+    // Importing a changed OPDS section may create document and collection
+    // identities. Reuse the ordinary catalog only for an unchanged section.
+    if (hasOpds != input.previous!.containsKey('opds') ||
+        (hasOpds && differs('opds', delta['opds']))) {
+      return _decodeFull(bytes, input.stage);
+    }
     final changes = {
       for (final key in _sections)
         if (differs(key, delta[key])) key,
@@ -307,8 +320,12 @@ Future<_Incoming> _decodeIncoming(
       staged: null,
     );
   }
+  return _decodeFull(bytes, input.stage);
+}
+
+Future<_Incoming> _decodeFull(Uint8List bytes, _StageInput? stage) async {
   final (data, entries) = await _readCatalog(bytes);
-  final staged = _stageIncoming(input.stage, data, entries);
+  final staged = _stageIncoming(stage, data, entries);
   return (
     raw: data,
     books: staged == null ? entries : const <LibraryEntry>[],
@@ -379,15 +396,25 @@ Future<(_Json, List<LibraryEntry>)> _readCatalog(Uint8List bytes) async {
 }
 
 void _validateCatalog(_Json data) {
+  // Older V2 readers require exactly 12 fields and reject extra delta keys.
+  // Keep the original envelope for empty catalogs and fail closed in older
+  // apps as soon as there is an independently versioned OPDS section.
+  final hasOpds = data.containsKey('opds');
   if (!((data['version'] == 1 && data.length == 11) ||
-      (data['version'] == 2 && data.length == 12 && data['extras'] is _Json))) {
+      (data['version'] == 2 &&
+          data.length == (hasOpds ? 13 : 12) &&
+          data['extras'] is _Json))) {
     throw const FormatException('Invalid library snapshot');
   }
   if (!_snapshotKeys.every(
-    (k) => (k == 'extras' && data['version'] == 1) || data.containsKey(k),
+    (k) =>
+        k == 'opds' ||
+        (k == 'extras' && data['version'] == 1) ||
+        data.containsKey(k),
   )) {
     throw const FormatException('Missing snapshot section');
   }
+  if (hasOpds) OpdsSync.validate(data['opds'], account: true);
 }
 
 _Scope _accountScope(

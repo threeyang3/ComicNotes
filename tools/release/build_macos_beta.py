@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Build a review-only macOS beta DMG without installing or publishing it.
+"""Build a macOS DMG and a public-channel update PKG without installing or publishing.
 
 Maintainer tool (Python 3.9+); end users need neither Python nor Flutter. All
 native operations run on macOS. Pure validation functions are tested separately.
@@ -17,6 +17,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import xml.etree.ElementTree as ET
 
 
 class ReleaseError(RuntimeError):
@@ -181,6 +182,63 @@ def cleanup_workspace(temp: Path, source: Path, repo: Path, registered: bool,
     shutil.rmtree(temp)
 
 
+def build_update_package(app: Path, output: Path, policy: dict, version: str, build: str) -> None:
+    """Package the same checked bundle as the DMG. No installer scripts or user data."""
+    version_parts(f'{version}+{build}')
+    bundle_id = policy['bundle_id']
+    if (app.name != policy['application_name'] or app.is_symlink() or
+            set(app.parent.iterdir()) != {app} or os.path.lexists(output)):
+        raise ReleaseError('Expected only the app in the package root and a fresh target.')
+    check_payload(app, policy, version, build)
+    component_id = bundle_id + '.update'
+    with tempfile.TemporaryDirectory(prefix='update-', dir=output.parent) as tmp:
+        workspace = Path(tmp)
+        plist = workspace / 'components.plist'
+        # upgrade atomically replaces the complete bundle (including stale
+        # frameworks), while preserving the sandbox and all out-of-bundle data.
+        plist.write_bytes(plistlib.dumps([{
+            'RootRelativeBundlePath': app.name,
+            'BundleIsRelocatable': False,
+            'BundleIsVersionChecked': True,
+            'BundleHasStrictIdentifier': True,
+            'BundleOverwriteAction': 'upgrade',
+        }]))
+        component = workspace / 'Manjian.pkg'
+        run(['/usr/bin/pkgbuild', '--root', str(app.parent),
+             '--component-plist', str(plist), '--identifier', component_id,
+             '--version', f'{version}.{build}', '--install-location', '/Applications',
+             str(component)])
+        distribution = workspace / 'Distribution'
+        root = ET.Element('installer-gui-script', {'minSpecVersion': '2'})
+        ET.SubElement(root, 'title').text = f'漫笺 {version}'
+        ET.SubElement(root, 'options', {'customize': 'never', 'require-scripts': 'false',
+                                       'hostArchitectures': 'arm64,x86_64'})
+        ET.SubElement(root, 'domains', {'enable_anywhere': 'false',
+                                       'enable_currentUserHome': 'false',
+                                       'enable_localSystem': 'true'})
+        os_versions = ET.SubElement(ET.SubElement(root, 'volume-check'), 'allowed-os-versions')
+        ET.SubElement(os_versions, 'os-version', {'min': policy['minimum_macos']})
+        ET.SubElement(ET.SubElement(root, 'choices-outline'), 'line', {'choice': 'app'})
+        choice = ET.SubElement(root, 'choice', {'id': 'app', 'visible': 'false'})
+        ET.SubElement(choice, 'pkg-ref', {'id': component_id})
+        ET.SubElement(root, 'pkg-ref', {'id': component_id}).text = '#' + component.name
+        ref = ET.SubElement(root, 'pkg-ref', {'id': component_id})
+        ET.SubElement(ET.SubElement(ref, 'must-close'), 'app', {'id': bundle_id})
+        ET.ElementTree(root).write(distribution, encoding='utf-8', xml_declaration=True)
+        package = workspace / 'installer.pkg'
+        run(['/usr/bin/productbuild', '--distribution', str(distribution),
+             '--package-path', str(workspace), str(package)])
+        extracted = workspace / 'expanded'
+        run(['/usr/sbin/pkgutil', '--expand-full', str(package), str(extracted)])
+        payload = extracted / component.name / 'Payload'
+        installed = payload / app.name
+        if set(payload.iterdir()) != {installed}:
+            raise ReleaseError('Unexpected update package contents.')
+        check_payload(installed, policy, version, build)
+        verify_native(installed, {'arm64', 'x86_64'})
+        package.rename(output)
+
+
 def build_release(source: Path, temp: Path, flutter: str, version: str, build: str,
                   required_arches: set[str], *, revision: str, cloud_quick_auth: bool = False,
                   offline: bool = False) -> Path:
@@ -264,10 +322,14 @@ def build_candidate(repo: Path, version: str, build: str, arch: str, *,
         run(['/usr/bin/ditto', str(original), str(app)])
         info = check_payload(app, policy, version, build, cloud_quick_auth=cloud_quick_auth)
         native = verify_native(app, required_arches)
-        (payload / 'Applications').symlink_to('/Applications')
-        shutil.copyfile(source / 'docs/release/INSTALL.zh-CN.md', payload / '安装与更新.md')
         artifacts = temp / 'artifacts'
         artifacts.mkdir()
+        package = None
+        if channel == 'release' and arch == 'universal' and not cloud_quick_auth:
+            package = artifacts / f'{name}.pkg'
+            build_update_package(app, package, policy, version, build)
+        (payload / 'Applications').symlink_to('/Applications')
+        shutil.copyfile(source / 'docs/release/INSTALL.zh-CN.md', payload / '安装与更新.md')
         dmg = artifacts / f'{name}.dmg'
         volname = f'漫笺 {version}' if channel == 'release' else f'漫笺 {version} Beta'
         run(['/usr/bin/hdiutil', 'create', '-volname', volname,
@@ -298,10 +360,15 @@ def build_candidate(repo: Path, version: str, build: str, arch: str, *,
             'freshDownloadedInstall': 'not-tested', 'realDMGUpgrade': 'not-tested',
             'keychainAcrossBuilds': 'not-tested', 'licenseReview': 'not-completed',
         }
+        assets = [dmg]
+        if package is not None:
+            manifest['pkgSha256'] = sha256(package)
+            manifest['pkgSigning'] = 'unsigned'
+            assets.append(package)
         manifest_file = artifacts / 'release-manifest.json'
         manifest_file.write_text(json.dumps(manifest, ensure_ascii=False, indent=2) + '\n')
         sums = artifacts / 'SHA256SUMS.txt'
-        sums.write_text(''.join(f'{sha256(item)}  {item.name}\n' for item in (dmg, manifest_file)))
+        sums.write_text(''.join(f'{sha256(item)}  {item.name}\n' for item in [*assets, manifest_file]))
         # Publishing a local artifact directory is not uploading a Release.
         artifacts.rename(output)
     finally:

@@ -48,6 +48,7 @@ class ICloudDriveSyncController extends ChangeNotifier {
       accounts: accounts,
       registry: registry,
       folderSource: _source,
+      reviewPrivacy: nutstore.reviewPrivacy,
       canUseBackend: () => folderName != null && !blockedByNutstore,
       onLibraryMerged: onLibraryMerged,
       onAccountsMerged: onAccountsMerged,

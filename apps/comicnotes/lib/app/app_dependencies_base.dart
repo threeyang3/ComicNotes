@@ -352,6 +352,7 @@ Future<AppDependencies> openAppDependencies({
   ICloudDriveSyncController? icloudDriveSync;
   final nutstoreSync = NutstoreSyncController(
     settings: File(p.join(directory.path, 'nutstore-sync.json')),
+    reviewPrivacy: privacy,
     notes: notesSync,
     canUseBackend: () => icloudDriveSync?.blocksNutstore != true,
     catalog: catalog,
@@ -402,6 +403,13 @@ Future<AppDependencies> openAppDependencies({
       (_) => portableArchive.scheduleLocal(),
     );
   }
+  annotationStore.onCatalogChanged = annotationStore.onChanged;
+  catalog.onCatalogProgressChanged = () {
+    nutstoreSync.schedule();
+    icloudDriveSync?.schedule();
+    manjianAccount?.localProgressChanged();
+    manjianAccount?.localLibraryChanged();
+  };
   final progressChanged = catalog.onLocalProgressChanged;
   final libraryChanged = catalog.onLocalLibraryChanged;
   catalog.onLocalProgressChanged = () {

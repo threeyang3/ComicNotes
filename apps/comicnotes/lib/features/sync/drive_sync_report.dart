@@ -1,6 +1,7 @@
 import 'package:comicnotes_core/comicnotes_core.dart';
 import 'package:comicnotes_database/comicnotes_database.dart';
 import 'package:comicnotes_l10n/comicnotes_l10n.dart';
+import 'package:flutter/foundation.dart';
 
 import 'notes_sync_data.dart';
 
@@ -29,6 +30,11 @@ final class DriveSyncReport {
 /// cannot reconfigure, replace or sign out of the underlying provider.
 abstract interface class DriveConflictResolver {
   List<OrganizationConflict> get organizationConflicts;
+  Listenable? get reviewVisibility;
+  OrganizationConflictContext? reviewSubject(
+    List<OrganizationConflict> conflicts,
+  );
+  Future<Uint8List?> reviewCover(String digest);
   List<NotesSyncConflict> get noteConflicts;
   void resolveOrganizationConflict(OrganizationConflict conflict, int choice);
   Future<void> resolveNoteConflict(

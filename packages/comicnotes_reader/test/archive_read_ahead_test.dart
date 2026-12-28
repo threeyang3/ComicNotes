@@ -32,6 +32,7 @@ void main() {
     int? failure,
     Completer<Uint8List>? gate,
     Completer<Uint8List>? neighbor,
+    bool allowOverlap = true,
   }) {
     final blocked = gate ?? Completer<Uint8List>();
     addTearDown(() {
@@ -42,6 +43,7 @@ void main() {
       ahead: 6,
       behind: 0,
       overlapAdjacentPage: true,
+      canOverlapPages: (_, _) => allowOverlap,
       overlapDelay: const Duration(milliseconds: 1500),
       archiveReadAhead: policy,
       readPage: (_) => throw StateError('expected cancellable read'),
@@ -72,6 +74,177 @@ void main() {
       rate = slow;
       expect(policy.canOverlap(0, 1), isFalse);
     }
+  });
+
+  test('two archive reads need measured capacity and a bounded pair', () {
+    for (final limited in [null, 0, 511 * kib]) {
+      rate = limited;
+      sizes[1] = sizes[2] = 16 * kib;
+      expect(policy.canPair(1, 2), isFalse);
+    }
+    rate = mib;
+    sizes[1] = sizes[2] = 512 * kib;
+    expect(policy.canPair(1, 2), isTrue);
+    sizes[1] = 513 * kib;
+    expect(policy.canPair(1, 2), isFalse);
+    rate = 10 * mib;
+    sizes[1] = 2 * mib;
+    expect(policy.canPair(1, 2), isFalse);
+    sizes[1] = 0;
+    expect(policy.canPair(1, 2), isFalse);
+  });
+
+  testWidgets('a turn keeps two useful transfers and reserves a jump slot', (
+    tester,
+  ) async {
+    rate = 2 * mib;
+    final cache = create(pending: {2, 3, 4, 20});
+    cache.focus([0]);
+    await tester.pump();
+    expect(starts, [0, 1, 2]);
+    cache.focus([1]);
+    await tester.pump();
+    expect(starts, [0, 1, 2, 3]);
+    await tester.pump(const Duration(seconds: 6));
+    expect(starts, [0, 1, 2, 3]);
+    cache.focus([2]);
+    await tester.pump();
+    expect(tokens[2]!.isCancelled, isFalse);
+    expect(tokens[3]!.isCancelled, isFalse);
+    cache.focus([20]);
+    expect(starts, [0, 1, 2, 3, 20]);
+    expect(tokens[2]!.isCancelled, isTrue);
+    expect(tokens[3]!.isCancelled, isTrue);
+    await tester.pump();
+    expect(cache.cachedPage(2), isNull);
+    expect(cache.cachedPage(3), isNull);
+  });
+
+  testWidgets('two 1.2 MiB scans can use a measured display budget', (
+    tester,
+  ) async {
+    rate = 768 * kib;
+    int? estimate = 300 * kib;
+    policy = ArchiveReadAhead(
+      pageBytes: (page) => sizes[page] ?? 1200 * kib,
+      bytesPerSecond: () => rate,
+      renditionBytes: (_) => estimate,
+    );
+    sizes[3] = 2 * mib + 1;
+    expect(policy.canPair(2, 3), isFalse);
+    expect(policy.admits([1, 2, 3], 3, 1), isFalse);
+    final cache = create(pending: {1, 2});
+    cache.focus([0]);
+    await tester.pump();
+    expect(starts, [0, 1]);
+    await tester.pump(const Duration(milliseconds: 400));
+    expect(starts, [0, 1, 2]);
+    estimate = null;
+    expect(policy.canPair(1, 2), isFalse);
+    expect(policy.admits([1, 2], 2, 0), isFalse);
+    cache.dispose();
+  });
+
+  testWidgets('failed paired neighbor is not retried by a pending turn', (
+    tester,
+  ) async {
+    rate = 2 * mib;
+    final gate = Completer<Uint8List>();
+    final neighbor = Completer<Uint8List>();
+    final cache = create(
+      pending: {1},
+      gate: gate,
+      neighbor: neighbor,
+      allowOverlap: false,
+    );
+    cache.focus([0]);
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 400));
+    cache.focus([1]);
+    neighbor.completeError(StateError('failed range'));
+    await tester.pump();
+    gate.complete(Uint8List(1));
+    await tester.pump(const Duration(seconds: 10));
+    expect(starts, [0, 1, 2]);
+    await expectLater(cache.get(2), throwsStateError);
+    expect(starts, [0, 1, 2, 2]);
+  });
+
+  for (final event in ['pause', 'reverse', 'trim', 'close', 'failure']) {
+    testWidgets('paired transfers respect $event', (tester) async {
+      rate = 2 * mib;
+      final gate = Completer<Uint8List>();
+      final cache = create(pending: {9, 10}, gate: gate);
+      cache.focus([8]);
+      await tester.pump();
+      expect(starts, [8, 9]);
+      await tester.pump(const Duration(milliseconds: 400));
+      expect(starts, [8, 9, 10]);
+      switch (event) {
+        case 'pause':
+          cache.setReadAheadPaused(true);
+          gate.complete(Uint8List(1));
+        case 'reverse':
+          cache.focus([7], backwards: true);
+        case 'trim':
+          cache.trimMemory();
+        case 'close':
+          cache.dispose();
+        case 'failure':
+          gate.completeError(StateError('failed range'));
+      }
+      await tester.pump(const Duration(seconds: 10));
+      expect(starts, isNot(contains(11)));
+      if (event == 'reverse' || event == 'close' || event == 'trim') {
+        expect(tokens[9]!.isCancelled, isTrue);
+        expect(tokens[10]!.isCancelled, isTrue);
+      }
+      if (event == 'reverse') expect(starts, contains(6));
+      if (event == 'failure') expect(cache.cachedPage(9), isNull);
+    });
+  }
+
+  testWidgets('six sequential turns hide two of six simulated round trips', (
+    tester,
+  ) async {
+    const roundTrip = Duration(milliseconds: 240);
+    rate = 2 * mib;
+    Future<Duration> readSix(int slots) async {
+      final reads = <int>[];
+      final cache = ReaderPageCache(
+        pageCount: 7,
+        maxConcurrentReads: slots,
+        archiveReadAhead: policy,
+        initialPages: {0: Uint8List(1)},
+        ahead: 6,
+        behind: 0,
+        overlapAdjacentPage: true,
+        readPage: (_) => throw StateError('expected cancellable read'),
+        readPageCancellable: (page, cancel) async {
+          reads.add(page);
+          await Future<void>.delayed(roundTrip);
+          cancel.throwIfCancelled();
+          return Uint8List.fromList([page]);
+        },
+      );
+      addTearDown(cache.dispose);
+      cache.focus([0]);
+      await tester.pump();
+      final clock = tester.binding.clock;
+      final start = clock.now();
+      for (var page = 1; page <= 6; page++) {
+        cache.focus([page]);
+        await tester.pump();
+        if (cache.cachedPage(page) == null) await tester.pump(roundTrip);
+        expect(cache.cachedPage(page), [page]);
+      }
+      expect(reads, [1, 2, 3, 4, 5, 6]);
+      return clock.now().difference(start);
+    }
+
+    // One slot always reserved. The control can only read one page ahead.
+    expect(await readSix(2), roundTrip * 6);
+    expect(await readSix(3), roundTrip * 4);
   });
 
   testWidgets('adjacent generation follows spread edges and committed turns', (
@@ -224,7 +397,7 @@ void main() {
       cache.focus([0]);
       await tester.pump();
       cache.focus([1]);
-      await tester.pump(const Duration(milliseconds: 1499));
+      await tester.pump(const Duration(milliseconds: 199));
       expect(starts, [0, 1]);
       if (slowed) rate = 112 * kib;
       await tester.pump(const Duration(seconds: 8));

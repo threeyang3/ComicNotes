@@ -158,11 +158,12 @@ class _ConnectionDialogState extends State<_ConnectionDialog> {
     child: CNDialog(
       title: Text(switch (widget.existing) {
         null => tr('添加在线书库'),
+        final existing when existing.accountScope == 'anonymous' => tr('重新连接'),
         final existing
             when !widget.browseOnSave &&
                 widget.service.store.isConnected(existing.id) =>
           tr('更新登录凭据'),
-        _ => '重新连接原账号',
+        _ => tr('重新连接原账号'),
       }),
       content: Column(
         mainAxisSize: MainAxisSize.min,
@@ -180,7 +181,10 @@ class _ConnectionDialogState extends State<_ConnectionDialog> {
           const SizedBox(height: 12),
           TextField(
             controller: _url,
-            enabled: !_saving && widget.existing == null,
+            enabled: !_saving,
+            readOnly: widget.existing != null,
+            minLines: 1,
+            maxLines: widget.existing == null ? 1 : 3,
             keyboardType: TextInputType.url,
             autocorrect: false,
             decoration: InputDecoration(
@@ -402,7 +406,7 @@ class _PromotionDialogState extends State<_PromotionDialog> {
               decoration: InputDecoration(labelText: tr('条目标题')),
             ),
           const SizedBox(height: 12),
-          Text(tr('在线条目及其笔记暂仅在本机保留，完整书库备份包含这些记录。')),
+          Text(tr('有稳定标识的在线条目及其笔记可随书库同步。换设备后可能需要重新连接原书库。')),
           if (_error != null)
             Padding(
               padding: const EdgeInsets.only(top: 12),

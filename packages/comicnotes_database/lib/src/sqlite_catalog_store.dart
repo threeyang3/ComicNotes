@@ -9,6 +9,10 @@ import 'database_schema.dart';
 import 'sqlite_document_store.dart';
 import 'package:comicnotes_l10n/comicnotes_l10n.dart';
 
+part 'catalog_series.dart';
+part 'catalog_sync.dart';
+part 'catalog_sync_merge.dart';
+
 /// A retained observation, independent of collection membership and downloads.
 final class CatalogSavedEntry {
   const CatalogSavedEntry({
@@ -94,7 +98,7 @@ final class CatalogVisibility {
   ];
 }
 
-/// Device-local OPDS personal records in the existing library database.
+/// Retained OPDS personal records in the existing library database.
 ///
 /// No browse operation calls this store. Reading can register a document
 /// without manufacturing a series or a publication. Existing progress,
@@ -106,17 +110,23 @@ final class SqliteCatalogStore {
 
   final Database _db;
   final void Function()? onLibraryChanged;
+  Future<void> Function({required void Function() guard})? backfillSyncFeedUris;
   late final _documents = SqliteDocumentStore(_db);
 
   CatalogVisibility visibility(bool Function(SeriesId)? isSeriesVisible) {
     if (isSeriesVisible == null) return CatalogVisibility.unrestricted;
     final documents = <String>{};
     final entries = <(String, String)>{};
-    for (final row in _db.select('''
+    for (final row in _db.select(
+      '''
       SELECT r.document_id,r.connection_id,r.entry_id,p.series_id
       FROM catalog_resources r
       JOIN publication_documents pd ON pd.document_id=r.document_id
-      JOIN publications p ON p.id=pd.publication_id''')) {
+      JOIN publications p ON p.id=pd.publication_id
+      UNION ALL
+      SELECT r.document_id,r.connection_id,r.entry_id,h.series_id
+      FROM catalog_previous_memberships h JOIN catalog_resources r USING(document_id)''',
+    )) {
       if (!isSeriesVisible(SeriesId(row['series_id'] as String))) {
         documents.add(row['document_id'] as String);
         entries.add((
@@ -161,9 +171,10 @@ final class SqliteCatalogStore {
       '''INSERT INTO catalog_connections
       (id,name,uri,account_scope,allow_insecure_http,connected,created_at,updated_at)
       VALUES (?,?,?,?,?,?,?,?) ON CONFLICT(id) DO UPDATE SET
-        name=excluded.name,
-        allow_insecure_http=excluded.allow_insecure_http,
-        connected=excluded.connected,updated_at=excluded.updated_at''',
+        updated_at=CASE WHEN catalog_connections.name<>excluded.name THEN excluded.updated_at
+          ELSE catalog_connections.updated_at END,
+        name=excluded.name,allow_insecure_http=excluded.allow_insecure_http,
+        connected=excluded.connected''',
       [
         connection.id,
         connection.name.trim(),
@@ -175,13 +186,16 @@ final class SqliteCatalogStore {
         now,
       ],
     );
+    if ((previous == null || previous.name != connection.name) &&
+        connection.id != _builtinId)
+      onLibraryChanged?.call();
   }
 
   /// Credential deletion belongs to the platform vault. Disconnect only
   /// changes availability; it never deletes retained metadata or reading data.
   void disconnect(String id) => _db.execute(
-    'UPDATE catalog_connections SET connected=0,updated_at=? WHERE id=?',
-    [DateTime.now().toUtc().toIso8601String(), id],
+    'UPDATE catalog_connections SET connected=0 WHERE id=?',
+    [id],
   );
 
   CatalogSavedEntry remember(
@@ -201,6 +215,11 @@ final class SqliteCatalogStore {
     final observed = _metadataOnly(connection, entry);
     final metadata = current?.entry.mergeDetails(observed) ?? observed;
     final snapshot = jsonEncode(metadata.toJson());
+    final feed = _safeFeed(connection, entry.sourceUri);
+    final metadataChanged =
+        current == null ||
+        snapshot != jsonEncode(current.entry.toJson()) ||
+        (feed != null && feed != syncFeedUri(connection.id, entry.id));
     if (utf8.encode(snapshot).length > 128 * 1024) {
       throw ArgumentError(tr('目录条目元数据过大'));
     }
@@ -223,6 +242,22 @@ final class SqliteCatalogStore {
         favorite == null ? null : (favorite ? 1 : 0),
       ],
     );
+    _db.execute(
+      '''INSERT INTO catalog_entry_sync
+       (connection_id,entry_id,favorite_at,metadata_at,feed_uri,feed_checked)
+       VALUES(?,?,?,?,?,1) ON CONFLICT(connection_id,entry_id) DO UPDATE SET
+         favorite_at=CASE WHEN ? THEN excluded.favorite_at ELSE favorite_at END,
+         feed_uri=COALESCE(excluded.feed_uri,feed_uri),feed_checked=1''',
+      [
+        connection.id,
+        entry.id,
+        favorite == null ? _unspecifiedTime : now,
+        _unspecifiedTime,
+        feed?.toString(),
+        favorite == null ? 0 : 1,
+      ],
+    );
+    if (metadataChanged || favorite != null) _notifyCatalogAfterCommit();
     return savedEntry(connection.id, entry.id)!;
   });
 
@@ -292,17 +327,23 @@ final class SqliteCatalogStore {
     ];
   }
 
-  void setFavorite(String connectionId, String entryId, bool favorite) =>
-      _db.execute(
-        '''UPDATE catalog_entries SET favorite=?,updated_at=?
+  void setFavorite(
+    String connectionId,
+    String entryId,
+    bool favorite,
+  ) => _transaction(() {
+    final now = DateTime.now().toUtc().toIso8601String();
+    _db.execute(
+      '''UPDATE catalog_entries SET favorite=?,updated_at=?
         WHERE connection_id=? AND entry_id=?''',
-        [
-          favorite ? 1 : 0,
-          DateTime.now().toUtc().toIso8601String(),
-          connectionId,
-          entryId,
-        ],
-      );
+      [favorite ? 1 : 0, now, connectionId, entryId],
+    );
+    _db.execute(
+      'UPDATE catalog_entry_sync SET favorite_at=? WHERE connection_id=? AND entry_id=?',
+      [now, connectionId, entryId],
+    );
+    _notifyCatalogAfterCommit();
+  });
 
   /// Null leaves a local choice unchanged. Empty summary is an intentional
   /// clearing; resetLocalMetadata explicitly returns all fields to the source.
@@ -350,14 +391,27 @@ final class SqliteCatalogStore {
         entryId,
       ],
     );
+    _recordEdit(connectionId, entryId);
   });
 
-  void resetLocalMetadata(String connectionId, String entryId) => _db.execute(
-    '''UPDATE catalog_entries SET local_title=NULL,local_summary=NULL,
-      local_cover_uri=NULL,local_cover_set=0,snapshot_revision=snapshot_revision+1
+  void _recordEdit(String connectionId, String entryId) {
+    _db.execute(
+      'UPDATE catalog_entry_sync SET metadata_at=? WHERE connection_id=? AND entry_id=?',
+      [DateTime.now().toUtc().toIso8601String(), connectionId, entryId],
+    );
+    _notifyCatalogAfterCommit();
+  }
+
+  void resetLocalMetadata(String connectionId, String entryId) =>
+      _transaction(() {
+        _db.execute(
+          '''UPDATE catalog_entries SET local_title=NULL,local_summary=NULL,
+      local_cover_uri=NULL,local_cover_set=0,snapshot_revision=snapshot_revision+1,updated_at=?
       WHERE connection_id=? AND entry_id=?''',
-    [connectionId, entryId],
-  );
+          [DateTime.now().toUtc().toIso8601String(), connectionId, entryId],
+        );
+        _recordEdit(connectionId, entryId);
+      });
 
   CatalogResource? resourceFor(
     String connectionId,
@@ -502,6 +556,7 @@ final class SqliteCatalogStore {
         now,
       ],
     );
+    _notifyCatalogAfterCommit();
     return resourceForDocument(document.id)!;
   });
 
@@ -538,15 +593,42 @@ final class SqliteCatalogStore {
     );
   }
 
+  /// Latest visible reading version per entry, without deserializing saved
+  /// snapshots or exposing a private document to the publisher's shelf.
+  Map<String, ({DocumentProgress progress, int pages})> readingByEntry(
+    String connectionId,
+    Iterable<String> entryIds, {
+    required CatalogVisibility visibility,
+  }) {
+    if (entryIds.isEmpty) return const {};
+    final result = <String, ({DocumentProgress progress, int pages})>{};
+    for (final row in _db.select(
+      '''SELECT e.entry_id, p.*, d.page_count FROM catalog_entries e
+         JOIN reading_progress p ON p.document_id=${_lastReadDocumentId(visibility)}
+         JOIN documents d ON d.id=p.document_id
+         WHERE e.connection_id=? AND e.entry_id IN (SELECT value FROM json_each(?))''',
+      [...visibility._arguments, connectionId, jsonEncode(entryIds.toList())],
+    )) {
+      result[row['entry_id'] as String] = (
+        progress: _progress(row),
+        pages: row['page_count'] as int,
+      );
+    }
+    return result;
+  }
+
   /// One primary-key lookup, without loading metadata, versions or page maps.
   DocumentProgress? progressForDocument(DocumentId id) {
     final row = _db.select(
       'SELECT * FROM reading_progress WHERE document_id=?',
       [id.value],
     ).firstOrNull;
-    if (row == null) return null;
+    return row == null ? null : _progress(row);
+  }
+
+  DocumentProgress _progress(Row row) {
     return DocumentProgress(
-      documentId: id,
+      documentId: DocumentId(row['document_id'] as String),
       pageId: row['page_id'] == null ? null : PageId(row['page_id'] as String),
       pageIndex: row['page_index'] as int,
       updatedAt: DateTime.parse(row['updated_at'] as String),
@@ -684,6 +766,7 @@ final class SqliteCatalogStore {
         VALUES (?,?)''',
         [publicationId!.value, id.value],
       );
+      markMembership(id);
       return _promotedEntry(reading, publication);
     });
     onLibraryChanged?.call();
@@ -840,20 +923,31 @@ final class SqliteCatalogStore {
       throw RangeError('Invalid page');
   }
 
+  bool _catalogChanged = false;
+  void _notifyCatalogAfterCommit() {
+    _catalogChanged = true;
+  }
+
   int _depth = 0;
   T _transaction<T>(T Function() body) {
     final savepoint = 'online_catalog_${_depth++}';
+    final pending = _catalogChanged;
     _db.execute('SAVEPOINT $savepoint');
     try {
       final value = body();
       _db.execute('RELEASE SAVEPOINT $savepoint');
       return value;
     } catch (_) {
+      _catalogChanged = pending;
       _db.execute('ROLLBACK TO SAVEPOINT $savepoint');
       _db.execute('RELEASE SAVEPOINT $savepoint');
       rethrow;
     } finally {
       _depth--;
+      if (_depth == 0 && _catalogChanged) {
+        _catalogChanged = false;
+        onLibraryChanged?.call();
+      }
     }
   }
 }

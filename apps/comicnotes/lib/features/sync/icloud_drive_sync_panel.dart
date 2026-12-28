@@ -14,7 +14,7 @@ final _title = 'iCloud Drive 同步';
 final _description = tr(
   '在 Mac、iPhone 或 iPad 上选择 iCloud Drive 中的同一专用文件夹，就能同步书库资料、阅读进度、笔记、截图、'
   '个人评分和短评、阅读时长、词汇收藏及人工翻译校正。'
-  '漫画原件仍需在每台设备分别导入或下载。',
+  '也会同步 OPDS 服务名称、目录地址和个人阅读记录。密码留在本机，漫画原件需分别导入或下载。',
 );
 
 enum _Action {

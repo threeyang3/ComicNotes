@@ -8,17 +8,20 @@
 
 ## 获取正式版
 
-从 [GitHub Releases 1.0.5](https://github.com/threeyang3/ComicNotes/releases/tag/v1.0.5) 下载对应设备的安装包。五个平台的版本号均为 `1.0.5+64`。安装前请核对文件名和 [SHA-256 校验值](https://github.com/threeyang3/ComicNotes/releases/download/v1.0.5/SHA256SUMS.txt)。签名和构建信息见[发行清单](https://github.com/threeyang3/ComicNotes/releases/download/v1.0.5/release-manifest.json)。
+2026-12-29 仅更新 Mac。请按设备选择安装包，并在对应版本的发行页核对文件名和 SHA-256 校验值。
+
+- **Mac**　[1.0.6+65](https://github.com/threeyang3/ComicNotes/releases/tag/v1.0.6) · [校验值](https://github.com/threeyang3/ComicNotes/releases/download/v1.0.6/SHA256SUMS.txt) · [发行清单](https://github.com/threeyang3/ComicNotes/releases/download/v1.0.6/release-manifest.json)
+- **Windows、Android、iPhone 和 iPad**　[1.0.5+64](https://github.com/threeyang3/ComicNotes/releases/tag/v1.0.5) · [校验值](https://github.com/threeyang3/ComicNotes/releases/download/v1.0.5/SHA256SUMS.txt) · [发行清单](https://github.com/threeyang3/ComicNotes/releases/download/v1.0.5/release-manifest.json)
 
 | 设备 | 系统要求 | 安装包 |
 | --- | --- | --- |
-| Mac | macOS 12 及以上，Apple Silicon 或 Intel | [`Manjian-1.0.5+64-macOS-universal.dmg`](https://github.com/threeyang3/ComicNotes/releases/download/v1.0.5/Manjian-1.0.5%2B64-macOS-universal.dmg) · [首次打开](#在-mac-安装并首次打开) |
+| Mac | macOS 12 及以上，Apple Silicon 或 Intel | [通用 DMG](https://github.com/threeyang3/ComicNotes/releases/download/v1.0.6/Manjian-1.0.6%2B65-macOS-universal.dmg) · [覆盖更新用未签名 PKG](https://github.com/threeyang3/ComicNotes/releases/download/v1.0.6/Manjian-1.0.6%2B65-macOS-universal.pkg) · [首次打开](#在-mac-安装并首次打开) |
 | Windows 电脑 | Windows 10 / 11 x64 | [`Manjian-1.0.5+64-windows-x64-setup.exe`](https://github.com/threeyang3/ComicNotes/releases/download/v1.0.5/Manjian-1.0.5%2B64-windows-x64-setup.exe) · [安装指南](windows-desktop-preview.md) |
 | Android 手机与平板 | Android 8.0 及以上，ARM64 | [`Manjian-1.0.5+64-android-arm64.apk`](https://github.com/threeyang3/ComicNotes/releases/download/v1.0.5/Manjian-1.0.5%2B64-android-arm64.apk) · [安装指南](android-tablet-testing.md) |
 | iPhone | iOS 15 及以上，arm64 | [下载未签名 IPA](https://github.com/threeyang3/ComicNotes/releases/download/v1.0.5/Manjian-1.0.5%2B64-iOS-iPadOS-arm64-unsigned.ipa)（与 iPad 共用） · [签名安装](#在-iphone-与-ipad-安装) |
 | iPad | iPadOS 15 及以上，arm64 | [下载未签名 IPA](https://github.com/threeyang3/ComicNotes/releases/download/v1.0.5/Manjian-1.0.5%2B64-iOS-iPadOS-arm64-unsigned.ipa)（与 iPhone 共用） · [签名安装](#在-iphone-与-ipad-安装) |
 
-**升级前请先备份资料，参与同步的设备都升级后再合并。** 旧版无法合并含永久删除记录的 V5 账号笔记清单。[覆盖更新步骤](#覆盖安装新版会不会覆盖我的数据) · [平台功能对照](features.md#平台功能对照)
+**升级 Mac 前请先建立完整资料库备份。** 1.0.6 会升级本机数据库。如果其他设备仍在使用 1.0.5，建议暂时只同步账号阅读进度。Mac 一旦把 OPDS 数据合入账号书库，1.0.5 会停止合并该书库。更早的版本也可能无法合并含永久删除记录的 V5 账号笔记清单。[同步兼容性](data-and-sync.md#opds-在线书库同步) · [覆盖更新步骤](#覆盖安装新版会不会覆盖我的数据) · [平台功能对照](features.md#平台功能对照)
 
 ## 在 Mac 安装并首次打开
 
@@ -60,7 +63,7 @@
 
 想先读网站上的作品，可从导入菜单选择「漫画网站…」，打开拷贝漫画或包子漫画，搜索作品并选章。阅读时会按需加载图片，翻过末页可以接读下一章。
 
-也可从「导入漫画 → 在线书库（OPDS）…」连接自己的目录。登录漫笺账号后，点书库工具栏的云朵图标进入「漫笺云端漫画库」。打开支持按页取图的 CBZ，点「阅读 → 在线画质（仅本卷）」选择「节省流量」或「原图」。[在线书库指南](online-catalogs.md#内置书库的在线画质)
+在 Mac 主页右上角点「云端漫画库」，登录漫笺账号后按系列选卷阅读，或点「加入我的书库」。其他设备可从「＋ → 在线书库（OPDS）… → 连接」进入。自己的 OPDS 目录也可从这里添加。支持按页取图的卷册可以在「阅读 → 在线画质（仅本卷）」切换画质。[在线书库指南](online-catalogs.md#内置书库的在线画质)
 
 ### 2. 调整一次阅读习惯
 
@@ -106,6 +109,18 @@ macOS 26 或更新版本可在「设置 → 通用 → 外观与启动」开启 
 
 更新通常不需要卸载资料、清理容器或重新导入漫画。数据库升级后，旧版程序未必能继续打开；确需降级时，应与升级前的备份配套恢复。
 
+### 在漫笺内检查更新
+
+**从 1.0.5 升级的 Mac 需要手动更新一次。** 先按上面的步骤备份并退出漫笺，再打开[新版 DMG](#获取正式版)，将「漫笺.app」拖到原安装位置并确认替换。若原应用就在 `/Applications/漫笺.app`，也可以打开未签名 PKG，按系统安装器提示确认覆盖。两种方式任选一种。
+
+**Mac 1.0.6 起**，在「设置 → 通用 → 关于 → 软件更新」点「检查更新…」。发现新版后点「下载更新」，可以查看进度或取消下载。漫笺会按 GitHub 发布页提供的 SHA-256 校验值核对安装包。校验值和安装包来自同一发布渠道，校验无法替代独立的代码签名。
+
+校验完成后，请先保存笔记、结束传输并备份。
+
+应用位于 `/Applications/漫笺.app` 且新版提供 PKG 时，点「退出并安装」，按系统安装器提示确认。当前 PKG 未签名、未经公证。若系统阻止安装、原应用位于其他目录或新版仅提供 DMG，请改用 DMG 手动替换。
+
+Windows 和 Android 目前仍按[手动升级步骤](#在-windows-与-android-安装和升级)安装 1.0.5。iPhone、iPad 仍需自行[签名安装](#在-iphone-与-ipad-安装)。
+
 ### 更新后找不到原书库
 
 先退出应用，确认是否误开了另一份隔离测试版，或安装包的应用身份发生了变化。Windows 默认资料路径为 `%LOCALAPPDATA%\Manjian\Library`。Mac 主线默认资料路径如下。
@@ -120,13 +135,13 @@ Apple 设备签名身份变化后，系统可能重新询问钥匙串访问权�
 
 ## 提交一次有用的反馈
 
-在「设置 → 通用 → 关于」的「当前版本」旁点「复制信息」，即可复制应用版本与系统信息（例如 `漫笺 1.0.5 (64)`）。反馈时附上该信息、文件格式和来源、预期结果、实际现象及最短复现步骤。截图请遮挡账号、个人路径和登录凭据。若遇到启动恢复异常，可先在启动界面点击「重新尝试」或「取消待执行恢复并保留原资料」。
+在「设置 → 通用 → 关于」的「当前版本」旁点「复制信息」，即可复制应用版本与系统信息（例如 `漫笺 1.0.6 (65)`）。反馈时附上该信息、文件格式和来源、预期结果、实际现象及最短复现步骤。截图请遮挡账号、个人路径和登录凭据。若遇到启动恢复异常，可先在启动界面点击「重新尝试」或「取消待执行恢复并保留原资料」。
 
 ---
 
 ### 文档依据
 
-安装与操作说明对应[漫笺 1.0.5 正式版](https://github.com/threeyang3/ComicNotes/releases/tag/v1.0.5)（`1.0.5+64`）。使用旧版时请参考对应版本的发行说明。
+本文对应 Mac `1.0.6+65` 和其他平台 `1.0.5+64`，旧版请参考对应版本的发行说明。
 
 - [应用初始化与资料路径](../../apps/comicnotes/lib/app/app_dependencies.dart)、[应用身份](../../apps/comicnotes/macos/Runner/Configs/AppInfo.xcconfig)
 - [资料库备份实现](../../apps/comicnotes/lib/features/backup/library_backup.dart)、[平台格式边界](../../apps/comicnotes/lib/features/documents/document_capabilities.dart)

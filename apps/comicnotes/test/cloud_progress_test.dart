@@ -5,6 +5,7 @@ import 'package:comicnotes_core/comicnotes_core.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 import 'support/cloud_fixtures.dart';
+import 'support/cloud_opds_fixture.dart';
 
 const _account = 'account-1';
 const _key = '995243db558b00d1443b5a53e22c1390234a83def4d00bbef8791e1b72cd3439';
@@ -17,6 +18,97 @@ final _position = <String, Object>{
 };
 
 void main() {
+  test('PSE progress binds only to the same retained page observation', () {
+    final a = cloudTestLibrary(),
+        b = cloudTestLibrary(),
+        c = cloudTestLibrary();
+    addOpdsEdition(a.catalog, pse: true, readAt: _time);
+    addOpdsEdition(b.catalog, pse: true);
+    addOpdsEdition(c.catalog, pse: true, version: 'new-observation');
+    final rows = a.exportRows(_account);
+    expect(rows, hasLength(1));
+    expect(b.mergeRows(_account, rows), 1);
+    expect(c.mergeRows(_account, rows), 0);
+    addOpdsEdition(
+      c.catalog,
+      id: 'opds-signed-id',
+      entryId: 'https://library.example/book?token=secret',
+      readAt: _time,
+    );
+    expect(c.exportRows(_account), isEmpty);
+  });
+
+  test(
+    'OPDS progress matches a verified edition without exposing metadata',
+    () {
+      final a = cloudTestLibrary(), b = cloudTestLibrary();
+      addOpdsEdition(a.catalog, readAt: _time);
+      addOpdsEdition(b.catalog, id: 'opds-peer', connectionId: 'peer');
+      final wire = a.exportRows(_account);
+      expect(
+        wire.single.keys,
+        unorderedEquals(['id', 'page', 'completed', 'updated']),
+      );
+      expect(wire.single['id'], matches(RegExp(r'^[0-9a-f]{64}$')));
+      expect(wire.single['id'], isNot(_key));
+      expect(a.catalog.exportReadingProgress(), isEmpty);
+      expect(b.mergeRows('different-account', wire), 0);
+      expect(b.mergeRows(_account, wire), 1);
+      expect(b.mergeRows(_account, wire), 0);
+      expect(
+        b.catalog.readDocumentProgress().single.progress.pageId,
+        const PageId('opds-peer-page-1'),
+      );
+      expect(b.exportRows(_account), wire);
+    },
+  );
+
+  test(
+    'OPDS progress keeps private, changed and ambiguous editions isolated',
+    () {
+      final a = cloudTestLibrary(), b = cloudTestLibrary();
+      final book = addOpdsEdition(a.catalog, readAt: _time);
+      final wire = a.exportRows(_account);
+      addOpdsEdition(b.catalog, id: 'opds-different', fingerprint: 'b' * 64);
+      addOpdsEdition(
+        b.catalog,
+        id: 'opds-other-server',
+        connectionId: 'second',
+        origin: 'https://another.example/opds',
+      );
+      addOpdsEdition(
+        b.catalog,
+        id: 'opds-no-atom',
+        entryId: 'temporary',
+        stable: false,
+        readAt: _time,
+      );
+      expect(b.exportRows(_account), isEmpty);
+      expect(b.mergeRows(_account, wire), 0);
+      final series = a.catalog.onlineCatalogs
+          .promote(book.documentId, newSeriesTitle: 'Private')
+          .series
+          .id;
+      a.privacy
+        ..saveCredentials(
+          pinVerifier: 'pbkdf2-sha256-v1:${'a' * 32}:${'b' * 64}',
+          recoveryVerifier: 'pbkdf2-sha256-v1:${'c' * 32}:${'d' * 64}',
+        )
+        ..setHidden(series, true);
+      expect(a.exportRows(_account), isEmpty);
+      expect(
+        a.mergeRows(_account, [
+          {...wire.single, 'page': 3},
+        ]),
+        0,
+      );
+      a.privacy.setHidden(series, false);
+      expect(a.exportRows(_account), wire);
+      addOpdsEdition(a.catalog, id: 'opds-copy', version: 'v2');
+      expect(a.exportRows(_account), isEmpty);
+    },
+  );
+
   test(
     'wire format contains only a scoped edition key and reading progress',
     () {

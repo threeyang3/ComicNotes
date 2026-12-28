@@ -4,6 +4,15 @@ All notable changes to **Manjian (漫笺 / ComicNotes)** will be documented in t
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [1.0.6] - 2026-12-29
+
+- Released build 65 for macOS Universal only. Windows, Android, iPhone and iPad stay on 1.0.5 (build 64).
+- Open the built-in cloud library directly from Home. Browse by series, choose a volume, resume reading, or add a series without downloading all its files. Compatible image EPUBs can use the same page quality options as CBZ.
+- Added an authenticated Cloudflare mirror for the shared catalog, metadata and thumbnails. It checks the source for changes and fills missing covers in batches. Original files and reading pages stay outside this mirror.
+- Added OPDS connection and reading data sync through iCloud Drive, Jianguoyun and Manjian accounts. Credentials stay on each device. Folder sync can include note images. The conflict viewer now groups changes by book or file and compares candidate values.
+- Back up before upgrading to SQLite schema 46. Version 1.0.5 ignores separate OPDS folder manifests and cannot merge account libraries containing OPDS records. Use progress-only account sync until all participating devices support the new format.
+- Added manual update checks, downloads and SHA-256 verification in Settings. Use the DMG or unsigned PKG to upgrade from 1.0.5. Installing a PKG requires confirmation in the macOS installer.
+
 ## [1.0.5] - 2026-12-27
 
 - Released build 64 for macOS Universal, Windows x64 and Android arm64, with a shared unsigned arm64 IPA for iPhone and iPad.

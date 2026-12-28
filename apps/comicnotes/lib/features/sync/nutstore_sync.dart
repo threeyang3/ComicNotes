@@ -10,10 +10,12 @@ import 'package:comicnotes_sources/comicnotes_sources.dart';
 import 'package:flutter/foundation.dart';
 
 import '../privacy/private_library_store.dart';
+import '../privacy/privacy_space_controller.dart';
 import 'drive_sync_report.dart';
 import 'library_sync_codec.dart';
 import 'epub_study_sync_data.dart';
 import 'notes_sync_data.dart';
+import 'opds_sync.dart';
 import 'personal_data_exchange.dart';
 import 'personal_data_sync_data.dart';
 import 'organization_cover_assets.dart';
@@ -66,6 +68,7 @@ class NutstoreSyncController extends ChangeNotifier
     this.quarkAccountSyncEnabled = false,
     this.folderSource,
     this.canUseBackend,
+    this.reviewPrivacy,
   }) {
     if (folderSource == null) notes.store.onChanged = schedule;
     _chapterChanges = catalog.chapterDirectoryChanges.listen((_) => schedule());
@@ -82,6 +85,34 @@ class NutstoreSyncController extends ChangeNotifier
   }
 
   final File settings;
+  final PrivacySpaceController? reviewPrivacy;
+  @override
+  Listenable? get reviewVisibility => reviewPrivacy ?? _privateLibrary;
+
+  @override
+  OrganizationConflictContext? reviewSubject(
+    List<OrganizationConflict> conflicts,
+  ) {
+    final privacy = _privateLibrary;
+    if (_disposed ||
+        privacy?.unavailable == true ||
+        reviewPrivacy?.unavailable == true) {
+      return null;
+    }
+    final locked = reviewPrivacy?.unlocked == true
+        ? const <SeriesId>{}
+        : (privacy?.hiddenSeriesIds ??
+              reviewPrivacy?.hiddenSeriesIds ??
+              const <SeriesId>{});
+    return catalog.organization.reviewSubject(
+      conflicts,
+      hiddenSeries: locked.map((id) => id.value).toSet(),
+      encodeCover: _covers.forComparison,
+    );
+  }
+
+  @override
+  Future<Uint8List?> reviewCover(String digest) => _covers.readAsync(digest);
   final WebDavStorageSource? folderSource;
   final bool Function()? canUseBackend;
   String get _service => folderSource == null ? '坚果云' : 'iCloud Drive';
@@ -793,7 +824,11 @@ class NutstoreSyncController extends ChangeNotifier
             store,
             privateName,
             names.privateLibrary,
-            snapshotsByName.keys,
+            [
+              ...snapshotsByName.keys,
+              for (final name in names.opds)
+                name.replaceFirst('manjian-opds-', 'manjian-progress-'),
+            ],
             token,
           );
     if (privateLibrary != null) {
@@ -1024,11 +1059,29 @@ class NutstoreSyncController extends ChangeNotifier
       }
       lastPublishedSnapshotAt = capturedAt;
     }
+    // Publish the privacy companion before making new OPDS memberships visible.
+    final opds = await OpdsSync(catalog, notes, _personalData).exchangeFolder(
+      store,
+      names.opds,
+      device,
+      token,
+      publish: publish,
+      fetchAsset: fetchAsset,
+      migrationSource: migrationSource,
+    );
+    token.throwIfCancelled();
+    if (opds.changed > 0) {
+      libraryRevision++;
+      notesRevision++;
+    }
     final allRemoteAssetsAvailable =
-        noteChanges.pendingAttachments + missingCovers == 0;
+        noteChanges.pendingAttachments +
+            opds.pendingAttachments +
+            missingCovers ==
+        0;
     final unresolvedNotes = noteConflicts.length;
     final unresolvedLibrary = catalog.organization.conflicts.length;
-    if (noteChanges.conflicts > 0 || unresolvedNotes > 0) {
+    if (noteChanges.conflicts + opds.conflicts > 0 || unresolvedNotes > 0) {
       message = tr('检测到笔记编辑冲突，可在同步设置中选择版本。');
     } else if (unresolvedLibrary > 0) {
       message = tr('检测到书库整理冲突，可在同步设置中选择版本。');
@@ -1249,9 +1302,10 @@ class NutstoreSyncController extends ChangeNotifier
     if (publish) {
       token.throwIfCancelled();
       _lastReport = DriveSyncReport(
-        updatedNotes: noteChanges.changed,
+        updatedNotes: noteChanges.changed + opds.updatedNotes,
         pendingAssets:
             noteChanges.pendingAttachments +
+            opds.pendingAttachments +
             missingCovers +
             missingLocalAttachments,
         conflicts:

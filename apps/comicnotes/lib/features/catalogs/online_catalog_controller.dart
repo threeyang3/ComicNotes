@@ -4,12 +4,16 @@ import 'dart:collection';
 import 'package:comicnotes_catalogs/comicnotes_catalogs.dart';
 import 'package:comicnotes_core/comicnotes_core.dart';
 import 'package:comicnotes_database/comicnotes_database.dart';
+import 'package:comicnotes_documents/comicnotes_documents.dart'
+    show CbzDocument, EpubComicDocument;
 import 'package:comicnotes_sources/comicnotes_sources.dart';
 import 'package:flutter/foundation.dart';
 
 import '../sources/source_errors.dart';
 import 'online_catalog_service.dart';
 import 'package:comicnotes_l10n/comicnotes_l10n.dart';
+
+part 'cloud_catalog_preview.dart';
 
 enum OnlineCatalogView { browse, favorites, recent }
 
@@ -20,7 +24,26 @@ class OnlineCatalogController extends ChangeNotifier {
     this.service, {
     this.isSeriesVisible,
     this.connectionScope,
-  });
+  }) {
+    _localChanges = service.catalog.organizationChanges.listen((_) {
+      if (_disposed || _reading) return;
+      // A sync may add a disconnected catalog while this pane is open. Read
+      // the local state only. A merge must not start browsing any new server.
+      final current = connection;
+      if (current != null) {
+        connection = service.store.connectionById(current.id);
+        if (!service.store.isConnected(current.id)) {
+          _resetBrowse();
+        }
+      }
+      connection ??= connections.firstOrNull;
+      if (view != OnlineCatalogView.browse) {
+        _readSaved(keepVisible: _saved.length);
+      }
+      _changed();
+    });
+  }
+  late final StreamSubscription<void> _localChanges;
   final String? connectionScope;
   final OnlineCatalogService service;
   final bool Function(SeriesId)? isSeriesVisible;
@@ -28,6 +51,54 @@ class OnlineCatalogController extends ChangeNotifier {
   CatalogBrowserSession? _session;
   CatalogPageAccumulator _pages = CatalogPageAccumulator();
   final _history = <Uri>[];
+  final _cloudParents =
+      <
+        ({
+          CatalogFeed feed,
+          CatalogPageAccumulator pages,
+          CatalogEntry? series,
+          String filter,
+        })
+      >[];
+  final _previews = <Uri, CatalogFeed>{};
+  CatalogEntry? series;
+  bool get cloud =>
+      connection?.id == OnlineCatalogService.builtinCloudConnectionId;
+  CatalogFeed? previewOf(CatalogEntry series) =>
+      _previews[series.navigationUri];
+  void _cachePreview(Uri uri, CatalogFeed feed) {
+    _previews.remove(uri);
+    if (_previews.length >= 24) _previews.remove(_previews.keys.first);
+    _previews[uri] = feed;
+  }
+
+  List<CatalogEntry> get allEntries => _pages.entries;
+  void openStandalone(CatalogEntry title, List<CatalogEntry> volumes) {
+    if (!cloud || series != null || loading || feed == null) return;
+    final local = CatalogFeed(
+      uri: feed!.uri,
+      title: title.title,
+      entries: volumes,
+    );
+    _rememberParent(title);
+    _clearCovers(keepImages: true);
+    _pages = CatalogPageAccumulator()..add(local);
+    feed = local;
+    filter = '';
+    _changed();
+  }
+
+  void _rememberParent(CatalogEntry entry) {
+    _cloudParents.add((
+      feed: feed!,
+      pages: _pages,
+      series: series,
+      filter: filter,
+    ));
+    if (_cloudParents.length > 8) _cloudParents.removeAt(0);
+    series = entry;
+  }
+
   CancellationController? _request;
   int _epoch = 0;
   bool _disposed = false;
@@ -54,7 +125,7 @@ class OnlineCatalogController extends ChangeNotifier {
       )
       .toList();
   Uri? get nextUri => _pages.nextUri;
-  bool get canGoBack => _history.isNotEmpty;
+  bool get canGoBack => _history.isNotEmpty || _cloudParents.isNotEmpty;
   bool get serverSearchAvailable => feed?.searchUri != null;
 
   void _changed() {
@@ -73,17 +144,31 @@ class OnlineCatalogController extends ChangeNotifier {
 
   bool _current(int epoch) => !_disposed && epoch == _epoch;
 
-  Future<void> select(CatalogConnection selected) async {
+  void _resetBrowse() {
     ++_epoch;
     _request?.cancel();
     _session?.dispose();
     _session = null;
+    _clearCovers();
     _history.clear();
+    _cloudParents.clear();
+    _previews.clear();
+    series = null;
     _pages = CatalogPageAccumulator();
     feed = null;
-    connection = selected;
+    error = null;
+    loading = false;
     filter = '';
+  }
+
+  Future<void> select(CatalogConnection selected) async {
+    _resetBrowse();
+    connection = selected;
     view = OnlineCatalogView.browse;
+    if (!service.store.isConnected(selected.id)) {
+      _changed();
+      return;
+    }
     try {
       _session = service.browser(selected);
     } catch (problem) {
@@ -99,20 +184,33 @@ class OnlineCatalogController extends ChangeNotifier {
     Uri uri, {
     bool push = true,
     bool popHistory = false,
+    CatalogEntry? intoSeries,
+    bool revalidate = false,
   }) async {
     final session = _session;
     if (session == null) return;
     final previous = feed?.uri;
-    final epoch = _begin();
+    final epoch = _begin(clearCovers: !cloud);
     _changed();
     try {
-      final result = await session.client.browse(
-        uri: uri,
-        cancellation: _request!.token,
-      );
+      final preview = cloud && push && !revalidate ? _openPreview(uri) : null;
+      final result =
+          await (preview ??
+              session.client.browse(
+                uri: uri,
+                cancellation: _request!.token,
+                revalidate: cloud && revalidate,
+              ));
       if (!_current(epoch)) return;
       final pages = CatalogPageAccumulator()..add(result);
-      if (push && previous != null && previous != uri) {
+      if (cloud) {
+        _clearCovers(keepImages: !revalidate);
+        if (revalidate) _previews.clear();
+        if (uri.path == '/v1/opds/browse') _cachePreview(uri, result);
+      }
+      if (cloud && intoSeries != null && feed != null) {
+        _rememberParent(intoSeries);
+      } else if (push && previous != null && previous != uri) {
         _history.add(previous);
         if (_history.length > 24) _history.removeAt(0);
       }
@@ -131,6 +229,20 @@ class OnlineCatalogController extends ChangeNotifier {
   }
 
   Future<void> back() async {
+    if (_cloudParents.isNotEmpty) {
+      ++_epoch;
+      _request?.cancel();
+      _clearCovers(keepImages: true);
+      final parent = _cloudParents.removeLast();
+      feed = parent.feed;
+      _pages = parent.pages;
+      series = parent.series;
+      filter = parent.filter;
+      error = null;
+      loading = false;
+      _changed();
+      return;
+    }
     if (!loading && _history.isNotEmpty) {
       await navigate(_history.last, push: false, popHistory: true);
     }
@@ -166,6 +278,7 @@ class OnlineCatalogController extends ChangeNotifier {
     final current = feed;
     final session = _session;
     if (current == null ||
+        cloud ||
         session == null ||
         !serverSearchAvailable ||
         query.trim().isEmpty) {
@@ -198,30 +311,34 @@ class OnlineCatalogController extends ChangeNotifier {
   }
 
   void showSaved(OnlineCatalogView selected, {bool append = false}) {
-    ++_epoch;
-    _request?.cancel();
-    _clearCovers();
-    _session?.dispose();
-    _session = null;
+    _resetBrowse();
     view = selected;
-    filter = '';
-    error = null;
-    loading = false;
-    if (!append) _saved.clear();
-    final records = service.store.savedEntries(
-      connectionId: connectionScope,
-      visibility: visibility,
-      favoritesOnly: selected == OnlineCatalogView.favorites,
-      recentOnly: selected == OnlineCatalogView.recent,
-      limit: 80,
-      offset: _saved.length,
-    );
-    _saved.addAll(records);
-    moreSaved = records.length == 80;
+    _readSaved(append: append);
     _changed();
   }
 
+  void _readSaved({bool append = false, int keepVisible = 0}) {
+    if (!append) _saved.clear();
+    const pageSize = 80;
+    final scope = visibility;
+    do {
+      final records = service.store.savedEntries(
+        connectionId: connectionScope,
+        visibility: scope,
+        favoritesOnly: view == OnlineCatalogView.favorites,
+        recentOnly: view == OnlineCatalogView.recent,
+        limit: pageSize + 1,
+        offset: _saved.length,
+      );
+      _saved.addAll(records.take(pageSize));
+      moreSaved = records.length > pageSize;
+    } while (moreSaved && _saved.length < keepVisible);
+  }
+
   Future<void> refresh() async {
+    if (series != null && series!.navigationUri == null) {
+      await back();
+    }
     if (view != OnlineCatalogView.browse) {
       showSaved(view);
       return;
@@ -230,7 +347,7 @@ class OnlineCatalogController extends ChangeNotifier {
       await select(connection!);
       return;
     }
-    if (feed != null) await navigate(feed!.uri, push: false);
+    if (feed != null) await navigate(feed!.uri, push: false, revalidate: true);
   }
 
   void setReading(bool reading) {
@@ -239,8 +356,11 @@ class OnlineCatalogController extends ChangeNotifier {
       ++_epoch;
       _request?.cancel();
       loading = false;
-      _clearCovers();
+      _clearCovers(keepImages: cloud);
     } else {
+      // The tree may have rebuilt with network reads paused while the
+      // reader was above this route. Reattach the visible artwork.
+      coverGeneration++;
       _changed();
     }
   }
@@ -273,10 +393,12 @@ class OnlineCatalogController extends ChangeNotifier {
   CatalogCoverRequest requestCover(CatalogEntry entry) {
     final uri = entry.thumbnailUri ?? entry.imageUri;
     final session = _session;
-    if (uri == null || session == null || _disposed || _reading) {
+    if ((uri == null && !cloud) || session == null || _disposed || _reading) {
       return CatalogCoverRequest(Future.value(null), () {});
     }
-    final key = uri.toString();
+    final key = cloud && (entry.navigationUri != null || uri == null)
+        ? 'cloud:${entry.id}:${entry.navigationUri ?? uri ?? entry.sourceUri}'
+        : uri.toString();
     if (_coverCache.containsKey(key)) {
       return CatalogCoverRequest(Future.value(_coverCache[key]), () {});
     }
@@ -291,7 +413,7 @@ class OnlineCatalogController extends ChangeNotifier {
       if (_coverTasks.length >= 32) {
         return CatalogCoverRequest(Future.value(null), () {});
       }
-      task = _CoverTask(key, uri, session);
+      task = _CoverTask(key, entry, session);
       _coverTasks[key] = task;
       _coverQueue.add(task);
     }
@@ -303,10 +425,10 @@ class OnlineCatalogController extends ChangeNotifier {
       if (released) return;
       released = true;
       retained.waiters--;
-      if (retained.waiters == 0 && !retained.result.isCompleted) {
+      if (retained.waiters == 0 && identical(_coverTasks[key], retained)) {
         retained.cancel.cancel();
         if (_coverQueue.remove(retained)) {
-          retained.result.complete(null);
+          if (!retained.result.isCompleted) retained.result.complete(null);
           _coverTasks.remove(retained.key);
         }
       }
@@ -332,36 +454,33 @@ class OnlineCatalogController extends ChangeNotifier {
   Future<void> _readCover(_CoverTask task) async {
     Uint8List? bytes;
     try {
-      final response = await task.session.http.get(
-        task.uri,
-        maxBytes: 2 * 1024 * 1024,
-        cancellation: task.cancel.token,
-      );
-      task.cancel.token.throwIfCancelled();
-      inspectCatalogImage(
-        response.body,
-        mediaType: response.header('content-type'),
-        maxPixels: 16000000,
-      );
-      bytes = response.body;
+      bytes = cloud
+          ? await _cloudArtwork(task)
+          : await task.thumbnail(task.entry);
     } catch (_) {
       /* A failed cover retains its deterministic text fallback. */
     }
     if (identical(_coverTasks[task.key], task)) {
       _coverTasks.remove(task.key);
-      if (!_disposed && !task.cancel.token.isCancelled) {
-        _coverCache[task.key] = bytes;
-        _coverBytes += bytes?.length ?? 0;
-        while (_coverCache.length > 32 || _coverBytes > 4 * 1024 * 1024) {
-          _coverBytes -=
-              _coverCache.remove(_coverCache.keys.first)?.length ?? 0;
-        }
+      if (!_disposed &&
+          !task.cancel.token.isCancelled &&
+          (!cloud || bytes != null)) {
+        _cacheCover(task.key, bytes);
       }
     }
     if (!task.result.isCompleted) task.result.complete(bytes);
   }
 
-  void _clearCovers() {
+  void _cacheCover(String key, Uint8List? bytes) {
+    if (_coverCache.containsKey(key)) return;
+    _coverCache[key] = bytes;
+    _coverBytes += bytes?.length ?? 0;
+    while (_coverCache.length > 32 || _coverBytes > 4 * 1024 * 1024) {
+      _coverBytes -= _coverCache.remove(_coverCache.keys.first)?.length ?? 0;
+    }
+  }
+
+  void _clearCovers({bool keepImages = false}) {
     coverGeneration++;
     for (final task in _coverTasks.values) {
       task.cancel.cancel();
@@ -369,13 +488,16 @@ class OnlineCatalogController extends ChangeNotifier {
     }
     _coverTasks.clear();
     _coverQueue.clear();
-    _coverCache.clear();
-    _coverBytes = 0;
+    if (!keepImages) {
+      _coverCache.clear();
+      _coverBytes = 0;
+    }
   }
 
   @override
   void dispose() {
     _disposed = true;
+    unawaited(_localChanges.cancel());
     ++_epoch;
     _request?.cancel();
     _clearCovers();
@@ -391,11 +513,12 @@ class CatalogCoverRequest {
 }
 
 class _CoverTask {
-  _CoverTask(this.key, this.uri, this.session);
+  _CoverTask(this.key, this.entry, this.session);
   final String key;
-  final Uri uri;
+  final CatalogEntry entry;
   final CatalogBrowserSession session;
   final cancel = CancellationController();
   final result = Completer<Uint8List?>();
+  Future<CatalogFeed>? preview;
   int waiters = 0;
 }

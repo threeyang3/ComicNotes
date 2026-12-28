@@ -4,6 +4,9 @@ import 'package:comicnotes/app/app_dependencies.dart';
 import 'package:comicnotes/app/comicnotes_app.dart';
 import 'package:comicnotes/app/ipad_comicnotes_app.dart';
 import 'package:comicnotes/features/catalogs/online_catalog_screen.dart';
+import 'package:comicnotes/features/catalogs/online_catalog_service.dart';
+import 'package:comicnotes/features/manjian_cloud/cloud_account.dart';
+import 'package:comicnotes/features/manjian_cloud/cloud_api.dart';
 import 'package:comicnotes/features/covers/comic_cover.dart';
 import 'package:comicnotes/features/folders/folder_settings_scope.dart';
 import 'package:comicnotes/features/library/local_comic_import.dart';
@@ -16,6 +19,7 @@ import 'package:comicnotes_application/comicnotes_application.dart';
 import 'package:comicnotes_core/comicnotes_core.dart';
 import 'package:comicnotes_library/comicnotes_library.dart';
 import 'package:comicnotes_reader/comicnotes_reader.dart';
+import 'package:comicnotes_design/comicnotes_design.dart';
 import 'package:flutter/foundation.dart' show defaultTargetPlatform;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -25,6 +29,29 @@ import 'package:path/path.dart' as p;
 import 'fixtures/library_navigation.dart';
 import 'online_catalog_test_fixture.dart';
 import 'remote_fixture.dart';
+import 'support/cloud_fixtures.dart';
+
+class _LibraryAccountApi extends Fake implements CloudApi {
+  @override
+  String get origin => 'https://account.example.invalid';
+
+  @override
+  Future<CloudOptions> loadOptions() async =>
+      (emailEnabled: false, inviteRequired: true);
+
+  @override
+  Future<CloudSession> signIn(String username, String password) async => (
+    accountId: '0dfb5072-7f30-436d-a886-b38c3780e5aa',
+    username: username,
+    token: 'a' * 64,
+    expiresAt: DateTime.now()
+        .add(const Duration(days: 1))
+        .millisecondsSinceEpoch,
+  );
+
+  @override
+  void close() {}
+}
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
@@ -266,6 +293,127 @@ void main() {
     }),
   );
 
+  testWidgets(
+    'the named toolbar button and import menu both open the built-in OPDS library',
+    (tester) async {
+      final phone = defaultTargetPlatform == TargetPlatform.android;
+      final touch = phone || defaultTargetPlatform == TargetPlatform.iOS;
+      _view(tester, phone ? const Size(375, 830) : const Size(1150, 860));
+      final fixture = (await tester.runAsync(CatalogTestFixture.create))!;
+      addTearDown(fixture.close);
+      fixture.service.attach();
+      final account = CloudAccount(
+        api: _LibraryAccountApi(),
+        progress: cloudTestLibrary(),
+        credentials: MemoryLogin(),
+      );
+      await account.signIn('reader', 'sample-password');
+      await tester.pumpWidget(
+        ComicNotesApp(
+          catalog: fixture.catalog,
+          manjianAccount: account,
+          androidTablet: phone,
+        ),
+      );
+      await tester.pumpAndSettle();
+      final action = find.byKey(const ValueKey('manjian-cloud-library-button'));
+      expect(action.hitTestable(), findsOneWidget);
+      if (!touch) {
+        final symbol = tester.widget<CNSystemSymbol>(
+          find.descendant(of: action, matching: find.byType(CNSystemSymbol)),
+        );
+        expect(symbol.name, 'building.columns.fill');
+        expect(symbol.fallback, Icons.account_balance_rounded);
+      }
+      expect(find.byTooltip('漫笺云端漫画库'), findsOneWidget);
+      expect(find.text(touch ? '云书库' : '云端漫画库'), findsOneWidget);
+      if (touch) expect(tester.getSize(action), const Size.square(44));
+      Future<void> checkBuiltin() async {
+        await tester.pumpAndSettle();
+        final screen = tester.widget<OnlineCatalogScreen>(
+          find.byType(OnlineCatalogScreen),
+        );
+        expect(screen.builtinCloudOnly, isTrue);
+        expect(
+          screen.initialConnectionId,
+          OnlineCatalogService.builtinCloudConnectionId,
+        );
+        expect(account.autoSync, isFalse);
+        expect(account.autoLibrary, isFalse);
+        await tester.binding.handlePopRoute();
+        await tester.pumpAndSettle();
+        expect(tester.takeException(), isNull);
+      }
+
+      await tester.tap(action);
+      await checkBuiltin();
+      await tester.tap(find.byKey(const ValueKey('library-import-menu')));
+      await tester.pumpAndSettle();
+      expect(find.text('在线书库（OPDS）…'), findsOneWidget);
+      await tester.tap(find.text('漫笺云端漫画库'));
+      await checkBuiltin();
+      if (!touch) {
+        tester.view.physicalSize = const Size(520, 800);
+        await tester.pumpAndSettle();
+        expect(find.text('云书库').hitTestable(), findsOneWidget);
+      }
+      await tester.pumpWidget(const SizedBox.shrink());
+    },
+    variant: const TargetPlatformVariant({
+      TargetPlatform.macOS,
+      TargetPlatform.windows,
+      TargetPlatform.android,
+      TargetPlatform.iOS,
+    }),
+  );
+
+  testWidgets(
+    'the built-in library waits for a successful login and leaves sync off',
+    (tester) async {
+      _view(tester);
+      final fixture = (await tester.runAsync(CatalogTestFixture.create))!;
+      addTearDown(fixture.close);
+      fixture.service.attach();
+      final account = CloudAccount(
+        api: _LibraryAccountApi(),
+        progress: cloudTestLibrary(),
+        credentials: MemoryLogin(),
+      );
+      await tester.pumpWidget(
+        ComicNotesApp(catalog: fixture.catalog, manjianAccount: account),
+      );
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('云端漫画库'));
+      await tester.pumpAndSettle();
+      expect(find.text('登录'), findsWidgets);
+      await tester.tap(find.text('关闭'));
+      await tester.pumpAndSettle();
+      expect(find.byType(OnlineCatalogScreen), findsNothing);
+      expect(fixture.service.store.connections, isEmpty);
+      expect(account.signedIn, isFalse);
+      await tester.tap(find.text('云端漫画库'));
+      await tester.pumpAndSettle();
+      await tester.enterText(find.byType(TextField).first, 'reader');
+      await tester.enterText(find.byType(TextField).last, 'sample-password');
+      await tester.tap(find.widgetWithText(FilledButton, '登录'));
+      await tester.pumpAndSettle();
+      expect(account.signedIn, isTrue);
+      await tester.tap(find.text('关闭'));
+      await tester.pumpAndSettle();
+      expect(
+        tester
+            .widget<OnlineCatalogScreen>(find.byType(OnlineCatalogScreen))
+            .builtinCloudOnly,
+        isTrue,
+      );
+      expect(account.autoSync, isFalse);
+      expect(account.autoLibrary, isFalse);
+      expect(tester.takeException(), isNull);
+      await tester.pumpWidget(const SizedBox.shrink());
+    },
+    variant: const TargetPlatformVariant({TargetPlatform.windows}),
+  );
+
   testWidgets('the import menu opens OPDS without a cloud account', (
     tester,
   ) async {
@@ -277,6 +425,7 @@ void main() {
     await tester.pumpAndSettle();
     await tester.tap(find.byTooltip('导入漫画'));
     await tester.pumpAndSettle();
+    expect(find.text('漫笺云端漫画库'), findsNothing);
     await tester.tap(find.text('在线书库（OPDS）…'));
     await tester.pumpAndSettle();
     expect(find.byType(OnlineCatalogScreen), findsOneWidget);

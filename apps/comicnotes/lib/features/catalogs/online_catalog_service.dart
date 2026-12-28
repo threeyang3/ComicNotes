@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:convert';
+import 'dart:typed_data';
 
 import 'package:comicnotes_application/comicnotes_application.dart';
 import 'package:comicnotes_catalogs/comicnotes_catalogs.dart';
@@ -11,6 +12,8 @@ import 'package:crypto/crypto.dart';
 
 import '../offline/download_queue.dart';
 import 'package:comicnotes_l10n/comicnotes_l10n.dart';
+
+part 'cloud_series_import.dart';
 
 /// A binding only; construction performs no network or credential reads.
 /// The normal document opener remains responsible for local replicas and the
@@ -73,6 +76,7 @@ class OnlineCatalogService {
   void attach() {
     _checkAlive();
     _environments[catalog] = this;
+    store.backfillSyncFeedUris = _backfillSyncFeedUris;
     // Restore only lazy registry bindings, so an explicitly resumed download
     // does not require visiting the browser first. _activate performs no
     // credential reads, creates no HTTP client and starts no queue work.
@@ -284,7 +288,20 @@ class OnlineCatalogService {
     });
   }
 
+  final _cloudCovers = <Uri, _CloudCoverIndex>{};
+
+  int collectCloudSeries(
+    CatalogConnection connection,
+    CatalogEntry series,
+    List<CatalogEntry> volumes, {
+    required bool Function(SeriesId)? isSeriesVisible,
+  }) {
+    _activate(connection).check();
+    return _collectCloudSeries(connection, series, volumes, isSeriesVisible);
+  }
+
   void _revoke(String connectionId) {
+    if (isBuiltinCloudConnection(connectionId)) _cloudCovers.clear();
     _generations[connectionId] = (_generations[connectionId] ?? 0) + 1;
     _sessions.remove(connectionId)?.revoke();
     registry.unregister(sourceId(connectionId));
@@ -465,19 +482,47 @@ class OnlineCatalogService {
     return CatalogBrowserSession(connection, http, remove);
   }
 
-  static CatalogEntry _metadata(
-    CatalogConnection connection,
-    CatalogEntry entry,
-  ) => CatalogEntry(
-    id: entry.id,
-    title: entry.title,
-    sourceUri: connection.uri,
-    authors: entry.authors,
-    summary: entry.summary,
-    updated: entry.updated,
-    published: entry.published,
-    identityIsStable: entry.identityIsStable,
-  );
+  // Older releases retained the observed feed page only in the protected
+  // access snapshot. Recover one bounded batch at sync time. The store checks
+  // the origin and strips ineligible locations before persisting any hint.
+  // Never read the login record, start a session or contact the server here.
+  Future<void> _backfillSyncFeedUris({required void Function() guard}) async {
+    guard();
+    if (_disposed) return;
+    for (final (connectionId, entryId) in store.pendingSyncFeedUris(
+      limit: 24,
+    )) {
+      guard();
+      if (_disposed) return;
+      if (!store.isConnected(connectionId)) continue;
+      final generation = _generations[connectionId];
+      Uri? source;
+      try {
+        final raw = await readSecret(_accessKey(connectionId, entryId));
+        if (raw != null && utf8.encode(raw).length <= 128 * 1024) {
+          if (jsonDecode(raw) case {
+            'id': final String id,
+            'identityIsStable': true,
+            'sourceUri': final String uri,
+          } when id == entryId) {
+            source = Uri.tryParse(uri);
+          }
+        }
+      } on FormatException {
+        // Corrupted protected metadata is not a reason to lose the book.
+      } on Exception {
+        // A locked credential store can be retried by a later sync.
+        guard();
+        return;
+      }
+      guard();
+      if (_disposed) return;
+      if (_generations[connectionId] == generation &&
+          store.isConnected(connectionId)) {
+        store.saveSyncFeedUri(connectionId, entryId, source);
+      }
+    }
+  }
 
   void _cacheAccess(
     String connectionId,
@@ -552,11 +597,9 @@ class OnlineCatalogService {
         _checkGeneration(connection.id, generation);
       }
       try {
-        final saved = store.remember(
-          connection,
-          _metadata(connection, entry),
-          favorite: favorite,
-        );
+        // The store projects display metadata and a safe feed locator. The
+        // links themselves remain exclusively in the vault and memory.
+        final saved = store.remember(connection, entry, favorite: favorite);
         _cacheAccess(connection.id, entry, observedAt: _now());
         return saved;
       } catch (_) {
@@ -572,6 +615,13 @@ class OnlineCatalogService {
     CatalogConnection connection,
     String entryId, {
     CancellationToken? cancellation,
+  }) => _accessEntry(connection, entryId, cancellation: cancellation);
+
+  Future<CatalogEntry> _accessEntry(
+    CatalogConnection connection,
+    String entryId, {
+    CancellationToken? cancellation,
+    bool allowFeedRecovery = false,
   }) async {
     cancellation?.throwIfCancelled();
     final session = _activate(connection);
@@ -581,6 +631,21 @@ class OnlineCatalogService {
     cancellation?.throwIfCancelled();
     session.check();
     if (encoded == null) {
+      if (allowFeedRecovery) {
+        // A new device receives metadata, never an access snapshot. Only
+        // refreshAccessEntry can use this seed and must find the exact Atom ID
+        // before caching the freshly issued links. Legacy rows can also be
+        // recovered if that ID is present in the connection's root feed.
+        final saved = store.savedEntry(connection.id, entryId);
+        if (saved != null && saved.entry.identityIsStable) {
+          return CatalogEntry(
+            id: entryId,
+            title: saved.entry.title,
+            sourceUri:
+                store.syncFeedUri(connection.id, entryId) ?? connection.uri,
+          );
+        }
+      }
       throw CatalogException(
         kind: CatalogErrorKind.unavailable,
         message: tr('阅读入口需要重新获取。请浏览原书库并打开同一条目，已有记录会保留。'),
@@ -685,10 +750,11 @@ class OnlineCatalogService {
     final stopCaller = cancellation.onCancel(operation.cancel);
     CatalogHttpClient? http;
     try {
-      final snapshot = accessEntry(
+      final snapshot = _accessEntry(
         connection,
         entryId,
         cancellation: operation.token,
+        allowFeedRecovery: true,
       );
       onProtectedRead(snapshot);
       final previous = await operation.token.wait(snapshot);
@@ -698,7 +764,12 @@ class OnlineCatalogService {
       http = _client(connection, onAuthorizationRead: onProtectedRead);
       final client = OpdsCatalogClient(http);
       late final CatalogEntry fresh;
-      if (previous.detailUri != null) {
+      // Re-request signed detail links from the original directory when
+      // possible. A previously granted link may already have expired.
+      final feedUri = previous.detailUri?.hasQuery == true
+          ? store.syncFeedUri(connection.id, entryId)
+          : null;
+      if (previous.detailUri != null && feedUri == null) {
         fresh = await client.details(previous, cancellation: operation.token);
       } else {
         if (!previous.identityIsStable) {
@@ -708,19 +779,25 @@ class OnlineCatalogService {
           );
         }
         final page = await client.browse(
-          uri: previous.sourceUri,
+          uri: feedUri ?? previous.sourceUri,
           cancellation: operation.token,
         );
         final observed = page.entries
             .where((entry) => entry.identityIsStable && entry.id == entryId)
-            .firstOrNull;
+            .singleOrNull;
         if (observed == null) {
           throw CatalogException(
             kind: CatalogErrorKind.unavailable,
             message: tr('原目录页中已找不到此条目，请重新浏览原书库；已保存记录仍保留。'),
           );
         }
-        fresh = previous.mergeDetails(observed);
+        // An abbreviated entry can advertise one format in the feed and
+        // expose the previously read format only in its complete entry.
+        final observedEntry = await client.details(
+          observed,
+          cancellation: operation.token,
+        );
+        fresh = previous.mergeDetails(observedEntry);
       }
       operation.token.throwIfCancelled();
       session.check();
@@ -889,26 +966,22 @@ class OnlineCatalogService {
         // The technical document and its sole remote replica are one short SQL
         // commit. Network and platform-vault operations remain outside it.
         final resource = catalog.commitOrganizationChanges(() {
-          final registered = store.registerDocument(
+          if (choice.format != DocumentFormat.remotePages) {
+            return store.registerCatalogFile(
+              connection,
+              entry,
+              document: document,
+              contentVersion: version,
+            );
+          }
+          return store.registerDocument(
             connection,
-            _metadata(connection, entry),
+            entry,
             resourceKey: choice.resourceKey,
             contentVersion: version,
             document: document,
             pages: pages,
           );
-          if (choice.format != DocumentFormat.remotePages) {
-            documents.saveReplica(
-              DocumentReplica(
-                id: DocumentReplicaId('opds-replica-${id.value}'),
-                documentId: id,
-                sourceId: sourceId(connection.id),
-                locator: SourceLocator(id.value),
-                kind: DocumentReplicaKind.remote,
-              ),
-            );
-          }
-          return registered;
         }, notify: false);
         _rememberPrepared(resource, entry, generation);
         return resource;
@@ -1114,7 +1187,10 @@ class OnlineCatalogService {
     _accessRefreshes.clear();
     _preparedObservations.clear();
     _preparing.clear();
-    if (identical(_environments[catalog], this)) _environments[catalog] = null;
+    if (identical(_environments[catalog], this)) {
+      store.backfillSyncFeedUris = null;
+      _environments[catalog] = null;
+    }
   }
 }
 

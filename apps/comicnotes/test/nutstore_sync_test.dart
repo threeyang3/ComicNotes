@@ -41,6 +41,8 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:image/image.dart' as image;
 import 'package:sqlite3/sqlite3.dart';
 
+import 'support/cloud_opds_fixture.dart';
+
 import 'remote_fixture.dart';
 
 const _directory = '/dav/Sync/Manjian Sync/';
@@ -92,6 +94,81 @@ const _oldFile =
 
 void main() {
   for (final incremental in [false, true]) {
+    test(
+      'OPDS round trip over WebDAV with images (incremental=$incremental)',
+      () async {
+        final temp = await Directory.systemTemp.createTemp('opds-dav-');
+        addTearDown(() => temp.delete(recursive: true));
+        final dav = await _DavFixture.start();
+        final a = _device(temp, dav.endpoint, 'opds-a')..setPollingPaused(true);
+        final b = _device(temp, dav.endpoint, 'opds-b')..setPollingPaused(true);
+        final date = DateTime.utc(2026, 12, 15);
+        final edition = addOpdsEdition(a.catalog, readAt: date);
+        final id = edition.documentId;
+        final note = Annotation(
+          id: 'dav-note',
+          documentId: id.value,
+          pageId: 'opds-book-page-1',
+          pageIndex: 1,
+          publicationId: 'external-view-opds-book',
+          kind: AnnotationKind.pageNote,
+          body: '摘录',
+          createdAt: date,
+          updatedAt: date,
+        );
+        a.notes.store.save(note);
+        final png = image.encodePng(image.Image(width: 4, height: 3));
+        await a.notes.attachments.restoreExact(
+          note,
+          ResolvedAnnotationImage(
+            bytes: png,
+            quality: AnnotationImageQuality.original,
+            alreadyCropped: true,
+          ),
+        );
+        await a.chooseFolder(
+          const SourceId('opds-a'),
+          _target,
+          incremental: incremental,
+        );
+        expect(a.message, isNull);
+        await b.chooseFolder(
+          const SourceId('opds-b'),
+          _target,
+          incremental: incremental,
+        );
+        expect(b.message, isNull);
+        final target = b.catalog.onlineCatalogs;
+        expect(target.isConnected(edition.connectionId), isFalse);
+        expect(target.savedEntries(recentOnly: true).single.favorite, isTrue);
+        expect(target.progressForDocument(id)?.pageIndex, 1);
+        expect(b.notes.store.forDocument(id.value).single.body, '摘录');
+        expect((await b.notes.attachments.read(note))?.bytes, png);
+        expect(b.catalog.entries, isEmpty);
+        target.setFavorite(edition.connectionId, edition.entryId, false);
+        target.saveLocalMetadata(
+          edition.connectionId,
+          edition.entryId,
+          title: '自定义书名',
+        );
+        b.notes.store.delete(note.id);
+        await b.syncNow();
+        expect(b.message, isNull);
+        await a.syncNow();
+        expect(a.message, isNull);
+        expect(
+          a.catalog.onlineCatalogs.savedEntries().single.favorite,
+          isFalse,
+        );
+        expect(a.catalog.onlineCatalogs.savedEntries().single.title, '自定义书名');
+        expect(a.notes.store.forDocument(id.value), isEmpty);
+        expect(
+          a.catalog.onlineCatalogs.isConnected(edition.connectionId),
+          isTrue,
+        );
+      },
+    );
+
     test(
       'personal sidecar exchanges, deduplicates and preserves conflicts (incremental=$incremental)',
       () async {

@@ -116,6 +116,39 @@ void _expectNoLibraryWrites(CatalogTestFixture fixture) {
 
 void main() {
   _catalogTest(
+    'a sync refreshes the loaded favorites pages without network access',
+    (fixture, server, model) async {
+      final store = fixture.service.store;
+      final connection = server.connection('one');
+      store.saveConnection(connection);
+      for (var index = 0; index < 81; index++) {
+        store.remember(
+          connection,
+          CatalogEntry(
+            id: 'urn:book:$index',
+            title: 'Title $index',
+            sourceUri: connection.uri,
+          ),
+          favorite: true,
+        );
+      }
+      model.showSaved(OnlineCatalogView.favorites);
+      expect(model.saved, hasLength(80));
+      await model.loadMore();
+      expect(model.saved, hasLength(81));
+      store.setFavorite(connection.id, 'urn:book:1', false);
+      fixture.catalog.organizationDidMerge();
+      expect(model.saved, hasLength(80));
+      expect(
+        model.saved.any((entry) => entry.entryId == 'urn:book:1'),
+        isFalse,
+      );
+      expect(model.moreSaved, isFalse);
+      expect(server.requests, isEmpty);
+    },
+  );
+
+  _catalogTest(
     'construction and saved views stay local; browse and details create no library rows',
     (fixture, server, model) async {
       final connection = server.connection('one');

@@ -2,22 +2,30 @@
 
 [说明目录](README.md) · [功能地图](guide/features.md) · [开发说明](development.md) · [首轮改进](improvements-20261119.md) · [接续改进](improvements-20261119-followup.md) · [个人资料、正文索引与阅读版本](improvements-20261119-personal-data.md)
 
-更新于 2026-12-27。查看[平台功能对照](guide/features.md#平台功能对照)，或访问[漫笺说明网站](https://manjian.threeyang.top/)和[备用站](https://threeyang.top/ComicNotes/)。
+更新于 2026-12-29。查看[平台功能对照](guide/features.md#平台功能对照)，或访问[漫笺说明网站](https://manjian.threeyang.top/)和[备用站](https://threeyang.top/ComicNotes/)。
 
-## 1.0.5 正式版下载与安装条件
+**本次仅更新 Mac。** [1.0.6+65](https://github.com/threeyang3/ComicNotes/releases/tag/v1.0.6) 在主页右上角提供独立的[云端漫画库](guide/online-catalogs.md#使用漫笺云端漫画库)。点系列封面可选卷、续读、加入书库或补齐新册。支持按页调节画质的格式增加图片 EPUB。设置中可[检查、下载并校验更新](guide/getting-started.md#在漫笺内检查更新)，安装需要系统确认。
+
+## 正式版下载与安装条件
 
 | 平台 | 最新公开包 | 安装条件 |
 | --- | --- | --- |
-| Mac | [1.0.5+64 通用 DMG](https://github.com/threeyang3/ComicNotes/releases/tag/v1.0.5) | macOS 12 及以上，Intel 或 Apple 芯片。Ad Hoc 签名，未经 Apple 公证 |
+| Mac | [1.0.6+65 通用 DMG、未签名 PKG](https://github.com/threeyang3/ComicNotes/releases/tag/v1.0.6) | macOS 12 及以上，Intel 或 Apple 芯片。应用采用 Ad Hoc 签名，未经 Apple 公证 |
 | Windows | [1.0.5+64 EXE](https://github.com/threeyang3/ComicNotes/releases/tag/v1.0.5) | Windows 10 或 11 x64。安装程序未签名，漫画网站与文字 EPUB 需要 WebView2 |
 | iPhone、iPad | [1.0.5+64 通用 IPA](https://github.com/threeyang3/ComicNotes/releases/tag/v1.0.5) | iOS 或 iPadOS 15 及以上，arm64。IPA 未签名，需自行签名并配置设备 |
 | Android 手机、平板 | [1.0.5+64 APK](https://github.com/threeyang3/ComicNotes/releases/tag/v1.0.5) | Android 8 及以上，ARM64。`versionCode=2064`，沿用构建 62 和 63 的开发签名 |
 
-五个平台的正式版统一为 **1.0.5（构建 64）**。在「设置 → 通用 → 关于」核对构建号。构建 63 为 1.0.4 正式版，构建 62 为早期测试包。安装前请按发行页的 `SHA256SUMS.txt` 核对安装包。从测试包切换时请先备份，保留原应用和资料。[安装与升级指南](guide/getting-started.md)
+在「设置 → 通用 → 关于」核对版本。升级前先备份，按对应发行页的 `SHA256SUMS.txt` 核对安装包。若其他设备仍用 1.0.5，请先保留账号进度同步，暂缓合并含 OPDS 数据的账号书库。[安装与升级指南](guide/getting-started.md)
 
 **Android 升级提醒。** GitHub 上的 1.0.0 和 1.0.2 APK 未通过 `apksigner` 验证，无法据此确认它们与本版的签名兼容性。升级前请在原设备核对已装应用的签名，出现冲突时请保留原应用和资料。[Android 安装说明](guide/android-tablet-testing.md#安装并导入第一本漫画)
 
 Windows 在线漫画使用集成标题栏，保留拖动区和系统窗口按钮。窗口变窄后仍可收起、展开侧栏或通过图标切换页面。[Windows 桌面指南](guide/windows-desktop-preview.md#在线漫画与跨设备续读) · [窗口布局测试](../apps/comicnotes/test/windows_library_chrome_test.dart)
+
+## 2026-12-29 Mac 书库与同步更新
+
+- [OPDS 连接和个人记录](guide/data-and-sync.md#opds-在线书库同步)可随 iCloud Drive、坚果云或账号书库同步。1.0.5 会忽略文件夹中的独立 OPDS 清单，遇到含 OPDS 数据的账号书库时会停止合并。旧版自动同步授权需要重新确认。Mac 的整理冲突面板按作品或文件分组，可对照候选内容后再决定。
+- 内置书库可在 Cloudflare 保存经校验的书目和缩略图，逐次验证登录会话，定期检查新增、修改和下架。文件跳转和正文页不进入共享副本。账号 Worker 的 65 项本地测试通过，使用模拟源站和隔离的 SQLite 数据验证了混合目录、按需取图、增量同步、会话撤销和错误恢复。[服务端说明](../cloudflare/account/README.md#可选的-cloudflare-目录和缩略图缓存)
+- Mac 用 [1.0.6 校验值](https://github.com/threeyang3/ComicNotes/releases/download/v1.0.6/SHA256SUMS.txt)和[发行清单](https://github.com/threeyang3/ComicNotes/releases/download/v1.0.6/release-manifest.json)。以下 1.0.5 的打包、测试与测速记录仅适用于当时的版本。
 
 ## 2026-12-27 开发与验收
 
@@ -61,13 +69,13 @@ Windows 在线漫画使用集成标题栏，保留拖动区和系统窗口按钮
 | 文字 EPUB | 支持重排、字体与主题、语义位置、文字书签、脚注和插图 | [EPUB 指南](guide/epub-reading.md)介绍排版和定位。使用系统网页组件，Windows 需要 WebView2 |
 | EPUB 与轻小说同步 | 文件夹同步和漫笺账号的「同步书库与个人资料…」都可接续精确文字位置、文字书签和轻小说文字笔记 | 漫笺账号单独同步进度时仅定位到章节。坚果云适用于所有平台，iCloud Drive 限 Apple 设备。[同步方式](guide/data-and-sync.md#如何选择同步方式) |
 | 轻小说可选模块 | 区分译本，保存摘录与文字笔记 | [轻小说指南](guide/light-novel-module.md)列出本机设置和同步范围 |
-| 在线书库 | OPDS 目录、外部收藏、按需阅读、网速自适应预取及整册离线下载 | [内置云端漫画库](guide/online-catalogs.md#内置书库的在线画质)的部分 CBZ 支持切换画质。仅有 PSE 的条目无法整册下载。外部记录与本地馆藏分开保存 |
+| 在线书库 | OPDS 目录、外部收藏、按需阅读、网速自适应预取及整册离线下载 | [内置云端漫画库](guide/online-catalogs.md#内置书库的在线画质)的部分 CBZ 支持切换画质，Mac 1.0.6 还支持部分图片 EPUB。只有 PSE 的条目无法整册下载。外部记录可按需加入馆藏 |
 | 日语阅读辅助 | 漫画 OCR／译文、正文查词、共享服务设置与生词本保留；新个人资料文件同步明确保存的生词和人工纠正 | [阅读辅助指南](guide/japanese-translation.md)；按需触发，机器缓存／提供方配置／密钥不传输；旧 hash-only 修订需精确绑定后才加入 |
 | 个人评价与阅读时间 | 同步评分／短评及会话检查点；冲突候选可核对选择，旧草稿受保护，同会话不重复计时 | [统计与评价](reading-stats-and-personal-reviews.md#保存与同步)；保留原目标身份，不按同名系列或卷册合并；第三方来源候选仍在本机 |
 | 正文搜索 | 手动开启本机索引，收录已打开 EPUB 章节和主动 OCR 的页面；可暂停、清空、查看覆盖 | [正文搜索](guide/content-search.md)；最多 2,000 单元／8 MiB 正文，不补抓远端或自动 OCR；结果按精确来源版本核对跳转 |
 | 离线下载 | 原有顺序、停止、取消及批量网络重试保留；有强版本证据的分段来源可以保留并验证断点，重启后等待明确继续 | [数据与同步](guide/data-and-sync.md#在线阅读与整册离线)；绑定原账号及授权代次、文档身份和源文件版本；百度／夸克／115 当前整文件路径仍从头下载；未完成片段有 8 项／512 MiB／7 天上限 |
 | 笔记工作区与文件操作 | 画面摘录、文字笔记、Markdown 和 HTML 导出 | [笔记与导出](guide/notes-and-export.md)列出各端文件操作。Eagle 和[本机 MCP](manjian-agent.md)限 Mac 与 Windows |
-| 完整资料库备份 | SQLite schema 45。按是否含在线漫画库和隐私空间配置写入 V3–V6，支持读取 V1–V6 | [备份格式](sync-format.md#完整资料库备份-v3v6)中 V5 和 V6 包含在线漫画记录，旧版程序无法读取。备份排除书源脚本、缓存和临时链接 |
+| 完整资料库备份 | 1.0.5 使用 SQLite schema 45，支持 [OPDS 同步](guide/data-and-sync.md#opds-在线书库同步)的 Mac 1.0.6 使用 schema 46。按是否含在线漫画库和隐私空间配置写入 V3–V6，支持读取 V1–V6 | [备份格式](sync-format.md#完整资料库备份-v3v6)中 V5 和 V6 包含在线漫画记录，旧版程序无法读取。备份排除书源脚本、缓存和临时链接 |
 | 工作区检查 | 可按受影响的包验证和复用已解析的依赖 | [检查入口](../tools/README-checks.md)列出命令与适用范围，设备验收需单独执行 |
 | 第三方许可 | 在设置中查看打包依赖许可、随包第三方声明与图标来源 | [第三方说明](third-party-notices.md)；源码许可、品牌素材与项目自身授权分别核对，不把来源链接当作再分发授权 |
 
