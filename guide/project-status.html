@@ -1,10 +1,11 @@
 <!doctype html>
 <html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="theme-color" content="#fafbfd"><meta name="description" content="分别查看源码能力、主分支集成、自动检查、实机验收与发行状态。"><title>当前开发状态 · 漫笺说明中心</title><link rel="icon" href="../assets/app-icon.png"><link rel="stylesheet" href="../styles.css"><script>(function(){try{var t=localStorage.getItem('manjian-theme');if(t==='dark'||t==='light')document.documentElement.setAttribute('data-theme',t);}catch(e){}})();</script><script defer src="../site.js"></script></head>
-<body><a class="skip-link" href="#main">跳到正文</a><header class="site-header"><div class="container header-inner"><a class="brand" href="../index.html" aria-label="漫笺首页"><img src="../assets/app-icon.png" alt="" width="34" height="34"><span>漫笺 <small>MANJIAN · 1.0.5</small></span></a><button class="nav-toggle" aria-expanded="false" aria-controls="site-nav" hidden>菜单</button><nav id="site-nav" class="site-nav" aria-label="主导航"><a href="../index.html#highlights">核心亮点</a><a href="../index.html#library">沉浸书库</a><a href="../index.html#reader">阅读笔记</a><a href="../index.html#power">翻译与 MCP</a><a href="index.html">使用指南</a><button type="button" class="theme-toggle" id="theme-toggle" aria-label="切换浅色或深色暗房主题" title="切换浅色 / 暗房风格"><span class="theme-icon" aria-hidden="true">◐</span><span class="theme-label">暗房</span></button><a class="nav-cta" href="../index.html#downloads">下载漫笺 ↓</a></nav></div><div class="scroll-progress" aria-hidden="true"><span class="scroll-progress-bar"></span></div></header>
-<main class="container guide-layout" id="main"><aside class="guide-sidebar"><h2>漫笺说明中心</h2><nav aria-label="使用指南"><a href="index.html">说明目录</a><a href="getting-started.html">开始使用</a><a href="features.html">平台功能对照与功能地图</a><a href="ipad-private-testing.html">iPhone 与 iPad</a><a href="windows-desktop-preview.html">Windows 桌面说明</a><a href="android-tablet-testing.html">Android 手机与平板</a><a href="library-and-reading.html">书库与阅读</a><a href="media-library-and-cinematic-detail.html">媒体库与作品详情</a><a href="epub-reading.html">文字 EPUB 阅读</a><a href="light-novel-module.html">轻小说模块</a><a href="japanese-translation.html">日语阅读辅助</a><a href="content-search.html">正文搜索</a><a href="online-catalogs.html">在线书库</a><a href="notes-and-export.html">笔记与导出</a><a href="data-and-sync.html">数据与同步</a><a href="metadata-and-chapters.html">聚合目录与卷册元数据</a><a href="manjian-agent.html">本机 MCP</a><a href="project-status.html" aria-current="page">当前开发状态</a><a href="third-party-notices.html">第三方许可与来源</a><a href="faq.html">常见问题</a></nav><p class="sidebar-note">漫笺使用指南<br>Mac · Windows · iPhone · iPad · Android</p></aside><article class="prose"><div class="breadcrumb">MANJIAN / 使用指南</div><h1 id="当前功能与开发状态">当前功能与开发状态</h1><nav class="guide-toc" aria-label="本页目录"><strong>本页内容</strong><ul><li><a href="#105-正式版下载与安装条件">1.0.5 正式版下载与安装条件</a></li><li><a href="#2026-12-27-开发与验收">2026-12-27 开发与验收</a></li><li><a href="#105-在线书库更新">1.0.5 在线书库更新</a></li><li><a href="#2026-12-26-开发与验收">2026-12-26 开发与验收</a></li><li><a href="#功能状态">功能状态</a></li><li><a href="#维护规则">维护规则</a></li><li><a href="#2026-12-13-源码改进未发行">2026-12-13 源码改进（未发行）</a></li><li><a href="#2026-12-12-源码改进未发行">2026-12-12 源码改进（未发行）</a></li><li><a href="#100-版本重点pr-132-pr-133">1.0.0 版本重点（PR #132 &amp; PR #133）</a></li><li><a href="#android-平板预览">Android 平板预览</a></li><li><a href="#windows-桌面预览">Windows 桌面预览</a></li><li><a href="#2026-11-19-开发范围">2026-11-19 开发范围</a></li></ul></nav>
+<body><a class="skip-link" href="#main">跳到正文</a><header class="site-header"><div class="container header-inner"><a class="brand" href="../index.html" aria-label="漫笺首页"><img src="../assets/app-icon.png" alt="" width="34" height="34"><span>漫笺 <small>MANJIAN · 1.0.6</small></span></a><button class="nav-toggle" aria-expanded="false" aria-controls="site-nav" hidden>菜单</button><nav id="site-nav" class="site-nav" aria-label="主导航"><a href="../index.html#highlights">核心亮点</a><a href="../index.html#library">沉浸书库</a><a href="../index.html#reader">阅读笔记</a><a href="../index.html#power">翻译与 MCP</a><a href="index.html">使用指南</a><button type="button" class="theme-toggle" id="theme-toggle" aria-label="切换浅色或深色暗房主题" title="切换浅色 / 暗房风格"><span class="theme-icon" aria-hidden="true">◐</span><span class="theme-label">暗房</span></button><a class="nav-cta" href="../index.html#downloads">下载漫笺 ↓</a></nav></div><div class="scroll-progress" aria-hidden="true"><span class="scroll-progress-bar"></span></div></header>
+<main class="container guide-layout" id="main"><aside class="guide-sidebar"><h2>漫笺说明中心</h2><nav aria-label="使用指南"><a href="index.html">说明目录</a><a href="getting-started.html">开始使用</a><a href="features.html">平台功能对照与功能地图</a><a href="ipad-private-testing.html">iPhone 与 iPad</a><a href="windows-desktop-preview.html">Windows 桌面说明</a><a href="android-tablet-testing.html">Android 手机与平板</a><a href="library-and-reading.html">书库与阅读</a><a href="media-library-and-cinematic-detail.html">媒体库与作品详情</a><a href="epub-reading.html">文字 EPUB 阅读</a><a href="light-novel-module.html">轻小说模块</a><a href="japanese-translation.html">日语阅读辅助</a><a href="content-search.html">正文搜索</a><a href="online-catalogs.html">在线书库</a><a href="notes-and-export.html">笔记与导出</a><a href="data-and-sync.html">数据与同步</a><a href="metadata-and-chapters.html">聚合目录与卷册元数据</a><a href="manjian-agent.html">本机 MCP</a><a href="project-status.html" aria-current="page">当前开发状态</a><a href="third-party-notices.html">第三方许可与来源</a><a href="faq.html">常见问题</a></nav><p class="sidebar-note">漫笺使用指南<br>Mac · Windows · iPhone · iPad · Android</p></aside><article class="prose"><div class="breadcrumb">MANJIAN / 使用指南</div><h1 id="当前功能与开发状态">当前功能与开发状态</h1><nav class="guide-toc" aria-label="本页目录"><strong>本页内容</strong><ul><li><a href="#正式版下载与安装条件">正式版下载与安装条件</a></li><li><a href="#2026-12-29-mac-书库与同步更新">2026-12-29 Mac 书库与同步更新</a></li><li><a href="#2026-12-27-开发与验收">2026-12-27 开发与验收</a></li><li><a href="#105-在线书库更新">1.0.5 在线书库更新</a></li><li><a href="#2026-12-26-开发与验收">2026-12-26 开发与验收</a></li><li><a href="#功能状态">功能状态</a></li><li><a href="#维护规则">维护规则</a></li><li><a href="#2026-12-13-源码改进未发行">2026-12-13 源码改进（未发行）</a></li><li><a href="#2026-12-12-源码改进未发行">2026-12-12 源码改进（未发行）</a></li><li><a href="#100-版本重点pr-132-pr-133">1.0.0 版本重点（PR #132 &amp; PR #133）</a></li><li><a href="#android-平板预览">Android 平板预览</a></li><li><a href="#windows-桌面预览">Windows 桌面预览</a></li><li><a href="#2026-11-19-开发范围">2026-11-19 开发范围</a></li></ul></nav>
 <p><a href="index.html">说明目录</a> · <a href="features.html">功能地图</a> · <a href="https://github.com/threeyang3/ComicNotes/blob/main/docs/development.md">开发说明</a> · <a href="https://github.com/threeyang3/ComicNotes/blob/main/docs/improvements-20261119.md">首轮改进</a> · <a href="https://github.com/threeyang3/ComicNotes/blob/main/docs/improvements-20261119-followup.md">接续改进</a> · <a href="https://github.com/threeyang3/ComicNotes/blob/main/docs/improvements-20261119-personal-data.md">个人资料、正文索引与阅读版本</a></p>
-<p>更新于 2026-12-27。查看<a href="features.html#%E5%B9%B3%E5%8F%B0%E5%8A%9F%E8%83%BD%E5%AF%B9%E7%85%A7">平台功能对照</a>，或访问<a href="https://manjian.threeyang.top/">漫笺说明网站</a>和<a href="https://threeyang.top/ComicNotes/">备用站</a>。</p>
-<h2 id="105-正式版下载与安装条件">1.0.5 正式版下载与安装条件</h2>
+<p>更新于 2026-12-29。查看<a href="features.html#%E5%B9%B3%E5%8F%B0%E5%8A%9F%E8%83%BD%E5%AF%B9%E7%85%A7">平台功能对照</a>，或访问<a href="https://manjian.threeyang.top/">漫笺说明网站</a>和<a href="https://threeyang.top/ComicNotes/">备用站</a>。</p>
+<p><strong>本次仅更新 Mac。</strong> <a href="https://github.com/threeyang3/ComicNotes/releases/tag/v1.0.6">1.0.6+65</a> 在主页右上角提供独立的<a href="online-catalogs.html#%E4%BD%BF%E7%94%A8%E6%BC%AB%E7%AC%BA%E4%BA%91%E7%AB%AF%E6%BC%AB%E7%94%BB%E5%BA%93">云端漫画库</a>。点系列封面可选卷、续读、加入书库或补齐新册。支持按页调节画质的格式增加图片 EPUB。设置中可<a href="getting-started.html#%E5%9C%A8%E6%BC%AB%E7%AC%BA%E5%86%85%E6%A3%80%E6%9F%A5%E6%9B%B4%E6%96%B0">检查、下载并校验更新</a>，安装需要系统确认。</p>
+<h2 id="正式版下载与安装条件">正式版下载与安装条件</h2>
 <div class="table-wrap"><table>
 <thead>
 <tr>
@@ -15,8 +16,8 @@
 </thead>
 <tbody><tr>
 <td>Mac</td>
-<td><a href="https://github.com/threeyang3/ComicNotes/releases/tag/v1.0.5">1.0.5+64 通用 DMG</a></td>
-<td>macOS 12 及以上，Intel 或 Apple 芯片。Ad Hoc 签名，未经 Apple 公证</td>
+<td><a href="https://github.com/threeyang3/ComicNotes/releases/tag/v1.0.6">1.0.6+65 通用 DMG、未签名 PKG</a></td>
+<td>macOS 12 及以上，Intel 或 Apple 芯片。应用采用 Ad Hoc 签名，未经 Apple 公证</td>
 </tr>
 <tr>
 <td>Windows</td>
@@ -35,9 +36,15 @@
 </tr>
 </tbody></table>
 </div>
-<p>五个平台的正式版统一为 <strong>1.0.5（构建 64）</strong>。在「设置 → 通用 → 关于」核对构建号。构建 63 为 1.0.4 正式版，构建 62 为早期测试包。安装前请按发行页的 <code>SHA256SUMS.txt</code> 核对安装包。从测试包切换时请先备份，保留原应用和资料。<a href="getting-started.html">安装与升级指南</a></p>
+<p>在「设置 → 通用 → 关于」核对版本。升级前先备份，按对应发行页的 <code>SHA256SUMS.txt</code> 核对安装包。若其他设备仍用 1.0.5，请先保留账号进度同步，暂缓合并含 OPDS 数据的账号书库。<a href="getting-started.html">安装与升级指南</a></p>
 <p><strong>Android 升级提醒。</strong> GitHub 上的 1.0.0 和 1.0.2 APK 未通过 <code>apksigner</code> 验证，无法据此确认它们与本版的签名兼容性。升级前请在原设备核对已装应用的签名，出现冲突时请保留原应用和资料。<a href="android-tablet-testing.html#%E5%AE%89%E8%A3%85%E5%B9%B6%E5%AF%BC%E5%85%A5%E7%AC%AC%E4%B8%80%E6%9C%AC%E6%BC%AB%E7%94%BB">Android 安装说明</a></p>
 <p>Windows 在线漫画使用集成标题栏，保留拖动区和系统窗口按钮。窗口变窄后仍可收起、展开侧栏或通过图标切换页面。<a href="windows-desktop-preview.html#%E5%9C%A8%E7%BA%BF%E6%BC%AB%E7%94%BB%E4%B8%8E%E8%B7%A8%E8%AE%BE%E5%A4%87%E7%BB%AD%E8%AF%BB">Windows 桌面指南</a> · <a href="https://github.com/threeyang3/ComicNotes/blob/main/apps/comicnotes/test/windows_library_chrome_test.dart">窗口布局测试</a></p>
+<h2 id="2026-12-29-mac-书库与同步更新">2026-12-29 Mac 书库与同步更新</h2>
+<ul>
+<li><a href="data-and-sync.html#opds-%E5%9C%A8%E7%BA%BF%E4%B9%A6%E5%BA%93%E5%90%8C%E6%AD%A5">OPDS 连接和个人记录</a>可随 iCloud Drive、坚果云或账号书库同步。1.0.5 会忽略文件夹中的独立 OPDS 清单，遇到含 OPDS 数据的账号书库时会停止合并。旧版自动同步授权需要重新确认。Mac 的整理冲突面板按作品或文件分组，可对照候选内容后再决定。</li>
+<li>内置书库可在 Cloudflare 保存经校验的书目和缩略图，逐次验证登录会话，定期检查新增、修改和下架。文件跳转和正文页不进入共享副本。账号 Worker 的 65 项本地测试通过，使用模拟源站和隔离的 SQLite 数据验证了混合目录、按需取图、增量同步、会话撤销和错误恢复。<a href="https://github.com/threeyang3/ComicNotes/blob/main/cloudflare/account/README.md#%E5%8F%AF%E9%80%89%E7%9A%84-cloudflare-%E7%9B%AE%E5%BD%95%E5%92%8C%E7%BC%A9%E7%95%A5%E5%9B%BE%E7%BC%93%E5%AD%98">服务端说明</a></li>
+<li>Mac 用 <a href="https://github.com/threeyang3/ComicNotes/releases/download/v1.0.6/SHA256SUMS.txt">1.0.6 校验值</a>和<a href="https://github.com/threeyang3/ComicNotes/releases/download/v1.0.6/release-manifest.json">发行清单</a>。以下 1.0.5 的打包、测试与测速记录仅适用于当时的版本。</li>
+</ul>
 <h2 id="2026-12-27-开发与验收">2026-12-27 开发与验收</h2>
 <p><a href="https://github.com/threeyang3/ComicNotes/releases/tag/v1.0.5">1.0.5 正式版</a> 的四个安装包均从主分支 <a href="https://github.com/threeyang3/ComicNotes/commit/a4f4e839e619ed3fb49ea56b2f54f248e7d2e71f">a4f4e839</a> 构建。已从公开链接下载全部六份附件，确认文件大小和 SHA-256 与本地一致。下载后可用<a href="https://github.com/threeyang3/ComicNotes/releases/download/v1.0.5/release-manifest.json">发行清单</a>和<a href="https://github.com/threeyang3/ComicNotes/releases/download/v1.0.5/SHA256SUMS.txt">校验值</a>核对。</p>
 <ul>
@@ -125,7 +132,7 @@
 <tr>
 <td>在线书库</td>
 <td>OPDS 目录、外部收藏、按需阅读、网速自适应预取及整册离线下载</td>
-<td><a href="online-catalogs.html#%E5%86%85%E7%BD%AE%E4%B9%A6%E5%BA%93%E7%9A%84%E5%9C%A8%E7%BA%BF%E7%94%BB%E8%B4%A8">内置云端漫画库</a>的部分 CBZ 支持切换画质。仅有 PSE 的条目无法整册下载。外部记录与本地馆藏分开保存</td>
+<td><a href="online-catalogs.html#%E5%86%85%E7%BD%AE%E4%B9%A6%E5%BA%93%E7%9A%84%E5%9C%A8%E7%BA%BF%E7%94%BB%E8%B4%A8">内置云端漫画库</a>的部分 CBZ 支持切换画质，Mac 1.0.6 还支持部分图片 EPUB。只有 PSE 的条目无法整册下载。外部记录可按需加入馆藏</td>
 </tr>
 <tr>
 <td>日语阅读辅助</td>
@@ -154,7 +161,7 @@
 </tr>
 <tr>
 <td>完整资料库备份</td>
-<td>SQLite schema 45。按是否含在线漫画库和隐私空间配置写入 V3–V6，支持读取 V1–V6</td>
+<td>1.0.5 使用 SQLite schema 45，支持 <a href="data-and-sync.html#opds-%E5%9C%A8%E7%BA%BF%E4%B9%A6%E5%BA%93%E5%90%8C%E6%AD%A5">OPDS 同步</a>的 Mac 1.0.6 使用 schema 46。按是否含在线漫画库和隐私空间配置写入 V3–V6，支持读取 V1–V6</td>
 <td><a href="https://github.com/threeyang3/ComicNotes/blob/main/docs/sync-format.md#%E5%AE%8C%E6%95%B4%E8%B5%84%E6%96%99%E5%BA%93%E5%A4%87%E4%BB%BD-v3v6">备份格式</a>中 V5 和 V6 包含在线漫画记录，旧版程序无法读取。备份排除书源脚本、缓存和临时链接</td>
 </tr>
 <tr>
