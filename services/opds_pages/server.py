@@ -16,7 +16,7 @@ import zlib
 from array import array
 from collections import OrderedDict
 from concurrent.futures import Future, ThreadPoolExecutor
-from contextlib import closing
+from contextlib import ExitStack, closing
 from dataclasses import dataclass, replace
 from pathlib import Path
 
@@ -37,6 +37,9 @@ MAX_IMAGE = 32 * MIB
 MAX_OUTPUT = 16 * MIB
 MAX_DIRECTORY = 8 * MIB
 MAX_PIXELS = 16_000_000
+MAX_JPEG_SCAN = 32_000_000
+MAX_PNG_SCAN = 24_000_000
+LARGE_PNG_SLOT = threading.BoundedSemaphore(1)
 DEADLINE = 18
 MAX_COVER_FEEDS = 5  # Includes the requested series.
 MAX_COVER_DEPTH = 2
@@ -548,9 +551,31 @@ class Output(io.BytesIO):
 
 def render(raw, width, *, thumbnail=False):
     try:
-        with Image.open(io.BytesIO(raw), formats=("JPEG", "PNG", "WEBP", "GIF")) as image:
-            ensure(0 < image.width * image.height <= MAX_PIXELS and max(image.size) <= 32768, 413)
+        with ExitStack() as stack:
+            image = stack.enter_context(Image.open(io.BytesIO(raw), formats=("JPEG", "PNG", "WEBP", "GIF")))
+            ensure(max(image.size) <= 32768, 413)
             ensure(not getattr(image, "is_animated", False), 415)
+            # High-resolution scans can exceed the decode budget even for
+            # a 480 px cover. Ask libjpeg for scaled DCT output before load.
+            # Verify the result: draft can silently decline to downsample.
+            if image.format == "JPEG" and image.width * image.height > MAX_PIXELS:
+                ensure(image.width * image.height <= MAX_JPEG_SCAN, 413)
+                image.draft(None, (width, 800 if thumbnail else width))
+            elif image.format == "PNG" and image.width * image.height > MAX_PIXELS:
+                # PNG lacks decoder scaling. Bound the single high-resolution
+                # raster, halve it and release it before orientation/resizing.
+                ensure(image.width * image.height <= MAX_PNG_SCAN and
+                       image.mode in ("L", "RGB", "RGBA") and
+                       min(image.size) >= 2 * width and
+                       (image.width + 1) // 2 * ((image.height + 1) // 2) <= MAX_PIXELS, 413)
+                ensure(LARGE_PNG_SLOT.acquire(blocking=False), 429)
+                try:
+                    original = image
+                    image = stack.enter_context(original.reduce(2))
+                    original.close()
+                finally:
+                    LARGE_PNG_SLOT.release()
+            ensure(0 < image.width * image.height <= MAX_PIXELS, 413)
             image.load()
             if thumbnail:
                 # Always re-encode. Do not publish embedded GPS/EXIF data.

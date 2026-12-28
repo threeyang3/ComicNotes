@@ -270,6 +270,35 @@ class Extraction(Check):
         with Image.open(io.BytesIO(data)) as image:
             self.assertEqual(image.getpixel((40, 40))[3], 99)
 
+    def test_large_jpeg_scans_are_reduced_before_decode(self):
+        with patch.object(server, "MAX_PIXELS", 1_000_000):
+            data = picture((2400, 1728))
+            with patch.object(server, "MAX_JPEG_SCAN", 4_000_000), self.failure(413):
+                server.render(data, 480, thumbnail=True)
+            with self.failure(413):
+                server.render(data, 1024)
+            with self.failure(413):
+                server.render(picture((1600, 700), "PNG"), 480, thumbnail=True)
+            with patch.object(server, "MAX_PIXELS", 1_200_000):
+                for width, thumb in ((480, True), (800, False)):
+                    mime, output = server.render(data, width, thumbnail=thumb)
+                    self.assertEqual(mime, "image/jpeg")
+                    with Image.open(io.BytesIO(output)) as small:
+                        self.assertEqual(small.size, (width, round(width * 0.72)))
+
+    def test_large_png_budget_and_single_decoder(self):
+        raw = picture((2400, 1728), "PNG")
+        with patch.object(server, "MAX_PIXELS", 1_200_000):
+            with patch.object(server, "MAX_PNG_SCAN", 4_000_000), self.failure(413):
+                server.render(raw, 480, thumbnail=True)
+            with server.LARGE_PNG_SLOT, self.failure(429):
+                server.render(raw, 480, thumbnail=True)
+            for width, thumb in ((480, True), (800, False)):
+                mime, output = server.render(raw, width, thumbnail=thumb)
+                self.assertEqual(mime, "image/jpeg")
+                with Image.open(io.BytesIO(output)) as small:
+                    self.assertEqual(small.size, (width, round(width * 0.72)))
+
     def test_invalid_or_oversized_image(self):
         with self.failure(422):
             server.render(b"not an image", 800)
