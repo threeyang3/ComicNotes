@@ -4,7 +4,9 @@ import accountSchema from './accounts.sql';
 import progressSchema from './progress.sql';
 import { Accounts, Rejection } from './accounts.mjs';
 import { EmailCodes, optionsFor } from './email_codes.mjs';
-import { pageCapabilities, servePage } from './opds_pages.mjs';
+import { catalogFetch, catalogOrigin, mirrorName } from './opds_cache.mjs';
+export { OpdsMirror } from './opds_mirror.mjs';
+import { pageCapabilities, servePage, serveShowcase } from './opds_pages.mjs';
 import { coverExchange, librarySnapshot, readProgress, writeProgress } from './progress.mjs';
 
 function reply(data, status = 200) {
@@ -56,8 +58,12 @@ function trustedFileRedirect(location) {
 
 async function handleOpds(request, env, url) {
   const page = url.pathname === '/v1/opds/page';
+  const cover = url.pathname === '/v1/opds/cover';
+  const showcase = env.MANJIAN_OPDS_SHOWCASE === '1' && request.method === 'GET' &&
+    (cover || (url.pathname === '/v1/opds/catalog' && !url.search) ||
+      (url.pathname === '/v1/opds/browse' && url.searchParams.size === 1 && url.searchParams.has('path')));
   const ip = request.headers.get('CF-Connecting-IP') ?? 'unknown';
-  const key = page ? 'opds-page:' + ip : ip;
+  const key = page ? 'opds-page:' + ip : cover ? 'opds-cover:' + ip : ip;
   if (!(await env.SYNC_GATE.limit({ key })).success) return reply({ error: 'limited' }, 429);
   const authHeader = request.headers.get('Authorization');
   if (!authHeader) return reply({ error: 'unauthorized' }, 401);
@@ -71,28 +77,28 @@ async function handleOpds(request, env, url) {
     await sessionCheck.body?.cancel();
     return reply({ error: 'unauthorized' }, 401);
   }
-  const accountId = page ? (await sessionCheck.json()).accountId : null;
-  if (!page) await sessionCheck.body?.cancel();
+  const accountId = page || showcase ? (await sessionCheck.json()).accountId : null;
+  if (!page && !showcase) await sessionCheck.body?.cancel();
 
   const originKey = env.MANJIAN_OPDS_ORIGIN_KEY;
   if (!originKey) return reply({ error: 'unavailable' }, 503);
-  const originBase = (env.MANJIAN_OPDS_ORIGIN || 'https://muse-oci.threeyang.top').replace(/\/+$/, '');
+  const originBase = catalogOrigin(env);
   if (page) return servePage(request, url, accountId, originBase, originKey);
+  if (showcase) return serveShowcase(request, url, accountId, originBase, originKey, env);
   const target = originBase + '/manjian-opds' + url.pathname.slice('/v1/opds'.length) + url.search;
-  const outHeaders = new Headers({
-    'X-Manjian-Opds-Origin': originKey,
-    'Accept-Encoding': 'identity',
-  });
-  const accept = request.headers.get('Accept');
-  if (accept) outHeaders.set('Accept', accept);
-
-  const upstream = await fetch(target, {
-    method: request.method,
-    headers: outHeaders,
-    redirect: 'manual',
-    cache: 'no-store',
-    signal: request.signal,
-  });
+  const { response: upstream, diagnostics } = await catalogFetch(
+    request, env, url, originBase, false, shared => fetch(target, {
+      method: request.method,
+      headers: {
+        'X-Manjian-Opds-Origin': originKey,
+        'Accept-Encoding': 'identity',
+        Accept: shared ? 'application/atom+xml' : request.headers.get('Accept') || '*/*',
+      },
+      redirect: 'manual',
+      cache: 'no-store',
+      signal: request.signal,
+    }),
+  );
   if (upstream.status === 302) {
     await upstream.body?.cancel();
     const loc = upstream.headers.get('Location') ?? '';
@@ -111,6 +117,7 @@ async function handleOpds(request, env, url) {
     });
   }
   const respHeaders = new Headers({
+    ...diagnostics,
     'Cache-Control': 'private, no-store',
     'X-Content-Type-Options': 'nosniff',
   });
@@ -120,6 +127,11 @@ async function handleOpds(request, env, url) {
 }
 
 export default {
+  async scheduled(_controller, env) {
+    const name = mirrorName(env);
+    if (name) await env.MANJIAN_OPDS_MIRROR_DB.getByName(name).sync();
+  },
+
   async fetch(request, env) {
     const url = new URL(request.url);
     if (url.protocol !== 'https:') return reply({ error: 'invalid' }, 400);
@@ -147,6 +159,7 @@ export default {
       return reply({ api: 1, registration: optionsFor(env).inviteRequired ? 'invite' : 'open' });
     }
     if (((request.method === 'GET' || request.method === 'HEAD') && opdsPaths.has(url.pathname)) ||
+        (request.method === 'GET' && url.pathname === '/v1/opds/cover' && env.MANJIAN_OPDS_SHOWCASE === '1') ||
         (request.method === 'GET' && url.pathname === '/v1/opds/page' && env.MANJIAN_OPDS_PAGES === '1')) {
       try {
         return await handleOpds(request, env, url);

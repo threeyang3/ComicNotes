@@ -1,5 +1,7 @@
 import 'dart:async';
+import 'dart:math' as math;
 import 'dart:typed_data';
+import 'dart:ui' as ui;
 
 import 'package:comicnotes_catalogs/comicnotes_catalogs.dart';
 import 'package:comicnotes_core/comicnotes_core.dart';
@@ -9,6 +11,7 @@ import 'package:comicnotes_sources/comicnotes_sources.dart';
 import 'package:flutter/material.dart';
 
 import '../library/library_macos_chrome.dart';
+import '../library/shelf_grid.dart';
 import '../sources/source_errors.dart';
 import 'online_catalog_controller.dart';
 import 'online_catalog_dialogs.dart';
@@ -17,6 +20,7 @@ import 'online_catalog_versions_dialog.dart';
 import 'package:comicnotes_l10n/comicnotes_l10n.dart';
 
 part 'online_catalog_shelf.dart';
+part 'cloud_series_shelf.dart';
 
 class CatalogReadRequest {
   const CatalogReadRequest(this.documentId, {this.pageIndex});
@@ -38,7 +42,8 @@ final class _CatalogCollectionResult extends _CatalogEntryResult {
   final DocumentId documentId;
 }
 
-/// A secondary source screen. No new top-level library or reader layout.
+/// Shared reader and saved-entry actions for the official series shelf and
+/// user-supplied OPDS feeds. Only the official connection uses series routing.
 class OnlineCatalogScreen extends StatefulWidget {
   const OnlineCatalogScreen({
     super.key,
@@ -75,7 +80,7 @@ class _OnlineCatalogScreenState extends State<OnlineCatalogScreen> {
     isSeriesVisible: (id) => widget.isSeriesVisible?.call(id) ?? true,
   );
   final _search = TextEditingController();
-  late bool _gallery = widget.builtinCloudOnly;
+  bool _gallery = false;
   bool _opening = false;
   DialogRoute<_CatalogEntryResult>? _detailRoute;
   @override
@@ -83,20 +88,13 @@ class _OnlineCatalogScreenState extends State<OnlineCatalogScreen> {
     super.initState();
     widget.visibilityChanges?.addListener(_visibilityChanged);
     final preferredId = widget.initialConnectionId;
-    final preferred = preferredId == null
-        ? null
-        : _model.connections
-              .where(
-                (c) =>
-                    c.id == preferredId &&
-                    widget.service.store.isConnected(c.id),
-              )
-              .firstOrNull;
+    final connections = _model.connections;
     final first =
-        preferred ??
-        _model.connections
+        connections.where((c) => c.id == preferredId).firstOrNull ??
+        connections
             .where((c) => widget.service.store.isConnected(c.id))
-            .firstOrNull;
+            .firstOrNull ??
+        connections.firstOrNull;
     if (first != null) unawaited(_model.select(first));
   }
 
@@ -112,6 +110,8 @@ class _OnlineCatalogScreenState extends State<OnlineCatalogScreen> {
     }
     if (_model.view != OnlineCatalogView.browse) {
       _model.showSaved(_model.view);
+    } else if (_model.cloud) {
+      setState(() {});
     }
   }
 
@@ -147,9 +147,10 @@ class _OnlineCatalogScreenState extends State<OnlineCatalogScreen> {
     await _model.select(result);
   }
 
-  Future<void> _connectionAction(String action) async {
-    final connection = _model.connection;
-    if (connection == null) return;
+  Future<void> _connectionAction(
+    CatalogConnection connection,
+    String action,
+  ) async {
     if (action == 'reconnect') {
       await _connect(existing: connection);
       return;
@@ -188,8 +189,11 @@ class _OnlineCatalogScreenState extends State<OnlineCatalogScreen> {
         entry.navigationUri != null &&
         entry.pse == null &&
         entry.acquisitions.isEmpty) {
-      _search.clear();
-      await _model.navigate(entry.navigationUri!);
+      await _model.navigate(
+        entry.navigationUri!,
+        intoSeries: _model.cloud ? entry : null,
+      );
+      if (mounted) _search.text = _model.filter;
       return;
     }
     final visibility = _model.visibility;
@@ -219,19 +223,7 @@ class _OnlineCatalogScreenState extends State<OnlineCatalogScreen> {
         await _openReading(() => Future.value(request));
         return;
       case _CatalogCollectionResult(:final documentId):
-        final open = widget.onOpenCollection;
-        if (open != null &&
-            _model.visibility.isVisible(documentId) &&
-            widget.service.store.isInCollection(documentId)) {
-          _model.setReading(true);
-          try {
-            await open(documentId);
-          } finally {
-            if (mounted) _model.setReading(false);
-          }
-        } else {
-          _notice(tr('当前阅读版本已不在馆藏中。'));
-        }
+        await _openCollection(documentId);
       case null:
         break;
     }
@@ -241,6 +233,66 @@ class _OnlineCatalogScreenState extends State<OnlineCatalogScreen> {
       } else {
         setState(() {});
       }
+    }
+  }
+
+  Future<void> _openCollection(DocumentId documentId) async {
+    final open = widget.onOpenCollection;
+    if (open != null &&
+        _model.visibility.isVisible(documentId) &&
+        widget.service.store.isInCollection(documentId)) {
+      _model.setReading(true);
+      try {
+        await open(documentId);
+      } finally {
+        if (mounted) _model.setReading(false);
+      }
+    } else {
+      _notice(tr('当前阅读版本已不在馆藏中。'));
+    }
+  }
+
+  Future<void> _collectSeries(
+    CatalogConnection connection,
+    CatalogEntry series,
+  ) async {
+    if (_opening || _model.loading) return;
+    setState(() => _opening = true);
+    bool active() =>
+        mounted &&
+        (ModalRoute.of(context)?.isActive ?? true) &&
+        _model.connection?.id == connection.id &&
+        _model.view == OnlineCatalogView.browse &&
+        identical(_model.series, series);
+    try {
+      // Import the series, regardless of the current volume filter. Do not
+      // publish a partial import when loading a later index page fails.
+      while (_model.nextUri != null) {
+        final next = _model.nextUri;
+        await _model.loadMore();
+        if (!active() || _model.error != null || _model.nextUri == next) return;
+      }
+      final added = widget.service.collectCloudSeries(
+        connection,
+        series,
+        _model.allEntries.where((entry) => !_isFolder(entry)).toList(),
+        isSeriesVisible: widget.isSeriesVisible,
+      );
+      _notice(
+        added == 0
+            ? tr('已加入书库')
+            : trf('已加入书库 {count} 册，阅读时按需加载。', {'count': added}),
+      );
+    } catch (error) {
+      if (active()) {
+        _notice(
+          error is CatalogException
+              ? sourceMessage(error)
+              : tr('暂时无法加入该系列，请检查当前书库和卷册信息。'),
+        );
+      }
+    } finally {
+      if (mounted) setState(() => _opening = false);
     }
   }
 
@@ -299,6 +351,17 @@ class _OnlineCatalogScreenState extends State<OnlineCatalogScreen> {
     );
   }
 
+  bool get _insideSeries =>
+      _model.cloud &&
+      _model.series != null &&
+      _model.view == OnlineCatalogView.browse;
+
+  void _leaveSeries() {
+    if (_opening) return;
+    _model.back();
+    _search.text = _model.filter;
+  }
+
   PreferredSizeWidget _toolbar(BuildContext context) {
     final compact =
         CNCompactWindowToolbar.usesCompactLayout(context) &&
@@ -327,311 +390,365 @@ class _OnlineCatalogScreenState extends State<OnlineCatalogScreen> {
         ),
     ];
     final title = Text(
-      widget.builtinCloudOnly ? tr('漫笺云端漫画库') : tr('在线书库'),
+      _insideSeries
+          ? _model.series!.title
+          : widget.builtinCloudOnly
+          ? tr('漫笺云端漫画库')
+          : tr('在线书库'),
       maxLines: 1,
       overflow: TextOverflow.ellipsis,
     );
     return compact
         ? LibraryCompactWindowToolbar(
-            onBack: () => Navigator.maybePop(context),
+            onBack: _insideSeries
+                ? _leaveSeries
+                : () => Navigator.maybePop(context),
             title: title,
             actions: actions,
           )
-        : AppBar(title: title, actions: actions);
+        : AppBar(
+            title: title,
+            actions: actions,
+            leading: _insideSeries ? BackButton(onPressed: _leaveSeries) : null,
+          );
   }
 
   @override
-  Widget build(BuildContext context) => Scaffold(
-    appBar: _toolbar(context),
-    body: AnimatedBuilder(
-      animation: _model,
-      builder: (context, _) {
-        final connections = _model.connections;
-        final selected = connections
-            .where((c) => c.id == _model.connection?.id)
-            .firstOrNull;
-        final browsing = _model.view == OnlineCatalogView.browse;
-        final touch = CNTheme.usesTouchLayout(context);
-        return Padding(
-          padding: const EdgeInsets.fromLTRB(20, 8, 20, 12),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              Wrap(
-                spacing: 16,
-                runSpacing: 12,
-                crossAxisAlignment: WrapCrossAlignment.center,
-                children: [
-                  CNSegmentedButton<OnlineCatalogView>(
-                    showSelectedIcon: false,
-                    segments: [
-                      for (final (view, label) in [
-                        (OnlineCatalogView.browse, tr('目录')),
-                        (OnlineCatalogView.favorites, tr('外部收藏')),
-                        (OnlineCatalogView.recent, tr('最近阅读')),
-                      ])
-                        ButtonSegment(
-                          value: view,
-                          label: ConstrainedBox(
-                            constraints: BoxConstraints(
-                              minHeight: touch ? 34 : 0,
-                            ),
-                            child: Align(
-                              widthFactor: 1,
-                              heightFactor: 1,
-                              child: Text(label, maxLines: 1),
-                            ),
+  Widget build(BuildContext context) => AnimatedBuilder(
+    animation: _model,
+    builder: (context, _) => PopScope(
+      canPop: !_insideSeries,
+      onPopInvokedWithResult: (didPop, _) {
+        if (!didPop && _insideSeries) _leaveSeries();
+      },
+      child: Scaffold(appBar: _toolbar(context), body: _body(context)),
+    ),
+  );
+
+  Widget _body(BuildContext context) {
+    final connections = _model.connections;
+    final selected = connections
+        .where((c) => c.id == _model.connection?.id)
+        .firstOrNull;
+    final pending =
+        selected == null || widget.service.store.isConnected(selected.id)
+        ? null
+        : selected;
+    final browsing = _model.view == OnlineCatalogView.browse;
+    final touch = CNTheme.usesTouchLayout(context);
+    final showcase =
+        browsing && _model.cloud && selected != null && pending == null;
+    if (_insideSeries && showcase) return _officialShelf(selected);
+    return Padding(
+      padding: showcase
+          ? EdgeInsets.zero
+          : const EdgeInsets.fromLTRB(20, 8, 20, 12),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Padding(
+            padding: showcase
+                ? EdgeInsets.fromLTRB(
+                    MediaQuery.sizeOf(context).width < 480 ? 16 : 32,
+                    10,
+                    16,
+                    0,
+                  )
+                : EdgeInsets.zero,
+            child: Wrap(
+              spacing: 16,
+              runSpacing: 12,
+              crossAxisAlignment: WrapCrossAlignment.center,
+              children: [
+                CNSegmentedButton<OnlineCatalogView>(
+                  showSelectedIcon: false,
+                  segments: [
+                    for (final (view, label) in [
+                      (
+                        OnlineCatalogView.browse,
+                        widget.builtinCloudOnly ? tr('全部系列') : tr('目录'),
+                      ),
+                      (OnlineCatalogView.favorites, tr('外部收藏')),
+                      (OnlineCatalogView.recent, tr('最近阅读')),
+                    ])
+                      ButtonSegment(
+                        value: view,
+                        label: ConstrainedBox(
+                          constraints: BoxConstraints(
+                            minHeight: touch ? 34 : 0,
+                          ),
+                          child: Align(
+                            widthFactor: 1,
+                            heightFactor: 1,
+                            child: Text(label, maxLines: 1),
                           ),
                         ),
-                    ],
-                    selected: {_model.view},
-                    onSelectionChanged: _opening
-                        ? null
-                        : (value) {
-                            _search.clear();
-                            if (value.single != OnlineCatalogView.browse) {
-                              _model.showSaved(value.single);
-                            } else if (selected != null) {
-                              unawaited(_model.select(selected));
-                            } else {
-                              setState(
-                                () => _model.view = OnlineCatalogView.browse,
-                              );
-                            }
-                          },
-                  ),
-                  if (!widget.builtinCloudOnly && connections.isNotEmpty)
-                    SizedBox(
-                      width: 240,
-                      child: CNDropdownButtonFormField<String>(
-                        key: ValueKey('catalog-connection-${selected?.id}'),
-                        initialValue: selected?.id,
-                        isExpanded: true,
-                        decoration: InputDecoration(
-                          labelText: tr('连接'),
-                          isDense: true,
-                        ),
-                        items: [
-                          for (final connection in connections)
-                            DropdownMenuItem(
-                              value: connection.id,
-                              child: Text(
-                                trf('{connectionName}{id}', {
-                                  'connectionName': connection.name,
-                                  'id':
-                                      widget.service.store.isConnected(
-                                        connection.id,
-                                      )
-                                      ? ''
-                                      : ' · 已断开',
-                                }),
-                                maxLines: 1,
-                                overflow: TextOverflow.ellipsis,
-                              ),
-                            ),
-                        ],
-                        onChanged: _opening
-                            ? null
-                            : (id) {
-                                if (id != null) {
-                                  _search.clear();
-                                  unawaited(
-                                    _model.select(
-                                      connections.firstWhere((c) => c.id == id),
-                                    ),
-                                  );
-                                }
-                              },
                       ),
+                  ],
+                  selected: {_model.view},
+                  onSelectionChanged: _opening
+                      ? null
+                      : (value) {
+                          _search.clear();
+                          if (value.single != OnlineCatalogView.browse) {
+                            _model.showSaved(value.single);
+                          } else if (selected != null) {
+                            unawaited(_model.select(selected));
+                          } else {
+                            setState(
+                              () => _model.view = OnlineCatalogView.browse,
+                            );
+                          }
+                        },
+                ),
+                if (!widget.builtinCloudOnly && connections.isNotEmpty)
+                  SizedBox(
+                    width: 240,
+                    child: CNDropdownButtonFormField<String>(
+                      key: ValueKey('catalog-connection-${selected?.id}'),
+                      initialValue: selected?.id,
+                      isExpanded: true,
+                      decoration: InputDecoration(
+                        labelText: tr('连接'),
+                        isDense: true,
+                      ),
+                      items: [
+                        for (final connection in connections)
+                          DropdownMenuItem(
+                            value: connection.id,
+                            child: Text(
+                              trf('{connectionName}{id}', {
+                                'connectionName': connection.name,
+                                'id':
+                                    widget.service.store.isConnected(
+                                      connection.id,
+                                    )
+                                    ? ''
+                                    : tr(' · 已断开'),
+                              }),
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                            ),
+                          ),
+                      ],
+                      onChanged: _opening
+                          ? null
+                          : (id) {
+                              if (id != null) {
+                                _search.clear();
+                                unawaited(
+                                  _model.select(
+                                    connections.firstWhere((c) => c.id == id),
+                                  ),
+                                );
+                              }
+                            },
                     ),
-                  if (selected != null &&
-                      !OnlineCatalogService.isBuiltinCloudConnection(
-                        selected.id,
-                      ))
-                    CNPopupMenuButton<String>(
-                      tooltip: tr('连接设置'),
-                      enabled: !_opening,
-                      icon: const Icon(CupertinoIcons.ellipsis, size: 18),
-                      onSelected: _connectionAction,
-                      itemBuilder: (_) => [
+                  ),
+                if (selected != null &&
+                    !OnlineCatalogService.isBuiltinCloudConnection(selected.id))
+                  CNPopupMenuButton<String>(
+                    tooltip: tr('连接设置'),
+                    enabled: !_opening,
+                    icon: const Icon(CupertinoIcons.ellipsis, size: 18),
+                    onSelected: (action) => _connectionAction(selected, action),
+                    itemBuilder: (_) => [
+                      if (!selected.needsHttpConsent)
                         PopupMenuItem(value: 'rename', child: Text(tr('修改名称'))),
-                        PopupMenuItem(
-                          value: 'reconnect',
-                          child: Text(tr('重新连接原账号')),
+                      PopupMenuItem(
+                        value: 'reconnect',
+                        child: Text(
+                          selected.accountScope == 'anonymous'
+                              ? tr('重新连接')
+                              : tr('重新连接原账号'),
                         ),
+                      ),
+                      if (pending == null)
                         PopupMenuItem(
                           value: 'disconnect',
                           child: Text(tr('断开连接')),
                         ),
-                      ],
-                    ),
-                ],
-              ),
-              const SizedBox(height: 14),
-              if (browsing && selected != null)
-                Row(
-                  children: [
-                    IconButton(
-                      tooltip: tr('返回上一级目录'),
-                      onPressed:
-                          !_opening && _model.canGoBack && !_model.loading
-                          ? () {
-                              _search.clear();
-                              _model.back();
-                            }
-                          : null,
-                      icon: const Icon(CupertinoIcons.chevron_left, size: 18),
-                    ),
-                    Expanded(
-                      child: TextField(
-                        controller: _search,
-                        enabled: !_opening,
-                        textInputAction: TextInputAction.search,
-                        onChanged: _model.serverSearchAvailable
-                            ? null
-                            : _model.search,
-                        onSubmitted: _model.search,
-                        decoration: InputDecoration(
-                          isDense: true,
-                          labelText: _model.serverSearchAvailable
-                              ? tr('搜索服务器')
-                              : tr('筛选当前目录'),
-                          prefixIcon: const Icon(
-                            CupertinoIcons.search,
-                            size: 17,
-                          ),
-                          suffixIcon: _model.filter.isNotEmpty
-                              ? IconButton(
-                                  tooltip: tr('清除筛选'),
-                                  icon: const Icon(
-                                    CupertinoIcons.xmark_circle_fill,
-                                    size: 17,
-                                  ),
-                                  onPressed: _opening
-                                      ? null
-                                      : () {
-                                          _search.clear();
-                                          _model.search('');
-                                        },
-                                )
-                              : _model.serverSearchAvailable
-                              ? IconButton(
-                                  tooltip: tr('搜索服务器'),
-                                  onPressed: _opening
-                                      ? null
-                                      : () => _model.search(_search.text),
-                                  icon: const Icon(
-                                    CupertinoIcons.arrow_right_circle,
-                                    size: 19,
-                                  ),
-                                )
-                              : null,
-                        ),
-                      ),
-                    ),
-                    IconButton(
-                      tooltip: tr('刷新当前目录'),
-                      onPressed: _opening || _model.loading
+                    ],
+                  ),
+              ],
+            ),
+          ),
+          if (showcase)
+            Expanded(child: _officialShelf(selected))
+          else ...[
+            const SizedBox(height: 14),
+            if (browsing && selected != null && pending == null)
+              Row(
+                children: [
+                  IconButton(
+                    tooltip: tr('返回上一级目录'),
+                    onPressed: !_opening && _model.canGoBack && !_model.loading
+                        ? () {
+                            _search.clear();
+                            _model.back();
+                          }
+                        : null,
+                    icon: const Icon(CupertinoIcons.chevron_left, size: 18),
+                  ),
+                  Expanded(
+                    child: TextField(
+                      controller: _search,
+                      enabled: !_opening,
+                      textInputAction: TextInputAction.search,
+                      onChanged: _model.serverSearchAvailable
                           ? null
-                          : () {
-                              _search.clear();
-                              _model.refresh();
-                            },
-                      icon: const Icon(
-                        CupertinoIcons.arrow_clockwise,
-                        size: 18,
+                          : _model.search,
+                      onSubmitted: _model.search,
+                      decoration: InputDecoration(
+                        isDense: true,
+                        labelText: _model.serverSearchAvailable
+                            ? tr('搜索服务器')
+                            : tr('筛选当前目录'),
+                        prefixIcon: const Icon(CupertinoIcons.search, size: 17),
+                        suffixIcon: _model.filter.isNotEmpty
+                            ? IconButton(
+                                tooltip: tr('清除筛选'),
+                                icon: const Icon(
+                                  CupertinoIcons.xmark_circle_fill,
+                                  size: 17,
+                                ),
+                                onPressed: _opening
+                                    ? null
+                                    : () {
+                                        _search.clear();
+                                        _model.search('');
+                                      },
+                              )
+                            : _model.serverSearchAvailable
+                            ? IconButton(
+                                tooltip: tr('搜索服务器'),
+                                onPressed: _opening
+                                    ? null
+                                    : () => _model.search(_search.text),
+                                icon: const Icon(
+                                  CupertinoIcons.arrow_right_circle,
+                                  size: 19,
+                                ),
+                              )
+                            : null,
                       ),
-                    ),
-                  ],
-                ),
-              if (!browsing)
-                Padding(
-                  padding: EdgeInsets.symmetric(vertical: 8),
-                  child: Text(tr('仅保留你收藏或读过的条目。下载与收藏都不会自动加入馆藏。')),
-                ),
-              if (browsing && _model.feed != null)
-                Row(
-                  children: [
-                    Expanded(
-                      child: Text(
-                        _model.feed!.title,
-                        style: Theme.of(context).textTheme.titleLarge?.copyWith(
-                          fontWeight: FontWeight.w600,
-                        ),
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                      ),
-                    ),
-                    Text(
-                      trf('{count} 项', {'count': _model.entries.length}),
-                      style: Theme.of(context).textTheme.labelMedium,
-                    ),
-                    IconButton(
-                      tooltip: _gallery ? tr('切换到列表视图') : tr('切换到画廊视图'),
-                      onPressed: _opening
-                          ? null
-                          : () => setState(() => _gallery = !_gallery),
-                      icon: Icon(
-                        _gallery
-                            ? CupertinoIcons.list_bullet
-                            : CupertinoIcons.square_grid_2x2,
-                        size: 18,
-                      ),
-                    ),
-                  ],
-                ),
-              if (_model.loading || _opening)
-                LinearProgressIndicator(
-                  minHeight: 2,
-                  semanticsLabel: _opening ? tr('正在打开漫画') : tr('正在加载目录'),
-                ),
-              if (_model.error != null)
-                Padding(
-                  padding: const EdgeInsets.symmetric(vertical: 12),
-                  child: Text(
-                    _model.error!,
-                    style: TextStyle(
-                      color: Theme.of(context).colorScheme.error,
                     ),
                   ),
-                ),
-              Expanded(
-                child: widget.builtinCloudOnly && selected == null && browsing
-                    ? _CatalogEmpty(
-                        icon: CupertinoIcons.cloud,
-                        title: tr('漫笺云端漫画库'),
-                        message: tr('请先登录漫笺账号以访问云端漫画库。'),
-                      )
-                    : connections.isEmpty && browsing
-                    ? _CatalogEmpty(
-                        icon: CupertinoIcons.globe,
-                        title: tr('从在线书库开始'),
-                        message: tr('添加 OPDS 1.2 连接后，可以浏览目录、按页阅读或按需下载。'),
-                        action: TextButton(
-                          onPressed: () => _connect(),
-                          child: Text(tr('添加第一个连接')),
-                        ),
-                      )
-                    : browsing
-                    ? _catalogList()
-                    : _savedList(),
-              ),
-              if ((browsing ? _model.nextUri != null : _model.moreSaved))
-                Align(
-                  alignment: Alignment.center,
-                  child: TextButton(
+                  IconButton(
+                    tooltip: tr('刷新当前目录'),
                     onPressed: _opening || _model.loading
                         ? null
-                        : _model.loadMore,
-                    child: Text(tr('加载下一页')),
+                        : () {
+                            _search.clear();
+                            _model.refresh();
+                          },
+                    icon: const Icon(CupertinoIcons.arrow_clockwise, size: 18),
                   ),
+                ],
+              ),
+            if (!browsing)
+              Padding(
+                padding: EdgeInsets.symmetric(vertical: 8),
+                child: Text(tr('仅保留你收藏或读过的条目。下载与收藏都不会自动加入馆藏。')),
+              ),
+            if (browsing && _model.feed != null)
+              Row(
+                children: [
+                  Expanded(
+                    child: Text(
+                      _model.feed!.title,
+                      style: Theme.of(context).textTheme.titleLarge?.copyWith(
+                        fontWeight: FontWeight.w600,
+                      ),
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                    ),
+                  ),
+                  Text(
+                    trf('{count} 项', {'count': _model.entries.length}),
+                    style: Theme.of(context).textTheme.labelMedium,
+                  ),
+                  IconButton(
+                    tooltip: _gallery ? tr('切换到列表视图') : tr('切换到画廊视图'),
+                    onPressed: _opening
+                        ? null
+                        : () => setState(() => _gallery = !_gallery),
+                    icon: Icon(
+                      _gallery
+                          ? CupertinoIcons.list_bullet
+                          : CupertinoIcons.square_grid_2x2,
+                      size: 18,
+                    ),
+                  ),
+                ],
+              ),
+            if (_model.loading || _opening)
+              LinearProgressIndicator(
+                minHeight: 2,
+                semanticsLabel: _opening ? tr('正在打开漫画') : tr('正在加载目录'),
+              ),
+            if (_model.error != null)
+              Padding(
+                padding: const EdgeInsets.symmetric(vertical: 12),
+                child: Text(
+                  _model.error!,
+                  style: TextStyle(color: Theme.of(context).colorScheme.error),
                 ),
-            ],
-          ),
-        );
-      },
-    ),
-  );
+              ),
+            Expanded(
+              child:
+                  browsing &&
+                      ((widget.builtinCloudOnly && selected == null) ||
+                          (pending != null &&
+                              OnlineCatalogService.isBuiltinCloudConnection(
+                                pending.id,
+                              )))
+                  ? _CatalogEmpty(
+                      icon: CupertinoIcons.cloud,
+                      title: tr('漫笺云端漫画库'),
+                      message: tr('请先登录漫笺账号以访问云端漫画库。'),
+                    )
+                  : browsing && pending != null
+                  ? _CatalogEmpty(
+                      icon: CupertinoIcons.globe,
+                      title: pending.name,
+                      message: pending.uri.authority,
+                      action: TextButton(
+                        onPressed: _opening
+                            ? null
+                            : () => _connect(existing: pending),
+                        child: Text(tr('重新连接')),
+                      ),
+                    )
+                  : connections.isEmpty && browsing
+                  ? _CatalogEmpty(
+                      icon: CupertinoIcons.globe,
+                      title: tr('从在线书库开始'),
+                      message: tr('添加 OPDS 1.2 连接后，可以浏览目录、按页阅读或按需下载。'),
+                      action: TextButton(
+                        onPressed: () => _connect(),
+                        child: Text(tr('添加第一个连接')),
+                      ),
+                    )
+                  : browsing
+                  ? _catalogList()
+                  : _savedList(),
+            ),
+            if ((browsing ? _model.nextUri != null : _model.moreSaved))
+              Align(
+                alignment: Alignment.center,
+                child: TextButton(
+                  onPressed: _opening || _model.loading
+                      ? null
+                      : _model.loadMore,
+                  child: Text(tr('加载下一页')),
+                ),
+              ),
+          ],
+        ],
+      ),
+    );
+  }
 
   Widget _catalogList() {
     final entries = _model.entries;
@@ -810,7 +927,8 @@ class _CatalogEntryDialogState extends State<_CatalogEntryDialog> {
   String? _error, _choiceKey;
   DocumentId? _selectedDocumentId;
   OnlineCatalogService get service => widget.service;
-  CatalogConnection get connection => widget.connection;
+  CatalogConnection? _reconnected;
+  CatalogConnection get connection => _reconnected ?? widget.connection;
   bool get _shared =>
       widget.visibility.sharesPrivateData(connection.id, _entry.id);
   CatalogSavedEntry? get _saved => service.store.savedEntry(
@@ -913,6 +1031,19 @@ class _CatalogEntryDialogState extends State<_CatalogEntryDialog> {
           )
         : await load(_entry, _cancel.token);
     if (mounted) setState(() => _entry = entry);
+  });
+
+  Future<void> _reconnect() => _action(() async {
+    final result = await showCatalogConnectionDialog(
+      context,
+      service,
+      existing: connection,
+      browseOnSave: false,
+    );
+    if (!mounted || result == null) return;
+    _reconnected = result;
+    setState(() => _loading = true);
+    await _load();
   });
 
   Future<CatalogResource> _prepare({bool newVersion = false}) async {
@@ -1052,14 +1183,14 @@ class _CatalogEntryDialogState extends State<_CatalogEntryDialog> {
       final save = await showDialog<bool>(
         context: context,
         builder: (context) => CNDialog(
-          title: Text(tr('本机显示资料')),
+          title: Text(tr('编辑资料')),
           content: Column(
             mainAxisSize: MainAxisSize.min,
             children: [
               TextField(
                 controller: title,
                 maxLength: 300,
-                decoration: InputDecoration(labelText: tr('本地名称')),
+                decoration: InputDecoration(labelText: tr('名称')),
               ),
               const SizedBox(height: 12),
               TextField(
@@ -1068,7 +1199,7 @@ class _CatalogEntryDialogState extends State<_CatalogEntryDialog> {
                 maxLines: 8,
                 maxLength: 8000,
                 decoration: InputDecoration(
-                  labelText: tr('本地简介'),
+                  labelText: tr('简介'),
                   helperText: tr('刷新来源不会覆盖这些修改。'),
                 ),
               ),
@@ -1200,8 +1331,7 @@ class _CatalogEntryDialogState extends State<_CatalogEntryDialog> {
         !_busy &&
         !_loading &&
         (!_shared || selectedResource != null) &&
-        (selected != null || selectedResource != null) &&
-        (offline || connected && currentVersion);
+        (offline || connected && currentVersion && selected != null);
     final saved = _saved;
     final title = saved?.title ?? _entry.title;
     final summary = saved?.summary ?? _entry.summary;
@@ -1266,18 +1396,30 @@ class _CatalogEntryDialogState extends State<_CatalogEntryDialog> {
                   style: secondary,
                 ),
               ),
-            Text(
-              offline
-                  ? tr('已有经过校验的完整离线副本。')
-                  : !currentVersion
-                  ? tr('旧版本的笔记和进度仍保留。没有原版本的离线副本时，不能用新内容替代阅读。')
-                  : selected?.format == DocumentFormat.remotePages
-                  ? tr('按需获取当前页面。整册离线下载需要服务器另外提供完整文件入口。')
-                  : selected != null
-                  ? tr('先尝试有校验的分段读取。需要完整下载时会另行确认；文字 EPUB 不在本轮支持范围。')
-                  : tr('此条目没有可直接读取的漫画入口。购买、借阅、样章或无法区分的同格式多版本会保留为书目。'),
-              style: secondary,
-            ),
+            if (!connected && !offline)
+              if (OnlineCatalogService.isBuiltinCloudConnection(connection.id))
+                Text(tr('请先登录漫笺账号以访问云端漫画库。'), style: secondary)
+              else
+                Align(
+                  alignment: Alignment.centerLeft,
+                  child: TextButton(
+                    onPressed: _busy || _loading ? null : _reconnect,
+                    child: Text(tr('重新连接')),
+                  ),
+                )
+            else
+              Text(
+                offline
+                    ? tr('已有经过校验的完整离线副本。')
+                    : !currentVersion
+                    ? tr('旧版本的笔记和进度仍保留。没有原版本的离线副本时，不能用新内容替代阅读。')
+                    : selected?.format == DocumentFormat.remotePages
+                    ? tr('按需获取当前页面。整册离线下载需要服务器另外提供完整文件入口。')
+                    : selected != null
+                    ? tr('先尝试有校验的分段读取。需要完整下载时会另行确认；文字 EPUB 不在本轮支持范围。')
+                    : tr('此条目没有可直接读取的漫画入口。购买、借阅、样章或无法区分的同格式多版本会保留为书目。'),
+                style: secondary,
+              ),
             if (_entry.pse?.lastReadIndex case final int page
                 when page > 0 && selected?.format == DocumentFormat.remotePages)
               Align(
@@ -1398,10 +1540,7 @@ class _CatalogEntryDialogState extends State<_CatalogEntryDialog> {
                         !OnlineCatalogService.isBuiltinCloudConnection(
                           connection.id,
                         ))
-                      PopupMenuItem(
-                        value: 'edit',
-                        child: Text(tr('修改本机名称与简介')),
-                      ),
+                      PopupMenuItem(value: 'edit', child: Text(tr('修改名称与简介'))),
                     if (connected)
                       PopupMenuItem(
                         value: 'refresh',
@@ -1471,11 +1610,15 @@ class CatalogEntryCover extends StatefulWidget {
     required this.entry,
     this.size = const Size(52, 76),
     this.placeholder,
+    this.cacheWidth = 160,
+    this.fit = BoxFit.cover,
   });
   final OnlineCatalogController model;
   final CatalogEntry entry;
   final Size size;
   final Widget? placeholder;
+  final int cacheWidth;
+  final BoxFit fit;
   @override
   State<CatalogEntryCover> createState() => _CatalogEntryCoverState();
 }
@@ -1499,9 +1642,8 @@ class _CatalogEntryCoverState extends State<CatalogEntryCover> {
             ? widget.placeholder ?? _TextCover(title: widget.entry.title)
             : Image.memory(
                 snapshot.data!,
-                fit: BoxFit.cover,
-                cacheWidth: 160,
-                cacheHeight: 240,
+                fit: widget.fit,
+                cacheWidth: widget.cacheWidth,
                 excludeFromSemantics: widget.placeholder != null,
                 errorBuilder: (_, _, _) =>
                     widget.placeholder ?? _TextCover(title: widget.entry.title),

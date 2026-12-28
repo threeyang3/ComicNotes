@@ -15,6 +15,8 @@ import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:sqlite3/sqlite3.dart';
 
+import 'support/cloud_opds_fixture.dart';
+
 const _series = SeriesId('private-fixture-series');
 const _localSeries = SeriesId('independent-fixture-series');
 final _pin = _verifier('a');
@@ -29,6 +31,63 @@ String _verifier(String digit) =>
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
+
+  test(
+    'iCloud Drive carries OPDS, rejects damaged files and keeps newer progress',
+    () async {
+      final root = await Directory.systemTemp.createTemp('opds-icloud-');
+      addTearDown(() => root.delete(recursive: true));
+      final folder = _Folder();
+      final a = _Peer(root.createTempSync('a-'), folder, false);
+      final b = _Peer(root.createTempSync('b-'), folder, false);
+      final date = DateTime.utc(2026, 12, 10);
+      final source = addOpdsEdition(a.catalog, readAt: date);
+      final id = source.documentId;
+      final link = a.catalog.onlineCatalogs.promote(id, newSeriesTitle: 'OPDS');
+      a.privacy.saveCredentials(pinVerifier: _pin, recoveryVerifier: _recovery);
+      a.privacy.setHidden(link.series.id, true);
+      await a.connect();
+      expect(a.iCloud!.message, isNull);
+      final key = folder.files.keys.singleWhere(
+        (k) => k.contains('manjian-opds-'),
+      );
+      final good = folder.files[key]!;
+      expect(utf8.decode(good), isNot(contains('temporary-secret')));
+      folder.files[key] = utf8.encode('{"version":999}');
+      await b.connect();
+      expect(b.iCloud!.message, isNotNull);
+      expect(b.catalog.onlineCatalogs.connections, isEmpty);
+      expect(
+        folder.files.keys.where((k) => k.contains('manjian-opds-')),
+        hasLength(1),
+      );
+      folder.files[key] = good;
+      await b.syncNow();
+      expect(b.iCloud!.message, isNull);
+      expect(b.privacy.hiddenSeriesIds, contains(link.series.id));
+      expect(b.catalog.entries.single.publication.id, link.publication.id);
+      expect(b.catalog.onlineCatalogs.progressForDocument(id)?.pageIndex, 1);
+      b.catalog.updateProgress(
+        DocumentProgress(
+          documentId: id,
+          pageIndex: 0,
+          pageId: const PageId('opds-book-page-0'),
+          updatedAt: date.add(const Duration(hours: 1)),
+        ),
+      );
+      await b.syncNow();
+      await a.syncNow();
+      expect(a.iCloud!.message, isNull);
+      expect(a.catalog.onlineCatalogs.progressForDocument(id)?.pageIndex, 0);
+      expect(a.catalog.entries, hasLength(1));
+      expect(
+        a.catalog.onlineCatalogs
+            .syncSnapshot(hidden: a.privacy.hiddenSeriesIds)
+            .resources,
+        isEmpty,
+      );
+    },
+  );
 
   for (final (incremental, reassign) in [
     (false, false),

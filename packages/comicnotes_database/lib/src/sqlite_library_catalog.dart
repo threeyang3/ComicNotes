@@ -323,6 +323,7 @@ class SqliteLibraryCatalog
 
   /// Used by the optional progress sync to schedule an outbound snapshot.
   void Function()? onLocalProgressChanged;
+  void Function()? onCatalogProgressChanged;
   void Function()? onLocalLibraryChanged;
 
   /// Reports newly imported local series after the outer transaction commits.
@@ -2701,6 +2702,11 @@ class SqliteLibraryCatalog
           );
           if (_database.updatedRows == 0) continue;
           changed++;
+          final catalogDocument = onlineCatalogs.isCatalogDocument(
+            DocumentId(value),
+          );
+          if (catalogDocument)
+            onlineCatalogs.retainMemberships(DocumentId(value));
           _database.execute(
             'DELETE FROM publication_documents WHERE document_id=?',
             [value],
@@ -2735,7 +2741,9 @@ class SqliteLibraryCatalog
           );
           // Free the provider's unique source/location for an explicit
           // reimport. Managed and original files are never touched here.
-          if (!onlineCatalogs.isCatalogDocument(DocumentId(value))) {
+          if (catalogDocument) {
+            onlineCatalogs.markMembership(DocumentId(value));
+          } else {
             _database.execute(
               "DELETE FROM document_replicas WHERE document_id=? AND kind='remote'",
               [value],
@@ -3481,7 +3489,9 @@ class SqliteLibraryCatalog
   @override
   void updateProgress(DocumentProgress progress) {
     _writeProgress(progress);
-    if (!onlineCatalogs.isCatalogDocument(progress.documentId)) {
+    if (onlineCatalogs.isCatalogDocument(progress.documentId)) {
+      onCatalogProgressChanged?.call();
+    } else {
       onLocalProgressChanged?.call();
     }
   }
@@ -3494,6 +3504,10 @@ class SqliteLibraryCatalog
       ON CONFLICT(document_id) DO UPDATE SET is_read=excluded.is_read''',
       [id.value, isRead ? 1 : 0, id.value],
     );
+    if (onlineCatalogs.isCatalogDocument(id)) {
+      onlineCatalogs.markMembership(id, readOnly: true);
+      onLocalLibraryChanged?.call();
+    }
   }
 
   void _writeProgress(DocumentProgress progress) {
@@ -3575,9 +3589,14 @@ class SqliteLibraryCatalog
   /// installation's document IDs and the paths used to import a comic.
   Map<ProgressSyncIdentity, ProgressSyncValue> exportReadingProgress({
     Set<SeriesId> excludedSeries = const {},
+    bool includeStableCatalog = false,
   }) {
+    final rows = _progressSyncRows(
+      excludedSeries,
+      includeStableCatalog: includeStableCatalog,
+    );
     return {
-      for (final entry in _progressSyncRows(excludedSeries).entries)
+      for (final entry in rows.entries)
         if (entry.value case {
           'page_index': final int index,
           'completed': final int completed,
@@ -3607,10 +3626,15 @@ class SqliteLibraryCatalog
   int mergeMatchingReadingProgress(
     ProgressSyncValue? Function(ProgressSyncIdentity) lookup, {
     required Set<SeriesId> excludedSeries,
+    bool includeStableCatalog = false,
   }) {
     return commitOrganizationChanges(() {
       var changed = 0;
-      for (final entry in _progressSyncRows(excludedSeries).entries) {
+      final rows = _progressSyncRows(
+        excludedSeries,
+        includeStableCatalog: includeStableCatalog,
+      );
+      for (final entry in rows.entries) {
         final value = lookup(entry.key);
         if (value == null ||
             value.pageIndex < 0 ||
@@ -3649,8 +3673,9 @@ class SqliteLibraryCatalog
   }
 
   Map<ProgressSyncIdentity, Row> _progressSyncRows(
-    Set<SeriesId> excludedSeries,
-  ) {
+    Set<SeriesId> excludedSeries, {
+    required bool includeStableCatalog,
+  }) {
     final unique = <ProgressSyncIdentity, Row>{};
     final excluded = <ProgressSyncIdentity>{};
     // Keep hidden rows in the uniqueness check. Hiding one of two identical
@@ -3663,8 +3688,18 @@ class SqliteLibraryCatalog
           JOIN publications p ON p.id=pd.publication_id
           WHERE p.series_id IN (SELECT value FROM json_each(?))
         ) AS hidden''';
-    for (final row in _database.select(
-      '''
+    final arguments = [
+      if (excludedSeries.isNotEmpty)
+        jsonEncode(excludedSeries.map((id) => id.value).toList()),
+    ];
+    void retain(ProgressSyncIdentity key, Row row, {bool hidden = false}) {
+      if (unique.containsKey(key) || hidden) {
+        excluded.add(key);
+      }
+      unique[key] = row;
+    }
+
+    for (final row in _database.select('''
       SELECT d.id, d.format, d.fingerprint, d.page_count,
              rp.page_index, rp.completed, rp.updated_at
              $visibility
@@ -3672,23 +3707,83 @@ class SqliteLibraryCatalog
       WHERE d.page_count > 0 AND d.fingerprint IS NOT NULL
         AND EXISTS (SELECT 1 FROM publication_documents pd WHERE pd.document_id=d.id)
         AND NOT EXISTS (SELECT 1 FROM catalog_resources cr WHERE cr.document_id=d.id)
-    ''',
-      [
-        if (excludedSeries.isNotEmpty)
-          jsonEncode(excludedSeries.map((id) => id.value).toList()),
-      ],
-    )) {
+    ''', arguments)) {
       final key = (
         format: row['format'] as String,
         fingerprint: row['fingerprint'] as String,
         pageCount: row['page_count'] as int,
       );
-      if (!canSyncReadingProgress(key)) continue;
-      if (unique.containsKey(key) ||
-          (excludedSeries.isNotEmpty && row['hidden'] == 1)) {
-        excluded.add(key);
+      if (canSyncReadingProgress(key)) {
+        retain(
+          key,
+          row,
+          hidden: excludedSeries.isNotEmpty && row['hidden'] == 1,
+        );
       }
-      unique[key] = row;
+    }
+    if (includeStableCatalog && onlineCatalogs.hasSyncData) {
+      final connections = {
+        for (final connection in onlineCatalogs.connections)
+          connection.id: connection,
+      };
+      final visible = onlineCatalogs.visibility(
+        excludedSeries.isEmpty ? null : (id) => !excludedSeries.contains(id),
+      );
+      // Scope to an OPDS source and stable Atom entry. Independently opened
+      // files need a complete content fingerprint. For PSE, only the exact
+      // observation previously transferred with the page map can match.
+      for (final row in _database.select('''
+        SELECT d.id, d.format, d.fingerprint, d.page_count,
+               r.connection_id, r.entry_id, r.resource_key, r.content_version,
+               rp.page_index, rp.completed, rp.updated_at
+        FROM catalog_resources r
+        JOIN documents d ON d.id=r.document_id
+        JOIN catalog_entries e ON e.connection_id=r.connection_id AND e.entry_id=r.entry_id
+        LEFT JOIN reading_progress rp ON rp.document_id=d.id
+        WHERE d.page_count>0 AND d.fingerprint IS NOT NULL
+          AND json_extract(e.snapshot_json, '\$.identityIsStable')=1
+        ''')) {
+        final connection = connections[row['connection_id']];
+        final entryId = row['entry_id'] as String;
+        if (connection == null ||
+            !CatalogSyncStore.canSyncEntry(connection, entryId)) {
+          continue;
+        }
+        final edition = (
+          format: row['format'] as String,
+          fingerprint: row['fingerprint'] as String,
+          pageCount: row['page_count'] as int,
+        );
+        const observation = 'opds-observation-v1:';
+        final pse =
+            edition.format == 'remotePages' &&
+            row['resource_key'] == 'pse' &&
+            edition.fingerprint.startsWith(observation) &&
+            _sha256Hex.hasMatch(
+              edition.fingerprint.substring(observation.length),
+            );
+        if (!pse && !canSyncReadingProgress(edition)) continue;
+        final identity = [
+          'opds-progress-v1',
+          connection.uri.toString(),
+          connection.accountScope,
+          entryId,
+          row['resource_key'],
+          edition.fingerprint,
+          if (pse) ...[row['connection_id'], row['content_version'], row['id']],
+        ];
+        retain(
+          (
+            format: 'opds:${edition.format}',
+            fingerprint: sha256
+                .convert(utf8.encode(jsonEncode(identity)))
+                .toString(),
+            pageCount: edition.pageCount,
+          ),
+          row,
+          hidden: visible.sharesPrivateData(connection.id, entryId),
+        );
+      }
     }
     for (final key in excluded) {
       unique.remove(key);

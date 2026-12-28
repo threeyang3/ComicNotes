@@ -143,13 +143,46 @@ bash tools/check_comicnotes.sh --macos
 3. 历史验收保留原日期，不把旧阶段的“未完成”当作最新结论，也不把方案提前写成实现。
 4. 生成网站并检查，随文档一次提交；静态产物不进入应用包。
 
-## macOS 正式包与发行验收
+## 正式包与发行验收
 
-macOS 正式包使用 Ad Hoc 签名，未经 Apple 公证。从干净的仓库根目录读取清单版本，再生成通用 DMG。请为每个新候选使用对应的新构建号，正式版不启用私测 OpenList 快捷授权。
+### 四端使用同一个版本和构建号
+
+先在 `apps/comicnotes/pubspec.yaml` 更新候选版本并提交，再从同一提交构建各端。每个候选使用新的递增构建号。以下用 `1.0.6+65` 演示自定义版本参数。直接执行 Flutter 命令时，分别在对应平台的 `apps/comicnotes` 目录运行，原生构建参数和 Dart 内部版本必须一致。
+
+```sh
+flutter build macos --release --build-name=1.0.6 --build-number=65 --dart-define=MANJIAN_VERSION=1.0.6 --dart-define=MANJIAN_BUILD=65
+flutter build ios --release --no-codesign --build-name=1.0.6 --build-number=65 --dart-define=MANJIAN_VERSION=1.0.6 --dart-define=MANJIAN_BUILD=65
+flutter build windows --release --build-name=1.0.6 --build-number=65 --dart-define=MANJIAN_VERSION=1.0.6 --dart-define=MANJIAN_BUILD=65
+flutter build apk --release --target-platform android-arm64 --split-per-abi --build-name=1.0.6 --build-number=65 --dart-define=MANJIAN_VERSION=1.0.6 --dart-define=MANJIAN_BUILD=65
+```
+
+Android 的两个构建号参数都填共享值 `65`。ARM64 分包后，最终 APK 的 `versionCode` 为 `2065`，发行清单的顶层 `build` 仍为 `"65"`。按上文验证最终 APK 的签名。Windows 需继续制作安装程序。Apple 平台正式打包直接使用下方工具，脚本会传入相同的 Dart 版本参数和提交号。
+
+### Apple 平台打包
+
+在干净的仓库根目录运行。macOS 正式通用包会从同一个应用生成全新安装用的 DMG 和覆盖更新用的 PKG。应用采用 Ad Hoc 签名，未经 Apple 公证，PKG 安装器本身未签名。正式版不启用私测 OpenList 快捷授权。
 
 ```sh
 version=$(awk '/^version:/ {print $2}' apps/comicnotes/pubspec.yaml)
 python3 tools/release/build_macos_beta.py --channel release --arch universal --version "$version"
+python3 tools/release/build_ipad_beta.py --channel release --device-family universal \
+  --output "build/deliverables/Manjian-$version-iOS-iPadOS-arm64-unsigned.ipa"
 ```
 
-该脚本只生成本地产物与校验清单。发布到 GitHub Releases、在真实设备上全新安装与覆盖升级、验证跨构建凭据，以及核查许可与资源来源，都需分别记录。[发行与验收](release/README.md)保留历史测试证据和待核查事项。
+### 合并更新包与最终校验值
+
+将同一构建的五个安装文件集中到独立的候选目录 `build/deliverables/Manjian-$version/`。文件名均以 `Manjian-$version-` 开头，后缀依次为 `android-arm64.apk`、`iOS-iPadOS-arm64-unsigned.ipa`、`macOS-universal.dmg`、`macOS-universal.pkg` 和 `windows-x64-setup.exe`。保留 macOS 工具生成的原始构建目录，其中的独立清单用于核对 DMG 与 PKG 是否来自同一构建。
+
+在候选目录中准备本次多平台 `release-manifest.json`，沿用格式 1，填写真实的仓库地址、标签、提交号、Flutter 版本、依赖锁摘要与验收结果。`artifacts` 先列出 `android`、`ios`、`macos` 和 `windows` 四项，包含最终文件名、字节数、SHA-256 和平台身份信息。合并工具会核对这四项、Mac 构建来源和 PKG 摘要，保留各端验收记录，补入 `artifacts.macosUpdate`，再重建包含五个安装文件和最终清单的 `SHA256SUMS.txt`。
+
+```sh
+version=$(awk '/^version:/ {print $2}' apps/comicnotes/pubspec.yaml)
+candidate="build/deliverables/Manjian-$version"
+mac_manifest="${candidate}-macOS-universal/release-manifest.json"
+python3 tools/release/finalize_release.py "$candidate" --macos-manifest "$mac_manifest"
+python3 tools/release/finalize_release.py "$candidate" --macos-manifest "$mac_manifest" --check
+```
+
+两份元数据先在同一文件系统暂存，再逐个原子替换。若第二次替换失败，工具会恢复原清单。中断后重新运行 `--check`，确保校验和对应最终文件。上传前检查这七个附件，勿将单平台清单或旧校验和混入。应用读取最新公开版本的发行清单，再按标签核对清单和安装包摘要。公开发布后才更新[网站的发行记录](../website/README.md)。
+
+上述命令只生成和检查本地产物。发布到 GitHub Releases、在真实设备上全新安装与覆盖升级、验证跨构建凭据，以及核查许可与资源来源，都需分别记录。[发行与验收](release/README.md)保留历史测试证据和待核查事项。

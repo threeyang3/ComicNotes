@@ -41,6 +41,7 @@ class CloudProgressStore {
     _checkAccess(accountId);
     final progress = catalog.exportReadingProgress(
       excludedSeries: privacy.hiddenSeriesIds,
+      includeStableCatalog: true,
     );
     final latest = DateTime.now()
         .add(const Duration(minutes: 5))
@@ -91,12 +92,16 @@ class CloudProgressStore {
       }
     }
     // Recheck visibility at merge time, after all network requests finish.
-    return catalog.mergeMatchingReadingProgress((edition) {
-      final position = incoming[_key(accountId, edition)];
-      if (position != null && position.pageIndex >= edition.pageCount) {
-        throw const FormatException('Cloud page outside local edition');
-      }
-      return position;
-    }, excludedSeries: privacy.hiddenSeriesIds);
+    return catalog.mergeMatchingReadingProgress(
+      (edition) {
+        final position = incoming[_key(accountId, edition)];
+        if (position != null && position.pageIndex >= edition.pageCount) {
+          throw const FormatException('Cloud page outside local edition');
+        }
+        return position;
+      },
+      excludedSeries: privacy.hiddenSeriesIds,
+      includeStableCatalog: true,
+    );
   }
 }

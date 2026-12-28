@@ -43,6 +43,13 @@ class CoverCache {
   final String directory;
   final Future<ComicDocument> Function(DocumentId) openDocument;
 
+  /// Optional official catalog thumbnail loader. It never reads comic files.
+  Future<Uint8List?> Function(DocumentId)? loadCatalogCover;
+
+  bool _catalog(Document document) =>
+      document.id.value.startsWith('opds-') ||
+      document.format == DocumentFormat.remotePages;
+
   /// Only explicit foreground covers may prepare a newly registered book.
   /// Grid thumbnails must not turn a batch import into parallel inspections.
   final Future<Document?> Function(DocumentId)? prepareDocument;
@@ -185,11 +192,12 @@ class CoverCache {
 
   bool _canLoad(Document document, bool cachedOnly, CoverPriority priority) =>
       !_disposed &&
-      !(document.needsPreparation &&
-          (cachedOnly ||
-              priority != CoverPriority.foreground ||
-              prepareDocument == null ||
-              document.preparationError != null));
+      (_catalog(document) ||
+          !document.needsPreparation ||
+          (!cachedOnly &&
+              priority == CoverPriority.foreground &&
+              prepareDocument != null &&
+              document.preparationError == null));
 
   void _updateGeneration() {
     final currentGeneration = generation;
@@ -259,14 +267,22 @@ class CoverCache {
     final identity = base64Url.encode(utf8.encode(document.id.value));
     // Fingerprints are part of the cache key, so a new edition cannot silently
     // reuse the previous cover. Encoding also keeps opaque IDs out of paths.
+    // A catalog file gains its fingerprint on first read. Its document ID
+    // already identifies one concrete version; keep the downloaded thumbnail
+    // usable offline across that transition. New versions receive new IDs.
+    final catalogFile =
+        document.id.value.startsWith('opds-') &&
+        document.format != DocumentFormat.remotePages;
     final revision = base64Url.encode(
-      utf8.encode(document.fingerprint ?? 'v1'),
+      utf8.encode(catalogFile ? 'v1' : (document.fingerprint ?? 'v1')),
     );
     final oldKey = 'cover-v2-$identity-$revision';
     // Keep short existing keys. Long fingerprints can exceed the filesystem
     // name limit when '.png.part' is added for the atomic write. Remote PDF
     // thumbnails also need regeneration after the native viewport fit fix.
-    final remotePdf = document.fingerprint?.startsWith('pdf-range-v1:') == true;
+    final remotePdf =
+        !catalogFile &&
+        document.fingerprint?.startsWith('pdf-range-v1:') == true;
     final key = remotePdf || oldKey.length + '.png.part'.length > 255
         ? 'cover-v3-${sha256.convert(utf8.encode(oldKey))}'
         : oldKey;
@@ -288,7 +304,7 @@ class CoverCache {
       }
       // A cached cover must not wait for another book's network/decompression.
       // Preparation has no trustworthy fingerprint yet, so it skips this probe.
-      final cached = task.document.needsPreparation
+      final cached = task.document.needsPreparation && !_catalog(task.document)
           ? null
           : await _trace(
               'Cover cache lookup',
@@ -303,8 +319,7 @@ class CoverCache {
       // A library cover miss must never open or prepare the comic body. Keep
       // this guard here so load/request also stay safe before startup hooks
       // attach, while an existing local thumbnail remains usable above.
-      if (task.document.id.value.startsWith('opds-') ||
-          task.document.format == DocumentFormat.remotePages) {
+      if (_catalog(task.document) && loadCatalogCover == null) {
         _complete(task, null);
         return;
       }
@@ -537,7 +552,7 @@ class CoverCache {
     final activity = cacheActivity;
     bool stillNeeded() => _current(task);
     var document = task.document;
-    if (document.needsPreparation) {
+    if (document.needsPreparation && !_catalog(document)) {
       // Covers can be requested during sliver layout. Preparation may notify
       // the library synchronously, so start it after that frame's layout.
       await Future<void>.value();
@@ -563,6 +578,11 @@ class CoverCache {
         if (!stillNeeded()) return null;
         if (cached != null) return cached;
         if (_visibleAgain != null) continue;
+        if (_catalog(document)) {
+          final bytes = await loadCatalogCover?.call(document.id);
+          if (bytes == null || !stillNeeded()) return null;
+          return await _writeThumbnail(bytes, target, stillNeeded: stillNeeded);
+        }
         return await _createCover(document, target, stillNeeded);
       } finally {
         release?.call();

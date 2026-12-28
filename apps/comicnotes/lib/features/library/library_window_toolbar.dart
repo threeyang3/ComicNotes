@@ -93,6 +93,7 @@ class PhoneLibraryTools extends StatelessWidget {
     this.onRescanLocalFolder,
     this.onAdd,
     this.onSources,
+    this.onCloudLibrary,
     this.onOnlineCatalogs,
     this.onWebComics,
     this.onCloseSearch,
@@ -104,7 +105,7 @@ class PhoneLibraryTools extends StatelessWidget {
   final VoidCallback? onSearch, onShelves, onStatistics, onCloseSearch;
   final VoidCallback? onImport, onOpenLocal, onImportFolder, onSources;
   final VoidCallback? onRescanLocalFolder;
-  final VoidCallback? onOnlineCatalogs, onWebComics;
+  final VoidCallback? onCloudLibrary, onOnlineCatalogs, onWebComics;
   final VoidCallback? onAdd;
   final Widget? search;
   final List<Widget> actions;
@@ -114,6 +115,7 @@ class PhoneLibraryTools extends StatelessWidget {
       8 +
       44.0 *
           (actions.length +
+              (onCloudLibrary == null ? 0 : 1) +
               [onSearch, onShelves, onStatistics, onImport].nonNulls.length);
 
   @override
@@ -122,6 +124,11 @@ class PhoneLibraryTools extends StatelessWidget {
     final style = LibraryPageTools.buttonStyle(
       context,
     ).copyWith(foregroundColor: WidgetStatePropertyAll(palette.textPrimary));
+    final pageActions = [
+      if (onCloudLibrary case final open?)
+        _CloudLibraryButton(onPressed: open, touch: true),
+      ...actions,
+    ];
     if (search case final field?) {
       return Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -136,7 +143,7 @@ class PhoneLibraryTools extends StatelessWidget {
           ),
           Align(
             alignment: AlignmentDirectional.centerStart,
-            child: Wrap(children: actions),
+            child: Wrap(children: pageActions),
           ),
         ],
       );
@@ -148,7 +155,7 @@ class PhoneLibraryTools extends StatelessWidget {
           alignment: WrapAlignment.end,
           crossAxisAlignment: WrapCrossAlignment.center,
           children: [
-            ...actions,
+            ...pageActions,
             if (onStatistics != null)
               IconButton(
                 tooltip: tr('阅读统计'),
@@ -193,6 +200,7 @@ class PhoneLibraryTools extends StatelessWidget {
                 onRescanLocalFolder: onRescanLocalFolder,
                 onAdd: onAdd,
                 onSources: onSources,
+                onCloudLibrary: onCloudLibrary,
                 onOnlineCatalogs: onOnlineCatalogs,
                 onWebComics: onWebComics,
                 style: style,
@@ -223,6 +231,7 @@ class LibraryPageTools extends StatelessWidget {
     this.onRescanLocalFolder,
     required this.onAdd,
     required this.onSources,
+    this.onCloudLibrary,
     this.onOnlineCatalogs,
     this.onWebComics,
     required this.onSearch,
@@ -237,7 +246,7 @@ class LibraryPageTools extends StatelessWidget {
   final VoidCallback onToggleSidebar, onImport, onImportFolder, onAdd;
   final VoidCallback? onRescanLocalFolder;
   final VoidCallback? onSources, onReceiveFromComputer, onSearch, onOpenLocal;
-  final VoidCallback? onOnlineCatalogs, onWebComics;
+  final VoidCallback? onCloudLibrary, onOnlineCatalogs, onWebComics;
   final List<Widget> actions;
   final Widget? search;
   final LibraryToolbarDestinations? destinations;
@@ -251,6 +260,7 @@ class LibraryPageTools extends StatelessWidget {
       (2 +
               (onSearch == null ? 0 : 1) +
               (destinations?.count ?? 0) +
+              (onCloudLibrary == null ? 0 : 1) +
               actions.length) *
           _buttonExtent;
 
@@ -285,6 +295,7 @@ class LibraryPageTools extends StatelessWidget {
         onRescanLocalFolder: onRescanLocalFolder,
         onAdd: onAdd,
         onSources: onSources,
+        onCloudLibrary: onCloudLibrary,
         onOnlineCatalogs: onOnlineCatalogs,
         onWebComics: onWebComics,
         onReceiveFromComputer: onReceiveFromComputer,
@@ -293,7 +304,12 @@ class LibraryPageTools extends StatelessWidget {
         position: PopupMenuPosition.under,
       ),
     ];
-    final secondary = [...actions, ...?destinations?.buttons(context)];
+    final secondary = [
+      if (onCloudLibrary case final open?)
+        _CloudLibraryButton(onPressed: open, touch: true),
+      ...actions,
+      ...?destinations?.buttons(context),
+    ];
     const radius = 17.0;
     return Align(
       alignment: AlignmentDirectional.centerStart,
@@ -465,6 +481,7 @@ Widget _importMenu(
   VoidCallback? onRescanLocalFolder,
   VoidCallback? onAdd,
   required VoidCallback? onSources,
+  VoidCallback? onCloudLibrary,
   VoidCallback? onOnlineCatalogs,
   VoidCallback? onWebComics,
   VoidCallback? onReceiveFromComputer,
@@ -501,6 +518,8 @@ Widget _importMenu(
         onSources?.call();
       case 'webComics':
         onWebComics?.call();
+      case 'cloudLibrary':
+        onCloudLibrary?.call();
       case 'opds':
         onOnlineCatalogs?.call();
     }
@@ -518,6 +537,8 @@ Widget _importMenu(
       ),
     if (onReceiveFromComputer != null)
       PopupMenuItem(value: 'computer', child: Text(tr('从电脑接收…'))),
+    if (onCloudLibrary != null)
+      PopupMenuItem(value: 'cloudLibrary', child: Text(tr('漫笺云端漫画库'))),
     if (onSources != null)
       PopupMenuItem(value: 'cloud', child: Text(tr('浏览网盘漫画…'))),
     if (onWebComics != null)
@@ -541,6 +562,65 @@ Widget _importMenu(
     ],
   ],
 );
+
+/// The built-in shelf has its own top-level destination. Reserve the cloud
+/// symbol for drive sources, including when the sidebar is collapsed.
+class _CloudLibraryButton extends StatelessWidget {
+  const _CloudLibraryButton({required this.onPressed, required this.touch});
+
+  final VoidCallback onPressed;
+  final bool touch;
+
+  @override
+  Widget build(BuildContext context) {
+    final compact = touch || MediaQuery.sizeOf(context).width < 680;
+    final title = tr('漫笺云端漫画库');
+    final style = TextButton.styleFrom(
+      foregroundColor: CNPalette.of(context).accent,
+      minimumSize: Size.square(touch ? 44 : 28),
+      padding: EdgeInsets.symmetric(horizontal: touch ? 2 : 8),
+      visualDensity: VisualDensity.standard,
+      tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+      textStyle: TextStyle(
+        fontWeight: FontWeight.w600,
+        fontSize: touch ? 12 : 13,
+      ),
+      shape: const StadiumBorder(),
+    );
+    return Tooltip(
+      message: title,
+      excludeFromSemantics: true,
+      child: TextButton(
+        key: const ValueKey('manjian-cloud-library-button'),
+        onPressed: onPressed,
+        style: style,
+        child: compact
+            ? SizedBox(
+                width: 40,
+                child: FittedBox(
+                  fit: BoxFit.scaleDown,
+                  child: Text(tr('云书库'), semanticsLabel: title, maxLines: 1),
+                ),
+              )
+            : MediaQuery.withClampedTextScaling(
+                maxScaleFactor: 1.2,
+                child: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  spacing: 5,
+                  children: [
+                    const CNSystemSymbol(
+                      'building.columns.fill',
+                      fallback: Icons.account_balance_rounded,
+                      size: 17,
+                    ),
+                    Text(tr('云端漫画库'), semanticsLabel: title, maxLines: 1),
+                  ],
+                ),
+              ),
+      ),
+    );
+  }
+}
 
 class LibraryUnitButton extends StatelessWidget {
   const LibraryUnitButton({
@@ -589,6 +669,7 @@ class LibraryWindowToolbar extends StatelessWidget
     this.onRescanLocalFolder,
     required this.onAdd,
     required this.onSources,
+    this.onCloudLibrary,
     this.onOnlineCatalogs,
     this.onWebComics,
     this.onSearch,
@@ -609,7 +690,7 @@ class LibraryWindowToolbar extends StatelessWidget
   final VoidCallback onToggleSidebar, onImport, onImportFolder, onAdd;
   final VoidCallback? onRescanLocalFolder;
   final VoidCallback? onSources, onOpenLocal;
-  final VoidCallback? onOnlineCatalogs, onWebComics;
+  final VoidCallback? onCloudLibrary, onOnlineCatalogs, onWebComics;
   final VoidCallback? onSearch;
   final Widget? search, actions, trailing;
   final LibraryUnitButton? unitAction;
@@ -711,6 +792,7 @@ class LibraryWindowToolbar extends StatelessWidget
       onRescanLocalFolder: onRescanLocalFolder,
       onAdd: onAdd,
       onSources: onSources,
+      onCloudLibrary: onCloudLibrary,
       onOnlineCatalogs: onOnlineCatalogs,
       onWebComics: onWebComics,
       style: style,
@@ -727,6 +809,9 @@ class LibraryWindowToolbar extends StatelessWidget
       ),
       liveGlass: true,
     );
+    final cloudLibraryAction = onCloudLibrary == null
+        ? null
+        : _CloudLibraryButton(onPressed: onCloudLibrary!, touch: false);
     if (windowsTitlebar case final metrics?) {
       return WindowsIntegratedTitlebar(
         key: const ValueKey('library-window-toolbar'),
@@ -737,7 +822,12 @@ class LibraryWindowToolbar extends StatelessWidget
           key: const ValueKey('library-global-titlebar-controls'),
           mainAxisSize: MainAxisSize.min,
           spacing: 4,
-          children: [sidebarAction, importAction, ?searchAction],
+          children: [
+            sidebarAction,
+            importAction,
+            ?searchAction,
+            ?cloudLibraryAction,
+          ],
         ),
       );
     }
@@ -751,13 +841,13 @@ class LibraryWindowToolbar extends StatelessWidget
       mainAxisSize: MainAxisSize.min,
       spacing: 8,
       children: [
-        if (actions != null || inlineUnit != null)
+        if (actions != null || inlineUnit != null || cloudLibraryAction != null)
           actionGroup(
             Padding(
               padding: const EdgeInsets.all(2),
               child: Row(
                 mainAxisSize: MainAxisSize.min,
-                children: [?inlineUnit, ?actions],
+                children: [?inlineUnit, ?cloudLibraryAction, ?actions],
               ),
             ),
           ),

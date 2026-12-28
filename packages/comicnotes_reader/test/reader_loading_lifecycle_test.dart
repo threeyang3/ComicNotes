@@ -20,6 +20,7 @@ void main() {
     (true, limit, limit, null, false),
     (true, 16, 16, 112 * 1024, false),
     (true, 16, 16, 512 * 1024, true),
+    (true, 16, 16, 2 * limit, true),
   ]) {
     testWidgets(
       'overlap for remote=$remote rate=$rate and entries $currentSize → $nextSize',
@@ -52,7 +53,8 @@ void main() {
 
         await tester.tap(find.byTooltip('下一页'));
         await tester.pump();
-        await tester.pump(const Duration(milliseconds: 1499));
+        final grace = (rate ?? 0) >= limit ? 200 : 1500;
+        await tester.pump(Duration(milliseconds: grace - 1));
         expect(book.started, [0, 1]);
         await tester.pump(const Duration(milliseconds: 1));
         expect(book.started, overlaps ? [0, 1, 2] : [0, 1]);

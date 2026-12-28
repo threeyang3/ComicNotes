@@ -14,11 +14,24 @@ import 'editorial_fixture.dart';
 import 'online_catalog_test_fixture.dart';
 
 class _ReaderBook extends EditorialTestDocument implements ArchiveScreenSource {
-  _ReaderBook(this._book);
+  _ReaderBook(this._book, this.pageBytes);
   final DocumentId _book;
+  final int pageBytes;
 
   @override
   DocumentId get id => _book;
+
+  @override
+  List<ComicPage> get pages => [
+    for (final page in super.pages)
+      ComicPage(
+        id: page.id,
+        index: page.index,
+        sourceName: page.sourceName,
+        locator: page.locator,
+        size: pageBytes,
+      ),
+  ];
 
   final originals = <int>[];
   final screens = <(int, int)>[];
@@ -51,22 +64,29 @@ void main() {
 
   const remote = DocumentReplicaKind.remote;
   const local = DocumentReplicaKind.local;
-  for (final (id, format, replica, expected, advertised) in [
-    ('opds-book', DocumentFormat.cbz, remote, true, false),
-    ('opds-book', DocumentFormat.cbz, remote, true, true),
-    ('opds-book', DocumentFormat.epub, remote, true, false),
-    ('opds-book', DocumentFormat.cbz, local, false, true),
-    ('opds-book', DocumentFormat.remotePages, remote, false, false),
-    ('other-book', DocumentFormat.cbz, remote, false, true),
+  const large = 1200 * 1024;
+  const small = 180 * 1024;
+  for (final (id, format, replica, expected, advertised, pageBytes) in [
+    ('opds-book', DocumentFormat.cbz, remote, true, false, large),
+    ('opds-book', DocumentFormat.cbz, remote, true, true, large),
+    ('opds-book', DocumentFormat.cbz, remote, true, true, small),
+    ('opds-book', DocumentFormat.epub, remote, true, false, large),
+    ('opds-book', DocumentFormat.epub, remote, true, true, large),
+    ('opds-book', DocumentFormat.epub, remote, true, true, small),
+    ('opds-book', DocumentFormat.epub, local, false, true, large),
+    ('opds-book', DocumentFormat.cbz, local, false, true, large),
+    ('opds-book', DocumentFormat.remotePages, remote, false, false, large),
+    ('opds-book', DocumentFormat.pdf, remote, false, false, large),
+    ('other-book', DocumentFormat.cbz, remote, false, true, large),
   ]) {
     testWidgets(
-      'archive overlap for $id / $format / $replica, screen=$advertised',
+      'archive overlap for $id / $format / $replica, screen=$advertised size=$pageBytes',
       (tester) async {
         tester.view.devicePixelRatio = 1;
         tester.view.physicalSize = const Size(800, 600);
         addTearDown(tester.view.resetPhysicalSize);
         addTearDown(tester.view.resetDevicePixelRatio);
-        final book = _ReaderBook(DocumentId(id));
+        final book = _ReaderBook(DocumentId(id), pageBytes);
         const seriesId = SeriesId('series');
         fixture.catalog.add(
           LibraryEntry(
@@ -113,7 +133,7 @@ void main() {
         );
         expect(reader.prefetchRemotePages, expected);
         expect(reader.conserveNetwork, isFalse);
-        if (advertised && expected) {
+        if (advertised && expected && pageBytes == large) {
           expect(book.screens.first, (0, 800));
           expect(book.screens.where((read) => read.$1 == 0), hasLength(1));
           expect(book.originals, isEmpty);

@@ -8,11 +8,53 @@
 
 网页会话令牌仅保留在页面内存中。退出时请求撤销当前会话，离开页面也会尝试撤销。网页不会请求正文或第三方封面。不要将私人网盘的直链当作公共分发服务，Worker 请求统计不包含设备直接从网盘读取的数据。
 
-仅 `/v1/opds/file` 可将源站返回的 302 交给客户端。Worker 核对百度 HTTPS 文件节点和端口，并拒绝带用户信息、片段或凭据参数名的链接。合法签名参数保持原样。目录、文件跳转及按页请求均绕开共享缓存。
+仅 `/v1/opds/file` 可将源站返回的 302 交给客户端。Worker 核对百度 HTTPS 文件节点和端口，并拒绝带用户信息、片段或凭据参数名的链接。合法签名参数保持原样。文件跳转及按页请求始终绕开共享缓存。
 
-### 可选的 CBZ 阅读图
+### 可选的系列和卷册封面
 
-先配置受信源站的 `/manjian-opds/page`，确认只有通过服务密钥验证的请求才能获取图片。账号 Worker 使用现有 `MANJIAN_OPDS_ORIGIN` 和 `MANJIAN_OPDS_ORIGIN_KEY`。仅在 `MANJIAN_OPDS_PAGES=1` 时，内置书库 CBZ 的文件跳转会附带 `X-Manjian-Page-Widths: 800,1024`。撤下开关后不再宣告能力，按页接口返回 404，原文件仍通过原来的文件入口打开或整册下载。
+默认沿用原目录。先按照[源站接入说明](../../services/opds_pages/README.md#系列和卷册封面)安装源站目录和缩略图服务，为受信的 `/manjian-opds/showcase/` 下三个精确路径设置转发，再开启独立开关 `MANJIAN_OPDS_SHOWCASE=1`。部署时沿用 `--keep-vars`。需要回退时先将该开关设为 `0`，再撤下新增路由。此开关和 CBZ 和 EPUB 阅读图开关互不依赖。
+
+启用后，普通的 `GET /v1/opds/catalog` 和 `GET /v1/opds/browse?path=…` 仍返回 OPDS 1.2 Atom，补充作者、简介和标准缩略图链接。分页等其他查询、文件读取和第三方 OPDS 地址保留原行为。封面使用同源 `GET /v1/opds/cover`，参数为系列相对目录 `series` 或卷册相对路径 `path`，二选一。卷册封面支持 CBZ、EPUB 和 PDF，PDF 只支持封面。每次取图核对 Bearer 会话，单独计入封面限流。默认向源站传服务密钥和从账号派生的独立缓存范围。响应只允许有界的 Atom 或 JPEG，不转发跳转、错误正文、Cookie 和凭据。
+
+### 可选的 Cloudflare 目录和缩略图缓存
+
+缓存默认关闭。只有所有已登录读者都能看同一份内置书库时才可开启。若以后按账号授权或展示个性化目录，先关闭此开关。每次请求都先限流并向账号服务核对当前会话。命中后仍返回 `Cache-Control: private, no-store`，请勿在公开路径上配置 CDN 强制缓存。Worker 回源时不携带读者身份，符合缓存条件的展示请求使用固定的书库作用域。阅读正文继续使用独立的账号范围。
+
+只保存检查通过的 Atom 目录、书目信息和重新编码的 JPEG 缩略图，单项上限 2 MiB。目录中的导航、封面和获取链接只允许站内标准路径和参数。额外参数、外链、跳转、签名地址、错误、分段请求、整册、正文页面、个人资料和同步数据都不进入共享存储。任何存储后端都没有公开读取路由，也不会保存请求头和源站响应头。
+
+#### 长期副本与自动更新
+
+`workers.dev` 生产环境使用独立的 SQLite Durable Object。账号 Worker 的 `wrangler.jsonc` 保留原有 `ACCOUNTS` 和 v1 迁移，v2 加入专用的 `MANJIAN_OPDS_MIRROR_DB` 绑定和 `OpdsMirror` 类，无需 KV。确认源站的目录和缩略图路径均已就绪，保留 `MANJIAN_OPDS_ORIGIN_KEY` 密钥以及已有账号配置，添加以下运行变量。部署时使用 `--keep-vars` 保留远端设置。
+
+```jsonc
+{
+  "vars": {
+    "MANJIAN_OPDS_SHOWCASE": "1",
+    "MANJIAN_OPDS_CACHE": "1",
+    "MANJIAN_OPDS_MIRROR": "1",
+    "MANJIAN_OPDS_CACHE_VERSION": "v1"
+  }
+}
+```
+
+默认服务地址为 `https://manjian-account.threeyang9.workers.dev`。使用自定义域名时用 `MANJIAN_OPDS_PUBLIC_ORIGIN` 指定 HTTPS 站点根地址。服务地址、`MANJIAN_OPDS_ORIGIN`、展示模式和版本共同决定副本的隔离范围。后台只访问指定的 Oracle 源站，经已有服务密钥读取 OpenList 生成的目录。Worker 不需要 OpenList 凭据。
+
+- [定时触发器](https://developers.cloudflare.com/workers/configuration/cron-triggers/)每 15 分钟检查根目录。同步优先按层读取目录，再预取系列封面和卷册封面。支持目录与卷册混排。每批最多 8 次源站请求，串行执行，间隔至少 250 毫秒。尚有待处理项时由对象在一分钟后安排下一批。首次读取也能直接补齐已登记的条目。
+- 目录中条目的修订时间、文件长度、链接、作者、出版社、语言和简介都参与比对。忽略每次请求自动变化的目录生成时间。未变化时不重写目录或封面。修改会触发相关条目重新检查。分目录还会按一小时的间隔复核，已保存的缩略图按七天的间隔复核。以上是复核间隔，非固定过期时间。
+- 仅含子目录的系列暂缺封面时，普通请求会按自然顺序从已保存的子系列和卷册中选取可用缩略图，最多向下两层、读取五份目录。只复用当前分支已经校验的 JPEG，不另存父级副本。子图换版或下架后立即重新选择。同级有卷册时仍由源站决定封面。手动刷新和后台复核继续检查原系列封面。
+- 目录成功移除某项时，在同一笔事务删除对应子树和缩略图，七天内仅保留路径摘要以拒绝旧链接，重新上架时恢复。网络故障、错误正文或源站忙时保留上次通过校验的副本。后台拒绝存储非预期格式。正文按页渲染与下载跳转仍直接回源。
+- 用测试账号连续读取目录和封面，响应头 `X-Manjian-OPDS-Cache-Backend` 应为 `DurableObject`。`X-Manjian-OPDS-Cache` 可为 `MISS`（首次写入）、`HIT`（复用）、`REFRESH`（主动刷新）或 `BYPASS`（未写入）。客户端以 `Cache-Control: no-cache` 请求最新条目，以 `no-store` 绕过缓存。未登录或已撤销的令牌必须返回 401 且不含缓存诊断。
+- 权限变更或需要立即绕开旧内容时，将 `MANJIAN_OPDS_CACHE` 设为 `0` 并使配置生效，停止后台同步和读取副本。重新启用时换用从未用过的 `MANJIAN_OPDS_CACHE_VERSION`，允许 1 至 64 位英文字母、数字、下划线或连字符，默认 `1`。换版本只隔离旧对象，不删除其数据。日常增删改通过增量同步完成，避免反复换版本。
+
+#### 可选的短期缓存
+
+关闭长期副本并保留 `MANJIAN_OPDS_CACHE=1` 时，`/v1/opds/catalog` 和 `/v1/opds/browse?path=…` 最长保存 5 分钟，`/v1/opds/cover?series=…` 和 `/v1/opds/cover?path=…` 最长保存 24 小时。此模式不执行后台同步。封面需另开 `MANJIAN_OPDS_SHOWCASE=1`。
+
+有专用 KV 时可以在账号 Worker 配置中加入 `"kv_namespaces": [{"binding": "MANJIAN_OPDS_CACHE_KV", "id": "<专用 KV 命名空间 ID>"}]`。绑定后只用 KV，测试与生产分开。KV 有[写入速率限制](https://developers.cloudflare.com/kv/api/write-key-value-pairs/)和[跨地区更新延迟](https://developers.cloudflare.com/kv/concepts/how-kv-works/)。未绑定时使用[命名 Cache API](https://developers.cloudflare.com/workers/runtime-apis/cache/)，不同机房各自预热，注意该接口在 [workers.dev 域名可能无效](https://developers.cloudflare.com/r2/examples/cache-api/)。这两种后端的诊断名称分别为 `KV` 和 `CacheAPI`。在本目录执行 `npm test` 可通过 Miniflare 和模拟源站验证三种模式。
+
+### 可选的 CBZ 和 EPUB 阅读图
+
+先配置受信源站的 `/manjian-opds/page`，确认只有通过服务密钥验证的请求才能获取图片。账号 Worker 使用现有 `MANJIAN_OPDS_ORIGIN` 和 `MANJIAN_OPDS_ORIGIN_KEY`。仅在 `MANJIAN_OPDS_PAGES=1` 时，内置书库 CBZ 和 EPUB 的文件跳转会附带 `X-Manjian-Page-Widths: 800,1024`。撤下开关后不再宣告能力，按页接口返回 404，原文件仍通过原来的文件入口打开或整册下载。
 
 源站安装和资源边界见[独立按页服务](../../services/opds_pages/README.md)。部署命令使用 `--keep-vars` 保留已设置的远端开关。需要明确更改时，在获准部署的命令上追加 `--var MANJIAN_OPDS_PAGES:1` 或 `--var MANJIAN_OPDS_PAGES:0`。回退时先停止宣告，再移除源站专用路由。已打开的卷册如果仍使用旧能力，可以切换为「原图」或关闭后重新打开。
 

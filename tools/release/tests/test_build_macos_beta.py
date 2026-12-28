@@ -7,6 +7,7 @@ import sys
 import tempfile
 import unittest
 from unittest.mock import patch
+import xml.etree.ElementTree as ET
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 import build_macos_beta as build
@@ -170,6 +171,46 @@ class PayloadTests(unittest.TestCase):
             build.build_candidate(self.root, '0.1.0', '2', 'universal')
         self.assertFalse((self.root / 'build').exists())
 
+    def test_pkg_refuses_an_extra_payload_or_existing_output(self):
+        policy = {**self.policy, 'application_name': self.app.name}
+        extra = self.root / 'Applications'
+        extra.symlink_to('/Applications')
+        target = self.root / 'updater.pkg'
+        with self.assertRaises(build.ReleaseError):
+            build.build_update_package(self.app, target, policy, '0.1.0', '2')
+        extra.unlink()
+        target.write_bytes(b'preserved')
+        with self.assertRaises(build.ReleaseError):
+            build.build_update_package(self.app, target, policy, '0.1.0', '2')
+        self.assertEqual(target.read_bytes(), b'preserved')
+
+    @unittest.skipUnless(sys.platform == 'darwin', 'Requires macOS packaging tools')
+    def test_pkg_replaces_only_the_expected_app_and_requires_quit(self):
+        # Build and inspect a real installer archive. Never run Installer or the fixture app.
+        self.info['CFBundlePackageType'] = 'APPL'
+        self.write_info()
+        policy = {**self.policy, 'application_name': self.app.name}
+        with tempfile.TemporaryDirectory(prefix='manjian-package-') as directory:
+            output = Path(directory)
+            target = output / 'Manjian-0.1.0+2-macOS-universal.pkg'
+            with patch.object(build, 'verify_native', return_value={}) as verify:
+                build.build_update_package(self.app, target, policy, '0.1.0', '2')
+                verify.assert_called_once()
+            expanded = output / 'expanded'
+            build.run(['/usr/sbin/pkgutil', '--expand', str(target), str(expanded)])
+            distribution = ET.parse(expanded / 'Distribution')
+            self.assertEqual(distribution.find('pkg-ref/must-close/app').get('id'), policy['bundle_id'])
+            self.assertEqual(distribution.find('domains').get('enable_anywhere'), 'false')
+            self.assertEqual(distribution.find('domains').get('enable_currentUserHome'), 'false')
+            component = expanded / 'Manjian.pkg'
+            self.assertFalse((component / 'Scripts').exists())
+            descriptor = ET.parse(component / 'PackageInfo').getroot()
+            self.assertEqual(descriptor.get('install-location'), '/Applications')
+            self.assertEqual(descriptor.get('relocatable'), 'false')
+            self.assertEqual(descriptor.find('bundle').get('path'), './漫笺.app')
+            for rule in ('bundle-version', 'upgrade-bundle', 'strict-identifier'):
+                self.assertEqual(descriptor.find(f'{rule}/bundle').get('id'), policy['bundle_id'])
+
     def test_candidate_pipeline_keeps_versioned_filename_and_does_not_install(self):
         # Full control-flow simulation, NOT macOS or Gatekeeper evidence.
         policy = {**self.policy, 'signing': 'adhoc', 'notarized': False,
@@ -226,6 +267,23 @@ class PayloadTests(unittest.TestCase):
         self.assertEqual(manifest['status'], 'candidate-not-approved-for-public-release')
         self.assertFalse(any(argv[0] in ['open', 'sudo', 'security'] for argv in calls))
         self.assertFalse(list(output.parent.glob('.manjian-release-*')))
+        self.assertFalse(list(output.glob('*.pkg')))
+
+        def create_pkg(app, package, policy, version, build_number):
+            self.assertEqual(set(app.parent.iterdir()), {app})
+            package.write_bytes(b'fake installer')
+
+        with patch.object(build.sys, 'platform', 'darwin'), \
+                patch.object(build.shutil, 'which', return_value='/fake/flutter'), \
+                patch.object(build, 'run', side_effect=runner), \
+                patch.object(build, 'verify_native', return_value={'mock': True}), \
+                patch.object(build, 'build_update_package', side_effect=create_pkg):
+            public = build.build_candidate(self.root, '0.1.0', '2', 'universal', channel='release')
+        pkg = public / 'Manjian-0.1.0+2-macOS-universal.pkg'
+        manifest = json.loads((public / 'release-manifest.json').read_text())
+        self.assertEqual(manifest['pkgSha256'], build.sha256(pkg))
+        self.assertEqual(manifest['pkgSigning'], 'unsigned')
+        self.assertIn(f'{build.sha256(pkg)}  {pkg.name}', (public / 'SHA256SUMS.txt').read_text().splitlines())
 
     def test_versions_are_safe_and_explicit(self):
         self.assertEqual(build.version_parts('0.1.0+2'), ('0.1.0', '2'))

@@ -10,7 +10,8 @@ import 'package:comicnotes_l10n/comicnotes_l10n.dart';
 
 class SqliteAnnotationStore implements AnnotationStore {
   SqliteAnnotationStore(Database database, {this.isSeriesPublic})
-    : _database = database {
+    : _database = database,
+      isCatalogSync = false {
     migrateComicNotesDatabase(_database);
     // Early migrations retained tags_json without populating its query index.
     // Repair only missing relations, including partially indexed annotations.
@@ -24,14 +25,29 @@ class SqliteAnnotationStore implements AnnotationStore {
     );
   }
 
+  // A separate view keeps all legacy callers isolated from OPDS records,
+  // including permanent deletions and unresolved conflict variants.
+  SqliteAnnotationStore._catalog(SqliteAnnotationStore owner)
+    : _database = owner._database,
+      isSeriesPublic = owner.isSeriesPublic,
+      isCatalogSync = true,
+      onChanged = owner.onCatalogChanged;
+
+  final bool isCatalogSync;
+  SqliteAnnotationStore get catalogSync =>
+      isCatalogSync ? this : SqliteAnnotationStore._catalog(this);
+
   final Database _database;
   final bool Function(SeriesId)? isSeriesPublic;
   void Function()? onChanged;
+  void Function()? onCatalogChanged;
+
+  String get _scopeNot => isCatalogSync ? '' : 'NOT';
 
   Set<AnnotationId> permanentDeletions() => {
     for (final row in _database.select(
       '''SELECT annotation_id FROM annotation_deletions d
-        WHERE NOT EXISTS (SELECT 1 FROM catalog_local_annotation_ids l
+        WHERE $_scopeNot EXISTS (SELECT 1 FROM catalog_local_annotation_ids l
           WHERE l.annotation_id=d.annotation_id)''',
     ))
       AnnotationId(row['annotation_id'] as String),
@@ -47,7 +63,7 @@ class SqliteAnnotationStore implements AnnotationStore {
     for (final row in _database.select(
       '''SELECT s.* FROM account_annotation_deletions s
       JOIN annotation_deletions d ON d.annotation_id=s.annotation_id
-      WHERE s.document_id IS NOT NULL AND NOT EXISTS (
+      WHERE s.document_id IS NOT NULL AND $_scopeNot EXISTS (
         SELECT 1 FROM catalog_local_annotation_ids l WHERE l.annotation_id=s.annotation_id
       )''',
     ))
@@ -97,7 +113,9 @@ class SqliteAnnotationStore implements AnnotationStore {
   static const _syncSelect = '''SELECT a.*, s.content, s.trash
     FROM annotations a LEFT JOIN annotation_sync_state s ON s.annotation_id = a.id''';
 
-  static const _syncable = '''NOT EXISTS (
+  String get _syncable => isCatalogSync
+      ? 'EXISTS (SELECT 1 FROM catalog_resources r WHERE r.document_id=a.document_id)'
+      : '''NOT EXISTS (
       SELECT 1 FROM catalog_resources r WHERE r.document_id=a.document_id
     ) AND NOT EXISTS (
       SELECT 1 FROM catalog_local_annotation_ids l WHERE l.annotation_id=a.id
@@ -119,13 +137,14 @@ class SqliteAnnotationStore implements AnnotationStore {
   Map<AnnotationId, String> conflictsForSync() => {
     for (final row in _database.select(
       '''SELECT annotation_id, variants FROM annotation_sync_conflicts c
-        WHERE NOT EXISTS (SELECT 1 FROM catalog_local_annotation_ids l
+        WHERE $_scopeNot EXISTS (SELECT 1 FROM catalog_local_annotation_ids l
           WHERE l.annotation_id=c.annotation_id) ORDER BY annotation_id''',
     ))
       AnnotationId(row['annotation_id'] as String): row['variants'] as String,
   };
 
-  String? conflictForSync(AnnotationId id) => _isDeviceLocalNote(id)
+  String? conflictForSync(AnnotationId id) =>
+      _isDeviceLocalNote(id) != isCatalogSync
       ? null
       : _database.select(
               'SELECT variants FROM annotation_sync_conflicts WHERE annotation_id = ?',
@@ -134,7 +153,13 @@ class SqliteAnnotationStore implements AnnotationStore {
             as String?;
 
   bool saveSyncConflict(AnnotationId id, String variants) {
-    if (isPermanentlyDeleted(id) || _isDeviceLocalNote(id)) return false;
+    if (isPermanentlyDeleted(id)) return false;
+    if (isCatalogSync) {
+      if (_hasOrdinaryNote(id)) return false;
+      _markCatalogNote(id);
+    } else if (_isDeviceLocalNote(id)) {
+      return false;
+    }
     _database.execute(
       '''INSERT INTO annotation_sync_conflicts (annotation_id, variants) VALUES (?, ?)
       ON CONFLICT(annotation_id) DO UPDATE SET variants = excluded.variants
@@ -160,8 +185,10 @@ class SqliteAnnotationStore implements AnnotationStore {
     bool notify = false,
   }) {
     final id = state.note.id;
-    if (_isDeviceLocalNote(id) ||
-        _isDeviceLocalDocument(state.note.documentId)) {
+    if (_isDeviceLocalDocument(state.note.documentId) != isCatalogSync ||
+        (isCatalogSync
+            ? !allowsCatalogAnchor(state.note)
+            : _isDeviceLocalNote(id))) {
       return false;
     }
     _database.execute('SAVEPOINT annotation_sync_merge');
@@ -444,7 +471,10 @@ class SqliteAnnotationStore implements AnnotationStore {
     _database.execute('SAVEPOINT annotation_batch');
     try {
       for (final note in notes) {
-        final previous = readForSync(note.id);
+        final previous = _database
+            .select('$_syncSelect WHERE a.id = ?', [note.id.value])
+            .map(_decodeSyncState)
+            .firstOrNull;
         _save(note);
         if (previous == null) continue;
         final contentChanged =
@@ -473,7 +503,16 @@ class SqliteAnnotationStore implements AnnotationStore {
       _database.execute('RELEASE SAVEPOINT annotation_batch');
       rethrow;
     }
-    if (notes.any((note) => !_isDeviceLocalNote(note.id))) onChanged?.call();
+    _notifyEdits(notes.map((note) => note.id));
+  }
+
+  void _notifyEdits(Iterable<AnnotationId> ids) {
+    if (ids.isEmpty) return;
+    if (ids.any((id) => !_isDeviceLocalNote(id))) {
+      onChanged?.call();
+    } else {
+      onCatalogChanged?.call();
+    }
   }
 
   void _save(Annotation annotation) {
@@ -554,10 +593,8 @@ class SqliteAnnotationStore implements AnnotationStore {
   @override
   void deleteAll(Iterable<Object> annotationIds) {
     final ids = annotationIds.map(asAnnotationId).toSet();
-    final syncChanged = ids.any((id) => !_isDeviceLocalNote(id));
-    if (mergePermanentDeletions(ids, allowCatalogNotes: true) > 0 &&
-        syncChanged) {
-      onChanged?.call();
+    if (mergePermanentDeletions(ids, allowCatalogNotes: true) > 0) {
+      _notifyEdits(ids);
     }
   }
 
@@ -572,14 +609,22 @@ class SqliteAnnotationStore implements AnnotationStore {
     _database.execute('SAVEPOINT annotation_delete_batch');
     try {
       for (final id in ids) {
-        if (!allowCatalogNotes && _isDeviceLocalNote(id)) continue;
         final document = accountDocuments[id];
+        if (!allowCatalogNotes &&
+            (isCatalogSync
+                ? document == null || _hasOrdinaryNote(id)
+                : _isDeviceLocalNote(id)))
+          continue;
         if (accountDocuments.isNotEmpty && document == null) continue;
         if ((allowCatalogNotes || document != null) &&
             !isPermanentlyDeleted(id)) {
           // A local delete remains valid in private space. An account delete
           // must still match the local scope *inside* this transaction.
-          final captured = _captureAccountDeletion(id, document);
+          final captured = _captureAccountDeletion(
+            id,
+            document,
+            catalog: allowCatalogNotes ? _isDeviceLocalNote(id) : isCatalogSync,
+          );
           if (document != null && !captured) continue;
         }
         _database.execute(
@@ -607,8 +652,11 @@ class SqliteAnnotationStore implements AnnotationStore {
     }
   }
 
-  bool _captureAccountDeletion(AnnotationId id, String? verifiedDocument) {
-    if (_isDeviceLocalNote(id)) return false;
+  bool _captureAccountDeletion(
+    AnnotationId id,
+    String? verifiedDocument, {
+    required bool catalog,
+  }) {
     final note = _database
         .select(
           '''SELECT document_id, publication_id, variants,
@@ -624,7 +672,7 @@ class SqliteAnnotationStore implements AnnotationStore {
     final publication = note?['publication_id'] as String?;
     final source = note?['series_id'];
     if (document == null ||
-        _isDeviceLocalDocument(DocumentId(document)) ||
+        _isDeviceLocalDocument(DocumentId(document)) != catalog ||
         (source != null && (source is! String || source.isEmpty)) ||
         (verifiedDocument != null && verifiedDocument != document)) {
       return false;
@@ -661,7 +709,7 @@ class SqliteAnnotationStore implements AnnotationStore {
         UNION SELECT series_id FROM publications WHERE id=?''',
         [document, publication],
       );
-      if (memberships.isEmpty ||
+      if ((!catalog && memberships.isEmpty) ||
           (source is String && !visible(SeriesId(source))) ||
           memberships.any(
             (row) => !visible(SeriesId(row['series_id'] as String)),
@@ -669,12 +717,59 @@ class SqliteAnnotationStore implements AnnotationStore {
         return false;
       }
     }
+    if (catalog) _markCatalogNote(id);
     _database.execute(
       '''INSERT OR REPLACE INTO account_annotation_deletions
       (annotation_id,document_id,publication_id,series_id) VALUES (?,?,?,?)''',
       [id.value, document, publication, source],
     );
     return true;
+  }
+
+  void _markCatalogNote(AnnotationId id) => _database.execute(
+    'INSERT OR IGNORE INTO catalog_local_annotation_ids (annotation_id) VALUES (?)',
+    [id.value],
+  );
+
+  bool _hasOrdinaryNote(AnnotationId id) =>
+      !_isDeviceLocalNote(id) &&
+      _database
+          .select(
+            '''SELECT 1 FROM annotations WHERE id=?1
+        UNION ALL SELECT 1 FROM annotation_sync_conflicts WHERE annotation_id=?1
+        UNION ALL SELECT 1 FROM annotation_deletions WHERE annotation_id=?1
+        UNION ALL SELECT 1 FROM account_annotation_deletions WHERE annotation_id=?1
+        LIMIT 1''',
+            [id.value],
+          )
+          .isNotEmpty;
+
+  /// Do not attach a screenshot, a conflict or a note to a guessed page.
+  /// An existing annotation ID must belong to this same document.
+  bool allowsCatalogAnchor(Annotation note) {
+    if (_hasOrdinaryNote(note.id)) return false;
+    final id = note.documentId.value;
+    if (_database.select(
+      'SELECT 1 FROM annotations WHERE id=? AND document_id<>?',
+      [note.id.value, id],
+    ).isNotEmpty)
+      return false;
+    bool page(PageId pageId, int? index) => _database
+        .select(
+          '''SELECT 1 FROM catalog_resources r
+      JOIN documents d ON d.id=r.document_id
+      JOIN document_pages p ON p.document_id=r.document_id
+      WHERE r.document_id=?1 AND p.page_id=?2
+      AND (?3 IS NULL OR p.page_index=?3)
+      AND (?4 IS NULL OR d.fingerprint IS NULL OR d.fingerprint=?4)''',
+          [id, pageId.value, index, note.source?.fingerprint],
+        )
+        .isNotEmpty;
+    if (!page(note.pageId, note.pageIndex)) return false;
+    final spread = note.spread;
+    return spread == null ||
+        (page(spread.left.pageId, spread.left.pageIndex) &&
+            page(spread.right.pageId, spread.right.pageIndex));
   }
 
   bool _isDeviceLocalDocument(DocumentId id) => _database.select(

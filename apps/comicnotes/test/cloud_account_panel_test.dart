@@ -34,6 +34,8 @@ class _Account extends ChangeNotifier implements CloudAccount {
   @override
   bool autoLibrary = false;
   @override
+  bool needsLibraryConsent = false;
+  @override
   String? libraryUsage;
   @override
   DateTime? lastLibrarySync;
@@ -266,12 +268,15 @@ void main() {
     (tester) async {
       final account = _Account()
         ..username = 'reader_1'
-        ..libraryAvailable = true;
+        ..libraryAvailable = true
+        ..needsLibraryConsent = true;
       addTearDown(account.dispose);
       final closed = showCloudAccountPanel(await _home(tester), account);
       await tester.pumpAndSettle();
+      expect(find.textContaining('原自动同步已暂停'), findsOneWidget);
       await tester.tapLabel('同步书库与个人资料…');
       expect(find.textContaining('在线收藏与历史'), findsOneWidget);
+      expect(find.textContaining('OPDS 服务名称、目录地址'), findsOneWidget);
       expect(account.autoLibrary, isFalse);
       await tester.tapLabel('自动同步书库与个人资料');
       expect(account.autoLibrary, isTrue);

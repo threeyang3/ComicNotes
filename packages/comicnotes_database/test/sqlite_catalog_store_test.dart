@@ -151,6 +151,210 @@ DocumentReplica _remoteReplica(DocumentId id, String file) => DocumentReplica(
 );
 
 void main() {
+  group('dedicated OPDS sync', () {
+    final connection = CatalogConnection(
+      id: 'my-opds',
+      name: 'Home library',
+      uri: _connection.uri,
+      accountScope: 'anonymous',
+    );
+    CatalogResource add(SqliteCatalogStore store) => _register(
+      store,
+      connection: connection,
+      id: 'opds-a',
+      resourceKey: 'file:cbz',
+    );
+
+    test('v45 retains the reading version and queues safe feed recovery', () {
+      final a = _setup(), b = _setup();
+      final doc = add(a.store).documentId;
+      a.catalog.updateProgress(_progress(doc));
+      a.store.setFavorite(connection.id, _entry.id, true);
+      a.store.saveLocalMetadata(connection.id, _entry.id, title: 'My title');
+      for (final table in [
+        'catalog_entry_sync',
+        'catalog_membership_sync',
+        'catalog_previous_memberships',
+        'catalog_vocabulary_owners',
+      ]) {
+        a.db.execute('DROP TABLE $table');
+      }
+      a.db.userVersion = 45;
+      migrateComicNotesDatabase(a.db);
+      expect(a.db.userVersion, comicNotesSchemaVersion);
+      expect(a.store.pendingSyncFeedUris(), [(connection.id, _entry.id)]);
+      final nested = connection.uri.resolve('/shelf/volumes');
+      a.store.saveSyncFeedUri(connection.id, _entry.id, nested);
+      expect(a.store.pendingSyncFeedUris(), isEmpty);
+
+      final snapshot = CatalogSyncSnapshot.decode(
+        jsonDecode(jsonEncode(a.store.syncSnapshot().toJson())),
+      );
+      expect(b.store.mergeSyncSnapshots([snapshot]), isTrue);
+      expect(b.store.isConnected(connection.id), isFalse);
+      expect(b.store.syncFeedUri(connection.id, _entry.id), nested);
+      expect(
+        b.store.savedEntries(favoritesOnly: true).single.title,
+        'My title',
+      );
+      expect(
+        b.store.recentReadEntries().single.progress!.pageId,
+        _progress(doc).pageId,
+      );
+      expect(b.store.isInCollection(doc), isFalse);
+      expect(b.store.mergeSyncSnapshots([snapshot]), isFalse);
+      expect(b.store.syncSnapshot().toJson(), snapshot.toJson());
+    });
+
+    test(
+      'credential-like identities and invalid or signed feed addresses stay off the wire',
+      () {
+        final a = _setup();
+        a.store.saveConnection(connection);
+        for (final id in [
+          'urn:safe',
+          'https://someone:secret@example.org/item',
+          'https://example.org/item?token=secret',
+          'https://example.org/item%3Ftoken%3Dsecret',
+          'https://example.org/item/%FF',
+        ]) {
+          a.store.remember(
+            connection,
+            CatalogEntry(
+              id: id,
+              title: 'Book',
+              sourceUri: connection.uri.resolve('/shelf?signature=secret'),
+            ),
+          );
+        }
+        a.store.remember(
+          connection,
+          CatalogEntry(
+            id: 'urn:invalid',
+            title: 'Bad feed',
+            sourceUri: connection.uri.resolve('/%FF'),
+          ),
+        );
+        a.store.remember(
+          connection,
+          CatalogEntry(
+            id: 'urn:unstable',
+            title: 'Temporary',
+            sourceUri: connection.uri,
+            identityIsStable: false,
+          ),
+        );
+        final snap = a.store.syncSnapshot();
+        expect(snap.entries.map((e) => e['entry_id']), [
+          'urn:invalid',
+          'urn:safe',
+        ]);
+        expect(snap.entries.map((e) => e['feed']), everyElement(isNull));
+        expect(jsonEncode(snap.toJson()), isNot(contains('secret')));
+        for (final url in [
+          'https://another.example/feed',
+          'https://catalog.example/s?token=secret',
+          'https://catalog.example/%FF',
+        ]) {
+          final bad = a.store.syncSnapshot().toJson();
+          bad['entries'][0]['feed'] = url;
+          expect(() => CatalogSyncSnapshot.decode(bad), throwsFormatException);
+        }
+      },
+    );
+
+    test('a mismatched page map rolls back all earlier merges', () {
+      final a = _setup(), b = _setup();
+      final id = add(a.store).documentId;
+      b.store.mergeSyncSnapshots([a.store.syncSnapshot()]);
+      final before = b.store.syncSnapshot().toJson();
+      a.store.setFavorite(connection.id, _entry.id, true);
+      a.store.saveConnection(
+        CatalogConnection(
+          id: 'another',
+          name: 'New connection',
+          uri: connection.uri,
+          accountScope: 'anonymous',
+        ),
+      );
+      final bad = a.store.syncSnapshot().toJson();
+      bad['resources'][0]['pages'][0][0] = 'wrong-page';
+      expect(
+        () => b.store.mergeSyncSnapshots([CatalogSyncSnapshot.decode(bad)]),
+        throwsFormatException,
+      );
+      expect(b.store.syncSnapshot().toJson(), before);
+      expect(b.store.connectionById('another'), isNull);
+      expect(
+        b.catalog.pagesForDocument(id).first.id,
+        const PageId('opds-a-page-0'),
+      );
+    });
+
+    test(
+      'independent observations do not clear edits or undo an unfavorite',
+      () {
+        final a = _setup(), b = _setup();
+        add(a.store);
+        a.store.setFavorite(connection.id, _entry.id, true);
+        a.store.saveLocalMetadata(
+          connection.id,
+          _entry.id,
+          title: 'Personal title',
+        );
+        b.store.saveConnection(connection);
+        b.store.remember(connection, _entry);
+        b.store.mergeSyncSnapshots([a.store.syncSnapshot()]);
+        expect(
+          b.store.savedEntries(favoritesOnly: true).single.title,
+          'Personal title',
+        );
+        b.store.setFavorite(connection.id, _entry.id, false);
+        a.store.remember(connection, _entry);
+        a.store.saveLocalMetadata(
+          connection.id,
+          _entry.id,
+          summary: 'Changed summary',
+        );
+        a.store.mergeSyncSnapshots([b.store.syncSnapshot()]);
+        b.store.mergeSyncSnapshots([a.store.syncSnapshot()]);
+        expect(a.store.savedEntries(favoritesOnly: true), isEmpty);
+        expect(b.store.savedEntries().single.summary, 'Changed summary');
+        expect(
+          a.store.syncSnapshot().toJson(),
+          b.store.syncSnapshot().toJson(),
+        );
+      },
+    );
+
+    test(
+      'collection removal wins against stale links and permits readmission',
+      () {
+        final a = _setup(), b = _setup();
+        final id = add(a.store).documentId;
+        a.store.promote(id, newSeriesTitle: 'Series');
+        a.catalog.updateProgress(_progress(id));
+        a.catalog.setDocumentRead(id, true);
+        final original = a.store.syncSnapshot();
+        b.store.mergeSyncSnapshots([original]);
+        expect(b.catalog.entries.single.document.id, id);
+        expect(b.store.syncSnapshot().resources.single['read'][1], isTrue);
+        b.catalog.setDocumentRead(id, false);
+        a.store.mergeSyncSnapshots([b.store.syncSnapshot()]);
+        expect(a.store.syncSnapshot().resources.single['read'][1], isFalse);
+        b.catalog.permanentlyDeleteLibraryDocument(id);
+        final deleted = b.store.syncSnapshot();
+        a.store.mergeSyncSnapshots([deleted, original]);
+        expect(a.catalog.entries, isEmpty);
+        expect(a.store.recentReadEntries().single.document.id, id);
+        a.store.promote(id, newSeriesTitle: 'New series');
+        b.store.mergeSyncSnapshots([a.store.syncSnapshot(), deleted, original]);
+        expect(b.catalog.entries.single.series.title, 'New series');
+        expect(b.store.syncSnapshot().resources.single['read'], isNull);
+      },
+    );
+  });
+
   test(
     'catalog privacy filters before sorting, paging and resolving the latest read',
     () {
@@ -198,6 +402,14 @@ void main() {
         title: 'private title',
       );
       final visibility = store.visibility((_) => false);
+      final shelf = store.readingByEntry(_connection.id, [
+        old.entryId,
+        hidden.entryId,
+        other.entryId,
+      ], visibility: visibility);
+      expect(shelf.keys, unorderedEquals([old.entryId, other.entryId]));
+      expect(shelf[old.entryId]!.progress.documentId, old.documentId);
+      expect(shelf[other.entryId]!.progress.documentId, other.documentId);
       CatalogSavedEntry page(int offset) => store
           .savedEntries(
             connectionId: _connection.id,

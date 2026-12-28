@@ -32,6 +32,10 @@ bool _scopeExcludes(
   if (kind == 'personal-review') {
     final target = _scopeIdentity(id);
     if (target is List && target.length == 2) {
+      if (target[1] case final String key
+          when key.startsWith('external-view-')) {
+        return true;
+      }
       if (target[0] == 'series' && scope.series.contains(target[1]))
         return true;
       if (target[0] == 'publication' && scope.publications.contains(target[1]))
@@ -384,28 +388,26 @@ final class SqlitePersonalDataStore {
     return rows.isEmpty ? null : selectPersonalDataVersion(rows);
   }
 
-  /// Match export's identity-wide privacy checks without reading clock or
-  /// record bodies into Dart. A catalog-only sibling hides the entire identity.
-  bool get hasExportableRecords {
-    _requireExchangeAvailable();
-    return database
-        .select(
-          '''
+  // Apply the same identity-wide filter in SQL for both protocols. An OPDS
+  // word or timer must not force a second decode of the ordinary journal.
+  static const _scopeCte =
+      '''
       WITH local_publications(id) AS (${CatalogLocalScope.publicationIdsSql}),
            local_series(id) AS (${CatalogLocalScope.seriesIdsSql})
-      '''
-          r'''
-      SELECT 1 FROM personal_data_versions v
-      WHERE NOT EXISTS (
+    ''';
+
+  static const _catalogIdentity = r'''
+      EXISTS (
         SELECT 1 FROM personal_data_local_only o
         WHERE o.kind=v.kind AND o.record_id=v.record_id
-      ) AND NOT EXISTS (
+      ) OR EXISTS (
         SELECT 1 FROM personal_data_versions peer
         WHERE peer.kind=v.kind AND peer.record_id=v.record_id AND (
           CASE WHEN json_valid(peer.record_id) THEN
             CASE peer.kind
               WHEN 'personal-review' THEN json_array_length(peer.record_id)=2 AND (
-                (json_extract(peer.record_id,'$[0]')='series' AND
+                json_extract(peer.record_id,'$[1]') GLOB 'external-view-*'
+                OR (json_extract(peer.record_id,'$[0]')='series' AND
                  json_extract(peer.record_id,'$[1]') IN (SELECT id FROM local_series))
                 OR (json_extract(peer.record_id,'$[0]')='publication' AND
                  json_extract(peer.record_id,'$[1]') IN (SELECT id FROM local_publications))
@@ -423,30 +425,52 @@ final class SqlitePersonalDataStore {
           ) END
         )
       )
-      LIMIT 1
-    ''',
+    ''';
+
+  bool get hasExportableRecords {
+    _requireExchangeAvailable();
+    return database
+        .select(
+          '$_scopeCte SELECT 1 FROM personal_data_versions v '
+          'WHERE NOT ($_catalogIdentity) LIMIT 1',
         )
         .isNotEmpty;
   }
 
-  /// OPDS/catalog items remain local, including their later deletion markers.
+  /// Catalog personal records travel exclusively with verified OPDS resources.
   /// Re-check live scope so catalog records registered after an edit are safe.
-  List<PersonalDataVersion> exportVersions() {
+  List<PersonalDataVersion> exportVersions({bool catalogOnly = false}) {
     _requireExchangeAvailable();
-    final scope = CatalogLocalScope(database);
-    final local = {
+    final filter = catalogOnly ? _catalogIdentity : 'NOT ($_catalogIdentity)';
+    return [
       for (final row in database.select(
-        'SELECT kind,record_id FROM personal_data_local_only',
+        '$_scopeCte SELECT v.* FROM personal_data_versions v '
+        'WHERE $filter ORDER BY kind,record_id,version_key',
       ))
-        jsonEncode([row['kind'], row['record_id']]),
-    };
-    final rows = allVersions();
-    for (final row in rows) {
-      if (_scopeExcludes(scope, row.kind, row.id, row.value)) {
-        local.add(row.identityKey);
-      }
+        _read(row),
+    ];
+  }
+
+  /// A deleted vocabulary entry has no payload carrying its document ID.
+  Map<String, String> catalogVocabularyOwners() => {
+    for (final row in database.select(
+      'SELECT record_id,document_id FROM catalog_vocabulary_owners',
+    ))
+      row['record_id'] as String: row['document_id'] as String,
+  };
+
+  void _rememberCatalogVocabularyOwner(String id, String document) {
+    database.execute(
+      'INSERT OR IGNORE INTO catalog_vocabulary_owners (record_id,document_id) '
+      'SELECT ?,document_id FROM catalog_resources WHERE document_id=?',
+      [id, document],
+    );
+    if (database.select(
+      'SELECT 1 FROM catalog_vocabulary_owners WHERE record_id=? AND document_id=?',
+      [id, document],
+    ).isEmpty) {
+      throw const FormatException('Mismatched OPDS vocabulary document');
     }
-    return rows.where((row) => !local.contains(row.identityKey)).toList();
   }
 
   /// Pure preflight for one remote file, before it joins the incoming snapshot.
@@ -558,9 +582,19 @@ final class SqlitePersonalDataStore {
     return row;
   });
 
+  bool merge(Iterable<PersonalDataVersion> incoming) => _merge(incoming);
+
+  bool mergeCatalog(
+    Iterable<PersonalDataVersion> incoming, {
+    required Map<String, String> vocabularyOwners,
+  }) => _merge(incoming, catalogVocabularyOwners: vocabularyOwners);
+
   /// Each remote record and its materialized view use the same SQLite commit.
   /// Unknown kinds, invalid values, overflow and projection failures roll back.
-  bool merge(Iterable<PersonalDataVersion> incoming) => transaction(() {
+  bool _merge(
+    Iterable<PersonalDataVersion> incoming, {
+    Map<String, String>? catalogVocabularyOwners,
+  }) => transaction(() {
     _requireExchangeAvailable();
     final grouped = <String, List<PersonalDataVersion>>{};
     var incomingCount = 0;
@@ -577,7 +611,29 @@ final class SqlitePersonalDataStore {
     for (final incomingRows in grouped.values) {
       final first = incomingRows.first;
       var old = versions(first.kind, first.id);
-      if (_isLocalOnly(first.kind, first.id, [...old, ...incomingRows]))
+      final versionsToCheck = [...old, ...incomingRows];
+      if (catalogVocabularyOwners != null) {
+        // Never let a forged OPDS session or word ID take over an ordinary
+        // record, even when its incoming payload points at an OPDS document.
+        if (old.isNotEmpty && !_isLocalOnly(first.kind, first.id, old))
+          continue;
+        if (first.kind == 'vocabulary') {
+          final owner = catalogVocabularyOwners[first.id];
+          if (owner == null ||
+              versionsToCheck.any(
+                (v) => !v.deleted && v.value?['documentId'] != owner,
+              )) {
+            throw const FormatException('Invalid OPDS vocabulary owner');
+          }
+          _rememberCatalogVocabularyOwner(first.id, owner);
+          database.execute(
+            'INSERT OR IGNORE INTO personal_data_local_only(kind,record_id) VALUES(?,?)',
+            [first.kind, first.id],
+          );
+        }
+      }
+      if (_isLocalOnly(first.kind, first.id, versionsToCheck) !=
+          (catalogVocabularyOwners != null))
         continue;
       _binding(first.kind).prepareMerge?.call(first.id);
       old = versions(first.kind, first.id);
@@ -697,7 +753,17 @@ final class SqlitePersonalDataStore {
         id: id,
       ), () => (records: previous.length, bytes: _journalBytes(previous)));
     }
-    if (_isLocalOnly(kind, id, [...previous.map(_read), ...rows])) {
+    final versionsToCheck = [...previous.map(_read), ...rows];
+    if (_isLocalOnly(kind, id, versionsToCheck)) {
+      if (kind == 'vocabulary') {
+        for (final owner
+            in versionsToCheck
+                .map((row) => row.value?['documentId'])
+                .whereType<String>()
+                .toSet()) {
+          _rememberCatalogVocabularyOwner(id, owner);
+        }
+      }
       database.execute(
         'INSERT OR IGNORE INTO personal_data_local_only(kind,record_id) VALUES(?,?)',
         [kind, id],

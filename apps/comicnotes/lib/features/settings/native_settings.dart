@@ -8,6 +8,7 @@ import 'package:flutter/services.dart';
 
 import '../../app/app_version.dart';
 import '../reader/reader_preferences_store.dart';
+import '../updates/app_update_panel.dart';
 import 'app_preferences.dart';
 import 'app_shortcuts.dart';
 import 'settings_catalog.dart';
@@ -102,6 +103,7 @@ class NativeSettingsController with WidgetsBindingObserver {
     'appVersion': () => Clipboard.setData(
       ClipboardData(text: manjianDiagnosticVersionSummary()),
     ),
+    'appUpdate': showNativeAppUpdateDialog,
     'thirdPartyLicenses': onThirdPartyLicenses,
     'userGuide': onUserGuide,
     'guideWebsite': onGuideWebsite,

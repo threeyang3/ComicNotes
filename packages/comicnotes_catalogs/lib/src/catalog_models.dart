@@ -26,6 +26,8 @@ final class CatalogConnection {
   final String accountScope;
   final bool allowInsecureHttp;
 
+  bool get needsHttpConsent => uri.scheme == 'http' && !allowInsecureHttp;
+
   Map<String, dynamic> toJson() => {
     'id': id,
     'name': name,
@@ -206,7 +208,7 @@ final class CatalogEntry {
       List.unmodifiable(links.where((link) => link.isDirectAcquisition));
 
   CatalogEntry mergeDetails(CatalogEntry details) {
-    if (identityIsStable && details.identityIsStable && details.id != id) {
+    if (identityIsStable && (!details.identityIsStable || details.id != id)) {
       throw CatalogException(
         kind: CatalogErrorKind.invalidResponse,
         message: tr('完整条目与目录条目标识不同'),
@@ -222,7 +224,9 @@ final class CatalogEntry {
     return CatalogEntry(
       id: id,
       title: details.title.trim().isEmpty ? title : details.title,
-      sourceUri: details.sourceUri,
+      // A standalone Atom entry may live behind a temporary signed link.
+      // Retain the page which advertised it so the link can be reacquired.
+      sourceUri: detailUri == null ? details.sourceUri : sourceUri,
       authors: details.authors.isEmpty ? authors : details.authors,
       summary: details.summary?.trim().isNotEmpty == true
           ? details.summary

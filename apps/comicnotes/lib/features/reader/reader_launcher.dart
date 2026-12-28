@@ -1200,8 +1200,10 @@ class ReaderLauncher {
         });
       }
       final useScreens =
+          publication == null &&
           document.screenSource != null &&
-          entry.document.format == DocumentFormat.cbz &&
+          (entry.document.format == DocumentFormat.cbz ||
+              entry.document.format == DocumentFormat.epub) &&
           OnlineCatalogService.maybeOf(catalog)?.ownsDocument(document.id) ==
               true;
       if (publication == null && cancellation != null && preflight) {
@@ -1214,6 +1216,12 @@ class ReaderLauncher {
                   doublePage:
                       readerPreferences.doublePage &&
                       readerPreferences.layout != 'continuous',
+                ),
+                pageBytes: firstScreenPageBytes(
+                  document,
+                  page: page,
+                  preferences: readerPreferences,
+                  standalonePages: standalonePages,
                 ),
               )
             : null;

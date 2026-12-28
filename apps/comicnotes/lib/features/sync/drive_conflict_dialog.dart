@@ -1,3 +1,7 @@
+import 'dart:async';
+import 'dart:convert';
+import 'dart:typed_data';
+
 import 'package:comicnotes_annotations/comicnotes_annotations.dart';
 import 'package:comicnotes_database/comicnotes_database.dart';
 import 'package:comicnotes_design/comicnotes_design.dart';
@@ -6,6 +10,9 @@ import 'package:flutter/material.dart';
 
 import 'drive_sync_report.dart';
 import 'notes_sync_data.dart';
+
+part 'organization_review_labels.dart';
+part 'organization_review_dialog.dart';
 
 Future<void> showSyncPanelError(
   BuildContext context,
@@ -25,127 +32,10 @@ Future<void> showSyncPanelError(
   }
 }
 
-Future<void> reviewDriveOrganizationConflicts(
-  BuildContext context,
-  DriveConflictResolver model, {
-  required bool parentSettings,
-}) async {
-  final native = parentSettings && CNNativeForms.available;
-  while (true) {
-    if (!context.mounted) return;
-    final conflicts = model.organizationConflicts;
-    if (conflicts.isEmpty) return;
-    final OrganizationConflict? selected;
-    if (native) {
-      final index = await _chooseNativeReview(
-        title: tr('书库整理冲突'),
-        message: tr('各设备的修改均已保留。请选择要检查的字段。'),
-        items: [
-          for (final conflict in conflicts)
-            (
-              title: _organizationFieldLabel(conflict),
-              detail: conflict.objectId,
-            ),
-        ],
-      );
-      selected = index == null ? null : conflicts[index];
-    } else {
-      selected = await showDialog<OrganizationConflict>(
-        context: context,
-        builder: (context) => CNDialog(
-          title: Text(tr('书库整理冲突')),
-          content: SizedBox(
-            width: 500,
-            height: 340,
-            child: ListView(
-              children: [
-                Text(tr('各设备的修改均已保留。请选择要检查的字段。')),
-                for (final conflict in conflicts)
-                  ListTile(
-                    title: Text(_organizationFieldLabel(conflict)),
-                    subtitle: Text(conflict.objectId),
-                    onTap: () => Navigator.pop(context, conflict),
-                  ),
-              ],
-            ),
-          ),
-          actions: [
-            TextButton(
-              onPressed: () => Navigator.pop(context),
-              child: Text(tr('完成')),
-            ),
-          ],
-        ),
-      );
-    }
-    final conflict = selected;
-    if (conflict == null || !context.mounted) return;
-    final choice = native
-        ? await _chooseNativeReview(
-            title: _organizationFieldLabel(conflict),
-            items: [
-              for (var i = 0; i < conflict.values.length; i++)
-                (
-                  title: trf('版本 {i}', {'i': i + 1}),
-                  detail: _organizationValue(conflict.values[i]),
-                ),
-            ],
-            action: tr('采纳此版本'),
-          )
-        : await showDialog<int>(
-            context: context,
-            builder: (context) => CNDialog(
-              title: Text(_organizationFieldLabel(conflict)),
-              content: SizedBox(
-                width: 540,
-                height: 340,
-                child: ListView(
-                  children: [
-                    for (var i = 0; i < conflict.values.length; i++)
-                      Padding(
-                        padding: const EdgeInsets.only(bottom: 8),
-                        child: CNSurfaceCard(
-                          padding: EdgeInsets.zero,
-                          child: ListTile(
-                            title: SelectableText(
-                              _organizationValue(conflict.values[i]),
-                            ),
-                            trailing: TextButton(
-                              onPressed: () => Navigator.pop(context, i),
-                              child: Text(tr('采纳此版本')),
-                            ),
-                          ),
-                        ),
-                      ),
-                  ],
-                ),
-              ),
-              actions: [
-                TextButton(
-                  onPressed: () => Navigator.pop(context),
-                  child: Text(tr('返回')),
-                ),
-              ],
-            ),
-          );
-    if (choice == null || !context.mounted) continue;
-    try {
-      model.resolveOrganizationConflict(conflict, choice);
-    } on StateError {
-      await showSyncPanelError(
-        context,
-        tr('书库记录已变更，请重新检查冲突。'),
-        parentSettings: parentSettings,
-      );
-    }
-  }
-}
-
 Future<int?> _chooseNativeReview({
   required String title,
   String? message,
   required List<({String title, String detail})> items,
-  String? action,
 }) async {
   late final CNNativePanel panel;
   panel = CNNativePanel(
@@ -156,7 +46,7 @@ Future<int?> _chooseNativeReview({
       for (var i = 0; i < items.length; i++) ...[
         {'type': 'heading', 'label': items[i].title},
         {'label': items[i].detail},
-        {'type': 'button', 'id': '$i', 'label': action},
+        {'type': 'button', 'id': '$i', 'label': tr('查看版本…')},
       ],
     ],
     onAction: (id, _) => panel.close(id),
@@ -165,63 +55,6 @@ Future<int?> _chooseNativeReview({
   final index = result == null ? null : int.tryParse(result);
   return index == null || index < 0 || index >= items.length ? null : index;
 }
-
-String _organizationFieldLabel(OrganizationConflict conflict) {
-  final table =
-      {
-        'series': '作品',
-        'publications': '卷册',
-        'series_remarks': tr('系列备注'),
-        'publication_remarks': tr('卷册备注'),
-        'documents': '文件',
-        'document_editions': tr('版别'),
-        'shelves': tr('书架'),
-        'shelf_series': tr('书架中的作品'),
-        'shelf_documents': tr('书架中的单本'),
-        'shelf_exclusions': tr('书架排除项'),
-        'want_to_read_series': '欲读清单',
-        'series_related_links': tr('系列网页书签'),
-        'series_metadata': tr('Bangumi 资料'),
-        'series_wikipedia_publication': '出版参考',
-        'series_field_locks': tr('人工保护'),
-        'series_aliases': tr('系列别名'),
-        'document_publications': tr('文件归属'),
-      }[conflict.table] ??
-      conflict.table;
-  final field =
-      {
-        'exists': tr('收录状态'),
-        'title': tr('标题'),
-        'author': '作者',
-        'description': '简介',
-        'body': tr('正文'),
-        'sort_title': tr('排序名'),
-        'original_title': '原名',
-        'cover_uri': tr('封面选择'),
-        'publication_status': '连载状态',
-        'sort_order': '排序',
-        'number': tr('卷号'),
-        'series_id': tr('所属作品'),
-        'type': tr('类型'),
-        'release_date': '发行日期',
-        'label': tr('名称或备注'),
-        'manual': tr('手动标记'),
-        'url': tr('网址'),
-        'position': tr('顺序'),
-        'data': tr('资料快照'),
-        'links': tr('卷册关联'),
-      }[conflict.field] ??
-      conflict.field;
-  return '$table · $field';
-}
-
-String _organizationValue(Object? value) => switch (value) {
-  null => tr('明确清空'),
-  '' => tr('明确清空'),
-  true => tr('保留'),
-  false => tr('移除或解除关联'),
-  _ => value.toString(),
-};
 
 Future<void> reviewDriveNoteConflicts(
   BuildContext context,
@@ -242,7 +75,7 @@ Future<void> reviewDriveNoteConflicts(
           for (final conflict in conflicts)
             (
               title: _noteLabel(conflict.local ?? conflict.versions.first.note),
-              detail: conflict.id.value,
+              detail: _noteSummary(conflict),
             ),
         ],
       );
@@ -266,7 +99,7 @@ Future<void> reviewDriveNoteConflicts(
                         conflict.local ?? conflict.versions.first.note,
                       ),
                     ),
-                    subtitle: Text(conflict.id.value),
+                    subtitle: Text(_noteSummary(conflict)),
                     onTap: () => Navigator.pop(context, conflict),
                   ),
               ],
@@ -521,6 +354,20 @@ Future<void> _showNoteVersions(
       ),
     ),
   );
+}
+
+String _noteSummary(NotesSyncConflict conflict) {
+  final note = conflict.local ?? conflict.versions.first.note;
+  return [
+    if (note.source?.seriesTitle case final String title when title.isNotEmpty)
+      title,
+    if (note.source?.publicationTitle case final String title
+        when title.isNotEmpty && title != _noteLabel(note))
+      title,
+    if (note.pageIndex case final int page)
+      trf('第 {page} 页', {'page': page + 1}),
+    trf('{count} 个版本', {'count': conflict.versions.length}),
+  ].join(' · ');
 }
 
 String _noteLabel(Annotation note) => note.title.isNotEmpty

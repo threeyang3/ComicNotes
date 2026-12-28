@@ -1938,28 +1938,9 @@ class _LibraryScreenState extends State<LibraryScreen> {
         OnlineCatalogService.maybeOf(_catalog) == null
         ? null
         : _openOnlineCatalogs;
-    final Widget? builtinCloudLibraryAction =
-        widget.manjianAccount != null &&
-            OnlineCatalogService.maybeOf(_catalog) != null
-        ? ListenableBuilder(
-            listenable: widget.manjianAccount!,
-            builder: (context, _) {
-              if (!widget.manjianAccount!.signedIn) {
-                return const SizedBox.shrink();
-              }
-              return IconButton(
-                key: const ValueKey('manjian-cloud-library-button'),
-                tooltip: tr('漫笺云端漫画库'),
-                onPressed: _openBuiltinCloudLibrary,
-                style: LibraryWindowToolbar.buttonStyle(context),
-                icon: CNSystemSymbol(
-                  'icloud',
-                  fallback: CupertinoIcons.cloud,
-                  size: libraryBrowseSymbolSize(context),
-                ),
-              );
-            },
-          )
+    final VoidCallback? openCloudLibrary =
+        widget.manjianAccount != null && openOnlineCatalogs != null
+        ? _openBuiltinCloudLibrary
         : null;
     final destinations = LibraryToolbarDestinations(
       selected: _filter,
@@ -1977,11 +1958,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
         : null;
     final LibraryPageToolsBuilder? pageTools = phone
         ? (actions) => PhoneLibraryTools(
-            actions: [
-              ?builtinCloudLibraryAction,
-              if (_sectionManagement) ?managementAction,
-              ...actions,
-            ],
+            actions: [if (_sectionManagement) ?managementAction, ...actions],
             search: search,
             onCloseSearch: _closeSearch,
             onSearch: showsMedia || _filter == '阅读统计'
@@ -2003,6 +1980,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
             onRescanLocalFolder: rescanLocalFolder,
             onAdd: widget.androidPhone ? addPublication : null,
             onSources: openSources,
+            onCloudLibrary: openCloudLibrary,
             onOnlineCatalogs: openOnlineCatalogs,
             onWebComics: _openWebComics,
           )
@@ -2022,15 +2000,12 @@ class _LibraryScreenState extends State<LibraryScreen> {
                 : null,
             onAdd: addPublication,
             onSources: openSources,
+            onCloudLibrary: openCloudLibrary,
             onOnlineCatalogs: openOnlineCatalogs,
             onWebComics: _openWebComics,
             onSearch: showsMedia ? null : _openSearch,
             search: search,
-            actions: [
-              ?builtinCloudLibraryAction,
-              if (_sectionManagement) ?managementAction,
-              ...actions,
-            ],
+            actions: [if (_sectionManagement) ?managementAction, ...actions],
             destinations: destinations,
           )
         : null;
@@ -2494,6 +2469,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
                   onRescanLocalFolder: rescanLocalFolder,
                   onAdd: addPublication,
                   onSources: openSources,
+                  onCloudLibrary: openCloudLibrary,
                   onOnlineCatalogs: openOnlineCatalogs,
                   onWebComics: _openWebComics,
                   onSearch: windowsChrome || (!showsMedia && search == null)
@@ -2502,12 +2478,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
                   search: search,
                   unitAction: unitAction,
                   destinations: destinations,
-                  actions: builtinCloudLibraryAction == null
-                      ? actions
-                      : Row(
-                          mainAxisSize: MainAxisSize.min,
-                          children: [builtinCloudLibraryAction, ?actions],
-                        ),
+                  actions: actions,
                   trailing: trailing,
                 ),
           body: _LibraryOpeningRow(
@@ -5908,7 +5879,15 @@ class _LibraryScreenState extends State<LibraryScreen> {
   Future<void> _openBuiltinCloudLibrary() async {
     final online = OnlineCatalogService.maybeOf(_catalog);
     final account = widget.manjianAccount;
-    if (online == null || account == null || !account.signedIn) return;
+    if (online == null || account == null) return;
+    if (!account.signedIn) {
+      await showCloudAccountPanel(context, account);
+      if (!mounted ||
+          !account.signedIn ||
+          ModalRoute.of(context)?.isCurrent != true) {
+        return;
+      }
+    }
     online.syncBuiltinCloudConnection(signedIn: true, origin: account.origin);
     await _openOnlineCatalogs(
       initialConnectionId: OnlineCatalogService.builtinCloudConnectionId,
@@ -5938,7 +5917,9 @@ class _LibraryScreenState extends State<LibraryScreen> {
             await _showSeries(
               summarizeSeries([entry]).single,
               fullSeries: true,
-              initialPage: SeriesWorkspacePage.resources,
+              initialPage: online.isReadOnlyMetadataDocument(documentId)
+                  ? SeriesWorkspacePage.reading
+                  : SeriesWorkspacePage.resources,
             );
           },
           onRead: (request) async {

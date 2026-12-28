@@ -253,7 +253,10 @@ class _ComicCoverState extends State<ComicCover> {
         return artwork;
       },
     );
-    final waiting = widget.showPlaceholder && widget.document.needsPreparation
+    final waiting =
+        widget.showPlaceholder &&
+            widget.document.needsPreparation &&
+            !widget.document.id.value.startsWith('opds-')
         ? withPosterRatio(
             Stack(
               fit: StackFit.expand,

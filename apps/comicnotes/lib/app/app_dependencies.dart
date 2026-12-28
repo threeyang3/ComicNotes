@@ -48,6 +48,7 @@ Future<base.AppDependencies> openAppDependencies({
       syncCloudCatalog();
       manjianAccount.addListener(syncCloudCatalog);
     }
+    dependencies.preparations.covers?.loadCatalogCover = online.loadCloudCover;
     dependencies.preparations
       ..isCatalogDocument = online.ownsDocument
       ..openCatalogDocument = online.open;

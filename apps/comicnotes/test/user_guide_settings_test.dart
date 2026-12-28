@@ -47,6 +47,8 @@ void main() {
       final opds = find.text('在线书库（OPDS）');
       await tester.tap(opds);
       await tester.pumpAndSettle();
+      expect(find.text('漫笺云端漫画库'), findsOneWidget);
+      expect(find.textContaining('无需添加服务器或开启账号同步'), findsOneWidget);
       expect(find.text('连接已有的 OPDS 服务器'), findsOneWidget);
       expect(search, findsNothing);
       await tester.pageBack();

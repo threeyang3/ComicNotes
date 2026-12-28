@@ -102,6 +102,26 @@ class CbzDocument
     );
   }
 
+  /// Same ordering and ComicInfo cover as the reader, without a page map.
+  /// Always closes the supplied source, including on oversized artwork.
+  static Future<Uint8List?> readCoverFromSource(
+    RandomAccessDataSource source, {
+    required int maxBytes,
+  }) async {
+    try {
+      final (pages, info, _) = await _readDirectory(
+        source,
+        _prepareCbzDirectory,
+      );
+      final metadata = await _readComicInfo(source, info, pages.length);
+      final image = pages[metadata.coverIndex];
+      if (image.uncompressedSize > maxBytes) return null;
+      return await _readZipEntry(source, image);
+    } finally {
+      await source.close();
+    }
+  }
+
   static Future<CbzDocument> openSource(
     RandomAccessDataSource source, {
     required DocumentId id,

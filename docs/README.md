@@ -4,7 +4,7 @@
 
 [在线说明网站](https://manjian.threeyang.top/) · [备用站](https://threeyang.top/ComicNotes/) · [项目首页](../README.md) · [功能地图](guide/features.md) · [当前开发状态](project-status.md) · [静态网站源码](../website/README.md)
 
-> [漫笺 1.0.5 正式版](https://github.com/threeyang3/ComicNotes/releases/tag/v1.0.5)（`1.0.5+64`）适用于 Mac、Windows、iPhone、iPad 和 Android。iPhone 与 iPad 共用一份未签名 IPA，需自行签名。安装前请核对[平台功能对照](guide/features.md#平台功能对照)和[系统要求与签名说明](guide/getting-started.md#获取正式版)。实测范围见[当前开发状态](project-status.md)。
+> [Mac 1.0.6+65](https://github.com/threeyang3/ComicNotes/releases/tag/v1.0.6) 提供通用 DMG 和未签名的覆盖更新 PKG。Windows、Android、iPhone 和 iPad 继续使用 [1.0.5+64](https://github.com/threeyang3/ComicNotes/releases/tag/v1.0.5)。升级前请核对[系统要求与签名](guide/getting-started.md#获取正式版)、[平台差异](guide/features.md#平台功能对照)和 [OPDS 同步兼容性](guide/data-and-sync.md#opds-在线书库同步)。实测范围见[当前开发状态](project-status.md)。
 
 ## 使用指南
 
@@ -26,7 +26,7 @@
 | 收藏画面、整理笔记，导出到自己的资料库 | [画面笔记与导出](guide/notes-and-export.md) |
 | 在 Mac 或 Windows 上用 Codex 查询系列、编辑笔记或批量整理资料 | [MCP 与 Agent 接入](manjian-agent.md) |
 | 连接网盘、整册下载、选择漫笺账号或文件夹同步、备份资料库 | [数据与同步](guide/data-and-sync.md) |
-| 浏览 OPDS 目录、调整内置 CBZ 在线画质、保留外部收藏或加入馆藏 | [在线书库（OPDS）](guide/online-catalogs.md) |
+| 浏览 OPDS 目录、调整内置 CBZ 与图片 EPUB 在线画质、保留外部收藏或加入馆藏 | [在线书库（OPDS）](guide/online-catalogs.md) |
 | 查格式、升级、来源失联和平台限制 | [常见问题](guide/faq.md) |
 
 ## 进一步了解

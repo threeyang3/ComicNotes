@@ -97,6 +97,40 @@ class EpubComicDocument extends ComicDocument
   @override
   final bool rightToLeft;
 
+  /// Read the declared artwork, or at most the first linear page. Browsing
+  /// a shelf must never require walking the entire spine or creating page IDs.
+  /// Takes ownership of [source] even when the package is invalid.
+  static Future<Uint8List?> readCoverFromSource(
+    RandomAccessDataSource source, {
+    required int maxBytes,
+  }) async {
+    final archive = await ZipResourceArchive.open(source);
+    try {
+      final package = await _TextEpubPackage.read(archive);
+      var path = package.cover;
+      if (path == null || !archive.contains(path)) {
+        final first = package.spine.firstWhere((item) => item.linear);
+        final item = package.manifest[first.id]!;
+        final page = _spinePages(
+          archive,
+          item,
+          _pageMarkupTypes.contains(item.type)
+              ? await _textEpubXml(archive, item.path)
+              : null,
+          {
+            for (final image in package.manifest.values)
+              if (_imageTypes.contains(image.type)) image.path,
+          },
+        ).firstOrNull;
+        if (page == null) return null;
+        path = page.locator.entryName;
+      }
+      return await archive.read(path, maxBytes: maxBytes);
+    } finally {
+      await archive.close();
+    }
+  }
+
   static Future<EpubComicDocument> openSource(
     RandomAccessDataSource source, {
     required DocumentId id,

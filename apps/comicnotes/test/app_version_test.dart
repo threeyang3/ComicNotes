@@ -1,3 +1,5 @@
+import 'dart:io';
+
 import 'package:comicnotes/app/app_version.dart';
 import 'package:comicnotes/features/settings/settings_catalog.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -8,11 +10,17 @@ void main() {
     expect(settingFor('appVersion')!.detail, '漫笺 $version');
     expect(manjianDiagnosticVersionSummary(), startsWith('漫笺 $version · '));
     const revision = String.fromEnvironment('MANJIAN_REVISION');
-    const name = String.fromEnvironment(
-      'MANJIAN_VERSION',
-      defaultValue: '1.0.5',
-    );
-    const build = String.fromEnvironment('MANJIAN_BUILD', defaultValue: '64');
+    final pubspec = File('pubspec.yaml').readAsStringSync();
+    final stamp = RegExp(
+      r'^version: (\S+)\+(\d+)',
+      multiLine: true,
+    ).firstMatch(pubspec)!;
+    final name = const bool.hasEnvironment('MANJIAN_VERSION')
+        ? const String.fromEnvironment('MANJIAN_VERSION')
+        : stamp[1];
+    final build = const bool.hasEnvironment('MANJIAN_BUILD')
+        ? const String.fromEnvironment('MANJIAN_BUILD')
+        : stamp[2];
     expect(manjianVersionDisplay, '$name ($build)');
     expect(version, manjianVersionInfo(revision: revision));
   });

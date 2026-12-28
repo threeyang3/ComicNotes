@@ -288,26 +288,34 @@ void main() {
     return account;
   }
 
-  testWidgets('previous scope never opts in to new source metadata', (
-    tester,
-  ) async {
-    final snapshots = _Snapshots();
-    final one = ready(snapshots);
-    await one.signIn('reader', 'sample-password');
-    credentials.entries.updateAll(
-      (_, _) => jsonEncode({
-        'token': _session.token,
-        'autoSync': false,
-        'autoLibrary': true,
-      }),
-    );
-    final next = ready(snapshots);
-    await next.restore();
-    await tester.pump(const Duration(minutes: 20));
-    expect(next.signedIn, isTrue);
-    expect(next.autoLibrary, isFalse);
-    expect(snapshots.calls, isEmpty);
-  });
+  for (final version in [null, 2]) {
+    testWidgets('saved consent $version does not opt in to OPDS metadata', (
+      tester,
+    ) async {
+      final snapshots = _Snapshots();
+      final one = ready(snapshots);
+      await one.signIn('reader', 'sample-password');
+      credentials.entries.updateAll(
+        (_, _) => jsonEncode({
+          'token': _session.token,
+          'autoSync': false,
+          'autoLibrary': true,
+          'libraryConsentVersion': ?version,
+        }),
+      );
+      final next = ready(snapshots);
+      await next.restore();
+      await tester.pump(const Duration(minutes: 20));
+      expect(next.signedIn, isTrue);
+      expect(next.autoLibrary, isFalse);
+      expect(next.needsLibraryConsent, isTrue);
+      expect(snapshots.calls, isEmpty);
+      await next.setAutoLibrary(true);
+      expect(next.needsLibraryConsent, isFalse);
+      expect(snapshots.calls, [null]);
+      await next.setAutoLibrary(false);
+    });
+  }
 
   testWidgets(
     'library consent survives restart independently and stops on sign out',

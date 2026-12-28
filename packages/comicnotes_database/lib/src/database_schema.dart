@@ -3,7 +3,7 @@ import 'package:sqlite3/sqlite3.dart';
 import 'schema_v31.dart' as legacy;
 import 'schema_series_browse.dart';
 
-const comicNotesSchemaVersion = 45;
+const comicNotesSchemaVersion = 46;
 
 /// Each committed stage is independently recoverable. No historic record or
 /// whole-file verification proof is deleted by the sampled-evidence upgrade.
@@ -349,6 +349,44 @@ void migrateComicNotesDatabase(Database database) {
         series_id TEXT
       )''',
       );
+    });
+    version = 45;
+  }
+  if (version == 45) {
+    _migrate(database, 46, () {
+      // An observation refresh must never undo a newer unfavorite or edit.
+      database.execute('''CREATE TABLE IF NOT EXISTS catalog_entry_sync (
+        connection_id TEXT NOT NULL, entry_id TEXT NOT NULL,
+        favorite_at TEXT NOT NULL, metadata_at TEXT NOT NULL,
+        feed_uri TEXT, feed_checked INTEGER NOT NULL DEFAULT 0,
+        PRIMARY KEY(connection_id,entry_id),
+        FOREIGN KEY(connection_id,entry_id)
+          REFERENCES catalog_entries(connection_id,entry_id) ON DELETE CASCADE
+      )''');
+      database.execute(
+        '''INSERT OR IGNORE INTO catalog_entry_sync
+        (connection_id,entry_id,favorite_at,metadata_at)
+        SELECT connection_id,entry_id,updated_at,updated_at FROM catalog_entries''',
+      );
+      database.execute('''CREATE TABLE IF NOT EXISTS catalog_membership_sync (
+        document_id TEXT PRIMARY KEY REFERENCES catalog_resources(document_id)
+          ON DELETE CASCADE, changed_at TEXT NOT NULL, read_at TEXT
+      )''');
+      // Notes and reading sessions keep their original attribution after a
+      // book leaves the collection. Do not recreate the removed bookshelf.
+      database.execute(
+        '''CREATE TABLE IF NOT EXISTS catalog_previous_memberships (
+        document_id TEXT NOT NULL REFERENCES catalog_resources(document_id)
+          ON DELETE CASCADE, series_id TEXT NOT NULL, publication_id TEXT NOT NULL,
+        PRIMARY KEY(document_id,series_id,publication_id)
+      )''',
+      );
+      database.execute('''CREATE TABLE IF NOT EXISTS catalog_vocabulary_owners (
+        record_id TEXT PRIMARY KEY, document_id TEXT NOT NULL
+      )''');
+      database.execute('''INSERT OR IGNORE INTO catalog_vocabulary_owners
+        SELECT id,document_id FROM reading_vocabulary
+        WHERE document_id IN (SELECT document_id FROM catalog_resources)''');
     });
   }
 }

@@ -81,6 +81,7 @@ class Check(unittest.TestCase):
 class Contract(Check):
     def test_bare_and_strong_opaque_tags(self):
         self.assertEqual(parse(), PAGE)
+        self.assertEqual(parse(target(path="series/1.epub")), replace(PAGE, path="series/1.epub"))
         self.assertEqual(parse(**{"If-Match": '"opaque"'}).revision, '"opaque"')
 
     def test_untrusted_headers_and_tags(self):
@@ -93,7 +94,7 @@ class Contract(Check):
 
     def test_duplicate_and_ambiguous_paths(self):
         for path in ["/a.cbz", "a//b.cbz", "a/./c.cbz", "../a.cbz", "a\\b.cbz",
-                     "x.epub", "https://files/x.cbz", "a\x00.cbz", "x" * 2048 + ".cbz"]:
+                     "x.pdf", "https://files/x.cbz", "a\x00.cbz", "x" * 2048 + ".cbz"]:
             with self.subTest(path=path), self.failure(400):
                 parse(target(path=path))
         for bad in [target() + "&entry=3", target() + "&unknown=0", target().replace("path=", "path=%GG"),
@@ -268,6 +269,35 @@ class Extraction(Check):
         self.assertEqual(mime, "image/png")
         with Image.open(io.BytesIO(data)) as image:
             self.assertEqual(image.getpixel((40, 40))[3], 99)
+
+    def test_large_jpeg_scans_are_reduced_before_decode(self):
+        with patch.object(server, "MAX_PIXELS", 1_000_000):
+            data = picture((2400, 1728))
+            with patch.object(server, "MAX_JPEG_SCAN", 4_000_000), self.failure(413):
+                server.render(data, 480, thumbnail=True)
+            with self.failure(413):
+                server.render(data, 1024)
+            with self.failure(413):
+                server.render(picture((1600, 700), "PNG"), 480, thumbnail=True)
+            with patch.object(server, "MAX_PIXELS", 1_200_000):
+                for width, thumb in ((480, True), (800, False)):
+                    mime, output = server.render(data, width, thumbnail=thumb)
+                    self.assertEqual(mime, "image/jpeg")
+                    with Image.open(io.BytesIO(output)) as small:
+                        self.assertEqual(small.size, (width, round(width * 0.72)))
+
+    def test_large_png_budget_and_single_decoder(self):
+        raw = picture((2400, 1728), "PNG")
+        with patch.object(server, "MAX_PIXELS", 1_200_000):
+            with patch.object(server, "MAX_PNG_SCAN", 4_000_000), self.failure(413):
+                server.render(raw, 480, thumbnail=True)
+            with server.LARGE_PNG_SLOT, self.failure(429):
+                server.render(raw, 480, thumbnail=True)
+            for width, thumb in ((480, True), (800, False)):
+                mime, output = server.render(raw, width, thumbnail=thumb)
+                self.assertEqual(mime, "image/jpeg")
+                with Image.open(io.BytesIO(output)) as small:
+                    self.assertEqual(small.size, (width, round(width * 0.72)))
 
     def test_invalid_or_oversized_image(self):
         with self.failure(422):

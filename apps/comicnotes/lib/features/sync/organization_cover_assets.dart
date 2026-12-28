@@ -20,7 +20,11 @@ final class OrganizationCoverAssets {
   static const _maximumBytes = 32 * 1024 * 1024;
   static final _digestName = RegExp(r'^([a-f0-9]{64})\.png$');
 
-  String? encode(String value) {
+  String? encode(String value) => _encode(value, publish: true);
+
+  String? forComparison(String value) => _encode(value, publish: false);
+
+  String? _encode(String value, {required bool publish}) {
     if (organizationCoverDigest(value) != null) return value;
     final uri = Uri.tryParse(value);
     if (uri?.scheme == 'comicnotes-document') return value;
@@ -46,7 +50,7 @@ final class OrganizationCoverAssets {
       }
       final bytes = file.readAsBytesSync();
       final digest = sha256.convert(bytes).toString();
-      write(digest, bytes);
+      if (publish) write(digest, bytes);
       return 'manjian-cover:$digest';
     } on FileSystemException {
       return null;

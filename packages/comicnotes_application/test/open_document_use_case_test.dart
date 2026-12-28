@@ -12,6 +12,7 @@ void main() {
     DocumentFormat format = DocumentFormat.cbz,
     DocumentReplicaKind kind = DocumentReplicaKind.remote,
     int? configuredBlockSize,
+    EpubPublication? publication,
   }) async {
     final storage = _TrackingStorageSource(raw);
     final book = Document(
@@ -36,7 +37,7 @@ void main() {
       replicas: store,
       pageMaps: MemoryLibraryCatalog(),
       sources: SourceRegistry([storage]),
-      factory: _ProbeFactory(),
+      factory: _ProbeFactory(publication),
       remoteCacheBlockSize: configuredBlockSize ?? 256 * 1024,
     );
     final leased = await opener.execute(book.id, includeSidecar: false);
@@ -72,7 +73,8 @@ void main() {
 
   for (final (format, kind, supported) in [
     (DocumentFormat.cbz, DocumentReplicaKind.remote, true),
-    (DocumentFormat.epub, DocumentReplicaKind.remote, false),
+    (DocumentFormat.epub, DocumentReplicaKind.remote, true),
+    (DocumentFormat.epub, DocumentReplicaKind.local, false),
     (DocumentFormat.pdf, DocumentReplicaKind.remote, false),
     (DocumentFormat.cbz, DocumentReplicaKind.local, false),
   ]) {
@@ -92,6 +94,22 @@ void main() {
       },
     );
   }
+
+  test('a text EPUB never exposes archive image renditions', () async {
+    final book = await open(
+      _Screens(),
+      format: DocumentFormat.epub,
+      publication: EpubPublication(
+        packagePath: 'text.opf',
+        title: 'Text',
+        rightToLeft: false,
+        spine: const [],
+        navigation: const [],
+      ),
+    );
+    expect(book.epubPublication?.title, 'Text');
+    expect(book.screenSource, isNull);
+  });
 
   test('leases retain a live per-open meter without starting reads', () async {
     final raw = _MeteredSource(64 * 1024);
@@ -332,16 +350,25 @@ final class _MeteredSource extends _TrackingDataSource
 }
 
 final class _ProbeFactory implements DocumentFactory {
+  _ProbeFactory(this.publication);
+  final EpubPublication? publication;
+
   @override
   Future<ComicDocument> open({
     required Document document,
     required RandomAccessDataSource source,
     required List<DocumentPage> pageMap,
-  }) async => _ProbeDocument(document.id, source);
+  }) async => _ProbeDocument(document.id, source, publication);
 }
 
-final class _ProbeDocument extends ComicDocument {
-  _ProbeDocument(this.id, this.source);
+final class _ProbeDocument extends ComicDocument
+    implements EpubResourceDocument {
+  _ProbeDocument(this.id, this.source, this.epubPublication);
+  @override
+  final EpubPublication? epubPublication;
+  @override
+  Future<EpubResource> readEpubResource(String path) =>
+      throw UnimplementedError();
   final RandomAccessDataSource source;
   @override
   final DocumentId id;

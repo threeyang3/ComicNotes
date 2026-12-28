@@ -240,7 +240,10 @@ final class CatalogFileDataSource
   late final bool _screens =
       http.supportsScreenImages(uri) &&
       uri.queryParametersAll['path']?.length == 1 &&
-      uri.queryParameters['path']!.toLowerCase().endsWith('.cbz') &&
+      const {
+        '.epub',
+        '.cbz',
+      }.any(uri.queryParameters['path']!.toLowerCase().endsWith) &&
       _length <= 1 << 32;
   @override
   ArchiveScreenSource? get archiveScreenSource => _screens ? this : null;

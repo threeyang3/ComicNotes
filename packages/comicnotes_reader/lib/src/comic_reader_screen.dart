@@ -278,8 +278,8 @@ class ComicReaderScreen extends StatefulWidget {
   final ComicDocument document;
   final bool conserveNetwork;
 
-  /// Overlap just the next transfer when a turn catches a pending page of a
-  /// remote archive. Keep the normal reader controls and foreground budget.
+  /// Permit metered OPDS archives to overlap neighboring transfers. Keep
+  /// the normal reader controls and reserve capacity for foreground reads.
   final bool prefetchRemotePages;
 
   /// This volume only. Null uses the display, 0 selects original images.
@@ -479,7 +479,10 @@ class _ComicReaderScreenState extends State<ComicReaderScreen>
         if (bytes == null) continue;
         final previous = _imageQuality;
         final actual = previous == null ? 0 : previous.widthOf(bytes);
-        if (actual == target) retained[page] = bytes;
+        if (actual == (nextQuality?.widthFor(page) ?? 0)) {
+          retained[page] = bytes;
+          nextQuality?.prepared([bytes], actual);
+        }
       }
     }
     if (_cachesReady) {
@@ -510,7 +513,7 @@ class _ComicReaderScreenState extends State<ComicReaderScreen>
     final ready = initial != null && compatible
         ? initial
         : const <int, Uint8List>{};
-    nextQuality?.prepared(ready.values, prepared);
+    if (opening) nextQuality?.prepared(ready.values, prepared);
     _pageCache = _createPageCache(nextQuality, ready);
     _previewCache = ReaderPreviewCache(pages: _pageCache);
     _cachesReady = true;
@@ -554,6 +557,7 @@ class _ComicReaderScreenState extends State<ComicReaderScreen>
         ArchiveReadAhead(
           pageBytes: (page) => document.pageAt(page).size,
           bytesPerSecond: () => source.recentBytesPerSecond,
+          renditionBytes: quality?.estimatedRenditionBytes,
         ),
       _ => null,
     };
@@ -771,7 +775,9 @@ class _ComicReaderScreenState extends State<ComicReaderScreen>
     _leavingReader ||
         _volumeBusy ||
         !_applicationActive ||
-        _pageTurnFrame != null,
+        // Network latency can overlap the outgoing page's animation. The
+        // cache still waits for visible bytes before filling its normal queue.
+        (_pageTurnFrame != null && !widget.prefetchRemotePages),
   );
 
   late PageController _pageController = PageController(

@@ -1,4 +1,4 @@
-"""Private CBZ raster service. Only the authenticated OPDS gateway calls it."""
+"""Private catalog thumbnails and CBZ raster service. Only the authenticated OPDS gateway calls it."""
 
 import hmac
 import http.client
@@ -8,6 +8,7 @@ import os
 import re
 import ssl
 import struct
+import sys
 import threading
 import time
 import urllib.parse
@@ -15,19 +16,35 @@ import zlib
 from array import array
 from collections import OrderedDict
 from concurrent.futures import Future, ThreadPoolExecutor
-from contextlib import closing
+from contextlib import ExitStack, closing
 from dataclasses import dataclass, replace
 from pathlib import Path
 
 from PIL import Image, ImageOps
+
+# -I excludes even the script directory. Only load the companion module
+# from the administrator-owned deployment next to this script.
+if __package__:
+    from . import pdf_thumbnail, showcase
+else:
+    if __name__ == "__main__" and sys.flags.isolated:
+        sys.path.insert(0, str(Path(__file__).resolve().parent))
+    import pdf_thumbnail
+    import showcase
 
 MIB = 1024 * 1024
 MAX_IMAGE = 32 * MIB
 MAX_OUTPUT = 16 * MIB
 MAX_DIRECTORY = 8 * MIB
 MAX_PIXELS = 16_000_000
+MAX_JPEG_SCAN = 32_000_000
+MAX_PNG_SCAN = 24_000_000
+LARGE_PNG_SLOT = threading.BoundedSemaphore(1)
 DEADLINE = 18
+MAX_COVER_FEEDS = 5  # Includes the requested series.
+MAX_COVER_DEPTH = 2
 ENDPOINT = "/manjian-opds/page"
+SHOWCASE = "/manjian-opds/showcase/"
 PRIVATE_QUERY = re.compile(
     r"access.?token|refresh.?token|authorization|cookie|password|secret|credential", re.I)
 Image.MAX_IMAGE_PIXELS = MAX_PIXELS
@@ -66,7 +83,7 @@ class Page:
         return self.scope, self.path, self.revision, self.length
 
 
-def parse(target, headers, key):
+def envelope(target, headers, key):
     def required(name, error=400):
         values = headers.get_all(name, [])
         ensure(len(values) == 1, error)
@@ -77,10 +94,8 @@ def parse(target, headers, key):
     ensure(key and hmac.compare_digest(supplied, key), 401)
     scope = required("X-Manjian-Scope", 401)
     ensure(re.fullmatch(r"[0-9a-f]{64}", scope), 401)
-    rev = required("If-Match")
-    ensure(len(rev) <= 1024 and re.fullmatch(r'[a-fA-F0-9]{32}|"[!#-~]*"', rev))
     route, _, query = target.partition("?")
-    ensure(route == ENDPOINT, 404)
+    ensure(route == ENDPOINT or route in {SHOWCASE + name for name in ("catalog", "browse", "cover")}, 404)
     ensure(len(query) <= 32768 and query.isascii() and "#" not in query)
     ensure(not re.search(r"%(?![0-9a-fA-F]{2})", query))
     try:
@@ -88,11 +103,19 @@ def parse(target, headers, key):
                                      max_num_fields=6, errors="strict")
     except ValueError:
         raise Failure(400) from None
+    ensure(all(len(values) == 1 for values in args.values()))
+    return scope, route, args
+
+
+def parse(target, headers, key):
+    scope, route, args = envelope(target, headers, key)
+    ensure(route == ENDPOINT, 404)
+    values = headers.get_all("If-Match", [])
+    ensure(len(values) == 1 and valid_tag(values[0]))
+    rev = values[0]
     ensure(args.keys() == {"path", "length", "entry", "size", "crc", "width"})
     path = args["path"][0]
-    ensure(0 < len(path) <= 2048 and path.lower().endswith(".cbz"))
-    ensure(not re.search(r"[\\\x00-\x1f\x7f-\x9f\ufffd]", path))
-    ensure(all(p not in ("", ".", "..") for p in path.split("/")))
+    ensure(showcase.relative(path) and path.lower().endswith((".cbz", ".epub")))
 
     def number(name, low, high):
         raw = args[name][0]
@@ -103,6 +126,10 @@ def parse(target, headers, key):
     ensure(width in (800, 1024))
     return Page(scope, path, rev, number("length", 1, 2**32), number("entry", 0, 65534),
                 number("size", 1, MAX_IMAGE), number("crc", 0, 2**32 - 1), width)
+
+
+def valid_tag(value):
+    return value and len(value) <= 1024 and re.fullmatch(r'[a-fA-F0-9]{32}|"[!#-~]*"', value)
 
 
 def parse_hint(page, headers):
@@ -154,6 +181,60 @@ def resolve(path, refresh, timeout):
         with conn.getresponse() as response:
             ensure(response.status == 302, source_error(response.status))
             return trusted_target(response.getheader("Location", ""))
+
+
+def _remaining(deadline):
+    seconds = deadline - time.monotonic()
+    ensure(seconds > 0, 504)
+    return seconds
+
+
+def feed(folder, timeout):
+    deadline = time.monotonic() + timeout
+    target = "/manjian-opds/" + ("catalog" if folder is None else "browse?" + urllib.parse.urlencode({"path": folder}))
+    with closing(http.client.HTTPConnection("127.0.0.1", 15947, timeout=timeout)) as conn:
+        conn.request("GET", target, headers={"Accept": "application/atom+xml", "Accept-Encoding": "identity"})
+        transport = conn.sock
+        transport.settimeout(_remaining(deadline))
+        with conn.getresponse() as response:
+            ensure(response.status == 200, source_error(response.status))
+            ensure(response.getheader("Content-Encoding", "identity").lower() == "identity", 502)
+            body = bytearray()
+            while not response.isclosed():
+                transport.settimeout(_remaining(deadline))
+                chunk = response.read1(min(65536, showcase.MAX_FEED + 1 - len(body)))
+                if not chunk:
+                    break
+                body.extend(chunk)
+                ensure(len(body) <= showcase.MAX_FEED, 413)
+            ensure(response.length in (None, 0), 502)
+            raw = bytes(body)
+    root = showcase.xml(raw)
+    ensure(root.tag == showcase.A + "feed", 502)
+    return root, raw
+
+
+def _series_cover(folder, published, deadline):
+    # A bounded breadth-first walk of advertised local paths. All feed
+    # requests and the single chosen volume share the caller's deadline.
+    pending = [(folder, 0)]
+    for index in range(MAX_COVER_FEEDS):
+        if index == len(pending):
+            break
+        path, depth = pending[index]
+        try:
+            root, _ = feed(path, _remaining(deadline))
+        except Failure as error:
+            if depth and error.status == 404:  # A removed child can be stale.
+                continue
+            raise
+        volume = showcase.series_volume(root, path, published)
+        if volume is not None:
+            return volume
+        room = MAX_COVER_FEEDS - len(pending)
+        if room and depth < MAX_COVER_DEPTH:
+            pending.extend((child, depth + 1) for child in showcase.series_children(root, path)[:room])
+    raise Failure(404)
 
 
 class _ConnectionPool:
@@ -232,9 +313,7 @@ class Source:
         self._healthy = False
 
     def remaining(self):
-        seconds = self.deadline - time.monotonic()
-        ensure(seconds > 0, 504)
-        return seconds
+        return _remaining(self.deadline)
 
     def close(self):
         conn, self.connection = self.connection, None
@@ -285,13 +364,17 @@ class Source:
 
     def _read(self, offset, count):
         last = offset + count - 1
-        ensure(count > 0 and 0 <= offset <= last < self.page.length, 422)
+        # Only a newly requested thumbnail can have an unknown revision.
+        # Its first and only unconditional read probes a single byte.
+        probe = self.page.length == 0 and not self.page.revision
+        ensure((offset == 0 and count == 1) if probe else
+               (count > 0 and 0 <= offset <= last < self.page.length), 422)
         ensure(self.received + count <= MAX_IMAGE + MAX_DIRECTORY + MIB, 413)
         while True:
             response, transport = self._request({
                 "User-Agent": "pan.baidu.com",
                 "Range": f"bytes={offset}-{last}",
-                "If-Match": self.page.revision,
+                **({} if probe else {"If-Match": self.page.revision}),
                 "Accept-Encoding": "identity",
             })
             with response:
@@ -300,6 +383,13 @@ class Source:
                     self.refreshed = True
                     continue
                 ensure(response.status == 206, source_error(response.status))
+                if probe:
+                    tag = response.getheader("ETag")
+                    match = re.fullmatch(r"bytes 0-0/([1-9][0-9]{0,9})",
+                                         response.getheader("Content-Range", "").lower())
+                    ensure(valid_tag(tag) and match and int(match[1]) <= 2**32, 412)
+                    self.page = replace(self.page, revision=tag, length=int(match[1]))
+                    self._key = self.page.volume, self._key[1]
                 ensure(response.getheader("ETag") == self.page.revision, 412)
                 expected = f"bytes {offset}-{last}/{self.page.length}"
                 ensure(response.getheader("Content-Range", "").lower() == expected, 412)
@@ -369,7 +459,7 @@ class Directory:
             end = local
         self.weight = len(data) + 8 * count
 
-    def entry(self, page):
+    def entry(self, page, *, metadata=False):
         ensure(page.entry < len(self.positions), 412)
         p = self.positions[page.entry]
         limit = self.limits[page.entry]
@@ -381,12 +471,31 @@ class Directory:
         ensure((size, crc) == (page.size, page.crc), 412)
         ensure(not flags & ~0x080E and method in (0, 8), 415)
         ensure(not attr & 0x10 and (attr >> 28) in (0, 8), 415)
-        ensure(name.lower().endswith((b".jpg", b".jpeg", b".png", b".webp", b".gif")), 415)
+        if metadata:
+            ensure(name == b"META-INF/container.xml" or name.lower().endswith(b".opf"), 415)
+            ensure(max(packed, size) <= showcase.MAX_META, 413)
+        else:
+            ensure(name.lower().endswith((b".jpg", b".jpeg", b".png", b".webp", b".gif")), 415)
         ensure(method != 0 or packed == size, 422)
         return limit, flags, method, crc, packed, size, name, offset
 
-    def extract(self, source):
-        limit, flags, method, crc, packed, size, name, offset = self.entry(source.page)
+    def cover(self, source):
+        def members():
+            for index, offset in enumerate(self.positions):
+                length = struct.unpack_from("<H", self.raw, offset + 28)[0]
+                yield index, self.raw[offset + 46:offset + 46 + length]
+
+        def read(index, metadata=True):
+            crc, _, size = struct.unpack_from("<III", self.raw, self.positions[index] + 16)
+            source.page = replace(source.page, entry=index, size=size, crc=crc)
+            return self.extract(source, metadata=metadata)
+
+        index = showcase.image_entry(members(), source.page.path.lower().endswith(".epub"), read)
+        ensure(index is not None, 404)
+        return read(index, metadata=False)
+
+    def extract(self, source, *, metadata=False):
+        limit, flags, method, crc, packed, size, name, offset = self.entry(source.page, metadata=metadata)
         names = len(name)
         # Coalesce common local extra fields into the payload range, without
         # ever touching the next ZIP entry. Ignore any descriptor bytes.
@@ -440,12 +549,48 @@ class Output(io.BytesIO):
         return super().write(data)
 
 
-def render(raw, width):
+def render(raw, width, *, thumbnail=False):
     try:
-        with Image.open(io.BytesIO(raw), formats=("JPEG", "PNG", "WEBP", "GIF")) as image:
-            ensure(0 < image.width * image.height <= MAX_PIXELS and max(image.size) <= 32768, 413)
+        with ExitStack() as stack:
+            image = stack.enter_context(Image.open(io.BytesIO(raw), formats=("JPEG", "PNG", "WEBP", "GIF")))
+            ensure(max(image.size) <= 32768, 413)
             ensure(not getattr(image, "is_animated", False), 415)
+            # High-resolution scans can exceed the decode budget even for
+            # a 480 px cover. Ask libjpeg for scaled DCT output before load.
+            # Verify the result: draft can silently decline to downsample.
+            if image.format == "JPEG" and image.width * image.height > MAX_PIXELS:
+                ensure(image.width * image.height <= MAX_JPEG_SCAN, 413)
+                image.draft(None, (width, 800 if thumbnail else width))
+            elif image.format == "PNG" and image.width * image.height > MAX_PIXELS:
+                # PNG lacks decoder scaling. Bound the single high-resolution
+                # raster, halve it and release it before orientation/resizing.
+                ensure(image.width * image.height <= MAX_PNG_SCAN and
+                       image.mode in ("L", "RGB", "RGBA") and
+                       min(image.size) >= 2 * width and
+                       (image.width + 1) // 2 * ((image.height + 1) // 2) <= MAX_PIXELS, 413)
+                ensure(LARGE_PNG_SLOT.acquire(blocking=False), 429)
+                try:
+                    original = image
+                    image = stack.enter_context(original.reduce(2))
+                    original.close()
+                finally:
+                    LARGE_PNG_SLOT.release()
+            ensure(0 < image.width * image.height <= MAX_PIXELS, 413)
             image.load()
+            if thumbnail:
+                # Always re-encode. Do not publish embedded GPS/EXIF data.
+                ImageOps.exif_transpose(image, in_place=True)
+                image.thumbnail((width, 800), Image.Resampling.LANCZOS)
+                data = Output()
+                with Image.new("RGB", image.size, "white") as cover:
+                    if image.has_transparency_data:
+                        layer = image.convert("RGBA")
+                        cover.paste(layer, mask=layer.getchannel("A"))
+                    else:
+                        cover.paste(image.convert("RGB"))
+                    cover.save(data, format="JPEG", quality=88, subsampling=0)
+                ensure(data.tell() <= 2 * MIB, 413)
+                return "image/jpeg", data.getvalue()
             if (image.format in ("JPEG", "PNG") and image.width <= width
                     and image.getexif().get(274, 1) == 1 and len(raw) <= MAX_OUTPUT):
                 return Image.MIME[image.format], raw
@@ -531,9 +676,12 @@ class Generation:
 
 
 class Service:
-    def __init__(self, source=Source):
+    def __init__(self, source=Source, published=None):
         self.source = source
+        self.published = published or {}
         self.pages = Cache(96 * MIB, 300)
+        self.thumbnails = Cache(8 * MIB, 300)
+        self.cover_slot = threading.BoundedSemaphore(1)
         self.indexes = Cache(16 * MIB, 300)
         self.slots = threading.BoundedSemaphore(2)
         self.lock = threading.Lock()
@@ -548,6 +696,55 @@ class Service:
         with self.lock:
             self.closed = True
         self.executor.shutdown(wait=True)
+
+    def showcase(self, scope, route, args):
+        if route != SHOWCASE + "cover":
+            catalog = route == SHOWCASE + "catalog"
+            ensure(not args if catalog else args.keys() == {"path"})
+            folder = None if catalog else args["path"][0]
+            ensure(catalog or showcase.relative(folder))
+            root, raw = feed(folder, DEADLINE)
+            return "application/atom+xml; charset=utf-8", showcase.enrich(root, raw, self.published)
+
+        ensure(args.keys() in ({"path"}, {"series"}))
+        path = next(iter(args.values()))[0]
+        ensure(showcase.relative(path))
+        deadline = time.monotonic() + DEADLINE
+        if "series" in args:
+            path = _series_cover(path, self.published, deadline)
+        ensure(path.lower().endswith(showcase.BOOKS))
+        # Leave one of the two generation slots available to readers. The
+        # second visible cover may briefly queue behind the first.
+        if not self.cover_slot.acquire(timeout=min(4, _remaining(deadline))):
+            _remaining(deadline)
+            raise Failure(429)
+        try:
+            _remaining(deadline)
+            request = Page(scope, path, "", 0, 0, 0, 0, 480)
+            with closing(self.source(request)) as source:
+                source.deadline = deadline
+                source.read(0, 1)
+                _remaining(deadline)
+                key = source.page.volume
+                cached = self.thumbnails.get(key)
+                if cached is not None:
+                    return cached
+                ensure(self.slots.acquire(blocking=False), 429)
+                try:
+                    if path.lower().endswith(".pdf"):
+                        try:
+                            image = pdf_thumbnail.first_page(source)
+                        except ValueError:
+                            raise Failure(422) from None
+                    else:
+                        image = render(Directory(source).cover(source), request.width, thumbnail=True)
+                    _remaining(deadline)
+                    self.thumbnails.put(key, image, len(image[1]))
+                    return image
+                finally:
+                    self.slots.release()
+        finally:
+            self.cover_slot.release()
 
     @staticmethod
     def _key(page):
@@ -695,6 +892,13 @@ class Handler(http.server.BaseHTTPRequestHandler):
             self.wfile.write(body)
 
     def do_GET(self):
+        if self.path.startswith(SHOWCASE):
+            try:
+                request = envelope(self.path, self.headers, self.server.key)
+                mime, data = self.server.service.showcase(*request)
+            except Exception as error:
+                return self.respond(error_status(error))
+            return self.respond(200, data, {"Content-Type": mime})
         try:
             page = parse(self.path, self.headers, self.server.key)
             delivery = self.server.service.deliver(page, parse_hint(page, self.headers))
@@ -757,7 +961,12 @@ def main():
            else os.environ.get("MANJIAN_OPDS_ORIGIN_KEY", "").encode("ascii"))
     if not re.fullmatch(rb"[!-~]{16,1024}", key):
         raise SystemExit("Configure a private OPDS page origin key")
-    with Server(int(os.environ.get("MANJIAN_OPDS_PAGE_PORT", "15948")), key) as server:
+    try:
+        published = showcase.metadata(os.environ.get("MANJIAN_OPDS_METADATA"))
+    except (ValueError, OSError, RecursionError):
+        raise SystemExit("Check the private catalog metadata file") from None
+    with Server(int(os.environ.get("MANJIAN_OPDS_PAGE_PORT", "15948")), key,
+                Service(published=published)) as server:
         server.serve_forever()
 
 

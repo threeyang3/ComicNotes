@@ -83,9 +83,18 @@ class _OnlineCatalogConnectionsDialogState
   });
 
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context) => StreamBuilder<void>(
+    stream: widget.service.catalog.organizationChanges,
+    builder: (context, _) => _dialog(context),
+  );
+
+  Widget _dialog(BuildContext context) {
     final store = widget.service.store;
-    final connections = store.connections;
+    // The built-in endpoint and its bearer session are controlled only by
+    // the Manjian account panel. A synced copy must not offer Basic login.
+    final connections = store.connections
+        .where((c) => !OnlineCatalogService.isBuiltinCloudConnection(c.id))
+        .toList();
     return PopScope(
       canPop: !_busy,
       child: CNDialog(
@@ -130,7 +139,7 @@ class _OnlineCatalogConnectionsDialogState
 
   Widget _connectionRow(CatalogConnection connection, bool connected) {
     final address = connection.uri.replace(userInfo: '').authority;
-    final status = connected ? '已连接' : '已断开';
+    final status = connected ? tr('已连接') : tr('已断开');
     return ListTile(
       contentPadding: EdgeInsets.zero,
       leading: const Icon(CupertinoIcons.globe, size: 19),
@@ -152,13 +161,20 @@ class _OnlineCatalogConnectionsDialogState
         icon: const Icon(CupertinoIcons.ellipsis, size: 18),
         onSelected: (action) => _manage(connection, action),
         itemBuilder: (_) => [
-          PopupMenuItem(
-            value: _ConnectionAction.rename,
-            child: Text(tr('修改名称')),
-          ),
+          if (!connection.needsHttpConsent)
+            PopupMenuItem(
+              value: _ConnectionAction.rename,
+              child: Text(tr('修改名称')),
+            ),
           PopupMenuItem(
             value: _ConnectionAction.reconnect,
-            child: Text(connected ? tr('更新登录凭据') : tr('重新连接原账号')),
+            child: Text(
+              connection.accountScope == 'anonymous'
+                  ? tr('重新连接')
+                  : connected
+                  ? tr('更新登录凭据')
+                  : tr('重新连接原账号'),
+            ),
           ),
           if (connected)
             PopupMenuItem(

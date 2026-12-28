@@ -203,7 +203,9 @@ class SeriesVolumeRow extends StatelessWidget {
       height: detailLineHeight,
       color: palette.textSecondary,
     );
-    final statusLabel = preparing
+    final statusLabel = preparing && entry.document.id.value.startsWith('opds-')
+        ? tr('在线阅读 · 打开时加载')
+        : preparing
         ? (entry.document.preparationError == null
               ? (entry.document.format == DocumentFormat.pdf
                     ? tr('正在缓存 PDF 并解析 · 点击打开')

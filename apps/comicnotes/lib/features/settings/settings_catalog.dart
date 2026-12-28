@@ -439,6 +439,14 @@ List<SettingsSection> get settingsSections => <SettingsSection>[
       button: tr('复制信息'),
     ),
     SettingsItem(
+      'appUpdate',
+      tr('软件更新'),
+      'arrow.down.circle',
+      SettingsControl.action,
+      detail: tr('检查更新并从漫笺的 GitHub 发布页下载安装包。'),
+      button: tr('检查更新…'),
+    ),
+    SettingsItem(
       'thirdPartyLicenses',
       tr('第三方许可'),
       'doc.text',

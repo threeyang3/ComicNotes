@@ -214,6 +214,19 @@ extension _LibraryDelta on CloudLibrary {
     );
   }
 
+  Future<_Json?> _opdsSection(OpdsSync opds, VoidCallback guard) async {
+    final version = _revision;
+    final snapshot = await opds.snapshot(account: true);
+    guard();
+    if (version != _revision) {
+      throw const CloudApiException('libraryConflict');
+    }
+    return snapshot;
+  }
+
+  bool _changedOpdsJournals(Set<String> dirty) =>
+      dirty.any(const {'history', 'notes', 'personal'}.contains);
+
   Future<_PreparedLibrary> _prepareExchange(
     _Checkpoint? last,
     _Peer peer,
@@ -236,22 +249,34 @@ extension _LibraryDelta on CloudLibrary {
               files: last.base.files,
             )));
     guard();
+    final opds = OpdsSync(
+      catalog,
+      notes,
+      personal,
+      hidden: privacy.hiddenSeriesIds,
+    );
+    final hasOpds =
+        opds.hasData || (last?.frame.sections.containsKey('opds') ?? false);
     if (reuse) {
       final rows = web.accountRows();
       final stamp = _stamp(last.base.scope, rows, data);
       final dirty = _dirty(stamp, last.stamp);
+      if (same && dirty != null && dirty.isEmpty) {
+        return (
+          base: last.base,
+          stamp: stamp,
+          frame: last.frame,
+          proofs: last.proofs,
+          splice: null,
+        );
+      }
       reuse = dirty != null;
       if (same && dirty != null) {
-        if (dirty.isEmpty) {
-          return (
-            base: last.base,
-            stamp: stamp,
-            frame: last.frame,
-            proofs: last.proofs,
-            splice: null,
-          );
-        }
+        // OPDS shares these journals with local books. Check the last
+        // acknowledged OPDS records too, without rebuilding the book prefix.
+        final checkOpds = hasOpds && _changedOpdsJournals(dirty);
         final parts = <String, _Chunk>{
+          if (checkOpds) 'opds': ?last.frame.sections['opds'],
           for (final key in dirty) key: last.frame.sections[key]!,
           if (dirty.contains('personal') || dirty.contains('notes'))
             'pages': last.frame.sections['pages']!,
@@ -277,6 +302,15 @@ extension _LibraryDelta on CloudLibrary {
           partial: true,
         );
         guard();
+        if (cached['opds'] case final _Json section) {
+          await opds.merge(section, account: true, guard: guard);
+          guard();
+          if (_revision.changesSince(stamp.database) == null) {
+            throw const _StaleProjection();
+          }
+        }
+        final outgoingOpds = checkOpds ? await _opdsSection(opds, guard) : null;
+        guard();
         final currentRows = web.accountRows();
         final current = _stamp(last.base.scope, currentRows, data);
         final changed = _dirty(current, last.stamp);
@@ -292,6 +326,7 @@ extension _LibraryDelta on CloudLibrary {
           dirty,
           guard,
           last,
+          opds: outgoingOpds,
           legacyDigest: last.frame.legacyDigest,
         );
       }
@@ -349,6 +384,9 @@ extension _LibraryDelta on CloudLibrary {
     _checkpoint = null;
     if (base == null) fullExchanges++;
     if (incoming != null) {
+      // The ordinary merge discards unchanged delta sections. A local edit
+      // on an older clock still has to compete with these OPDS records.
+      var section = incoming.raw.remove('opds') as _Json?;
       final scope =
           base?.scope ??
           incoming.staged?.previous ??
@@ -360,6 +398,7 @@ extension _LibraryDelta on CloudLibrary {
         );
         if (local == null) throw const CloudApiException('libraryConflict');
         changing!.addAll(local);
+        if (!_changedOpdsJournals(changing)) section = null;
       }
       final edited =
           previousSettings != null &&
@@ -380,8 +419,19 @@ extension _LibraryDelta on CloudLibrary {
         changing: changing,
       );
       guard();
+      if (section != null) {
+        if (await opds.merge(section, account: true, guard: guard)) {
+          projected = null;
+        }
+        guard();
+        if (base != null && _revision.changesSince(startingVersion) == null) {
+          throw const _StaleProjection();
+        }
+      }
     }
     final prepared = base ?? await _captureBase(ids, removed, guard, projected);
+    final outgoingOpds = opds.hasData ? await _opdsSection(opds, guard) : null;
+    guard();
     final rows = web.accountRows();
     final stamp = _stamp(prepared.scope, rows, data);
     if (base != null) {
@@ -399,6 +449,7 @@ extension _LibraryDelta on CloudLibrary {
       changing ?? _sections.toSet(),
       guard,
       delta ? last : null,
+      opds: outgoingOpds,
       // When re-reading our own last acknowledged frame we know whether
       // the peer used an alternative encoding. Its digest is still valid.
       compareLegacy: !same && incoming?.compareLegacy == true,
@@ -415,11 +466,12 @@ extension _LibraryDelta on CloudLibrary {
     Set<String> dirty,
     VoidCallback guard,
     _Checkpoint? last, {
+    _Json? opds,
     bool compareLegacy = false,
     String? legacyDigest,
   }) async {
     final scope = base.scope;
-    final wire = <String, dynamic>{};
+    final wire = <String, dynamic>{'opds': ?opds};
     final proofs = <String, List<List<Object>>>{...?last?.proofs};
     final ids = base.ids;
     ids.clearLookups();
@@ -478,7 +530,10 @@ extension _LibraryDelta on CloudLibrary {
     if (stamp.database != _revision) {
       throw const CloudApiException('libraryConflict');
     }
-    lastEncodedSections = Set.unmodifiable(dirty);
+    lastEncodedSections = Set.unmodifiable({
+      ...dirty,
+      if (opds != null) 'opds',
+    });
     if (last != null) incrementalExchanges++;
     ids.clearLookups();
     final encoded = await compute(_encodeChanges, (

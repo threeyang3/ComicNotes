@@ -3,8 +3,11 @@ import 'dart:convert';
 import 'dart:io';
 import 'dart:typed_data';
 
+import 'package:archive/archive.dart';
 import 'package:comicnotes_catalogs/comicnotes_catalogs.dart';
 import 'package:comicnotes_core/comicnotes_core.dart';
+import 'package:comicnotes_documents/comicnotes_documents.dart'
+    show EpubDocument;
 import 'package:comicnotes_sources/comicnotes_sources.dart';
 import 'package:test/test.dart';
 
@@ -1210,6 +1213,84 @@ Future<void> _serveScreens(
 );
 
 void _screenTests() {
+  test('image EPUB sends central-directory indices in spine order', () async {
+    final uri = _file.replace(queryParameters: {'path': 'series/第一册.EPUB'});
+    final archive = Archive()
+      ..addFile(ArchiveFile.string('mimetype', 'application/epub+zip'))
+      ..addFile(
+        ArchiveFile.string(
+          'META-INF/container.xml',
+          '<container><rootfiles><rootfile full-path="book.opf"/></rootfiles></container>',
+        ),
+      )
+      ..addFile(ArchiveFile.bytes('second.png', _png))
+      ..addFile(
+        ArchiveFile.string('book.opf', '''
+        <package><manifest>
+          <item id="p1" href="first.jpg" media-type="image/jpeg"/>
+          <item id="p2" href="second.png" media-type="image/png"/>
+        </manifest><spine><itemref idref="p1"/><itemref idref="p2"/></spine></package>
+      '''),
+      )
+      ..addFile(ArchiveFile.bytes('first.jpg', _jpeg));
+    final bytes = ZipEncoder().encode(archive);
+    final pages = <String>[];
+    await _serve(
+      (request) {
+        final range = request.headers.value('range')!;
+        final bounds = range
+            .substring('bytes='.length)
+            .split('-')
+            .map(int.parse);
+        request.response
+          ..statusCode = 206
+          ..headers.contentType = ContentType.binary
+          ..headers.set('etag', _tag)
+          ..headers.set(
+            'content-range',
+            'bytes ${bounds.first}-${bounds.last}/${bytes.length}',
+          )
+          ..add(bytes.sublist(bounds.first, bounds.last + 1));
+      },
+      () async {
+        final file = await _open(uri: uri);
+        final document = await EpubDocument.openSource(
+          CachedRandomAccessDataSource(file),
+          id: const DocumentId('image-epub'),
+        );
+        addTearDown(document.close);
+        final first = document.pages.first.locator;
+        final second = document.pages.last.locator;
+        expect([first.archiveOrder, second.archiveOrder], [4, 2]);
+        expect(file.archiveScreenSource, same(file));
+        expect(await file.readScreenEntryWithHint(first, 800, second), _png);
+        expect(await file.readScreenEntry(second, 800), isNull);
+        // Renders are display-only. Both original entries remain available.
+        expect(await document.readPage(0), _jpeg);
+        expect(await document.readPage(1), _png);
+      },
+      fileUri: uri,
+      onOrigin: _advertise,
+      onPage: (request) {
+        final params = request.uri.queryParameters;
+        pages.add(params['entry']!);
+        expect(request.headers.value('if-match'), _tag);
+        if (pages.length == 1) {
+          expect(params['size'], '${_jpeg.length}');
+          expect(params['crc'], '${getCrc32(_jpeg)}');
+          expect(
+            request.headers.value('x-manjian-next-entry'),
+            '2,${_png.length},${getCrc32(_png)}',
+          );
+          _image(request);
+        } else {
+          request.response.statusCode = 415;
+        }
+      },
+    );
+    expect(pages, ['4', '2']);
+  });
+
   test(
     'a hint uses the next reading locator, not the next ZIP index',
     () async {
@@ -1299,7 +1380,9 @@ void _screenTests() {
     ('partial advertisement', 'book.cbz', 302, '800', true),
     ('unexpected width', 'book.cbz', 302, '800,1024,2048', true),
     ('untrusted redirect status', 'book.cbz', 307, '800,1024', true),
-    ('EPUB', 'book.epub', 302, '800,1024', true),
+    ('EPUB without renderer', 'book.epub', 302, null, true),
+    ('ordinary EPUB', 'book.epub', 206, '800,1024', false),
+    ('PDF', 'book.pdf', 302, '800,1024', true),
     ('ordinary source', 'book.cbz', 206, '800,1024', false),
     ('direct origin', 'book.cbz', 206, '800,1024', true),
   ]) {

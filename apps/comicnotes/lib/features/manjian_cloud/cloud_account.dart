@@ -57,6 +57,9 @@ class CloudAccount extends ChangeNotifier {
       'comicnotes/manjian/v1/${sha256.convert(utf8.encode(_api.origin))}';
   CloudSession? _session;
   CloudSecurity? _security;
+  // The OPDS scope includes configured server addresses. A saved opt-in
+  // from an older release covered fewer records and cannot publish them.
+  static const _libraryConsentVersion = 3;
   static const _defaultOptions = (emailEnabled: false, inviteRequired: true);
   CloudOptions _options = _defaultOptions;
   Future<void>? _loadingOptions;
@@ -80,6 +83,8 @@ class CloudAccount extends ChangeNotifier {
   bool get busy => _busy;
   bool get autoSync => _auto;
   bool get autoLibrary => _autoLibrary;
+  bool get needsLibraryConsent => _needsLibraryConsent;
+  bool _needsLibraryConsent = false;
   bool _autoLibrary = false, _libraryDirty = false, _mergingLibrary = false;
   Timer? _libraryWake;
   String? _settingsDigest;
@@ -135,7 +140,7 @@ class CloudAccount extends ChangeNotifier {
       'autoSync': enabled,
       if (libraryEnabled ?? _autoLibrary) ...{
         'autoLibrary': true,
-        'libraryConsentVersion': 2,
+        'libraryConsentVersion': _libraryConsentVersion,
         'settingsDigest': ?(settingsDigest ?? _settingsDigest),
       },
     }),
@@ -171,7 +176,8 @@ class CloudAccount extends ChangeNotifier {
       // A scheduled retry must recheck consent and may only resume the
       // original session. A failed keychain read leaves no retry armed.
       final libraryAuto =
-          record['autoLibrary'] == true && record['libraryConsentVersion'] == 2;
+          record['autoLibrary'] == true &&
+          record['libraryConsentVersion'] == _libraryConsentVersion;
       final resume = auto || libraryAuto;
       _pendingToken = token;
       if (retryToken != null && (token != retryToken || !resume)) return;
@@ -192,6 +198,7 @@ class CloudAccount extends ChangeNotifier {
       _session = current;
       _auto = auto;
       _autoLibrary = libraryAuto;
+      _needsLibraryConsent = record['autoLibrary'] == true && !libraryAuto;
       if (libraryAuto) {
         if (record['settingsDigest'] case final String digest) {
           _settingsDigest = digest;
@@ -485,7 +492,7 @@ class CloudAccount extends ChangeNotifier {
   void _stopLibrary() {
     library?.clearCheckpoint();
     _libraryWake?.cancel();
-    _autoLibrary = _libraryDirty = false;
+    _autoLibrary = _libraryDirty = _needsLibraryConsent = false;
     _settingsDigest = null;
     _lastLibrarySync = null;
   }
@@ -509,6 +516,7 @@ class CloudAccount extends ChangeNotifier {
         await _save(current.token, _auto, libraryEnabled: true);
         if (_disposed) return;
         _autoLibrary = true;
+        _needsLibraryConsent = false;
         if (!_paused) await _exchangeLibrary(useLocalSettings, automatic: true);
       });
 

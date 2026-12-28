@@ -30,6 +30,20 @@ List<int> _firstScreenPages(
   return layout.pageIndicesFor(page, pageCount: pageCount);
 }
 
+/// Choose one quality for the whole spread. A tiny divider must not force
+/// an original scan on the other side of the viewport.
+int firstScreenPageBytes(
+  ComicDocument document, {
+  required int page,
+  required ReaderPreferences preferences,
+  required List<int> standalonePages,
+}) => _firstScreenPages(
+  document,
+  page: page,
+  preferences: preferences,
+  standalonePages: standalonePages,
+).map((index) => document.pageAt(index).size).reduce(math.max);
+
 /// Prepare only the visible spread, with at most two operations in flight.
 /// Future.wait is deliberately not eagerError: all reads must settle before a
 /// failed/cancelled preparation returns ownership for the caller's cleanup.

@@ -7,11 +7,13 @@ class CNNativePanel {
     required this.title,
     required this.items,
     required this.onAction,
+    this.closeLabel,
     this.parentSettings = false,
     this.glassBackground = false,
     this.dismissOnOutsideClick = false,
   });
   final String title;
+  final String? closeLabel;
   List<Map<String, Object?>> items;
   final Future<void> Function(String id, Object? value) onAction;
   final bool parentSettings;
@@ -34,6 +36,7 @@ class CNNativePanel {
     try {
       return await _channel.invokeMethod<String>('show', {
         'title': title,
+        if (closeLabel != null) 'closeLabel': closeLabel,
         'items': items,
         if (parentSettings) 'parentSettings': true,
         if (glassBackground) 'glassBackground': true,

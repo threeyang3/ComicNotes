@@ -24,6 +24,7 @@ class MainActivity : FlutterActivity() {
     private var platformChannel: MethodChannel? = null
     private var shareChannel: MethodChannel? = null
     private var clipboardChannel: MethodChannel? = null
+    private var updateChannel: MethodChannel? = null
     private var selection: ((Intent?) -> Unit)? = null
     private val pendingFiles = ArrayDeque<Map<String, Any>>()
     private var pendingLink: String? = null
@@ -33,6 +34,9 @@ class MainActivity : FlutterActivity() {
     override fun configureFlutterEngine(engine: FlutterEngine) {
         super.configureFlutterEngine(engine)
         val messenger = engine.dartExecutor.binaryMessenger
+        updateChannel = MethodChannel(messenger, "comicnotes/update").apply {
+            setMethodCallHandler(AndroidUpdateInstaller(this@MainActivity, worker))
+        }
         fileChannel = MethodChannel(messenger, "comicnotes/file-access").apply {
             setMethodCallHandler(::handleFiles)
         }
@@ -74,7 +78,9 @@ class MainActivity : FlutterActivity() {
     }
 
     override fun cleanUpFlutterEngine(engine: FlutterEngine) {
-        val channels = listOf(fileChannel, linkChannel, transferChannel, platformChannel, shareChannel, clipboardChannel)
+        val channels = listOf(
+            fileChannel, linkChannel, transferChannel, platformChannel, shareChannel, clipboardChannel, updateChannel,
+        )
         for (channel in channels) {
             channel?.setMethodCallHandler(null)
         }
@@ -84,6 +90,7 @@ class MainActivity : FlutterActivity() {
         platformChannel = null
         shareChannel = null
         clipboardChannel = null
+        updateChannel = null
         filesReady = false
         linksReady = false
         super.cleanUpFlutterEngine(engine)

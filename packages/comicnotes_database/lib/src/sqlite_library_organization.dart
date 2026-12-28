@@ -5,6 +5,8 @@ import 'package:sqlite3/sqlite3.dart';
 
 import 'catalog_sync_scope.dart';
 
+part 'organization_conflict_review.dart';
+
 /// Read a flat sequence of JSON values without retaining an entire decoded
 /// array. Only delimiters outside strings and nested objects are cut points.
 /// Consume to completion to validate the whole input. Individual values and

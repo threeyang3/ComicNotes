@@ -1,3 +1,4 @@
+import { catalogFetch, mirrorName } from '../src/opds_cache.mjs';
 import { mintLocalInvite } from '../src/local_invites.mjs';
 import { servePage } from '../src/opds_pages.mjs';
 import assert from 'node:assert/strict';
@@ -20,7 +21,7 @@ const mail = {
   EMAIL_CODE_SECRET: randomBytes(32).toString('hex'),
 };
 
-async function setup(t, codes, bindings = {}, { origin, syncLimit = 180 } = {}) {
+async function setup(t, codes, bindings = {}, { origin, syncLimit = 180, kv = false } = {}) {
   const outbox = [];
   const config = {
     name: 'account-test',
@@ -29,9 +30,13 @@ async function setup(t, codes, bindings = {}, { origin, syncLimit = 180 } = {}) 
     compatibilityFlags: ['nodejs_compat'],
     compatibilityDate: '2026-12-01',
     modules: ['worker.mjs', 'accounts.mjs', 'progress.mjs', 'brevo.mjs', 'email_codes.mjs',
-      'local_invites.mjs', 'opds_pages.mjs', 'accounts.sql', 'progress.sql', 'catalog.html']
+      'local_invites.mjs', 'opds_pages.mjs', 'opds_cache.mjs', 'opds_mirror.mjs', 'accounts.sql', 'progress.sql', 'catalog.html']
       .map(name => ({ path: 'src/' + name, type: name.endsWith('.mjs') ? 'ESModule' : 'Text' })),
-    durableObjects: { ACCOUNTS: { className: 'AccountDirectory', useSQLite: true } },
+    durableObjects: {
+      ACCOUNTS: { className: 'AccountDirectory', useSQLite: true },
+      MANJIAN_OPDS_MIRROR_DB: { className: 'OpdsMirror', useSQLite: true },
+    },
+    ...(kv ? { kvNamespaces: ['MANJIAN_OPDS_CACHE_KV'] } : {}),
     bindings: { INVITE_HASHES: JSON.stringify(codes), ...bindings },
     // Intercept every outbound request, including tests that expect no mail.
     async outboundService(request) {
@@ -90,7 +95,11 @@ async function setup(t, codes, bindings = {}, { origin, syncLimit = 180 } = {}) 
   }
   // Age only send history in the test's temporary SQLite database.
   const expireCooldown = () => db.exec('UPDATE email_sends SET sent_at=sent_at-61000');
-  return { request, requestCode, expireCooldown, db, mf };
+  const reconfigure = async vars => {
+    const next = { ...config, bindings: { ...config.bindings, ...vars } };
+    await mf.setOptions(convertV4MiniflareOptions ? convertV4MiniflareOptions(next) : next);
+  };
+  return { request, requestCode, expireCooldown, db, mf, reconfigure };
 }
 
 test('one-use invites, normalized sign-in, scoped sessions, progress and deletion', async t => {
@@ -457,7 +466,7 @@ function mockPage(request, headers = {}) {
   } });
 }
 
-async function pageFixture(t, { enabled = true, syncLimit } = {}) {
+async function pageFixture(t, { enabled = true, syncLimit, cache = false } = {}) {
   const first = invite(), second = invite();
   const calls = [];
   const mock = { page: mockPage, redirect };
@@ -466,6 +475,7 @@ async function pageFixture(t, { enabled = true, syncLimit } = {}) {
   }, {
     MANJIAN_OPDS_ORIGIN: 'https://books.invalid/',
     MANJIAN_OPDS_ORIGIN_KEY: 'test-only',
+    ...(cache ? { MANJIAN_OPDS_CACHE: '1' } : {}),
     ...(enabled ? { MANJIAN_OPDS_PAGES: '1' } : {}),
   }, {
     syncLimit,
@@ -518,14 +528,14 @@ test('OPDS file redirects follow the same trusted CDN policy as page reads', asy
 });
 
 for (const enabled of [false, true]) {
-  test('OPDS page widths only on opted-in CBZ redirects (enabled=' + enabled + ')', async t => {
+  test('OPDS page widths only on opted-in CBZ and EPUB redirects (enabled=' + enabled + ')', async t => {
     const { get, calls } = await pageFixture(t, { enabled });
     for (const path of ['卷/书.CBZ', 'book.epub', 'book.pdf', '../book.cbz']) {
       const file = await get({ path: 'file', query: { path, refresh: '1' } });
       assert.equal(file.status, 302);
       assert.equal(file.headers.get('Location'), redirect);
       assert.equal(file.headers.get('X-Manjian-Page-Widths'),
-        enabled && path === '卷/书.CBZ' ? '800,1024' : null);
+        enabled && ['卷/书.CBZ', 'book.epub'].includes(path) ? '800,1024' : null);
     }
     if (!enabled) assert.equal((await get()).status, 404);
     for (const method of ['HEAD', 'POST']) assert.equal((await get({ method })).status, 404);
@@ -587,7 +597,7 @@ test('OPDS page rejects malformed entry identities and unpinned reads before con
     assert.equal((await get({ tag })).status, 400);
   }
   for (const override of [
-    { path: 'file.epub' }, { path: '/1.cbz' }, { path: 'a/../x.cbz' }, { path: 'a//x.cbz' },
+    { path: 'file.pdf' }, { path: '/1.cbz' }, { path: 'a/../x.cbz' }, { path: 'a//x.cbz' },
     { path: 'a\\book.cbz' }, { path: 'a\0x.cbz' }, { path: 'a'.repeat(2048) + '.cbz' },
     { entry: '-1' }, { entry: '65535' }, { width: '799' }, { width: '0800' },
     { size: '33554433' }, { size: '0' }, { crc: '4294967296' }, { crc: '0xff' },
@@ -761,4 +771,591 @@ test('OPDS page cancels unbounded, encoded and oversized streams and bypasses sh
     assert.equal(response.status, 502);
   }
   assert.equal(cancelled, invalid.length);
+});
+
+test('OPDS serves versioned EPUB pages through the same scoped reader endpoint', async t => {
+  const { get, calls } = await pageFixture(t);
+  const query = { ...pageQuery, path: '系列/第 1 卷.EPUB' };
+  assert.equal((await get({ query, token: null })).status, 401);
+  const response = await get({ query });
+  assert.equal(response.status, 200);
+  assert.deepEqual(new Uint8Array(await response.arrayBuffer()), pageBytes);
+  assert.equal(calls.length, 1);
+  assert.equal(calls[0].url, 'https://books.invalid/manjian-opds/page?' + new URLSearchParams(query));
+  assert.equal(calls[0].headers.get('If-Match'), sourceTag);
+});
+
+// A 1x1 blue baseline JPEG made for these tests.
+const coverBytes = Buffer.from('/9j/2wBDAAYEBQYFBAYGBQYHBwYIChAKCgkJChQODwwQFxQYGBcUFhYaHSUfGhsjHBYWICwgIyYnKSopGR8tMC0oMCUoKSj/2wBDAQcHBwoIChMKChMoGhYaKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCj/wAARCAABAAEDASIAAhEBAxEB/8QAFQABAQAAAAAAAAAAAAAAAAAAAAj/xAAUEAEAAAAAAAAAAAAAAAAAAAAA/8QAFQEBAQAAAAAAAAAAAAAAAAAABQj/xAAUEQEAAAAAAAAAAAAAAAAAAAAA/9oADAMBAAIRAxEAPwCewFIh3//Z', 'base64');
+
+const cacheHeader = 'X-Manjian-OPDS-Cache';
+const cacheBackend = 'X-Manjian-OPDS-Cache-Backend';
+const refresh = { 'Cache-Control': 'no-cache' };
+function feed(title) {
+  return '<feed xmlns="http://www.w3.org/2005/Atom"><title>' + title + '</title><id>urn:books:root</id>' +
+    '<link rel="self" href="/v1/opds/catalog" /><entry><title>系列</title><id>urn:series:1</id>' +
+    '<author><name>测试</name></author><summary type="text">一 &amp; 二</summary>' +
+    '<link rel="subsection" type="application/atom+xml" href="/v1/opds/browse?path=A+B"/>' +
+    '<link rel="http://opds-spec.org/image/thumbnail" type="image/jpeg" href="/v1/opds/cover?series=A+B"/>' +
+    '</entry><entry><title>第 1 卷</title><id>urn:volume:1</id>' +
+    '<link rel="http://opds-spec.org/acquisition" type="application/epub+zip" href="/v1/opds/file?path=A+B%2F1.epub"/>' +
+    '</entry></feed>';
+}
+function bookResponse(body, headers = {}, status = 200) {
+  return new Response(body, { status, headers: {
+    'Content-Type': typeof body === 'string' ? 'application/atom+xml; charset=utf-8' : 'image/jpeg',
+    'Content-Length': String(Buffer.byteLength(body)),
+    'Cache-Control': 'private, no-store',
+    ...headers,
+  } });
+}
+async function cacheFixture(t, kv = false, showcase = true, mirror = false, enabled = true) {
+  const first = invite(), second = invite();
+  const calls = [];
+  const mock = { load: request => bookResponse(request.url.includes('/cover?') ? coverBytes : feed(calls.length)) };
+  const { request, mf, reconfigure } = await setup(t, {
+    [hash(first)]: Date.now() + 60000, [hash(second)]: Date.now() + 60000,
+  }, {
+    MANJIAN_OPDS_ORIGIN: 'https://books.invalid',
+    MANJIAN_OPDS_ORIGIN_KEY: 'test-only',
+    ...(enabled ? { MANJIAN_OPDS_CACHE: '1' } : {}),
+    ...(mirror ? { MANJIAN_OPDS_MIRROR: '1', MANJIAN_OPDS_PUBLIC_ORIGIN: 'https://local.invalid' } : {}),
+    ...(showcase ? { MANJIAN_OPDS_SHOWCASE: '1' } : {}),
+  }, {
+    kv, origin(request) {
+      calls.push(request);
+      return mock.load(request);
+    },
+  });
+  const user = await request('register', 201, { ...identity, invite: first });
+  const other = await request('register', 201, { ...identity, username: 'reader_2', invite: second });
+  async function fetchBook(path, token = user.token, headers = {}, method = 'GET') {
+    const response = await mf.dispatchFetch('https://local.invalid/v1/opds/' + path, {
+      method, redirect: 'manual', headers: {
+        ...(token ? { Authorization: 'Bearer ' + token } : {}),
+        Cookie: 'private', 'X-Manjian-Opds-Origin': 'fake', 'X-Manjian-Scope': 'fake', ...headers,
+      },
+    });
+    const bytes = Buffer.from(await response.arrayBuffer());
+    for (const name of ['Set-Cookie', 'X-Manjian-Opds-Origin', 'X-Manjian-Scope', 'Authorization', 'X-Expires']) {
+      assert.equal(response.headers.has(name), false);
+    }
+    if (response.status === 200) assert.equal(response.headers.get('Cache-Control'), 'private, no-store');
+    if (response.headers.has(cacheHeader)) {
+      assert.equal(response.headers.get(cacheBackend), mirror ? 'DurableObject' : kv ? 'KV' : 'CacheAPI');
+    }
+    return { status: response.status, bytes, headers: response.headers, state: response.headers.get(cacheHeader) };
+  }
+  return { mf, calls, mock, user, other, request, fetchBook, reconfigure };
+}
+
+const folderPath = 'browse?path=A+B';
+const jacketPath = 'cover?series=A+B';
+const volumePath = 'cover?path=A+B%2F1.pdf';
+function directoryXML(book, { rootVersion = 1, updated = 1, version = 1, removed = false, missing = false,
+  dc = 'dc', summary = '测试书目' } = {}) {
+  const entry = book
+    ? '<entry><id>urn:uuid:3b1821de-7f74-4aef-a0b4-894393120a0c</id><title>测试 第001-050话</title>' +
+      '<updated>2026-12-01T00:00:0' + version + 'Z</updated><author><name>作者</name></author>' +
+      '<' + dc + ':language>zh-Hans</' + dc + ':language><' + dc + ':publisher>测试社</' + dc + ':publisher>' +
+      '<summary type="text">' + summary + '</summary>' +
+      '<link rel="http://opds-spec.org/acquisition" href="/v1/opds/file?path=A%20B%2F1.pdf" type="application/pdf" length="37128"/>' +
+      '<link rel="http://opds-spec.org/image/thumbnail" href="/v1/opds/cover?path=A+B%2F1.pdf" type="image/jpeg" /></entry>'
+    : '<entry><id>urn:manjian:opds:dir:888888</id><title>测试系列</title>' +
+      '<updated>2026-12-01T00:00:0' + rootVersion + 'Z</updated>' +
+      '<link rel="subsection" href="/v1/opds/browse?path=A%20B" type="application/atom+xml;profile=opds-catalog;kind=navigation"/>' +
+      '<link rel="http://opds-spec.org/image/thumbnail" href="/v1/opds/cover?series=A+B" type="image/jpeg" /></entry>';
+  return '<?xml version="1.0" encoding="UTF-8"?>\n<feed xmlns="http://www.w3.org/2005/Atom" xmlns:' + dc +
+    '="http://purl.org/dc/terms/" xmlns:opds="http://opds-spec.org/2010/catalog">' +
+    '<id>urn:manjian:opds:feed:000000</id><title>目录</title><updated>2026-12-01T00:00:0' + updated + 'Z</updated>' +
+    '<link rel="start" href="/v1/opds/catalog" type="application/atom+xml;profile=opds-catalog;kind=navigation"/>' +
+    ((book ? missing : removed) ? '' : entry) + '</feed>';
+}
+async function mirrorFixture(t) {
+  const fixture = await cacheFixture(t, false, true, true);
+  const state = {};
+  const show = request => {
+    const path = new URL(request.url).pathname;
+    if (path.endsWith('/cover')) return bookResponse(coverBytes);
+    return bookResponse(directoryXML(path.endsWith('/browse'), state));
+  };
+  fixture.mock.load = show;
+  const sync = async () => {
+    const worker = await fixture.mf.getWorker('account-test');
+    const result = await worker.scheduled({ scheduledTime: Date.now(), cron: '*/15 * * * *' });
+    assert.equal(result.outcome, 'ok');
+  };
+  const storage = () => fixture.mf.unsafeGetDurableObjectStorage('account-test', 'OpdsMirror', {
+    name: mirrorName({
+      MANJIAN_OPDS_ORIGIN: 'https://books.invalid', MANJIAN_OPDS_ORIGIN_KEY: 'test-only',
+      MANJIAN_OPDS_SHOWCASE: '1', MANJIAN_OPDS_CACHE: '1', MANJIAN_OPDS_MIRROR: '1',
+      MANJIAN_OPDS_PUBLIC_ORIGIN: 'https://local.invalid', MANJIAN_OPDS_MIRROR_DB: true,
+    }),
+  });
+  return { ...fixture, state, sync, storage, show };
+}
+
+test('OPDS mirror schedules metadata and artwork, checks sessions and reuses the published snapshot', async t => {
+  const { sync, calls, state, fetchBook, other, request, storage } = await mirrorFixture(t);
+  await sync();
+  assert.deepEqual(calls.map(call => call.url.split('/showcase/')[1]), ['catalog', folderPath, jacketPath, volumePath]);
+  for (const req of calls) {
+    assert.equal(req.headers.get('X-Manjian-Opds-Origin'), 'test-only');
+    assert.equal(req.headers.get('X-Manjian-Scope'), hash('opds-showcase/shared-v1'));
+    assert.equal(req.headers.has('Authorization'), false);
+    assert.equal(req.headers.has('Cookie'), false);
+  }
+  const db = await storage();
+  const first = await db.exec('SELECT route,generation FROM items ORDER BY route');
+  for (const path of ['catalog', folderPath, jacketPath, volumePath]) {
+    assert.equal((await fetchBook(path, null)).status, 401);
+    assert.equal((await fetchBook(path)).state, 'HIT');
+    assert.equal((await fetchBook(path, other.token)).state, 'HIT');
+  }
+  assert.equal(calls.length, 4);
+  state.updated = 2;
+  await sync();
+  assert.equal(calls.length, 5);
+  assert.deepEqual(await db.exec('SELECT route,generation FROM items ORDER BY route'), first);
+  assert.equal((await fetchBook(folderPath)).bytes.toString(), directoryXML(true));
+  await request('logout', 200, {}, other.token);
+  assert.equal((await fetchBook(volumePath, other.token)).status, 401);
+  assert.equal(calls.length, 5);
+});
+
+test('OPDS mirror handles changed metadata, malformed origins, version switches and removal', async t => {
+  const { calls, state, sync, mock, show, fetchBook, storage, user, reconfigure } = await mirrorFixture(t);
+  for (const route of ['catalog', folderPath, jacketPath, volumePath]) {
+    assert.equal((await fetchBook(route)).state, 'MISS');
+    assert.equal((await fetchBook(route)).state, 'HIT');
+  }
+  const db = await storage();
+  const before = await db.exec('SELECT route, generation FROM items ORDER BY route');
+  for (const fail of [() => new Response('temporarily unavailable', { status: 503 }),
+    () => bookResponse('<error>bad reply</error>'),
+    () => bookResponse(directoryXML(false).replace('catalog"', 'catalog?token=abc"'))]) {
+    mock.load = fail;
+    await sync();
+    assert.equal((await fetchBook(folderPath)).state, 'HIT');
+    assert.deepEqual(await db.exec('SELECT route, generation FROM items ORDER BY route'), before);
+  }
+  mock.load = show;
+  Object.assign(state, { rootVersion: 2, version: 2, dc: 'ns1', summary: '补充的元数据' });
+  const start = calls.length;
+  await sync();
+  assert.equal(calls.length, start + 4);
+  assert.equal((await fetchBook(folderPath)).bytes.toString(), directoryXML(true, state));
+  state.missing = true;
+  assert.equal((await fetchBook(folderPath, user.token, refresh)).state, 'REFRESH');
+  assert.equal((await fetchBook(volumePath)).status, 404);
+  state.removed = true;
+  await sync();
+  const end = calls.length;
+  for (const path of [folderPath, jacketPath, volumePath]) assert.equal((await fetchBook(path)).status, 404);
+  assert.equal(calls.length, end);
+  assert.equal((await db.exec('SELECT route FROM items')).length, 1);
+  assert.equal((await db.exec('SELECT route FROM parts')).length, 1);
+  await reconfigure({ MANJIAN_OPDS_CACHE_VERSION: '2' });
+  assert.equal((await fetchBook('catalog')).state, 'MISS');
+  assert.equal((await fetchBook('catalog')).state, 'HIT');
+  await reconfigure({ MANJIAN_OPDS_MIRROR: '0', MANJIAN_OPDS_CACHE: '0' });
+  const disabled = calls.length;
+  await sync();
+  assert.equal(calls.length, disabled);
+  assert.equal((await fetchBook('catalog')).state, null);
+});
+
+test('OPDS mirror keeps nested mixed directories and unchanged artwork when only one entry changes', async t => {
+  const { fetchBook, mock, show, sync, calls, state, storage, user } = await mirrorFixture(t);
+  const subdir = 'browse?path=A+B%2FExtras';
+  const extra = 'cover?path=A+B%2FExtras%2F1.pdf';
+  mock.load = request => {
+    if (request.url.endsWith(folderPath)) return bookResponse(directoryXML(true, state)
+      .replace('</feed>', '<entry><title>Extra</title><link rel="subsection" href="/v1/opds/' + subdir + '"/></entry></feed>'));
+    if (request.url.endsWith(subdir)) return bookResponse(directoryXML(true).replaceAll('A+B%2F1.pdf', 'A+B%2FExtras%2F1.pdf'));
+    return show(request);
+  };
+  await sync();
+  assert.deepEqual(calls.map(c => c.url.split('/showcase/')[1]), ['catalog', folderPath, subdir, jacketPath, volumePath, extra]);
+  assert.equal((await fetchBook(extra)).state, 'HIT');
+  const db = await storage();
+  const snapshot = await db.exec('SELECT generation FROM items WHERE route=?', '/v1/opds/' + extra);
+  state.version = 3;
+  assert.equal((await fetchBook(folderPath, user.token, refresh)).state, 'REFRESH');
+  assert.equal((await fetchBook(extra)).state, 'HIT');
+  assert.deepEqual(await db.exec('SELECT generation FROM items WHERE route=?', '/v1/opds/' + extra), snapshot);
+  assert.equal((await fetchBook(volumePath)).state, 'MISS');
+  state.removed = true;
+  await fetchBook('catalog', user.token, refresh);
+  assert.equal((await fetchBook(extra)).status, 404);
+  assert.equal((await db.exec('SELECT route FROM items')).length, 1);
+});
+
+test('OPDS mirror bounds batches, prioritizes all folders and allows on-demand reading during prefill', async t => {
+  const { sync, mock, calls, fetchBook, storage } = await mirrorFixture(t);
+  const root = directoryXML(false);
+  const entry = root.slice(root.indexOf('<entry>'), root.indexOf('</feed>'));
+  mock.load = req => {
+    if (req.url.endsWith('catalog')) return bookResponse(root.replace(entry,
+      Array.from({ length: 12 }, (_, n) => entry.replaceAll(/A(%20|\+)B/g, 'series' + n)).join('')));
+    if (req.url.includes('/cover?')) return bookResponse(coverBytes);
+    return bookResponse(directoryXML(true, { missing: true }));
+  };
+  await sync();
+  assert.equal(calls.length, 8);
+  assert.ok(calls.slice(1).every(c => c.url.includes('/browse?')));
+  const path = 'cover?series=series11';
+  assert.equal((await fetchBook(path)).state, 'MISS');
+  assert.equal((await fetchBook(path)).state, 'HIT');
+  const db = await storage();
+  assert.equal((await db.exec('SELECT route FROM items WHERE kind=1 AND signature IS NULL')).length, 5);
+  assert.ok(calls.every(c => !c.url.includes('/file')));
+});
+
+test('OPDS showcase preserves session isolation, limits thumbnail requests and strips origin headers', async t => {
+  const { user, other, calls, mock, fetchBook, request } = await cacheFixture(t, false, true, false, false);
+  mock.load = req => bookResponse(req.url.includes('/cover?') ? pageBytes : '<feed/>',
+    { 'Set-Cookie': 'secret', Location: redirect, 'X-Manjian-Scope': 'private' });
+  const series = '私有 目录/1 + 2&3';
+  const volume = 'cover?' + new URLSearchParams({ path: series + '/001.epub' });
+  const folder = 'cover?' + new URLSearchParams({ series });
+  const paths = ['catalog', 'browse?' + new URLSearchParams({ path: series }), volume, folder, 'cover?path=a.pdf'];
+  for (const path of paths) {
+    assert.equal((await fetchBook(path, null)).status, 401);
+    assert.equal((await fetchBook(path, 'invalid')).status, 401);
+  }
+  for (const query of ['path=/a.cbz', 'series=a%2F..', 'series=a%5cb', 'series=a%FF', 'path=a.png',
+    'path=a.cbz&path=b.cbz', 'series=a&path=a.cbz', 'series=', 'path=a%GG.epub', 'url=abc.jpg']) {
+    assert.equal((await fetchBook('cover?' + query)).status, 400);
+  }
+  assert.equal(calls.length, 0);
+  for (const path of paths) {
+    const result = await fetchBook(path, user.token, { 'If-Match': sourceTag });
+    assert.equal(result.status, 200);
+    const origin = calls.at(-1);
+    assert.equal(origin.url, 'https://books.invalid/manjian-opds/showcase/' + path);
+    assert.equal(origin.headers.get('X-Manjian-Scope'), hash('opds-showcase/v1:' + user.accountId));
+    assert.equal(origin.headers.get('X-Manjian-Opds-Origin'), 'test-only');
+    for (const name of ['Authorization', 'If-Match', 'Cookie']) assert.equal(origin.headers.has(name), false);
+    assert.equal(result.headers.has('Location'), false);
+    if (path.startsWith('cover')) assert.deepEqual(new Uint8Array(result.bytes), pageBytes);
+    else assert.equal(result.bytes.toString(), '<feed/>');
+  }
+  await fetchBook(volume, other.token);
+  assert.equal(calls.at(-1).headers.get('X-Manjian-Scope'), hash('opds-showcase/v1:' + other.accountId));
+  for (const response of [
+    new Response('private', { status: 302, headers: { Location: redirect } }),
+    new Response('private', { status: 403 }),
+    new Response('private', { headers: { 'Content-Type': 'image/svg+xml' } }),
+    new Response(pageBytes, { headers: { 'Content-Type': 'image/jpeg', 'Content-Range': 'bytes 0-3/50' } }),
+  ]) {
+    mock.load = () => response;
+    const result = await fetchBook(volume);
+    assert.equal(result.status, response.status === 403 ? 403 : 502);
+    assert.equal(result.headers.has('Location'), false);
+    assert.equal(result.bytes.length, 0);
+  }
+  await request('logout', 200, {}, user.token);
+  const before = calls.length;
+  assert.equal((await fetchBook(volume)).status, 401);
+  assert.equal(calls.length, before);
+});
+
+test('OPDS thumbnails are opt-in independently of reading pages', async t => {
+  const { get, calls } = await pageFixture(t);
+  assert.equal((await get({ path: 'cover', query: { path: 'a.cbz' } })).status, 404);
+  assert.equal(calls.length, 0);
+});
+
+for (const kv of [false, true]) {
+  const backend = kv ? 'KV' : 'Cache API';
+  test('OPDS ' + backend + ' checks every session, shares safe feeds and covers, refreshes and invalidates', async t => {
+    const { mf, calls, mock, user, other, request, fetchBook, reconfigure } = await cacheFixture(t, kv);
+    for (const path of ['catalog', folderPath, jacketPath, 'cover?path=A+B%2F1.epub']) {
+      const before = calls.length;
+      const initial = await fetchBook(path);
+      assert.equal(initial.state, 'MISS', path);
+      assert.equal(initial.status, 200);
+      const fromCache = await fetchBook(path, other.token);
+      assert.equal(fromCache.state, 'HIT', path);
+      assert.deepEqual(fromCache.bytes, path.startsWith('cover') ? coverBytes : Buffer.from(feed(before + 1)));
+      assert.deepEqual(fromCache.bytes, initial.bytes);
+      for (const token of [null, 'invalid']) {
+        const denied = await fetchBook(path, token);
+        assert.equal(denied.status, 401);
+        assert.equal(denied.state, null);
+      }
+      assert.equal(calls.length, before + 1, path);
+      const last = calls.at(-1);
+      assert.equal(last.url, 'https://books.invalid/manjian-opds/showcase/' + path);
+      assert.equal(last.headers.get('X-Manjian-Scope'), hash('opds-showcase/shared-v1'));
+      assert.equal(last.headers.get('X-Manjian-Opds-Origin'), 'test-only');
+      for (const name of ['Cookie', 'Authorization', 'If-Match']) assert.equal(last.headers.has(name), false);
+    }
+    if (kv) {
+      const namespace = await mf.getKVNamespace('MANJIAN_OPDS_CACHE_KV');
+      const { keys } = await namespace.list();
+      assert.equal(keys.length, 4);
+      const ttl = keys.map(k => Math.round(k.expiration - Date.now() / 1000));
+      assert.equal(ttl.filter(s => s > 280 && s <= 301).length, 2);
+      assert.equal(ttl.filter(s => s > 86380 && s <= 86401).length, 2);
+      for (const key of keys) {
+        assert.match(key.name, /^manjian-opds-shared-v1:[0-9a-f]{64}$/);
+        assert.deepEqual(Object.keys(key.metadata), ['expires']);
+      }
+    }
+    const internal = await mf.dispatchFetch('https://local.invalid/.internal/manjian-opds-shared-v1/' + hash('x'));
+    assert.equal(internal.status, 404);
+    await internal.body.cancel();
+    assert.equal((await fetchBook('browse?path=A%20B')).state, 'HIT');
+    const fresh = await fetchBook('catalog', other.token, refresh);
+    assert.equal(fresh.state, 'REFRESH');
+    assert.equal(fresh.bytes.toString(), feed(5));
+    assert.equal((await fetchBook('catalog')).bytes.toString(), feed(5));
+    assert.equal(calls.length, 5);
+    await request('logout', 200, {}, user.token);
+    assert.equal((await fetchBook('catalog')).status, 401);
+    assert.equal(calls.length, 5);
+    const load = mock.load;
+    mock.load = () => new Response('removed', { status: 404 });
+    assert.equal((await fetchBook('catalog', other.token, refresh)).status, 404);
+    mock.load = load;
+    assert.equal((await fetchBook('catalog', other.token)).state, 'MISS');
+    assert.equal(calls.length, 7);
+    await reconfigure({ MANJIAN_OPDS_CACHE_VERSION: '2' });
+    assert.equal((await fetchBook('catalog', other.token)).state, 'MISS');
+    assert.equal((await fetchBook('catalog', other.token)).state, 'HIT');
+    await reconfigure({ MANJIAN_OPDS_CACHE_VERSION: '2', MANJIAN_OPDS_CACHE: '0' });
+    assert.equal((await fetchBook('catalog', other.token)).state, null);
+    assert.equal(calls.length, 9);
+  });
+
+  test('OPDS ' + backend + ' handles legacy feeds without caching arbitrary requests or bodies', async t => {
+    const { calls, mock, fetchBook, user } = await cacheFixture(t, kv, false);
+    assert.equal((await fetchBook('catalog')).state, 'MISS');
+    assert.equal((await fetchBook('catalog')).state, 'HIT');
+    assert.equal((await fetchBook('browse?path=dir')).state, 'MISS');
+    assert.equal((await fetchBook('browse?path=dir')).state, 'HIT');
+    assert.equal(calls.length, 2);
+    assert.equal(calls[1].url, 'https://books.invalid/manjian-opds/browse?path=dir');
+    for (const name of ['Authorization', 'X-Manjian-Scope', 'Cookie']) assert.equal(calls[0].headers.has(name), false);
+    for (const path of ['catalog?token=1', 'browse?path=dir&page=2', 'browse?path=dir&path=dir',
+      'browse?path=..', 'browse?path=%2Fdir', 'browse?path=A%3Fsig%3Dxxx', 'file?path=book.cbz']) {
+      assert.equal((await fetchBook(path)).state, null, path);
+      assert.equal((await fetchBook(path)).state, null, path);
+    }
+    assert.equal((await fetchBook('catalog', user.token, {}, 'HEAD')).state, null);
+    for (const headers of [{ Range: 'bytes=0-2' }, { 'If-Match': '"x"' }, { 'Cache-Control': 'no-store' }]) {
+      assert.equal((await fetchBook('catalog', user.token, headers)).state, null);
+    }
+    mock.load = () => bookResponse(feed('x').replace('1.epub', '1%5Bteam%40group%5D.epub'));
+    assert.equal((await fetchBook('browse?path=marked')).state, 'MISS');
+    assert.equal((await fetchBook('browse?path=marked')).state, 'HIT');
+    for (const bad of [
+      () => bookResponse(feed('x'), { 'Set-Cookie': 'session=test' }),
+      () => bookResponse(feed('x').replace('1.epub', '1%5Buser%40example.com%5D.epub')),
+      () => bookResponse(feed('x').replace('1.epub', 'user%40group%2F1.epub')),
+      () => bookResponse(feed('x').replace('1.epub', 'mail%40host%5Bteam%40group%5D.epub')),
+      () => bookResponse(feed('x'), { 'Content-Type': 'text/html' }),
+      () => bookResponse(feed('x'), { Vary: 'Authorization' }),
+      () => bookResponse(feed('x'), {}, 503),
+      () => bookResponse('<html>private</html>'),
+      () => bookResponse(feed('reader@example.invalid')),
+      () => bookResponse(feed('test-only')),
+      () => bookResponse(feed('https://cdn.invalid/image?sig=abc')),
+      () => bookResponse(feed('x').replace('/v1/opds/catalog', 'https://cdn.invalid/image')),
+      () => bookResponse(feed('x').replace('1.epub', '1.epub&amp;signature=abc')),
+      () => bookResponse(feed('x').replace('1.epub', '1.epub%3Ftoken%3Dsecret')),
+      () => bookResponse(feed('x').replace('</entry>', '<progress>10</progress></entry>')),
+      () => bookResponse(feed('x').replace('</entry>', '</bad>')),
+    ]) {
+      const before = calls.length;
+      mock.load = bad;
+      assert.equal((await fetchBook('browse?path=unsafe')).state, 'BYPASS');
+      assert.equal((await fetchBook('browse?path=unsafe')).state, 'BYPASS');
+      assert.equal(calls.length, before + 2);
+    }
+  });
+}
+
+test('OPDS ignores unexpected showcase payloads, including mislabeled, oversized or annotated images', async t => {
+  const { fetchBook, mock, calls } = await cacheFixture(t);
+  const comment = Buffer.from([0xff, 0xfe, 0, 5, 1, 2, 3]);
+  const annotated = Buffer.concat([coverBytes.subarray(0, 2), comment, coverBytes.subarray(2)]);
+  const tooWide = Buffer.from(coverBytes);
+  tooWide.writeUInt16BE(481, tooWide.indexOf(Buffer.from([0xff, 0xc0])) + 7);
+  for (const bytes of [annotated, tooWide, Buffer.from('not an image'), Buffer.alloc(2 * 1024 * 1024 + 1)]) {
+    mock.load = () => bookResponse(bytes);
+    const before = calls.length;
+    for (let i = 0; i < 2; i++) {
+      const result = await fetchBook('cover?series=A+B');
+      assert.equal(result.status, bytes.length > 2 * 1024 * 1024 ? 502 : 200);
+      assert.notEqual(result.state, 'HIT');
+    }
+    assert.equal(calls.length, before + 2);
+  }
+  mock.load = () => bookResponse(feed('wrong type'), { 'Content-Type': 'text/xml' });
+  assert.equal((await fetchBook('catalog')).status, 502);
+  assert.equal((await fetchBook('catalog')).status, 502);
+});
+
+test('OPDS file redirects and page images never use the shared cache', async t => {
+  const { get, calls } = await pageFixture(t, { cache: true });
+  for (let i = 0; i < 2; i++) {
+    const file = await get({ path: 'file', query: { path: pageQuery.path }, tag: null });
+    assert.equal(file.status, 302);
+    assert.equal(file.headers.get(cacheHeader), null);
+    const page = await get();
+    assert.equal(page.status, 200);
+    assert.equal(page.headers.get(cacheHeader), null);
+    await page.arrayBuffer();
+  }
+  assert.equal(calls.length, 4);
+});
+
+test('OPDS rejects expired and invalid cache values, isolates origins and modes and survives KV errors', async () => {
+  const records = new Map();
+  const kv = {
+    async getWithMetadata(key, options) {
+      assert.deepEqual(options, { type: 'arrayBuffer', cacheTtl: 30 });
+      return records.get(key) ?? {};
+    },
+    async put(key, value, { expirationTtl, metadata }) {
+      assert.equal(expirationTtl, 300);
+      records.set(key, { value, metadata });
+    },
+  };
+  let calls = 0;
+  async function read({ host = 'local.invalid', origin = 'https://books.invalid', showcase = true } = {}) {
+    const url = new URL('https://' + host + '/v1/opds/catalog');
+    const { response, diagnostics } = await catalogFetch(new Request(url),
+      { MANJIAN_OPDS_CACHE: '1', MANJIAN_OPDS_CACHE_KV: kv }, url, origin, showcase,
+      async () => bookResponse(feed(++calls)));
+    const result = await response.text();
+    assert.equal(result, feed(calls));
+    return diagnostics[cacheHeader];
+  }
+  assert.equal(await read(), 'MISS');
+  assert.equal(await read(), 'HIT');
+  const old = [...records.values()][0];
+  old.metadata.expires = Date.now() - 1;
+  assert.equal(await read(), 'MISS');
+  [...records.values()][0].value = Buffer.from('private response');
+  assert.equal(await read(), 'MISS');
+  assert.equal(await read({ origin: 'https://other.invalid' }), 'MISS');
+  assert.equal(await read({ host: 'other.invalid' }), 'MISS');
+  assert.equal(await read({ showcase: false }), 'MISS');
+  assert.equal(records.size, 4);
+  kv.getWithMetadata = kv.put = async () => { throw new Error('KV unavailable'); };
+  assert.equal(await read(), 'BYPASS');
+  assert.equal(calls, 7);
+});
+
+test('OPDS mirror stores a large, chunked directory atomically and never enrolls unlisted paths', async t => {
+  const { fetchBook, state, storage, mock, calls } = await mirrorFixture(t);
+  state.summary = '测试'.repeat(55000);
+  assert.equal((await fetchBook('catalog')).state, 'MISS');
+  assert.equal((await fetchBook(folderPath)).state, 'MISS');
+  const db = await storage();
+  const parts = await db.exec('SELECT seq FROM parts WHERE route=? ORDER BY seq', '/v1/opds/' + folderPath);
+  assert.deepEqual(parts.map(p => p.seq), [0, 1]);
+  mock.load = () => new Response('unavailable', { status: 503 });
+  const copy = await fetchBook(folderPath);
+  assert.equal(copy.bytes.toString(), directoryXML(true, state));
+  assert.equal(copy.state, 'HIT');
+  assert.equal(calls.length, 2);
+  const unknown = 'cover?path=absent%2Funknown.cbz';
+  mock.load = () => bookResponse(coverBytes);
+  for (let i = 0; i < 2; i++) assert.equal((await fetchBook(unknown)).state, null);
+  assert.equal(calls.length, 4);
+  assert.equal((await db.exec('SELECT route FROM items WHERE route=?', '/v1/opds/' + unknown)).length, 0);
+});
+
+function subdirectories(paths) {
+  const entries = paths.map(path => '<entry><title>版别</title>' +
+    '<link rel="subsection" href="/v1/opds/browse?path=' + path + '"/>' +
+    '<link rel="http://opds-spec.org/image/thumbnail" href="/v1/opds/cover?series=' + path + '"/></entry>');
+  return directoryXML(true, { missing: true }).replace('</feed>', entries.join('') + '</feed>');
+}
+
+test('OPDS mirror borrows an available child jacket without storing it, and honors parent refresh', async t => {
+  const { fetchBook, mock, show, calls, user, other, storage } = await mirrorFixture(t);
+  const ten = 'A+B%2FEdition10', two = 'A+B%2FEdition2', one = 'A+B%2FEdition1';
+  const image = Buffer.from(coverBytes);
+  image[8] = 17;
+  let folders = [ten, two, one], real = false;
+  mock.load = req => {
+    if (req.url.endsWith(folderPath)) return bookResponse(subdirectories(folders));
+    if (req.url.endsWith(jacketPath)) return real ? bookResponse(image) : new Response(null, { status: 404 });
+    if (req.url.endsWith('series=' + two)) return bookResponse(image);
+    return show(req);
+  };
+  await fetchBook('catalog');
+  await fetchBook(folderPath);
+  assert.equal((await fetchBook(jacketPath)).status, 404);
+  await fetchBook('cover?series=' + ten);
+  const before = calls.length;
+  assert.equal((await fetchBook(jacketPath, null)).status, 401);
+  const borrowed = await fetchBook(jacketPath, other.token);
+  assert.equal(borrowed.state, 'HIT');
+  assert.deepEqual(borrowed.bytes, coverBytes);
+  assert.equal(calls.length, before);
+  await fetchBook('cover?series=' + two);
+  assert.deepEqual((await fetchBook(jacketPath)).bytes, image);
+  assert.equal(calls.length, before + 1);
+  const db = await storage();
+  const alias = '/v1/opds/' + jacketPath;
+  assert.equal((await db.exec('SELECT signature FROM items WHERE route=?', alias))[0].signature, null);
+  assert.equal((await db.exec('SELECT seq FROM parts WHERE route=?', alias)).length, 0);
+  folders = [ten, one];
+  await fetchBook(folderPath, user.token, refresh);
+  assert.deepEqual((await fetchBook(jacketPath)).bytes, coverBytes);
+  assert.equal(calls.length, before + 2);
+  real = true;
+  assert.equal((await fetchBook(jacketPath, user.token, refresh)).state, 'REFRESH');
+  assert.deepEqual((await fetchBook(jacketPath)).bytes, image);
+  assert.equal(calls.length, before + 3);
+});
+
+test('OPDS mirror reuses a grandchild volume but rejects unrelated, skipped and stale images', async t => {
+  const { fetchBook, mock, show, calls, user, storage } = await mirrorFixture(t);
+  const skip = 'A+B%2FOther%2FSkipped', child = 'A+B%2FChild', second = child + '%2FSecond';
+  const book = 'cover?path=' + second + '%2F1.pdf';
+  mock.load = req => {
+    if (req.url.endsWith(folderPath)) return bookResponse(subdirectories(['A+BB%2FElsewhere', skip, child]));
+    if (req.url.endsWith('path=' + child)) return bookResponse(subdirectories([second]));
+    if (req.url.endsWith('path=' + second)) return bookResponse(directoryXML(true).replaceAll(/A%20B|A\+B/g, second));
+    if (req.url.endsWith(jacketPath)) return new Response(null, { status: 404 });
+    return show(req);
+  };
+  for (const route of ['catalog', folderPath, 'cover?series=' + skip, 'browse?path=' + child, 'browse?path=' + second]) {
+    assert.equal((await fetchBook(route)).state, 'MISS', route);
+  }
+  assert.equal((await fetchBook('cover?series=A+BB%2FElsewhere')).state, null);
+  assert.equal((await fetchBook(jacketPath)).status, 404);
+  await fetchBook(book);
+  const before = calls.length;
+  const borrowed = await fetchBook(jacketPath);
+  assert.equal(borrowed.state, 'HIT');
+  assert.deepEqual(borrowed.bytes, coverBytes);
+  assert.equal(calls.length, before);
+  const db = await storage();
+  await db.exec('UPDATE items SET due=0 WHERE route=?', '/v1/opds/' + book);
+  assert.equal((await fetchBook(jacketPath)).status, 404);
+  await fetchBook(book, user.token, refresh);
+  await db.exec("UPDATE parts SET data=x'00' WHERE route=?", '/v1/opds/' + book);
+  assert.equal((await fetchBook(jacketPath)).status, 404);
+  assert.equal(calls.length, before + 3);
+});
+
+test('OPDS mirror consults the origin for a mixed parent even when its direct book has no image', async t => {
+  const { fetchBook, mock, show, calls } = await mirrorFixture(t);
+  const child = 'A+B%2FSpecial';
+  const body = subdirectories([child]).replace('</feed>', '<entry><title>第 1 册</title>' +
+    '<link rel="http://opds-spec.org/acquisition" href="/v1/opds/file?path=A+B%2F1.epub"/></entry></feed>');
+  mock.load = req => req.url.endsWith(folderPath) ? bookResponse(body) : show(req);
+  for (const route of ['catalog', folderPath, 'cover?series=' + child]) await fetchBook(route);
+  assert.equal((await fetchBook(jacketPath)).state, 'MISS');
+  assert.ok(calls.at(-1).url.endsWith(jacketPath));
+  assert.equal(calls.length, 4);
 });

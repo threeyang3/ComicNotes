@@ -22,6 +22,7 @@ import '../settings/app_preferences.dart';
 import '../sync/epub_study_sync_data.dart';
 import '../sync/library_sync_codec.dart';
 import '../sync/notes_sync_data.dart';
+import '../sync/opds_sync.dart';
 import '../sync/organization_cover_assets.dart';
 import '../sync/personal_data_sync_data.dart';
 import '../web_comics/web_comic_store.dart';
@@ -219,6 +220,10 @@ class CloudLibrary {
     privacy.addListener(invalidate);
     try {
       guard();
+      if (catalog.onlineCatalogs.backfillSyncFeedUris case final backfill?) {
+        await backfill(guard: guard);
+        guard();
+      }
       final session = _digest(token);
       final cached = _checkpoint;
       final last =

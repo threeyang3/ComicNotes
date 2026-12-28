@@ -20,6 +20,62 @@ void main() {
     expect(archiveScreenWidth(801, 2, doublePage: true), 1024);
   });
 
+  test(
+    'automatic quality avoids rendering small scans and guards big originals',
+    () async {
+      final book = _ScreenBook(pageCount: 5)
+        ..pageBytes = [180 * 1024, 1200 * 1024, 256 * 1024, 2 * mib, 2 * mib]
+        ..recentBytesPerSecond = 256 * 1024
+        ..screenTransferBytesPerSecond = 5 * mib;
+      expect(archiveOpeningWidth(book, 1024, pageBytes: 1200 * 1024), 1024);
+      final policy = ArchiveImageQuality(book, 1024, automatic: true);
+      expect(policy.estimatedRenditionBytes(1), isNull);
+      expect(policy.isOriginal(await policy.read(0)), isTrue);
+      expect(policy.widthOf(await policy.read(1, adjacentPage: 2)), 1024);
+      expect(book.hints, isEmpty);
+      expect(policy.estimatedRenditionBytes(2), isNull);
+      expect(policy.estimatedRenditionBytes(3), 256 * 1024);
+      book.fallback = true;
+      expect(policy.isOriginal(await policy.read(3)), isTrue);
+      expect(policy.estimatedRenditionBytes(4), isNull);
+      book.recentBytesPerSecond = 4 * mib;
+      expect(policy.isOriginal(await policy.read(4)), isTrue);
+      expect(book.reads, [(0, 0), (1, 1024), (3, 1024), (3, 0), (4, 0)]);
+    },
+  );
+
+  test(
+    'small entries stay direct by default but honor a manual choice',
+    () async {
+      final book = _ScreenBook()
+        ..pageBytes = [192 * 1024]
+        ..recentBytesPerSecond = null;
+      expect(archiveOpeningWidth(book, 800, pageBytes: 192 * 1024), 0);
+      final policy = ArchiveImageQuality(book, 800, automatic: true);
+      await policy.read(0);
+      expect(policy.keepForMode(automatic: false), isFalse);
+      final manual = ArchiveImageQuality(book, 800, automatic: false);
+      await manual.read(0);
+      expect(manual.keepForMode(automatic: true), isFalse);
+      expect(book.reads, [(0, 0), (0, 800)]);
+    },
+  );
+
+  testWidgets('manual and auto transitions honor actual small-page bytes', (
+    tester,
+  ) async {
+    final book = _ScreenBook()..pageBytes = [180 * 1024];
+    await _open(tester, book);
+    await _settings(tester);
+    await _select(tester, '高清');
+    expect(_visibleBytes(tester, 0), same(book.images[1024]));
+    await _select(tester, '自动');
+    expect(_visibleBytes(tester, 0), same(book.images[0]));
+    await _select(tester, '原图');
+    expect(book.reads, [(0, 0), (0, 1024), (0, 0)]);
+    await _close(tester);
+  });
+
   testWidgets('a slow warm-up holds 800 in the recovery band', (tester) async {
     final book = _ScreenBook(pageCount: 2)..recentBytesPerSecond = 256 * 1024;
     await _open(
@@ -703,6 +759,7 @@ class _ScreenBook
   final reads = <(int, int)>[];
   final hints = <(int, int)>[];
   List<int>? archiveOrders;
+  List<int>? pageBytes;
   final tokens = <CancellationToken>[];
   final delay = <int, Completer<void>>{};
   @override
@@ -751,12 +808,12 @@ class _ScreenBook
     id: PageId('page-$index'),
     index: index,
     name: 'p$index.png',
-    size: 200 * 1024,
+    size: pageBytes?[index] ?? 300 * 1024,
     locator: SourcePageLocator(
       entryName: 'p$index.png',
       entryOccurrence: 0,
       archiveOrder: archiveOrders?[index] ?? index,
-      uncompressedSize: 200 * 1024,
+      uncompressedSize: pageBytes?[index] ?? 300 * 1024,
       crc32: 1,
     ),
   );
