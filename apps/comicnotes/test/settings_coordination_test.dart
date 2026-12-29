@@ -1,3 +1,5 @@
+import 'dart:io' show Platform;
+
 import 'package:comicnotes/features/reader/reader_preferences_store.dart';
 import 'package:comicnotes/features/settings/app_preferences.dart';
 import 'package:comicnotes/features/settings/file_associations.dart';
@@ -280,7 +282,14 @@ void main() {
       );
       await tester.pumpAndSettle();
       expect(find.text('画面亮度'), findsOneWidget);
-      expect(find.textContaining('不改变 Mac 屏幕亮度'), findsOneWidget);
+      expect(
+        find.textContaining('不改变 Mac 屏幕亮度'),
+        Platform.isMacOS ? findsOneWidget : findsNothing,
+      );
+      expect(
+        find.textContaining('不改变设备屏幕亮度'),
+        Platform.isMacOS ? findsNothing : findsOneWidget,
+      );
       reader.setDefaults(const ReaderPreferences(brightness: .5));
       await tester.pumpAndSettle();
       expect(
