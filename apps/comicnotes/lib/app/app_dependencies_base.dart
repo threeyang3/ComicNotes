@@ -54,6 +54,7 @@ import 'dart:async';
 import 'account_controller.dart';
 import 'ipad_managed_imports.dart';
 import 'library_startup.dart';
+import 'startup_progress.dart';
 import 'personal_data_stores.dart';
 import '../platform/personal_baidu_configuration.dart';
 import '../platform/ipad_original_files.dart';
@@ -146,9 +147,14 @@ Future<AppPreferencesStore> openStartupPreferences(
   Directory directory, {
   required bool applyPendingRestore,
   bool iPhone = false,
+  ValueChanged<StartupProgress>? onProgress,
 }) async {
   if (applyPendingRestore) {
-    await LibraryBackup(directory.path).applyPendingRestore();
+    final backup = LibraryBackup(directory.path);
+    if (onProgress != null && backup.hasPendingRestore) {
+      onProgress(const StartupProgress(StartupStage.restoring));
+    }
+    await backup.applyPendingRestore();
   }
   return AppPreferencesStore(
     file: File(p.join(directory.path, 'app-preferences.json')),
@@ -161,6 +167,7 @@ Future<AppDependencies> openAppDependencies({
   bool enableICloudDriveSyncForTesting = false,
   bool iPhone = false,
   ValueChanged<OfflineRecoveryProgress>? onOfflineRecovery,
+  ValueChanged<StartupProgress>? onProgress,
 }) async {
   final cloudPreview = OpenListWebAuthorization.enabled;
   if (cloudPreview && quarkExperimentEnabled) {
@@ -179,6 +186,7 @@ Future<AppDependencies> openAppDependencies({
       cloudPreview || quarkExperimentEnabled || isolatedTestDirectory != null;
   final appPreferences = await openStartupPreferences(
     directory,
+    onProgress: onProgress,
     // The historical iPad cloud preview also supports explicit restores.
     applyPendingRestore:
         !isolated || (Platform.isIOS && isolatedTestDirectory == null),
@@ -227,9 +235,13 @@ Future<AppDependencies> openAppDependencies({
     file: File(p.join(directory.path, PrivateLibraryStore.fileName)),
   );
   final privacy = PrivacySpaceController(store: privateLibrary);
-  final database = !isolated && Platform.isMacOS
-      ? await openLibraryDatabase(directory)
-      : sqlite3.open(p.join(directory.path, 'comicnotes.sqlite'));
+  final Database database;
+  if (!isolated && Platform.isMacOS) {
+    database = await openLibraryDatabase(directory, onProgress: onProgress);
+  } else {
+    onProgress?.call(const StartupProgress(StartupStage.openingLibrary));
+    database = sqlite3.open(p.join(directory.path, 'comicnotes.sqlite'));
+  }
   _configureDatabasePragmas(database);
   unawaited(cacheBudget.trim());
   final personalStores = PersonalDataStores.open(
@@ -270,6 +282,7 @@ Future<AppDependencies> openAppDependencies({
   ]);
   PersonalBaiduConfiguration? personalConfiguration;
   AccountProblem? configurationProblem;
+  onProgress?.call(const StartupProgress(StartupStage.loadingAccounts));
   try {
     if (!isolated && Platform.isMacOS) {
       personalConfiguration = await PersonalBaiduConfiguration.load();
@@ -325,7 +338,10 @@ Future<AppDependencies> openAppDependencies({
       : Platform.isMacOS || Platform.isIOS
       ? LibraryFolderLocations()
       : null;
-  await libraryFolders?.restore();
+  if (libraryFolders != null) {
+    onProgress?.call(const StartupProgress(StartupStage.restoringFolders));
+    await libraryFolders.restore();
+  }
   final portableArchive = libraryFolders == null
       ? null
       : PortableLibraryArchive(
@@ -434,6 +450,7 @@ Future<AppDependencies> openAppDependencies({
     scheduleSync();
   });
   accounts.addListener(scheduleSync);
+  onProgress?.call(const StartupProgress(StartupStage.checkingSync));
   await nutstoreSync.restore();
   await icloudDriveSync?.restore();
   final accountActivity = Listenable.merge([accounts, accounts.cloud]);
@@ -478,7 +495,15 @@ Future<AppDependencies> openAppDependencies({
     inspector: factory,
     validateFormat: capabilities.requireSupported,
   );
-  await offline.recover(onProgress: onOfflineRecovery);
+  onProgress?.call(const StartupProgress(StartupStage.offline));
+  await offline.recover(
+    onProgress: onProgress == null
+        ? onOfflineRecovery
+        : (files) {
+            onOfflineRecovery?.call(files);
+            onProgress(StartupProgress(StartupStage.offline, offline: files));
+          },
+  );
   final opener = OpenDocumentUseCase(
     factory: factory,
     documents: documents,
