@@ -296,6 +296,7 @@ class _FolderPicker {
           );
           return CNDialog(
             title: Text(title),
+            scrollable: false,
             content: SizedBox(
               width: 480,
               child: Column(

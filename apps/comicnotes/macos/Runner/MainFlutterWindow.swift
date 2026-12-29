@@ -46,9 +46,9 @@ private enum ManjianImageClipboard {
     var code: String { self == .invalidImage ? "invalid_image" : "clipboard_failed" }
     var message: String {
       switch self {
-      case .invalidImage: return "笔记图片无法解码"
-      case .encodingFailed: return "无法准备笔记图片"
-      case .writeFailed: return "无法写入系统剪贴板，请重试"
+      case .invalidImage: return ManjianLocale.text("笔记图片无法解码", "ノート画像をデコードできません")
+      case .encodingFailed: return ManjianLocale.text("无法准备笔记图片", "ノート画像を準備できません")
+      case .writeFailed: return ManjianLocale.text("无法写入系统剪贴板，请重试", "クリップボードに書き込めません。もう一度お試しください")
       }
     }
   }
@@ -77,12 +77,12 @@ private enum ManjianReaderShare {
   static func exportPageImage(_ png: Data, filename: String?, parent: NSWindow,
                               result: @escaping FlutterResult) {
     guard parent.attachedSheet == nil else {
-      result(FlutterError(code: "sheet_open", message: "请先关闭当前窗口。", details: nil))
+      result(FlutterError(code: "sheet_open", message: ManjianLocale.text("请先关闭当前窗口。", "先に現在のシートを閉じてください。"), details: nil))
       return
     }
     let panel = NSSavePanel()
-    panel.title = "导出此页图片"
-    panel.prompt = "导出"
+    panel.title = ManjianLocale.text("导出此页图片", "このページを画像として書き出す")
+    panel.prompt = ManjianLocale.text("导出", "書き出す")
     panel.allowedContentTypes = [.png]
     panel.canCreateDirectories = true
     let proposed = filename.map { ($0 as NSString).lastPathComponent }
@@ -90,7 +90,7 @@ private enum ManjianReaderShare {
        !proposed.contains("\0") {
       panel.nameFieldStringValue = proposed
     } else {
-      panel.nameFieldStringValue = "漫画页面.png"
+      panel.nameFieldStringValue = ManjianLocale.text("漫画页面.png", "コミックページ.png")
     }
     panel.beginSheetModal(for: parent) { response in
       guard response == .OK, let url = panel.url else { result(false); return }
@@ -102,7 +102,7 @@ private enum ManjianReaderShare {
           DispatchQueue.main.async { result(true) }
         } catch {
           DispatchQueue.main.async {
-            result(FlutterError(code: "page_export_failed", message: "无法保存图片，请检查所选位置后重试。", details: nil))
+            result(FlutterError(code: "page_export_failed", message: ManjianLocale.text("无法保存图片，请检查所选位置后重试。", "画像を保存できませんでした。保存先を確認してやり直してください。"), details: nil))
           }
         }
       }
@@ -113,19 +113,19 @@ private enum ManjianReaderShare {
     func saveIfAuthorized(_ status: PHAuthorizationStatus) {
       guard status == .authorized || status == .limited else {
         DispatchQueue.main.async {
-          result(FlutterError(code: "photos_denied", message: "请在系统设置中允许漫笺添加照片。", details: nil))
+          result(FlutterError(code: "photos_denied", message: ManjianLocale.text("请在系统设置中允许漫笺添加照片。", "システム設定で漫箋への写真追加を許可してください。"), details: nil))
         }
         return
       }
       PHPhotoLibrary.shared().performChanges {
         let options = PHAssetResourceCreationOptions()
         options.uniformTypeIdentifier = UTType.png.identifier
-        options.originalFilename = "漫画页面.png"
+        options.originalFilename = ManjianLocale.text("漫画页面.png", "コミックページ.png")
         PHAssetCreationRequest.forAsset().addResource(with: .photo, data: png, options: options)
       } completionHandler: { success, _ in
         DispatchQueue.main.async {
           if success { result(nil) }
-          else { result(FlutterError(code: "photos_save_failed", message: "无法保存到照片，请重试。", details: nil)) }
+          else { result(FlutterError(code: "photos_save_failed", message: ManjianLocale.text("无法保存到照片，请重试。", "写真ライブラリに保存できませんでした。もう一度お試しください。"), details: nil)) }
         }
       }
     }
@@ -839,7 +839,7 @@ class MainFlutterWindow: NSWindow, NSWindowDelegate, NSSharingServicePickerDeleg
         }
         let bangumi = url.host == "bgm.tv" &&
           url.path.range(of: "^/subject/[0-9]+$", options: .regularExpression) != nil
-        let wikipedia = url.host == "zh.wikipedia.org" &&
+        let wikipedia = ["zh.wikipedia.org", "ja.wikipedia.org"].contains(url.host ?? "") &&
           url.path.hasPrefix("/wiki/") && url.path.count > "/wiki/".count
         let moegirl = ["zh.moegirl.org.cn", "mzh.moegirl.org.cn"].contains(url.host ?? "") &&
           url.pathComponents.count == 2 &&
@@ -871,7 +871,7 @@ class MainFlutterWindow: NSWindow, NSWindowDelegate, NSSharingServicePickerDeleg
           result(nil); return
         }
         guard self.quarkAuthorization == nil else {
-          result(FlutterError(code: "authorization_open", message: "夸克登录窗口已打开。", details: nil)); return
+          result(FlutterError(code: "authorization_open", message: ManjianLocale.text("夸克登录窗口已打开。", "Quark ログインウィンドウはすでに開いています。"), details: nil)); return
         }
         let authorization = QuarkAuthorizationWindow(confirmAccountManually: args["confirmAccount"] == "true", verify: { cookies, verified in
           quarkAuthorizationChannel.invokeMethod("verifyQuarkAuthorization", arguments: cookies) { response in
@@ -880,7 +880,7 @@ class MainFlutterWindow: NSWindow, NSWindowDelegate, NSSharingServicePickerDeleg
             } else if let message = response as? String, !message.isEmpty {
               verified(message)
             } else {
-              verified("暂时无法核验夸克登录，请重试。")
+              verified(ManjianLocale.text("暂时无法核验夸克登录，请重试。", "Quark のログイン確認ができませんでした。もう一度お試しください。"))
             }
           }
         }, completion: { [weak self] verified in
@@ -983,7 +983,8 @@ class MainFlutterWindow: NSWindow, NSWindowDelegate, NSSharingServicePickerDeleg
     }
 
     super.awakeFromNib()
-    title = "漫笺"
+    title = ManjianLocale.text("漫笺", "漫箋")
+    minSize = NSSize(width: 360, height: 480)
     styleMask.insert(.fullSizeContentView)
     titleVisibility = .hidden
     titlebarAppearsTransparent = true
@@ -1894,10 +1895,16 @@ private func showManjianAlert(window: NSWindow, args: [String: Any], result: @es
 
 private func showManjianSeriesEditor(window: NSWindow, mode: String, args: [String:Any], result: @escaping FlutterResult) {
   let alert = NSAlert()
-  alert.messageText = mode == "edit" ? "编辑系列" : "更改所属系列"
-  alert.informativeText = mode == "edit" ? "自定义系列信息，阅读进度与笔记保持不变。" : (args["title"] as? String ?? "")
-  alert.addButton(withTitle: mode == "edit" ? "保存" : "移动")
-  let cancel = alert.addButton(withTitle: "取消")
+  alert.messageText = mode == "edit"
+    ? ManjianLocale.text("编辑系列", "シリーズを編集")
+    : ManjianLocale.text("更改所属系列", "所属シリーズを変更")
+  alert.informativeText = mode == "edit"
+    ? ManjianLocale.text("自定义系列信息，阅读进度与笔记保持不变。", "シリーズ情報を編集します。読書進捗とノートは保持されます。")
+    : (args["title"] as? String ?? "")
+  alert.addButton(withTitle: mode == "edit"
+    ? ManjianLocale.text("保存", "保存")
+    : ManjianLocale.text("移动", "移動"))
+  let cancel = alert.addButton(withTitle: ManjianLocale.text("取消", "キャンセル"))
   let form = NSStackView()
   form.orientation = .vertical
   form.alignment = .leading
@@ -1914,7 +1921,7 @@ private func showManjianSeriesEditor(window: NSWindow, mode: String, args: [Stri
   let choices = args["series"] as? [[String:String]] ?? []
   let popup = NSPopUpButton(frame: .zero, pullsDown:false)
   if mode == "move" {
-    label("目标系列")
+    label(ManjianLocale.text("目标系列", "移動先シリーズ"))
     let currentId = args["current"] as? String
     var selectedItem: NSMenuItem?
     for choice in choices {
@@ -1923,21 +1930,23 @@ private func showManjianSeriesEditor(window: NSWindow, mode: String, args: [Stri
       popup.menu?.addItem(entry)
       if selectedItem == nil && choice["id"] == currentId { selectedItem = entry }
     }
-    let createEntry = NSMenuItem(title: "新建系列…", action: nil, keyEquivalent: "")
+    let createEntry = NSMenuItem(title: ManjianLocale.text("新建系列…", "新規シリーズ…"), action: nil, keyEquivalent: "")
     createEntry.representedObject = ""
     popup.menu?.addItem(createEntry)
     if let selectedItem { popup.select(selectedItem) }
     popup.widthAnchor.constraint(equalToConstant:360).isActive = true
     form.addArrangedSubview(popup)
   }
-  label(mode == "edit" ? "系列名称" : "新系列名称（选择新建时填写）")
+  label(mode == "edit"
+    ? ManjianLocale.text("系列名称", "シリーズ名")
+    : ManjianLocale.text("新系列名称（选择新建时填写）", "新しいシリーズ名（新規作成時に入力）"))
   let name = input(args["name"] as? String ?? "")
   var author: NSTextField?
   var description: NSTextView?
   if mode == "edit" {
-    label("作者")
+    label(ManjianLocale.text("作者", "作者"))
     author = input(args["author"] as? String ?? "")
-    label("简介")
+    label(ManjianLocale.text("简介", "あらすじ"))
     let scroll = NSScrollView(frame:NSRect(x:0,y:0,width:360,height:76))
     scroll.hasVerticalScroller = true
     scroll.borderType = .bezelBorder
@@ -1963,7 +1972,7 @@ private func showManjianSeriesEditor(window: NSWindow, mode: String, args: [Stri
       let title = name.stringValue.trimmingCharacters(in:.whitespacesAndNewlines)
       let id = popup.selectedItem?.representedObject as? String ?? ""
       if (mode == "edit" || id.isEmpty) && title.isEmpty {
-        alert.informativeText = "请输入系列名称。"
+        alert.informativeText = ManjianLocale.text("请输入系列名称。", "シリーズ名を入力してください。")
         present()
         return
       }
@@ -1971,6 +1980,15 @@ private func showManjianSeriesEditor(window: NSWindow, mode: String, args: [Stri
     }
   }
   present()
+}
+
+private final class ManjianBorderedScrollView: NSScrollView {
+  override func viewDidChangeEffectiveAppearance() {
+    super.viewDidChangeEffectiveAppearance()
+    effectiveAppearance.performAsCurrentDrawingAppearance {
+      layer?.borderColor = NSColor.separatorColor.cgColor
+    }
+  }
 }
 
 // A document-attached editor: native text editing, keyboard commands and buttons.
@@ -1984,7 +2002,7 @@ private final class ManjianNoteEditor: NSObject, NSTextViewDelegate {
   init(title: String, page: Int) {
     super.init()
     panel.minSize = NSSize(width: 480, height: 350)
-    panel.title = "添加笔记"
+    panel.title = ManjianLocale.text("添加笔记", "ノートを追加")
     panel.titleVisibility = .hidden
     panel.titlebarAppearsTransparent = true
     panel.isReleasedWhenClosed = false
@@ -1999,11 +2017,11 @@ private final class ManjianNoteEditor: NSObject, NSTextViewDelegate {
       root.addSubview(field)
       return field
     }
-    let heading = label("添加笔记", size: 18, weight: .semibold, color: .labelColor)
-    let context = label("\(title) · 第 \(page) 页", size: 12, weight: .regular, color: .secondaryLabelColor)
-    let hint = label("记录对选中区域的想法", size: 12, weight: .regular, color: .secondaryLabelColor)
-    let shortcut = label("⌘Return 保存", size: 11, weight: .regular, color: .tertiaryLabelColor)
-    let scroll = NSScrollView()
+    let heading = label(ManjianLocale.text("添加笔记", "ノートを追加"), size: 18, weight: .semibold, color: .labelColor)
+    let context = label(ManjianLocale.text("\(title) · 第 \(page) 页", "\(title) ・ \(page) ページ"), size: 12, weight: .regular, color: .secondaryLabelColor)
+    let hint = label(ManjianLocale.text("记录对选中区域的想法", "選択した箇所へのメモを記録"), size: 12, weight: .regular, color: .secondaryLabelColor)
+    let shortcut = label(ManjianLocale.text("⌘Return 保存", "⌘Return で保存"), size: 11, weight: .regular, color: .tertiaryLabelColor)
+    let scroll = ManjianBorderedScrollView()
     scroll.translatesAutoresizingMaskIntoConstraints = false
     scroll.hasVerticalScroller = true
     scroll.autohidesScrollers = true
@@ -2026,7 +2044,7 @@ private final class ManjianNoteEditor: NSObject, NSTextViewDelegate {
     text.textContainer?.containerSize = NSSize(width: 408, height: CGFloat.greatestFiniteMagnitude)
     text.frame = NSRect(x: 0, y: 0, width: 432, height: 170)
     text.delegate = self
-    text.setAccessibilityLabel("笔记内容")
+    text.setAccessibilityLabel(ManjianLocale.text("笔记内容", "ノート内容"))
     scroll.documentView = text
     root.addSubview(scroll)
     func button(_ title: String, action: Selector) -> NSButton {
@@ -2036,9 +2054,9 @@ private final class ManjianNoteEditor: NSObject, NSTextViewDelegate {
       root.addSubview(button)
       return button
     }
-    let cancel = button("取消", action: #selector(cancelNote))
+    let cancel = button(ManjianLocale.text("取消", "キャンセル"), action: #selector(cancelNote))
     cancel.keyEquivalent = "\u{1b}"
-    save.title = "保存笔记"
+    save.title = ManjianLocale.text("保存笔记", "ノートを保存")
     save.target = self
     save.action = #selector(saveNote)
     save.bezelStyle = .rounded
@@ -2116,19 +2134,23 @@ private func showManjianForm(window: NSWindow, args: [String:Any], result: @esca
   alert.messageText = inlineTitle ? "" : title
   let message = args["message"] as? String ?? ""
   alert.informativeText = message
-  let submit = alert.addButton(withTitle: args["submit"] as? String ?? "保存")
-  let cancel = alert.addButton(withTitle: "取消")
+  let submit = alert.addButton(withTitle: args["submit"] as? String ?? ManjianLocale.text("保存", "保存"))
+  let cancel = alert.addButton(withTitle: ManjianLocale.text("取消", "キャンセル"))
   let secondary = (args["secondaryAction"] as? String).map { _ in ManjianFormSecondaryAction() }
   secondary?.parent = window
   secondary?.alert = alert
-  submit.keyEquivalent = "\r"
+  let destructive = args["destructive"] as? Bool == true
+  submit.keyEquivalent = destructive ? "" : "\r"
   cancel.keyEquivalent = "\u{1b}"
   if inlineTitle {
     submit.font = .systemFont(ofSize: 13, weight: .semibold)
     cancel.font = .systemFont(ofSize: 13, weight: .medium)
   }
-  if #available(macOS 11.0, *), args["destructive"] as? Bool == true {
+  if #available(macOS 11.0, *), destructive {
     submit.hasDestructiveAction = true
+  }
+  if destructive {
+    alert.window.defaultButtonCell = cancel.cell as? NSButtonCell
   }
   let glass = ManjianGlassButtons([cancel])
   var readers: [String: () -> String] = [:]
@@ -2263,12 +2285,13 @@ private func showManjianForm(window: NSWindow, args: [String:Any], result: @esca
       for field in fields {
         guard let id = field["id"] as? String else { continue }
         if let maximum = field["maxLength"] as? Int, (values[id] ?? "").count > maximum {
-          alert.informativeText = (field["label"] as? String ?? "内容") + "最多 \(maximum) 个字符。"
+          let name = field["label"] as? String ?? ManjianLocale.text("内容", "内容")
+          alert.informativeText = ManjianLocale.text("\(name)最多 \(maximum) 个字符。", "\(name)は最大 \(maximum) 文字までです。")
           present(focus: fieldResponders[id])
           return
         }
         if field["positiveInteger"] as? Bool == true, (Int(values[id] ?? "") ?? 0) < 1 {
-          alert.informativeText = "请输入大于零的页数。"
+          alert.informativeText = ManjianLocale.text("请输入大于零的页数。", "1 以上のページ番号を入力してください。")
           present(focus: fieldResponders[id])
           return
         }
@@ -2276,7 +2299,8 @@ private func showManjianForm(window: NSWindow, args: [String:Any], result: @esca
         let required = field["required"] as? Bool == true ||
           conditional.map { values[$0] == "" } == true
         if required && (values[id] ?? "").isEmpty {
-          alert.informativeText = "请填写" + (field["label"] as? String ?? "必填项") + "。"
+          let name = field["label"] as? String ?? ManjianLocale.text("必填项", "必須項目")
+          alert.informativeText = ManjianLocale.text("请填写\(name)。", "\(name)を入力してください。")
           present(focus: fieldResponders[id])
           return
         }
@@ -2332,8 +2356,9 @@ private final class ManjianReaderNavigator: NSView, NSTableViewDataSource, NSTab
   private let bookmarks: [Destination]
   private let jump: (String) -> Void
   private let sendAction: (String) -> Void
-  private let sections = NSSegmentedControl(labels: ["目录", "笔记", "页面"], trackingMode: .selectOne,
-                                            target: nil, action: nil)
+  private let sections = NSSegmentedControl(
+    labels: [ManjianLocale.text("目录", "目次"), ManjianLocale.text("笔记", "ノート"), ManjianLocale.text("页面", "ページ")],
+    trackingMode: .selectOne, target: nil, action: nil)
   private let scopes = NSSegmentedControl(labels: [], trackingMode: .selectOne,
                                           target: nil, action: nil)
   private let table = ManjianNavigatorTable()
@@ -2353,7 +2378,7 @@ private final class ManjianReaderNavigator: NSView, NSTableViewDataSource, NSTab
       guard let title = item["title"] as? String, let page = item["page"] as? Int,
             page >= 0, page < pageCount else { return nil }
       return Destination(
-        title: title, detail: "第 \(page + 1) 页", action: String(page),
+        title: title, detail: ManjianLocale.text("第 \(page + 1) 页", "\(page + 1) ページ"), action: String(page),
         isCurrentChapter: item["selected"] as? Bool == true)
     }
   }
@@ -2362,7 +2387,7 @@ private final class ManjianReaderNavigator: NSView, NSTableViewDataSource, NSTab
     chapters = Self.chapterDestinations(payload["chapters"], pageCount: pageCount)
     chaptersStatus = payload["chaptersStatus"] as? String
     retryChaptersAction = payload["retryChaptersAction"] as? String
-    sections.setLabel("目录 \(chapters.count)", forSegment: 0)
+    sections.setLabel(ManjianLocale.text("目录 \(chapters.count)", "目次 \(chapters.count)"), forSegment: 0)
     if sections.selectedSegment == 0 { changeSection() }
   }
 
@@ -2389,7 +2414,7 @@ private final class ManjianReaderNavigator: NSView, NSTableViewDataSource, NSTab
       return NoteScope(label: label, emptyLabel: empty, destinations: savedDestinations(scope["items"]))
     }
     noteScopes = scopedNotes.isEmpty
-      ? [NoteScope(label: "全系列", emptyLabel: "这个系列还没有笔记", destinations: notes)]
+      ? [NoteScope(label: ManjianLocale.text("全系列", "シリーズ全体"), emptyLabel: ManjianLocale.text("这个系列还没有笔记", "このシリーズにはまだノートがありません"), destinations: notes)]
       : scopedNotes
     self.jump = jump
     self.sendAction = sendAction
@@ -2401,9 +2426,9 @@ private final class ManjianReaderNavigator: NSView, NSTableViewDataSource, NSTab
     sections.segmentStyle = .automatic
     sections.controlSize = .large
     sections.segmentDistribution = .fillEqually
-    sections.setAccessibilityLabel("阅读导航")
-    sections.setLabel("目录 \(chapters.count)", forSegment: 0)
-    sections.setLabel("笔记 \(noteScopes.last?.destinations.count ?? notes.count)", forSegment: 1)
+    sections.setAccessibilityLabel(ManjianLocale.text("阅读导航", "閲覧ナビゲーション"))
+    sections.setLabel(ManjianLocale.text("目录 \(chapters.count)", "目次 \(chapters.count)"), forSegment: 0)
+    sections.setLabel(ManjianLocale.text("笔记 \(noteScopes.last?.destinations.count ?? notes.count)", "ノート \(noteScopes.last?.destinations.count ?? notes.count)"), forSegment: 1)
     scopes.segmentCount = noteScopes.count
     for (index, scope) in noteScopes.enumerated() {
       scopes.setLabel(scope.label, forSegment: index)
@@ -2415,7 +2440,7 @@ private final class ManjianReaderNavigator: NSView, NSTableViewDataSource, NSTab
     scopes.segmentStyle = .automatic
     scopes.controlSize = .regular
     scopes.segmentDistribution = .fillEqually
-    scopes.setAccessibilityLabel("笔记范围")
+    scopes.setAccessibilityLabel(ManjianLocale.text("笔记范围", "ノートの範囲"))
     table.addTableColumn(column)
     table.headerView = nil
     table.autoresizingMask = [.width]
@@ -2440,7 +2465,7 @@ private final class ManjianReaderNavigator: NSView, NSTableViewDataSource, NSTab
     scroll.drawsBackground = false
     emptySection.textColor = .secondaryLabelColor
     chapterStatusLabel.textColor = .secondaryLabelColor
-    chapterRetryButton.title = "重试目录"
+    chapterRetryButton.title = ManjianLocale.text("重试目录", "目次を再読み込み")
     chapterRetryButton.bezelStyle = .rounded
     chapterRetryButton.target = self
     chapterRetryButton.action = #selector(retryChapters)
@@ -2450,12 +2475,12 @@ private final class ManjianReaderNavigator: NSView, NSTableViewDataSource, NSTab
     chapterStatus.addArrangedSubview(chapterStatusLabel)
     chapterStatus.addArrangedSubview(chapterRetryButton)
     pageField.stringValue = "\(currentPage + 1)"
-    pageField.setAccessibilityLabel("跳转页码")
+    pageField.setAccessibilityLabel(ManjianLocale.text("跳转页码", "移動先ページ"))
     pageField.target = self
     pageField.action = #selector(jumpToPage)
     pageHint.stringValue = "/ \(pageCount)"
     pageHint.textColor = .secondaryLabelColor
-    let button = NSButton(title: "跳转", target: self, action: #selector(jumpToPage))
+    let button = NSButton(title: ManjianLocale.text("跳转", "移動"), target: self, action: #selector(jumpToPage))
     button.bezelStyle = .rounded
     pageJump.orientation = .horizontal
     pageJump.alignment = .centerY
@@ -2540,12 +2565,12 @@ private final class ManjianReaderNavigator: NSView, NSTableViewDataSource, NSTab
       || (chapters.isEmpty && retryChaptersAction == nil)
     switch sections.selectedSegment {
     case 1: emptySection.stringValue = activeNoteScope.emptyLabel
-    case 2: emptySection.stringValue = "这个系列还没有页面书签"
-    default: emptySection.stringValue = chaptersStatus ?? "此卷没有可用的章节目录"
+    case 2: emptySection.stringValue = ManjianLocale.text("这个系列还没有页面书签", "このシリーズにはまだしおりがありません")
+    default: emptySection.stringValue = chaptersStatus ?? ManjianLocale.text("此卷没有可用的章节目录", "この巻には利用可能な目次がありません")
     }
     emptySection.isHidden = !destinations.isEmpty || !chapterStatus.isHidden
     let label: String? = sections.selectedSegment == 1 ? activeNoteScope.label
-      : showingPages ? "页面书签" : sections.label(forSegment: sections.selectedSegment)
+      : showingPages ? ManjianLocale.text("页面书签", "しおり") : sections.label(forSegment: sections.selectedSegment)
     table.setAccessibilityLabel(label)
     table.reloadData()
     let row = destinations.firstIndex { $0.isCurrentChapter }
@@ -2574,7 +2599,7 @@ private final class ManjianReaderNavigator: NSView, NSTableViewDataSource, NSTab
   @objc private func jumpToPage() {
     guard let page = Int(pageField.stringValue.trimmingCharacters(in: .whitespaces)),
           page >= 1, page <= pageCount else {
-      pageHint.stringValue = "请输入 1–\(pageCount)"
+      pageHint.stringValue = ManjianLocale.text("请输入 1–\(pageCount)", "1–\(pageCount) を入力")
       pageHint.textColor = .systemRed
       pageField.selectText(nil)
       return
@@ -2688,7 +2713,7 @@ private final class ManjianLivePanel: NSObject {
     if let readerNavigator = content as? ManjianReaderNavigator {
       window.initialFirstResponder = readerNavigator.initialFocus
     }
-    done.title = closeLabel ?? "完成"
+    done.title = closeLabel ?? ManjianLocale.text("完成", "完了")
     done.bezelStyle = .rounded
     done.target = self
     done.action = #selector(closePanel)
@@ -2696,7 +2721,7 @@ private final class ManjianLivePanel: NSObject {
     done.translatesAutoresizingMaskIntoConstraints = false
     root.addSubview(done)
     if navigatorEditorialDestination != nil {
-      let editorial = NSButton(title: "章节与资料…", target: self,
+      let editorial = NSButton(title: ManjianLocale.text("章节与资料…", "目次とメタデータ…"), target: self,
                                action: #selector(openNavigatorEditorial))
       editorial.bezelStyle = .rounded
       editorial.translatesAutoresizingMaskIntoConstraints = false

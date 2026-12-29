@@ -18,8 +18,9 @@ enum _AccountProvider {
   quark('quark', '夸克网盘'),
   p115('115', '115网盘');
 
-  const _AccountProvider(this.id, this.label);
-  final String id, label;
+  const _AccountProvider(this.id, this._label);
+  final String id, _label;
+  String get label => tr(_label);
   CloudSourceKind? get cloudKind => CloudSourceKind.of(id);
   CloudSourceKind? formKind(CloudAccounts? cloud) {
     if (this == p115 &&
@@ -37,20 +38,20 @@ enum _AccountProvider {
   }
 }
 
-final _p115Status = tr('接入准备中');
-final _p115Notice = tr('115 网盘尚未接通，需先通过开放平台应用审核。');
-final _p115Steps = [
+String get _p115Status => tr('接入准备中');
+String get _p115Notice => tr('115 网盘尚未接通，需先通过开放平台应用审核。');
+List<String> get _p115Steps => [
   tr('申请开发者资格。'),
   tr('创建应用并提交审核。'),
   tr('获取 App ID，确认文件浏览和读取权限。'),
 ];
 const _p115Platform = 'https://open.115.com/';
-final _p115Docs = 'https://open.115.com/developer-doc';
-final _baiduQuickNotice = tr(
+const _p115Docs = 'https://open.115.com/developer-doc';
+String get _baiduQuickNotice => tr(
   '在百度官方页面登录并授权 OpenList。OpenList 接收授权结果并续期，文件直接从百度读取。'
   '百度授权可能包含写入权限；通过此入口连接的账号在漫笺中只用于读取。',
 );
-final _missingReconnectSource = tr('找不到这条已保存的来源，无法更新原账号的授权。');
+String get _missingReconnectSource => tr('找不到这条已保存的来源，无法更新原账号的授权。');
 
 _AccountProvider? _providerForSource(
   AccountModel model,
@@ -109,7 +110,7 @@ class _AccountSheetState extends State<AccountSheet> {
   Future<void> _copySetupLink(String url) async {
     try {
       await Clipboard.setData(ClipboardData(text: url));
-      if (mounted) setState(() => _feedback = '已复制链接');
+      if (mounted) setState(() => _feedback = tr('已复制链接'));
     } catch (_) {
       if (mounted) setState(() => _feedback = tr('复制失败，请选中链接手动复制。'));
     }
@@ -453,9 +454,9 @@ class _AccountSheetState extends State<AccountSheet> {
         automaticallyImplyLeading: false,
         centerTitle: true,
         backgroundColor: groupedBackground,
-        title: const Text(
-          '网盘账号',
-          style: TextStyle(fontSize: 17, fontWeight: FontWeight.w600),
+        title: Text(
+          tr('网盘账号'),
+          style: const TextStyle(fontSize: 17, fontWeight: FontWeight.w600),
         ),
         actions: [
           Padding(
@@ -825,7 +826,7 @@ Future<void> showAccountPanel(
           'provider': _AccountProvider.baidu.id,
           'label': row.name,
           'subtitle': trf('百度账号 ID：{accountId}', {
-            'accountId': row.accountId ?? '未知',
+            'accountId': row.accountId ?? tr('未知'),
           }),
           'status': row.status,
           'avatar': row.avatarUrl?.toString(),
@@ -960,7 +961,7 @@ Future<void> showAccountPanel(
                 text: id == '115:platform' ? _p115Platform : _p115Docs,
               ),
             );
-            feedback = '已复制链接';
+            feedback = tr('已复制链接');
           }
           refresh();
           return;

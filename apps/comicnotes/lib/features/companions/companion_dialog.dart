@@ -200,7 +200,8 @@ class _CompanionDialogState extends State<CompanionDialog> {
         {
           'path': file.location.path,
           'fileSize': companionBytes(file.identity.fileSize!),
-          'toLocal': file.location.bookStat.modifiedAt?.toLocal() ?? '来源未提供',
+          'toLocal':
+              file.location.bookStat.modifiedAt?.toLocal() ?? tr('来源未提供'),
           'sampledBytes': companionBytes(file.sampledBytes),
           'sampleRequests': file.sampleRequests,
           'firstPageDigestsLength': file.identity.firstPageDigests.length,
@@ -308,6 +309,7 @@ class _CompanionDialogState extends State<CompanionDialog> {
       context: context,
       builder: (context) => StatefulBuilder(
         builder: (context, change) => CNDialog(
+          scrollable: false,
           title: Text(tr('写入外挂资料，不改动漫画')),
           content: SizedBox(
             width: 560,
@@ -330,7 +332,7 @@ class _CompanionDialogState extends State<CompanionDialog> {
                   ),
                 Text(tr('首次建立 .manjian.json；更新写入同目录的新修订文件，不覆盖旧文件。')),
                 if (reviewed)
-                  CheckboxListTile(
+                  CNCheckboxListTile(
                     value: resolve,
                     onChanged: (value) => change(() => resolve = value == true),
                     title: Text(tr('使用已保存书库内容更新已查看修订／解决分叉')),
@@ -381,7 +383,7 @@ class _CompanionDialogState extends State<CompanionDialog> {
         context: context,
         builder: (context) => CNDialog(
           title: Text(title),
-          content: SingleChildScrollView(child: Text(body)),
+          content: Text(body),
           actions: [
             TextButton(
               onPressed: () => Navigator.pop(context, false),
@@ -401,15 +403,14 @@ class _CompanionDialogState extends State<CompanionDialog> {
     final current = session.documentIsCurrent;
     final disabled = busy || !current || !_supported;
     final targets = env.targets(session);
-    final fileActionsMenu = CNTheme.usesDesktopControls(context)
-        ? CNPopupMenuButton<String>.new
-        : PopupMenuButton<String>.new;
+    final fileActionsMenu = CNPopupMenuButton<String>.new;
     return PopScope(
       canPop: !busy,
       onPopInvokedWithResult: (didPop, _) {
         if (!didPop) _operation?.cancel();
       },
       child: CNDialog(
+        scrollable: false,
         title: Text(tr('外挂资料与文件位置')),
         maxWidth: 900,
         content: SizedBox(
@@ -561,7 +562,7 @@ class _CompanionDialogState extends State<CompanionDialog> {
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
-            CheckboxListTile(
+            CNCheckboxListTile(
               contentPadding: EdgeInsets.zero,
               dense: true,
               title: Text(target.label),

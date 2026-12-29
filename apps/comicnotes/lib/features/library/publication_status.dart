@@ -75,15 +75,19 @@ class PublicationStatusBadge extends StatelessWidget {
         .42,
       )!,
     };
-    // Small cover labels need contrast even over fully black or white artwork.
+    // Small cover labels need strong contrast over both black and white artwork.
+    final highContrast = MediaQuery.highContrastOf(context);
+    final coverFill = palette.dark
+        ? const Color(0xFF1A1C20).withValues(alpha: highContrast ? 1 : .84)
+        : const Color(0xFFFCFCFE).withValues(alpha: highContrast ? 1 : .88);
     final foreground = onCover
         ? switch (status) {
             PublicationStatus.unknown =>
-              palette.dark ? Colors.white : const Color(0xFF202024),
+              palette.dark ? Colors.white : const Color(0xFF181A1F),
             PublicationStatus.ongoing =>
-              palette.dark ? const Color(0xFFFFF4DF) : const Color(0xFF4C3A22),
+              palette.dark ? const Color(0xFFFFE7BA) : const Color(0xFF6B3E07),
             PublicationStatus.completed =>
-              palette.dark ? const Color(0xFFEAF8F0) : const Color(0xFF2E4A3C),
+              palette.dark ? const Color(0xFFD5F7E3) : const Color(0xFF165B33),
           }
         : color;
     return Semantics(
@@ -91,27 +95,28 @@ class PublicationStatusBadge extends StatelessWidget {
       excludeSemantics: true,
       child: DecoratedBox(
         decoration: BoxDecoration(
-          color: onCover
-              ? palette.surfaceElevated.withValues(
-                  alpha: MediaQuery.highContrastOf(context) ? 1 : .64,
-                )
-              : color.withValues(alpha: .10),
+          color: onCover ? coverFill : color.withValues(alpha: .10),
           borderRadius: CNRadius.pill,
           border: onCover
-              ? Border.all(color: foreground.withValues(alpha: .16), width: .5)
+              ? Border.all(
+                  color: foreground.withValues(alpha: highContrast ? .6 : .24),
+                  width: highContrast ? 1 : .5,
+                )
               : null,
         ),
         child: Padding(
           padding: EdgeInsets.symmetric(
-            horizontal: onCover ? 5.5 : 8,
-            vertical: onCover ? 1.5 : 3,
+            horizontal: onCover ? 6 : 8,
+            vertical: onCover ? 2 : 3,
           ),
           child: Text(
             label,
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
             style: TextStyle(
-              fontSize: onCover ? 9.5 : 11,
+              fontSize: onCover ? 10.5 : 11,
               height: 1.2,
-              fontWeight: FontWeight.w500,
+              fontWeight: FontWeight.w600,
               color: foreground,
             ),
           ),
@@ -134,8 +139,12 @@ Widget publicationStatusCover(
           Positioned(
             top: 6,
             left: 6,
-            child: IgnorePointer(
-              child: PublicationStatusBadge(status: status, onCover: true),
+            right: 6,
+            child: Align(
+              alignment: AlignmentDirectional.topStart,
+              child: IgnorePointer(
+                child: PublicationStatusBadge(status: status, onCover: true),
+              ),
             ),
           ),
         ],

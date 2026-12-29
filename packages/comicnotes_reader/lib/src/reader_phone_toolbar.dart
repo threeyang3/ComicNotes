@@ -23,18 +23,17 @@ class ReaderPhoneToolbar extends StatelessWidget
   final Color backgroundColor;
   final bool glass;
 
-  static const _buttonSize = 44.0;
+  static const _buttonSize = CNLayout.minTouchTarget;
   static const _titleGap = 8.0;
-  static const _compactWidth = 600.0;
 
   static bool usesCompactLayout(BuildContext context) {
     final size = MediaQuery.sizeOf(context);
     if (Theme.of(context).platform == TargetPlatform.iOS) {
-      return size.shortestSide < _compactWidth;
+      return CNBreakpoints.isCompactViewport(size);
     }
     if (!CNTheme.usesTouchLayout(context)) return false;
     final insets = MediaQuery.viewPaddingOf(context);
-    return size.width - insets.horizontal < _compactWidth;
+    return size.width - insets.horizontal < CNBreakpoints.compact;
   }
 
   @override

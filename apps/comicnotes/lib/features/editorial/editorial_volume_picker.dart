@@ -278,7 +278,7 @@ class _EditorialVolumePickerState extends State<EditorialVolumePicker> {
                           final format = entry.document.format;
                           final batchAllowed = _canBatch(entry);
                           if (_batch) {
-                            return CheckboxListTile(
+                            return CNCheckboxListTile(
                               key: ValueKey('batch-volume-${id.value}'),
                               dense: true,
                               controlAffinity: ListTileControlAffinity.leading,

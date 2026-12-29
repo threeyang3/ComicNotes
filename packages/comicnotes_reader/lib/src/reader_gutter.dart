@@ -10,13 +10,15 @@ import 'reader_page_rotation.dart';
 import 'package:comicnotes_l10n/comicnotes_l10n.dart';
 
 enum ReaderGutterMode {
-  off('关闭'),
-  automatic('自动识别'),
-  manual('手动标注');
+  off,
+  automatic,
+  manual;
 
-  const ReaderGutterMode(this._label);
-  final String _label;
-  String get label => tr(_label);
+  String get label => switch (this) {
+    off => trToggle(false),
+    automatic => tr('自动识别'),
+    manual => tr('手动标注'),
+  };
 }
 
 /// The last retained position on the left and the first on the right, each

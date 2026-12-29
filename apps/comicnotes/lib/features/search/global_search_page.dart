@@ -661,7 +661,7 @@ class _GlobalSearchPageState extends State<GlobalSearchPage> {
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            SwitchListTile.adaptive(
+            CNSwitchListTile(
               key: const ValueKey('content-search-enabled'),
               contentPadding: const EdgeInsets.symmetric(horizontal: 8),
               title: Text(tr('收录已打开内容')),
@@ -695,9 +695,25 @@ class _GlobalSearchPageState extends State<GlobalSearchPage> {
             if (index.lastIssue case final issue?) _groupEmpty(issue),
             TextButton(
               key: const ValueKey('content-search-clear'),
-              onPressed: () {
+              onPressed: () async {
+                final confirmed = await cnConfirm(
+                  context,
+                  title: tr('清空本机正文索引？'),
+                  message: tr('这会移除所有已收录的 EPUB 章节和 OCR 正文索引，原漫画和笔记不受影响。'),
+                  confirm: tr('清空索引'),
+                  destructive: true,
+                );
+                if (!confirmed || !mounted) return;
                 try {
                   index.clear();
+                  cnShowNotice(
+                    context,
+                    CNNotice(
+                      title: tr('已清空本机正文索引'),
+                      kind: CNNoticeKind.success,
+                    ),
+                    replaceCurrent: true,
+                  );
                 } catch (_) {
                   setState(() => _contentError = tr('正文索引未能清空，请检查本机存储。'));
                 }

@@ -6,18 +6,15 @@ import 'package:flutter/material.dart';
 import 'reading_progress_sync.dart';
 import 'package:comicnotes_l10n/comicnotes_l10n.dart';
 
-final _title = tr('iCloud 书库与进度');
-final _folderDescription = tr(
-  '在每台 Mac 选择 iCloud Drive 中的同一个文件夹，即可同步相同版本漫画的页码和读完状态。',
-);
-final _migrationDescription = tr(
-  '坚果云已启用。可选择原来的 iCloud Drive 同步文件夹，读取旧的阅读进度和书库记录。此迁移为只读。',
-);
-final _libraryLabel = tr('同步书库记录和来源路径');
-final _libraryDescription = tr(
-  '在各台 Mac 开启此选项后，可以看到已导入的漫画。缺少漫画文件时会显示来源路径，其中可能包含原 Mac 的用户名和目录名。',
-);
-final _scope = tr('漫画文件、笔记和登录信息仍保存在原处。关闭此选项会保留已同步的书库记录。');
+String get _title => tr('iCloud 书库与进度');
+String get _folderDescription =>
+    tr('在每台 Mac 选择 iCloud Drive 中的同一个文件夹，即可同步相同版本漫画的页码和读完状态。');
+String get _migrationDescription =>
+    tr('坚果云已启用。可选择原来的 iCloud Drive 同步文件夹，读取旧的阅读进度和书库记录。此迁移为只读。');
+String get _libraryLabel => tr('同步书库记录和来源路径');
+String get _libraryDescription =>
+    tr('在各台 Mac 开启此选项后，可以看到已导入的漫画。缺少漫画文件时会显示来源路径，其中可能包含原 Mac 的用户名和目录名。');
+String get _scope => tr('漫画文件、笔记和登录信息仍保存在原处。关闭此选项会保留已同步的书库记录。');
 
 bool _canToggleLibrary(ReadingProgressSyncController model) =>
     model.folderName != null && !model.busy;

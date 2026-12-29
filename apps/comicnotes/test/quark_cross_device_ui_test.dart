@@ -2,10 +2,12 @@ import 'dart:async';
 
 import 'package:comicnotes/app/account_controller.dart';
 import 'package:comicnotes/features/accounts/account_sheet.dart';
+import 'package:comicnotes/features/accounts/cloud_account_form.dart';
 import 'package:comicnotes/features/accounts/cloud_accounts.dart';
 import 'package:comicnotes/platform/keychain_credential_store.dart';
 import 'package:comicnotes_application/comicnotes_application.dart';
 import 'package:comicnotes_database/comicnotes_database.dart';
+import 'package:comicnotes_l10n/comicnotes_l10n.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -14,6 +16,41 @@ import 'package:sqlite3/sqlite3.dart';
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
+
+  (AccountController, SqliteSourceAccountStore) createAccounts() {
+    final database = sqlite3.openInMemory();
+    addTearDown(database.dispose);
+    final records = SqliteSourceAccountStore(database);
+    final accounts = AccountController(
+      records: records,
+      credentials: const KeychainCredentialStore(),
+      registry: SourceRegistry(),
+      debug: false,
+    );
+    addTearDown(accounts.dispose);
+    return (accounts, records);
+  }
+
+  test('native account buttons update labels without changing action IDs', () {
+    final original = AppLocale.current;
+    addTearDown(() => AppLocale.current = original);
+    final (accounts, _) = createAccounts();
+    final draft = CloudAccountDraft(CloudSourceKind.quark)..edit(null);
+    Object? cancelLabel() {
+      final row = draft
+          .nativeItems(accounts.cloud)
+          .singleWhere((item) => item['type'] == 'buttonRow');
+      final buttons = row['buttons'] as List<Map<String, Object?>>;
+      return buttons.singleWhere(
+        (item) => item['id'] == 'cloud:cancel',
+      )['label'];
+    }
+
+    AppLocale.current = AppLanguage.ja;
+    expect(cancelLabel(), 'キャンセル');
+    AppLocale.current = AppLanguage.zh;
+    expect(cancelLabel(), '取消');
+  });
 
   for (final platform in [TargetPlatform.macOS, TargetPlatform.iOS]) {
     testWidgets(
@@ -25,16 +62,7 @@ void main() {
         tester.view.devicePixelRatio = 1;
         addTearDown(tester.view.resetPhysicalSize);
         addTearDown(tester.view.resetDevicePixelRatio);
-        final database = sqlite3.openInMemory();
-        addTearDown(database.dispose);
-        final records = SqliteSourceAccountStore(database);
-        final accounts = AccountController(
-          records: records,
-          credentials: const KeychainCredentialStore(),
-          registry: SourceRegistry(),
-          debug: false,
-        );
-        addTearDown(accounts.dispose);
+        final (accounts, records) = createAccounts();
         const channel = MethodChannel('comicnotes/platform');
         final messenger = tester.binding.defaultBinaryMessenger;
         final opened = Completer<MethodCall>();
@@ -72,7 +100,10 @@ void main() {
         await tester.ensureVisible(connect);
         await tester.tap(connect);
         await tester.pump();
-        expect((await opened.future).arguments, {'confirmAccount': 'true'});
+        expect((await opened.future).arguments, {
+          'language': 'zh',
+          'confirmAccount': 'true',
+        });
         closed.complete(false);
         await tester.pumpAndSettle();
         expect(records.all(), isEmpty);

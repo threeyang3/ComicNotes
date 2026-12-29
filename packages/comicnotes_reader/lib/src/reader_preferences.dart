@@ -4,7 +4,7 @@ import 'package:comicnotes_l10n/comicnotes_l10n.dart';
 
 export 'reader_line_enhancement.dart' show ReaderLineEnhancement;
 
-final continueOnLocalVolumeEndTurnLabel = tr('翻过本卷末页自动进入下一卷');
+String get continueOnLocalVolumeEndTurnLabel => tr('翻过本卷末页自动进入下一卷');
 
 /// Serializable reading defaults; null direction follows the document metadata.
 class ReaderPreferences {
@@ -117,8 +117,9 @@ enum ReaderTone {
   paper('暖纸'),
   kindle('仿 Kindle');
 
-  const ReaderTone(this.label);
-  final String label;
+  const ReaderTone(this._label);
+  final String _label;
+  String get label => tr(_label);
 }
 
 enum ReaderTurnEffect {
@@ -127,8 +128,10 @@ enum ReaderTurnEffect {
   fade('淡入', '新页面轻柔淡入'),
   curl('仿真翻页', '弯曲纸张、透印背面与柔和折痕阴影');
 
-  const ReaderTurnEffect(this.label, this.description);
-  final String label, description;
+  const ReaderTurnEffect(this._label, this._description);
+  final String _label, _description;
+  String get label => tr(_label);
+  String get description => tr(_description);
 }
 
 /// Reading recipes, not assumptions about a book's country or language.
@@ -137,8 +140,10 @@ enum ReaderPreset {
   leftToRight('页漫 · 从左往右', '从左往右翻页，适合整页'),
   webtoon('条漫 · 纵向连续', '从上往下滚动，适合宽度');
 
-  const ReaderPreset(this.label, this.description);
-  final String label, description;
+  const ReaderPreset(this._label, this._description);
+  final String _label, _description;
+  String get label => tr(_label);
+  String get description => tr(_description);
 
   ReaderPreferences apply(ReaderPreferences current) => ReaderPreferences(
     direction: this == manga ? 'rightToLeft' : 'leftToRight',

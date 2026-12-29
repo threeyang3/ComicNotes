@@ -232,9 +232,9 @@ extension _PhoneSources on _SourcesScreenState {
         Expanded(
           child: Semantics(
             header: true,
-            child: const Text(
-              '网盘',
-              style: TextStyle(
+            child: Text(
+              tr('网盘'),
+              style: const TextStyle(
                 fontSize: 34,
                 fontWeight: FontWeight.w700,
                 letterSpacing: -.6,
@@ -435,7 +435,7 @@ extension _PhoneSources on _SourcesScreenState {
         if (canSelect || _phoneSelecting)
           TextButton(
             onPressed: model.adding ? null : _togglePhoneSelectionMode,
-            child: Text(_phoneSelecting ? '完成' : tr('选择')),
+            child: Text(_phoneSelecting ? tr('完成') : tr('选择')),
           ),
       ],
     );

@@ -277,7 +277,7 @@ final class Pan115StorageSource
   }
 }
 
-final _listingChanged = SourceException(
+SourceException get _listingChanged => SourceException(
   kind: SourceErrorKind.unavailable,
   message: tr('115 目录未能完整读取，请重新浏览。'),
   retryable: true,

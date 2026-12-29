@@ -34,8 +34,8 @@ String sourceMessage(Object error) {
     if (identical(error, WebDavStorageSource.directoryLimit)) {
       return tr('坚果云目录达到单次读取上限，请拆分成子文件夹后重试。');
     }
-    if (identical(error, QuarkStorageSource.originalDownloadTooLarge)) {
-      return error.message;
+    if (QuarkStorageSource.isOriginalDownloadTooLarge(error)) {
+      return QuarkStorageSource.originalDownloadTooLarge.message;
     }
     return switch (error.kind) {
       SourceErrorKind.cancelled => tr('操作已取消，来源会话可能已改变。'),

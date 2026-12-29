@@ -112,7 +112,7 @@ Future<void> showKindleSettings(
         ),
         (
           'cover',
-          '封面',
+          tr('封面'),
           {for (final cover in KindleCover.values) cover.name: cover.label},
         ),
         (
@@ -372,7 +372,7 @@ class _WindowsKindleSettingsState extends State<_WindowsKindleSettings> {
               (spread) => spread.name,
             ),
             _choice(
-              '封面',
+              tr('封面'),
               'cover',
               _options.cover,
               KindleCover.values,
@@ -545,7 +545,7 @@ class KindleSendJob extends ChangeNotifier {
       final epub = File(
         trf('{path}/{fileName}.epub', {
           'path': workspace.path,
-          'fileName': fileName.isEmpty ? '漫画' : fileName,
+          'fileName': fileName.isEmpty ? tr('漫画') : fileName,
         }),
       );
       cancellation.token.throwIfCancelled();
@@ -734,7 +734,7 @@ class _KindleSendDialogState extends State<_KindleSendDialog> {
                     style: TextStyle(color: palette.textSecondary),
                   ),
                 _choice(
-                  '封面',
+                  tr('封面'),
                   job.options.cover,
                   KindleCover.values,
                   (v) => v.label,
@@ -787,8 +787,8 @@ class _KindleSendDialogState extends State<_KindleSendDialog> {
               job.running
                   ? tr('在后台继续')
                   : ready
-                  ? '取消'
-                  : '关闭',
+                  ? tr('取消')
+                  : tr('关闭'),
             ),
           ),
           if (job.canCancel)

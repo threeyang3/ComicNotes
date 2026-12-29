@@ -8,9 +8,8 @@ import '../reviews/personal_review.dart';
 import 'personal_data_sync_data.dart';
 import 'package:comicnotes_l10n/comicnotes_l10n.dart';
 
-final personalDataUntrackedCorrectionsNotice = tr(
-  '较早的人工翻译校正仅保存在本机；请重新打开相应原页，确认来源后参加同步。',
-);
+String get personalDataUntrackedCorrectionsNotice =>
+    tr('较早的人工翻译校正仅保存在本机；请重新打开相应原页，确认来源后参加同步。');
 
 /// The chosen version acknowledges exactly the candidates shown when the
 /// dialog opened. Changes received while it is open require another review.
@@ -49,7 +48,7 @@ Future<void> showPersonalDataConflicts(
               'label': _choiceLabel(versions[index]),
             },
           ],
-          {'type': 'button', 'id': 'defer', 'label': '稍后处理'},
+          {'type': 'button', 'id': 'defer', 'label': tr('稍后处理')},
         ],
         onAction: (id, _) => panel.close(id),
       );
@@ -60,10 +59,14 @@ Future<void> showPersonalDataConflicts(
       selected = await showDialog<PersonalDataVersion>(
         context: context,
         builder: (dialogContext) => CNDialog(
+          scrollable: false,
           title: Text(title),
           content: SizedBox(
             width: 600,
-            height: 460,
+            height: (MediaQuery.sizeOf(dialogContext).height * 0.6).clamp(
+              220.0,
+              460.0,
+            ),
             child: ListView(
               children: [
                 Text(help),
@@ -201,7 +204,9 @@ String _details(PersonalDataVersion row) {
         }),
       );
       fields.add(
-        trf('短评\n{empty}', {'empty': _text(value['comment'], empty: '短评为空')}),
+        trf('短评\n{empty}', {
+          'empty': _text(value['comment'], empty: tr('短评为空')),
+        }),
       );
     case 'vocabulary':
       final labels = {
@@ -219,7 +224,7 @@ String _details(PersonalDataVersion row) {
         fields.add(
           trf('{entryValue}\n{empty}', {
             'entryValue': entry.value,
-            'empty': _text(value[entry.key], empty: '未填写'),
+            'empty': _text(value[entry.key], empty: tr('未填写')),
           }),
         );
       }
@@ -238,7 +243,9 @@ String _details(PersonalDataVersion row) {
     case 'translation-correction':
       final block = value['block'] as Map;
       fields.add(
-        trf('识别原文\n{empty}', {'empty': _text(block['text'], empty: '原文为空')}),
+        trf('识别原文\n{empty}', {
+          'empty': _text(block['text'], empty: tr('原文为空')),
+        }),
       );
       fields.add(
         trf('人工原文校正\n{sourceCorrection}', {
@@ -259,7 +266,7 @@ String _origin(PersonalDataVersion row) {
   if (row.kind == 'personal-review') {
     final identity = jsonDecode(row.id) as List;
     return trf('{series}标识 · {identity}', {
-      'series': identity.first == 'series' ? '系列' : '单本',
+      'series': identity.first == 'series' ? tr('系列') : tr('单本'),
       'identity': identity[1],
     });
   }

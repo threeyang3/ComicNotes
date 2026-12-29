@@ -634,6 +634,12 @@ class NotesGalleryState extends State<NotesGallery> {
     _inlineDetail = false;
   }
 
+  Future<void> _requestDetailClose(VoidCallback close) async {
+    // Saving during review replaces the editor but keeps the same note.
+    final id = _selected?.note.id;
+    if (await confirmLeave() && mounted && _selected?.note.id == id) close();
+  }
+
   void _closeDetail({bool inline = false}) {
     if (!_reviewing) {
       _clearDetailImage();
@@ -681,7 +687,7 @@ class NotesGalleryState extends State<NotesGallery> {
       return;
     }
     final width = (context.findRenderObject() as RenderBox?)?.size.width ?? 0;
-    await _select(_item(note), width >= 1050);
+    await _select(_item(note), width >= CNBreakpoints.detailPane);
   }
 
   void _message(
@@ -778,10 +784,6 @@ class NotesGalleryState extends State<NotesGallery> {
             visualDensity: VisualDensity.standard,
           )
         : CNCompactWindowToolbar.buttonStyle(context);
-    Future<void> closeWithGuard() async {
-      if (await confirmLeave() && mounted) close();
-    }
-
     return Column(
       children: [
         Padding(
@@ -898,7 +900,7 @@ class NotesGalleryState extends State<NotesGallery> {
                           fallback: CupertinoIcons.xmark,
                           size: 16,
                         ),
-                        onPressed: closeWithGuard,
+                        onPressed: () => _requestDetailClose(close),
                       ),
                     ],
                   ),
@@ -1528,9 +1530,20 @@ class NotesGalleryState extends State<NotesGallery> {
             fit: BoxFit.contain,
           );
           final preview = full
-              ? GestureDetector(
-                  onTap: () => _showFullImage(snapshot.data!),
-                  child: Tooltip(message: tr('点击查看完整图片'), child: image),
+              ? Semantics(
+                  button: true,
+                  label: tr('点击查看完整图片'),
+                  child: MouseRegion(
+                    cursor: SystemMouseCursors.click,
+                    child: GestureDetector(
+                      onTap: () => _showFullImage(snapshot.data!),
+                      child: Tooltip(
+                        message: tr('点击查看完整图片'),
+                        excludeFromSemantics: true,
+                        child: image,
+                      ),
+                    ),
+                  ),
                 )
               : image;
           return framedHeight == null
@@ -3176,7 +3189,6 @@ class NotesGalleryState extends State<NotesGallery> {
 
   Future<void> _showDisplay() => showDialog<void>(
     context: context,
-    barrierColor: Colors.transparent,
     builder: (context) => CNDialog(
       title: Text(tr('显示')),
       maxWidth: 380,
@@ -3200,7 +3212,7 @@ class NotesGalleryState extends State<NotesGallery> {
                   onSelected: _setLayout,
                 ),
                 const SizedBox(height: 8),
-                SwitchListTile.adaptive(
+                CNSwitchListTile(
                   key: const ValueKey('notes-group-by-work'),
                   value: display.noteGalleryGroupByWork,
                   contentPadding: EdgeInsets.zero,
@@ -3243,7 +3255,7 @@ class NotesGalleryState extends State<NotesGallery> {
     final scope = _exportScope(count);
     final compactSheet =
         CNTheme.usesTouchLayout(context) &&
-        MediaQuery.sizeOf(context).shortestSide < 600;
+        CNBreakpoints.isCompactViewport(MediaQuery.sizeOf(context));
     return CNPopupMenuButton<_ExportFormat>(
       key: const ValueKey('notes-export-menu'),
       tooltip: compactSheet
@@ -3419,9 +3431,9 @@ class NotesGalleryState extends State<NotesGallery> {
     final buildTools = widget.pageTools;
     // The combined iPad buttons need more room alongside the notes search.
     final inlineActions = width >= (buildTools == null ? 512 : 720);
-    final wideFilters = width >= 800;
+    final wideFilters = width >= CNBreakpoints.filtersPane;
     final inlineWindowsHeading =
-        width >= 800 &&
+        wideFilters &&
         widget.showHeading &&
         !widget.phone &&
         buildTools == null &&
@@ -3584,8 +3596,10 @@ class NotesGalleryState extends State<NotesGallery> {
                     )
                   else
                     TextButton(
-                      onPressed: () => setState(() => _cancelExport = true),
-                      child: Text(tr('取消导出')),
+                      onPressed: _cancelExport
+                          ? null
+                          : () => setState(() => _cancelExport = true),
+                      child: Text(_cancelExport ? tr('正在取消…') : tr('取消导出')),
                     ),
                 ],
               ),
@@ -3672,8 +3686,8 @@ class NotesGalleryState extends State<NotesGallery> {
           }
         });
       }
-      final wide = constraints.maxWidth >= 1050,
-          filters = constraints.maxWidth >= 800;
+      final wide = constraints.maxWidth >= CNBreakpoints.detailPane,
+          filters = constraints.maxWidth >= CNBreakpoints.filtersPane;
       final showFilters = filters && _wideFiltersOpen;
       return _keyboard(
         Column(
@@ -3697,7 +3711,7 @@ class NotesGalleryState extends State<NotesGallery> {
                             children: [
                               if (showFilters) ...[
                                 SizedBox(
-                                  width: 210,
+                                  width: 236,
                                   child: _filters(
                                     onClose: () => setState(
                                       () => _wideFiltersOpen = false,
@@ -3712,6 +3726,18 @@ class NotesGalleryState extends State<NotesGallery> {
                             ],
                           ),
                         ),
+                        if (_inlineDetail && _selected != null && !wide)
+                          Positioned.fill(
+                            child: GestureDetector(
+                              behavior: HitTestBehavior.opaque,
+                              onTap: () => _requestDetailClose(
+                                () => _closeDetail(inline: true),
+                              ),
+                              child: ColoredBox(
+                                color: Colors.black.withValues(alpha: .28),
+                              ),
+                            ),
+                          ),
                         if (_inlineDetail && _selected != null)
                           Positioned(
                             top: 0,
@@ -3719,6 +3745,7 @@ class NotesGalleryState extends State<NotesGallery> {
                             right: 0,
                             width: constraints.maxWidth.clamp(0, 351),
                             child: Material(
+                              elevation: wide ? 0 : 12,
                               color: CNPalette.of(context).canvas,
                               child: Row(
                                 children: [
@@ -4330,7 +4357,9 @@ class NotesGalleryState extends State<NotesGallery> {
   }
 
   Future<void> _imageMenu(NoteGalleryItem item, Offset position) async {
-    final wide = (context.findRenderObject()! as RenderBox).size.width >= 1050;
+    final wide =
+        (context.findRenderObject()! as RenderBox).size.width >=
+        CNBreakpoints.detailPane;
     final notes = _checked.containsKey(item.note.id)
         ? _checked.values.toList()
         : [item.note];
@@ -4488,10 +4517,33 @@ class _BatchTags extends StatefulWidget {
 
 class _BatchTagsState extends State<_BatchTags> {
   final _input = TextEditingController();
+  bool _emptyError = false;
+  @override
+  void initState() {
+    super.initState();
+    _input.addListener(_onInputChanged);
+  }
+
+  void _onInputChanged() {
+    if (_emptyError && parseNoteTags(_input.text).isNotEmpty) {
+      setState(() => _emptyError = false);
+    }
+  }
+
   @override
   void dispose() {
+    _input.removeListener(_onInputChanged);
     _input.dispose();
     super.dispose();
+  }
+
+  void _submit() {
+    final tags = parseNoteTags(_input.text);
+    if (widget.operation != NoteTagOperation.replace && tags.isEmpty) {
+      setState(() => _emptyError = true);
+      return;
+    }
+    Navigator.pop(context, tags);
   }
 
   @override
@@ -4516,6 +4568,17 @@ class _BatchTagsState extends State<_BatchTags> {
                 child: Text(tr('这会清空所选笔记原有的全部标签，并替换为下方标签。')),
               ),
             NoteTagField(controller: _input, suggestions: widget.recentTags),
+            if (_emptyError)
+              Padding(
+                padding: const EdgeInsets.only(top: 8),
+                child: Text(
+                  tr('请输入至少一个标签'),
+                  style: TextStyle(
+                    fontSize: 12,
+                    color: CNPalette.of(context).destructive,
+                  ),
+                ),
+              ),
           ],
         ),
       ),
@@ -4524,10 +4587,7 @@ class _BatchTagsState extends State<_BatchTags> {
           onPressed: () => Navigator.pop(context),
           child: Text(tr('取消')),
         ),
-        FilledButton(
-          onPressed: () => Navigator.pop(context, parseNoteTags(_input.text)),
-          child: Text(label),
-        ),
+        FilledButton(onPressed: _submit, child: Text(label)),
       ],
     );
   }

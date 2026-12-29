@@ -159,10 +159,7 @@ class LibraryHome extends StatelessWidget {
     final recent = LibrarySort.recentAdded.sortSeries(available);
     final palette = CNPalette.of(context);
     final compact = layout == HomeLayout.compactList;
-    final phoneActivity =
-        Theme.of(context).platform == TargetPlatform.android && phone
-        ? activitySummary
-        : null;
+    final phoneActivity = phone ? activitySummary : null;
     final feature = layout == HomeLayout.readingFocus
         ? reading.firstOrNull
         : null;
@@ -297,6 +294,16 @@ class LibraryHome extends StatelessWidget {
             for (final summary in displayedWanted.take(8))
               poster(summary, 'want-to-read'),
           ],
+        ),
+      if (refreshedShelves &&
+          displayedWanted.length > 4 &&
+          activitySummary != null)
+        Padding(
+          padding: EdgeInsets.fromLTRB(inset, CNSpace.md, inset, 0),
+          child: Align(
+            alignment: AlignmentDirectional.centerStart,
+            child: activitySummary!,
+          ),
         ),
       if (compact) recentShelf,
     ];

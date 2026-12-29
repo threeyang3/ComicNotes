@@ -4,6 +4,7 @@ const prefersReduced = window.matchMedia('(prefers-reduced-motion: reduce)').mat
 // 1. Theme toggle (Light Precision <-> BrainToken Void-Dark)
 const themeBtn = document.querySelector('#theme-toggle');
 const themeMeta = document.querySelector('meta[name="theme-color"]');
+const systemDarkQuery = window.matchMedia('(prefers-color-scheme: dark)');
 const applyThemeUI = theme => {
   const isDark = theme === 'dark';
   document.documentElement.setAttribute('data-theme', isDark ? 'dark' : 'light');
@@ -14,7 +15,19 @@ const applyThemeUI = theme => {
     themeBtn.setAttribute('aria-pressed', String(isDark));
   }
 };
-applyThemeUI(document.documentElement.getAttribute('data-theme') === 'dark' ? 'dark' : 'light');
+const resolveInitialTheme = () => {
+  const attr = document.documentElement.getAttribute('data-theme');
+  if (attr === 'dark' || attr === 'light') return attr;
+  return systemDarkQuery.matches ? 'dark' : 'light';
+};
+applyThemeUI(resolveInitialTheme());
+systemDarkQuery.addEventListener?.('change', e => {
+  try {
+    const stored = localStorage.getItem('manjian-theme');
+    if (stored === 'dark' || stored === 'light') return;
+  } catch {}
+  applyThemeUI(e.matches ? 'dark' : 'light');
+});
 if (themeBtn) {
   themeBtn.addEventListener('click', () => {
     const next = document.documentElement.getAttribute('data-theme') === 'dark' ? 'light' : 'dark';
@@ -277,7 +290,7 @@ if (!prefersReduced) {
   });
 }
 
-// 7. Live OCR translation cycle in Bento Card 03
+// 7. Live OCR translation cycle in Bento Card 03 (pauses off-screen)
 const ocrOut = document.querySelector('[data-ocr-cycle]');
 if (ocrOut && !prefersReduced) {
   const pairs = [
@@ -287,7 +300,8 @@ if (ocrOut && !prefersReduced) {
   ];
   const ocrIn = ocrOut.parentElement?.querySelector('.ocr-chip:first-child');
   let idx = 0;
-  setInterval(() => {
+  let ocrTimer = null;
+  const tickOcr = () => {
     idx = (idx + 1) % pairs.length;
     ocrOut.style.opacity = '0.25';
     setTimeout(() => {
@@ -295,7 +309,22 @@ if (ocrOut && !prefersReduced) {
       ocrOut.textContent = pairs[idx][1];
       ocrOut.style.opacity = '1';
     }, 180);
-  }, 3400);
+  };
+  const startOcr = () => {
+    if (!ocrTimer) ocrTimer = setInterval(tickOcr, 3400);
+  };
+  const stopOcr = () => {
+    if (ocrTimer) { clearInterval(ocrTimer); ocrTimer = null; }
+  };
+  if ('IntersectionObserver' in window) {
+    const ocrObs = new IntersectionObserver(entries => {
+      if (entries[0].isIntersecting) startOcr();
+      else stopOcr();
+    }, { threshold: 0.1 });
+    ocrObs.observe(ocrOut);
+  } else {
+    startOcr();
+  }
 }
 
 // 8. Hero preview tabs with auto-advancing progress bar
@@ -349,15 +378,20 @@ if (previewTabsWrap) {
   });
 
   if (!manual && stageWrap) {
-    stageWrap.addEventListener('pointerenter', () => {
+    const pauseAuto = () => {
       previewTabsWrap.classList.add('is-paused');
       clearTimeout(timer);
-    });
-    stageWrap.addEventListener('pointerleave', () => {
+    };
+    const resumeAuto = () => {
       if (manual) return;
+      if (stageWrap.matches(':hover') || stageWrap.contains(document.activeElement)) return;
       previewTabsWrap.classList.remove('is-paused');
       scheduleNext();
-    });
+    };
+    stageWrap.addEventListener('pointerenter', pauseAuto);
+    stageWrap.addEventListener('pointerleave', resumeAuto);
+    stageWrap.addEventListener('focusin', pauseAuto);
+    stageWrap.addEventListener('focusout', () => setTimeout(resumeAuto, 0));
     scheduleNext();
   } else {
     previewTabsWrap.classList.add('is-manual');

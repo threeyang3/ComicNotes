@@ -75,7 +75,7 @@ class AdaptiveLibraryFrame extends StatefulWidget {
   });
   final bool phone;
   final Widget child;
-  static const compactBreakpoint = 760.0;
+  static const compactBreakpoint = CNBreakpoints.twoColumn;
   @override
   State<AdaptiveLibraryFrame> createState() => _AdaptiveLibraryFrameState();
 }

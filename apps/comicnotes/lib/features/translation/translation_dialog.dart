@@ -267,7 +267,7 @@ class _ReaderTranslationDialogState extends State<ReaderTranslationDialog> {
           Text(
             trf('第 {pageIndex} 页 · {wholePage} · 日文 → 简体中文', {
               'pageIndex': request.pageIndex + 1,
-              'wholePage': request.wholePage ? '原始整页' : '框选区域',
+              'wholePage': request.wholePage ? tr('原始整页') : tr('框选区域'),
             }),
             key: const ValueKey('translation-source-page'),
             style: TextStyle(
@@ -655,7 +655,7 @@ class _ReaderTranslationDialogState extends State<ReaderTranslationDialog> {
                   ],
                 ],
               );
-              if (constraints.maxWidth < 600) {
+              if (constraints.maxWidth < CNBreakpoints.compact) {
                 return Column(
                   crossAxisAlignment: CrossAxisAlignment.stretch,
                   children: [

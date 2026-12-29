@@ -88,10 +88,18 @@ class _EditorialDialogState extends State<EditorialDialog> {
       _resolveConflicts = false;
   bool _selectingChapters = false;
   late int _tab = widget.startInMetadata ? 1 : 0;
+  bool _ocrMounted = false;
   bool _exporting = false, _exportCancelled = false;
   List<ComicChapter>? _outlineForCopy;
   bool get _chapterLocked =>
       _busy || !session.canAnchorPages || !session.documentIsCurrent;
+
+  void _selectTab(int tab) {
+    setState(() {
+      _tab = tab;
+      if (tab == 2) _ocrMounted = true;
+    });
+  }
 
   @override
   void initState() {
@@ -666,7 +674,7 @@ class _EditorialDialogState extends State<EditorialDialog> {
                 icon: const Icon(CupertinoIcons.ellipsis_circle, size: 18),
                 onSelected: (value) {
                   if (value == 'file') unawaited(_useFileChapters());
-                  if (value == 'ocr') setState(() => _tab = 2);
+                  if (value == 'ocr') _selectTab(2);
                 },
                 itemBuilder: (_) => [
                   PopupMenuItem(value: 'ocr', child: Text(tr('从页面识别目录…'))),
@@ -1779,9 +1787,7 @@ class _EditorialDialogState extends State<EditorialDialog> {
                           ? FontWeight.w600
                           : FontWeight.w400,
                     ),
-                    onSelected: _busy
-                        ? null
-                        : (_) => setState(() => _tab = item.$1),
+                    onSelected: _busy ? null : (_) => _selectTab(item.$1),
                   ),
               ],
             ),
@@ -1912,34 +1918,41 @@ class _EditorialDialogState extends State<EditorialDialog> {
               if (_busy) const LinearProgressIndicator(),
               const Divider(height: 12),
               Expanded(
-                child: switch (_tab) {
-                  0 => _chapterTab(),
-                  1 => _metadataTab(),
-                  _ =>
-                    session.canReadImages
-                        ? EditorialOcrPanel(
-                            session: session,
-                            pageIndex: widget.pageIndex,
-                            quarterTurns: widget.quarterTurns,
-                            translationSettings: widget.translationSettings,
-                            onCandidates: _receiveCandidates,
-                            onUseText: (text, page) =>
-                                _editChapter(title: text, page: page),
-                          )
-                        : Center(
-                            child: Padding(
-                              padding: const EdgeInsets.all(16),
-                              child: Text(
-                                session.isReflowableEpub
-                                    ? tr('文字 EPUB 可以在阅读器中直接选中并复制正文，无需识别页面图片。')
-                                    : tr(
-                                        '请先连接来源并打开原文件，再识别页面文字。\n目前仍可在“章节”和“资料”中手动整理。',
-                                      ),
-                                textAlign: TextAlign.center,
+                child: IndexedStack(
+                  index: _tab.clamp(0, 2),
+                  children: [
+                    TickerMode(enabled: _tab == 0, child: _chapterTab()),
+                    TickerMode(enabled: _tab == 1, child: _metadataTab()),
+                    TickerMode(
+                      enabled: _tab == 2,
+                      child: !_ocrMounted
+                          ? const SizedBox.shrink()
+                          : session.canReadImages
+                          ? EditorialOcrPanel(
+                              session: session,
+                              pageIndex: widget.pageIndex,
+                              quarterTurns: widget.quarterTurns,
+                              translationSettings: widget.translationSettings,
+                              onCandidates: _receiveCandidates,
+                              onUseText: (text, page) =>
+                                  _editChapter(title: text, page: page),
+                            )
+                          : Center(
+                              child: Padding(
+                                padding: const EdgeInsets.all(16),
+                                child: Text(
+                                  session.isReflowableEpub
+                                      ? tr('文字 EPUB 可以在阅读器中直接选中并复制正文，无需识别页面图片。')
+                                      : tr(
+                                          '请先连接来源并打开原文件，再识别页面文字。\n目前仍可在“章节”和“资料”中手动整理。',
+                                        ),
+                                  textAlign: TextAlign.center,
+                                ),
                               ),
                             ),
-                          ),
-                },
+                    ),
+                  ],
+                ),
               ),
             ],
           ),
@@ -1947,15 +1960,17 @@ class _EditorialDialogState extends State<EditorialDialog> {
         actions: [
           if (_exporting)
             TextButton(
-              onPressed: () {
-                _exportCancelled = true;
-                unawaited(
-                  session.native.cancel().catchError(
-                    (Object error) => _error(error),
-                  ),
-                );
-              },
-              child: Text(tr('取消当前任务')),
+              onPressed: _exportCancelled
+                  ? null
+                  : () {
+                      setState(() => _exportCancelled = true);
+                      unawaited(
+                        session.native.cancel().catchError(
+                          (Object error) => _error(error),
+                        ),
+                      );
+                    },
+              child: Text(_exportCancelled ? tr('正在取消…') : tr('取消当前任务')),
             ),
           CNPopupMenuButton<String>(
             tooltip: tr('导入与导出'),

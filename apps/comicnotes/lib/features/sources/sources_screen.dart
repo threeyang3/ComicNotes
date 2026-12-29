@@ -156,7 +156,7 @@ class _SourcesScreenState extends State<SourcesScreen> {
       fields: [
         {
           'id': 'series',
-          'label': '目标系列',
+          'label': tr('目标系列'),
           'value': selected,
           'options': [
             {'value': '', 'label': tr('新建系列')},
@@ -311,30 +311,28 @@ class _SourcesScreenState extends State<SourcesScreen> {
         title: Text(tr('导入结果')),
         content: SizedBox(
           width: 460,
-          child: SingleChildScrollView(
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text(
-                  trf(
-                    '新增 {added} 本，已在资料库 {existing} 本，失败 {failed} 本，未处理 {resultsLength} 本。',
-                    {
-                      'added': added,
-                      'existing': existing,
-                      'failed': failed,
-                      'resultsLength': files.length - results.length,
-                    },
-                  ),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(
+                trf(
+                  '新增 {added} 本，已在资料库 {existing} 本，失败 {failed} 本，未处理 {resultsLength} 本。',
+                  {
+                    'added': added,
+                    'existing': existing,
+                    'failed': failed,
+                    'resultsLength': files.length - results.length,
+                  },
                 ),
-                const SizedBox(height: 12),
-                for (final item in results)
-                  Padding(
-                    padding: const EdgeInsets.only(bottom: 8),
-                    child: Text(_batchResultLabel(item)),
-                  ),
-              ],
-            ),
+              ),
+              const SizedBox(height: 12),
+              for (final item in results)
+                Padding(
+                  padding: const EdgeInsets.only(bottom: 8),
+                  child: Text(_batchResultLabel(item)),
+                ),
+            ],
           ),
         ),
         actions: [
@@ -428,9 +426,9 @@ class _SourcesScreenState extends State<SourcesScreen> {
       if (widget.phone) {
         return _phoneBrowser(sources, visible, selectable, palette, empty);
       }
-      const heading = Text(
-        '网盘来源',
-        style: TextStyle(
+      final heading = Text(
+        tr('网盘来源'),
+        style: const TextStyle(
           fontSize: 26,
           fontWeight: FontWeight.w700,
           letterSpacing: -.5,
@@ -496,7 +494,7 @@ class _SourcesScreenState extends State<SourcesScreen> {
               Row(
                 children: [
                   if (widget.showHeading)
-                    const Expanded(child: heading)
+                    Expanded(child: heading)
                   else
                     const Spacer(),
                   CNMacControlGroup(
@@ -717,7 +715,7 @@ class _SourcesScreenState extends State<SourcesScreen> {
                 onPressed: manageAccountOnError
                     ? widget.onSettings
                     : model.refresh,
-                child: Text(manageAccountOnError ? '管理网盘账号' : '重试'),
+                child: Text(manageAccountOnError ? tr('管理网盘账号') : tr('重试')),
               )
             : null,
       ),
@@ -1039,7 +1037,7 @@ class _SourcesScreenState extends State<SourcesScreen> {
         padding: const EdgeInsets.symmetric(vertical: 8),
         child: _SourceColumns(
           compact: compact,
-          name: Text('名称', style: style),
+          name: Text(tr('名称'), style: style),
           size: Text(tr('大小'), textAlign: TextAlign.right, style: style),
           status: Text(tr('状态'), style: style),
           actions: Text(tr('操作'), textAlign: TextAlign.center, style: style),
@@ -1473,7 +1471,7 @@ class _AddRemoteDialogState extends State<_AddRemoteDialog> {
           CNDropdownButtonFormField<SeriesId>(
             key: ValueKey(_selected),
             isExpanded: true,
-            decoration: const InputDecoration(labelText: '目标系列'),
+            decoration: InputDecoration(labelText: tr('目标系列')),
             initialValue: _selected,
             items: [
               DropdownMenuItem(value: null, child: Text(tr('新建系列'))),
@@ -1603,7 +1601,7 @@ class _AddRemoteDialogState extends State<_AddRemoteDialog> {
     }
     return CNDialog(
       title: Text(title),
-      content: SizedBox(width: 420, child: SingleChildScrollView(child: form)),
+      content: SizedBox(width: 420, child: form),
       actions: [
         TextButton(
           onPressed: () => Navigator.pop(context),

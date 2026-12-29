@@ -82,6 +82,36 @@ void main() {
     await tester.pumpWidget(const SizedBox.shrink());
   });
 
+  testWidgets('narrow detail scrim guards unsaved text after resize', (
+    tester,
+  ) async {
+    _viewport(tester);
+    final store = MemoryAnnotationStore([_note(0)]);
+    await _mount(tester, store);
+    await tester.tap(_card(_title(0)));
+    await tester.pumpAndSettle();
+    await tester.enterText(find.byKey(_bodyKey), '保留这段草稿');
+    tester.view.physicalSize = const Size(760, 900);
+    await tester.pumpAndSettle();
+
+    Future<void> tapScrim() async {
+      await tester.tapAt(const Offset(100, 450));
+      await tester.pumpAndSettle();
+      expect(find.text('放弃未保存的修改？'), findsOneWidget);
+    }
+
+    await tapScrim();
+    await tester.tap(find.widgetWithText(TextButton, '取消').last);
+    await tester.pumpAndSettle();
+    expect(_body(tester), '保留这段草稿');
+    await tapScrim();
+    await tester.tap(find.text('放弃修改'));
+    await tester.pumpAndSettle();
+    expect(find.byType(NoteComposer), findsNothing);
+    expect(store.forDocument('doc').single.body, _title(0));
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
+
   testWidgets('cancelled detail switch and failed save preserve the draft', (
     tester,
   ) async {

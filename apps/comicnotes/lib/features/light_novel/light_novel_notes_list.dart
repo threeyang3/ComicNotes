@@ -14,7 +14,7 @@ class LightNovelNotesList extends StatelessWidget {
     required this.onRead,
     required this.canRead,
     this.labelFor,
-    this.emptyMessage = '还没有文字笔记。阅读时选中一段文字，即可保存摘录或写下笔记。',
+    this.emptyMessage,
   });
 
   final LightNovelStore store;
@@ -22,14 +22,14 @@ class LightNovelNotesList extends StatelessWidget {
   final ValueChanged<LightNovelTextNote> onRead;
   final bool Function(LightNovelTextNote) canRead;
   final String Function(LightNovelTextNote)? labelFor;
-  final String emptyMessage;
+  final String? emptyMessage;
 
   Future<void> _remove(BuildContext context, LightNovelTextNote note) async {
     if (!await cnConfirm(
           context,
           title: tr('删除这则文字笔记？'),
           message: tr('已摘录的原文与笔记将一起删除。'),
-          confirm: '删除',
+          confirm: tr('删除'),
           destructive: true,
         ) ||
         !context.mounted) {
@@ -63,7 +63,7 @@ class LightNovelNotesList extends StatelessWidget {
               color: palette.textTertiary,
             ),
             title: tr('暂无文字笔记'),
-            description: emptyMessage,
+            description: emptyMessage ?? tr('还没有文字笔记。阅读时选中一段文字，即可保存摘录或写下笔记。'),
           ),
         ),
       );
@@ -157,17 +157,27 @@ class LightNovelNotesList extends StatelessWidget {
                     children: [
                       IconButton(
                         tooltip: tr('复制摘录与笔记'),
-                        onPressed: () => Clipboard.setData(
-                          ClipboardData(
-                            text: [
-                              label,
-                              note.anchor.quote,
-                              note.body,
-                              if (note.tags.isNotEmpty)
-                                note.tags.map((tag) => '#$tag').join(' '),
-                            ].where((text) => text.isNotEmpty).join('\n\n'),
-                          ),
-                        ),
+                        onPressed: () {
+                          Clipboard.setData(
+                            ClipboardData(
+                              text: [
+                                label,
+                                note.anchor.quote,
+                                note.body,
+                                if (note.tags.isNotEmpty)
+                                  note.tags.map((tag) => '#$tag').join(' '),
+                              ].where((text) => text.isNotEmpty).join('\n\n'),
+                            ),
+                          );
+                          cnShowNotice(
+                            context,
+                            CNNotice(
+                              title: tr('已复制摘录与笔记'),
+                              kind: CNNoticeKind.success,
+                            ),
+                            replaceCurrent: true,
+                          );
+                        },
                         icon: CNSystemSymbol(
                           'doc.on.doc',
                           fallback: CupertinoIcons.doc_on_doc,

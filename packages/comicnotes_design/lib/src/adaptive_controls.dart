@@ -13,6 +13,11 @@ import 'tokens.dart';
 bool _usesWorkspaceControls(BuildContext context) =>
     CNTheme.usesDesktopControls(context) || CNTheme.usesTouchLayout(context);
 
+const _minTouchSize = BoxConstraints(
+  minWidth: CNLayout.minTouchTarget,
+  minHeight: CNLayout.minTouchTarget,
+);
+
 class CNDropdownButton<T> extends StatelessWidget {
   const CNDropdownButton({
     super.key,
@@ -77,7 +82,8 @@ class CNDropdownButton<T> extends StatelessWidget {
       ],
       child: DefaultTextStyle.merge(
         style: style ?? Theme.of(context).textTheme.bodyMedium,
-        child: Padding(
+        child: Container(
+          constraints: CNTheme.usesTouchLayout(context) ? _minTouchSize : null,
           padding:
               padding ??
               EdgeInsets.symmetric(horizontal: 8, vertical: isDense ? 4 : 8),
@@ -221,11 +227,15 @@ class CNCheckboxListTile extends CheckboxListTile {
   @override
   Widget build(BuildContext context) {
     if (!_usesWorkspaceControls(context)) return super.build(context);
+    final colors = Theme.of(context).colorScheme;
     final check = CupertinoCheckbox(
       value: value,
       onChanged: onChanged,
       tristate: tristate,
-      activeColor: activeColor ?? Theme.of(context).colorScheme.primary,
+      activeColor: activeColor ?? colors.primary,
+      checkColor: activeColor == null && onChanged != null
+          ? colors.onPrimary
+          : null,
       autofocus: autofocus,
     );
     final leading = controlAffinity != ListTileControlAffinity.trailing;
@@ -395,6 +405,7 @@ class CNSegmentedButton<T extends Object> extends StatelessWidget {
         style: style,
       );
     }
+    final touch = CNTheme.usesTouchLayout(context);
     return CupertinoSlidingSegmentedControl<T>(
       groupValue: selected.firstOrNull,
       disabledChildren: {
@@ -403,7 +414,8 @@ class CNSegmentedButton<T extends Object> extends StatelessWidget {
       },
       children: {
         for (final segment in segments)
-          segment.value: Padding(
+          segment.value: Container(
+            constraints: touch ? _minTouchSize : null,
             padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 5),
             child: Row(
               mainAxisSize: MainAxisSize.min,

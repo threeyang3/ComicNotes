@@ -656,13 +656,23 @@ class _EpubReaderScreenState extends State<EpubReaderScreen>
             ColoredBox(
               color: _pageColor,
               child: Center(
-                child: Column(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    const CircularProgressIndicator(strokeWidth: 2),
-                    const SizedBox(height: 18),
-                    Text(tr('正在排版…')),
-                  ],
+                child: Builder(
+                  builder: (context) {
+                    final loadingInk = _pageColor.computeLuminance() > 0.5
+                        ? const Color(0xFF202024)
+                        : const Color(0xFFF2F2F7);
+                    return Column(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        CircularProgressIndicator(
+                          strokeWidth: 2,
+                          color: loadingInk,
+                        ),
+                        const SizedBox(height: 18),
+                        Text(tr('正在排版…'), style: TextStyle(color: loadingInk)),
+                      ],
+                    );
+                  },
                 ),
               ),
             ),
@@ -732,7 +742,7 @@ class _EpubReaderScreenState extends State<EpubReaderScreen>
             'page': location.page,
             'pageCount': location.pageCount,
           });
-    final rightToLeft = phone && _publication.rightToLeft;
+    final rightToLeft = _publication.rightToLeft;
     final style = phone
         ? IconButton.styleFrom(
             fixedSize: const Size.square(44),
@@ -942,6 +952,9 @@ class _EpubReaderScreenState extends State<EpubReaderScreen>
               _turn(!_publication.rightToLeft),
           const SingleActivator(LogicalKeyboardKey.arrowLeft): () =>
               _turn(_publication.rightToLeft),
+          const SingleActivator(LogicalKeyboardKey.space): () => _turn(true),
+          const SingleActivator(LogicalKeyboardKey.pageDown): () => _turn(true),
+          const SingleActivator(LogicalKeyboardKey.pageUp): () => _turn(false),
           const SingleActivator(LogicalKeyboardKey.escape): _handleEscape,
         },
         child: Focus(

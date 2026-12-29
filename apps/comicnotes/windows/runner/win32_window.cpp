@@ -274,6 +274,14 @@ Win32Window::MessageHandler(HWND hwnd,
       RefreshIntegratedFrame();
       return 0;
     }
+    case WM_GETMINMAXINFO: {
+      auto* info = reinterpret_cast<MINMAXINFO*>(lparam);
+      const UINT dpi = WindowDpi(hwnd);
+      info->ptMinTrackSize.x = Scale(360, dpi / 96.0);
+      info->ptMinTrackSize.y = Scale(480, dpi / 96.0);
+      return 0;
+    }
+
     case WM_SIZE: {
       RECT rect = GetClientArea();
       if (child_content_ != nullptr) {

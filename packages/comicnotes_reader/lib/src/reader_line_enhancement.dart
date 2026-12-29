@@ -2,14 +2,15 @@ import 'dart:ui' as ui;
 import 'package:comicnotes_l10n/comicnotes_l10n.dart';
 
 enum ReaderLineEnhancement {
-  off('关闭'),
-  light('轻度'),
-  strong('较强');
+  off,
+  light,
+  strong;
 
-  const ReaderLineEnhancement(this._label);
-
-  final String _label;
-  String get label => tr(_label);
+  String get label => switch (this) {
+    off => trToggle(false),
+    light => tr('轻度'),
+    strong => tr('较强'),
+  };
 }
 
 /// Draws a decoded page or slice with a display-only luminance filter.

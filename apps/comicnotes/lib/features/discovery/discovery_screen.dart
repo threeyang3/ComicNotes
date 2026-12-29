@@ -64,39 +64,36 @@ class _DiscoveryScreenState extends State<DiscoveryScreen> {
         title: Text(title),
         content: SizedBox(
           width: 420,
-          child: SingleChildScrollView(
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                for (final f in fields)
-                  Padding(
-                    padding: const EdgeInsets.only(bottom: 12),
-                    child: f['options'] is List
-                        ? CNDropdownButtonFormField<String>(
-                            initialValue: values[f['id']] as String,
-                            decoration: InputDecoration(
-                              labelText: f['label'] as String,
-                            ),
-                            items: [
-                              for (final o in f['options'] as List)
-                                DropdownMenuItem(
-                                  value: o['value'] as String,
-                                  child: Text(o['label'] as String),
-                                ),
-                            ],
-                            onChanged: (v) =>
-                                values[f['id'] as String] = v ?? '',
-                          )
-                        : TextFormField(
-                            initialValue: values[f['id']] as String,
-                            decoration: InputDecoration(
-                              labelText: f['label'] as String,
-                            ),
-                            onChanged: (v) => values[f['id'] as String] = v,
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              for (final f in fields)
+                Padding(
+                  padding: const EdgeInsets.only(bottom: 12),
+                  child: f['options'] is List
+                      ? CNDropdownButtonFormField<String>(
+                          initialValue: values[f['id']] as String,
+                          decoration: InputDecoration(
+                            labelText: f['label'] as String,
                           ),
-                  ),
-              ],
-            ),
+                          items: [
+                            for (final o in f['options'] as List)
+                              DropdownMenuItem(
+                                value: o['value'] as String,
+                                child: Text(o['label'] as String),
+                              ),
+                          ],
+                          onChanged: (v) => values[f['id'] as String] = v ?? '',
+                        )
+                      : TextFormField(
+                          initialValue: values[f['id']] as String,
+                          decoration: InputDecoration(
+                            labelText: f['label'] as String,
+                          ),
+                          onChanged: (v) => values[f['id'] as String] = v,
+                        ),
+                ),
+            ],
           ),
         ),
         actions: [
@@ -469,7 +466,7 @@ class _DiscoveryScreenState extends State<DiscoveryScreen> {
             for (final (view, label) in [
               (_ScanView.pending, tr('待处理')),
               (_ScanView.changes, tr('本次变化')),
-              (_ScanView.all, '查看全部'),
+              (_ScanView.all, tr('查看全部')),
             ])
               ButtonSegment(value: view, label: Text(label)),
           ],
@@ -639,7 +636,7 @@ class _DiscoveryScreenState extends State<DiscoveryScreen> {
     ScanOutcome.running => tr('扫描中'),
     ScanOutcome.complete => tr('目录扫描完成'),
     ScanOutcome.partial => tr('部分目录扫描失败'),
-    ScanOutcome.cancelled => '已取消',
+    ScanOutcome.cancelled => tr('已取消'),
     ScanOutcome.failed => tr('扫描失败'),
     ScanOutcome.interrupted => tr('扫描中断'),
   };
@@ -811,7 +808,7 @@ class _DiscoveryScreenState extends State<DiscoveryScreen> {
           onPressed: model.busy
               ? null
               : () => model.setExcluded(root.id, item, item.pending),
-          child: Text(item.pending ? '排除' : tr('恢复')),
+          child: Text(item.pending ? tr('排除') : tr('恢复')),
         ),
       if (showChange && item.hasUnacknowledgedChange)
         TextButton(
@@ -875,8 +872,8 @@ class _DiscoveryScreenState extends State<DiscoveryScreen> {
             if (change['oldRevision'] != null || change['newRevision'] != null)
               Text(
                 trf('修订：{oldRevision} → {newRevision}', {
-                  'oldRevision': change['oldRevision'] ?? '未知',
-                  'newRevision': change['newRevision'] ?? '未知',
+                  'oldRevision': change['oldRevision'] ?? tr('未知'),
+                  'newRevision': change['newRevision'] ?? tr('未知'),
                 }),
               ),
             if (!item.hasUnacknowledgedChange) Text(tr('已忽略本次变化提醒')),
@@ -891,11 +888,11 @@ class _DiscoveryScreenState extends State<DiscoveryScreen> {
       ? trf('{bytes} 字节', {
           'bytes': MaterialLocalizations.of(context).formatDecimal(bytes),
         })
-      : '未知';
+      : tr('未知');
 
   String _state(String state) => switch (state) {
     'imported' => tr('已入库'),
-    'excluded' => '已排除',
+    'excluded' => tr('已排除'),
     'missing' => tr('未找到'),
     'changed' => tr('来源可能变化'),
     'conflict' => tr('卷号冲突，请确认'),

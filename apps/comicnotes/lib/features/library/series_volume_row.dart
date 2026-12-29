@@ -694,9 +694,14 @@ class SeriesVolumeRow extends StatelessWidget {
                                                 'location':
                                                     entry.originLocations.first,
                                               })
-                                            : entry.isSyncedOnly
-                                            ? tr('已同步 · 此 Mac 暂不可读')
-                                            : tr('此 Mac 暂不可读'),
+                                            : Theme.of(context).platform ==
+                                                  TargetPlatform.macOS
+                                            ? (entry.isSyncedOnly
+                                                  ? tr('已同步 · 此 Mac 暂不可读')
+                                                  : tr('此 Mac 暂不可读'))
+                                            : (entry.isSyncedOnly
+                                                  ? tr('已同步 · 此设备暂不可读')
+                                                  : tr('此设备暂不可读')),
                                         maxLines: 1,
                                         overflow: TextOverflow.ellipsis,
                                         style: detailStyle,

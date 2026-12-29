@@ -102,6 +102,8 @@ class _AnnotationCanvasState extends State<AnnotationCanvas> {
           draftRegions: widget.draftRegions,
           draftPoint: widget.draftPoint,
           activeRegion: _drawsRegion ? _draft : null,
+          accent: CNPalette.of(context).accent,
+          highContrast: MediaQuery.highContrastOf(context),
         ),
         child: const SizedBox.expand(),
       ),
@@ -123,6 +125,8 @@ class _AnnotationPainter extends CustomPainter {
     required this.draftRegions,
     required this.draftPoint,
     required this.activeRegion,
+    required this.accent,
+    required this.highContrast,
   });
 
   final List<NormalizedRect> regions;
@@ -131,16 +135,21 @@ class _AnnotationPainter extends CustomPainter {
   final List<NormalizedRect> draftRegions;
   final NormalizedPoint? draftPoint;
   final NormalizedRect? activeRegion;
+  final Color accent;
+  final bool highContrast;
 
   @override
   void paint(Canvas canvas, Size size) {
+    // Deepen bright accent tones so selections and point markers stay clearly
+    // visible (>= 4.5:1) against white manga pages while preserving skin hue.
+    final contrastAccent = _readableStrokeColor(accent);
     final stroke = Paint()
-      ..color = CNColors.accent
+      ..color = contrastAccent
       ..style = PaintingStyle.stroke
-      ..strokeWidth = 2;
+      ..strokeWidth = highContrast ? 2.8 : 2.4;
     if (displayMode != ReaderAnnotationDisplay.hidden) {
       final fill = displayMode == ReaderAnnotationDisplay.filled
-          ? (Paint()..color = CNColors.accent.withValues(alpha: .2))
+          ? (Paint()..color = contrastAccent.withValues(alpha: .22))
           : null;
       for (final region in regions) {
         _paintRegion(canvas, size, region, stroke, fill);
@@ -149,7 +158,7 @@ class _AnnotationPainter extends CustomPainter {
         _paintPoint(canvas, size, point, stroke, fill);
       }
     }
-    final draftFill = Paint()..color = CNColors.accent.withValues(alpha: .28);
+    final draftFill = Paint()..color = contrastAccent.withValues(alpha: .28);
     for (final region in draftRegions) {
       _paintRegion(canvas, size, region, stroke, draftFill);
     }
@@ -159,6 +168,21 @@ class _AnnotationPainter extends CustomPainter {
     if (draftPoint case final point?) {
       _paintPoint(canvas, size, point, stroke, draftFill);
     }
+  }
+
+  static Color _readableStrokeColor(Color color) {
+    double ratio(Color a, Color b) {
+      final first = a.computeLuminance() + .05;
+      final second = b.computeLuminance() + .05;
+      return first >= second ? first / second : second / first;
+    }
+
+    if (ratio(color, Colors.white) >= 4.5) return color;
+    for (final step in const [.25, .45, .62, .78]) {
+      final candidate = Color.lerp(color, const Color(0xFF0B2545), step)!;
+      if (ratio(candidate, Colors.white) >= 4.5) return candidate;
+    }
+    return const Color(0xFF0059B3);
   }
 
   void _paintRegion(
@@ -198,5 +222,7 @@ class _AnnotationPainter extends CustomPainter {
       oldDelegate.displayMode != displayMode ||
       !listEquals(oldDelegate.draftRegions, draftRegions) ||
       oldDelegate.draftPoint != draftPoint ||
-      oldDelegate.activeRegion != activeRegion;
+      oldDelegate.activeRegion != activeRegion ||
+      oldDelegate.accent != accent ||
+      oldDelegate.highContrast != highContrast;
 }

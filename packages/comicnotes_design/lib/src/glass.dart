@@ -459,7 +459,7 @@ class CNCompactWindowToolbar extends StatelessWidget
   });
 
   static bool available = false;
-  static const height = 44.0;
+  static const height = CNLayout.minTouchTarget;
 
   static bool _usesWindowsLayout(BuildContext context) =>
       !kIsWeb && Theme.of(context).platform == TargetPlatform.windows;
@@ -486,10 +486,13 @@ class CNCompactWindowToolbar extends StatelessWidget
   }) {
     final palette = CNPalette.of(context);
     final foreground = foregroundColor ?? palette.textSecondary;
+    final touch = CNTheme.usesTouchLayout(context);
+    final size = Size.square(touch ? CNLayout.minTouchTarget : 30);
     return IconButton.styleFrom(
       foregroundColor: foreground,
-      fixedSize: const Size.square(30),
-      minimumSize: const Size.square(30),
+      fixedSize: size,
+      minimumSize: size,
+      visualDensity: touch ? VisualDensity.standard : null,
       padding: EdgeInsets.zero,
       tapTargetSize: MaterialTapTargetSize.shrinkWrap,
     ).copyWith(
@@ -520,6 +523,7 @@ class CNCompactWindowToolbar extends StatelessWidget
 
   @override
   Widget build(BuildContext context) {
+    final touch = CNTheme.usesTouchLayout(context);
     final reserveSpace =
         reserveWindowButtons ?? (available || !_usesWindowsLayout(context));
     final tooltip = MaterialLocalizations.of(context).backButtonTooltip;
@@ -534,14 +538,18 @@ class CNCompactWindowToolbar extends StatelessWidget
       ),
     );
     return Padding(
-      padding: const EdgeInsets.fromLTRB(18, 8, 18, 0),
+      padding: EdgeInsets.fromLTRB(18, touch ? 0 : 8, 18, 0),
       child: AppBar(
         primary: false,
         backgroundColor: Colors.transparent,
         elevation: 0,
         scrolledUnderElevation: 0,
-        toolbarHeight: 36,
-        leadingWidth: reserveSpace ? 95 : 30,
+        toolbarHeight: touch ? height : 36,
+        leadingWidth: touch
+            ? height
+            : reserveSpace
+            ? 95
+            : 30,
         leading: Align(alignment: AlignmentDirectional.centerEnd, child: back),
         title: title,
         centerTitle: true,

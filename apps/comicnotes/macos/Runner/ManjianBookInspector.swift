@@ -68,7 +68,7 @@ final class ManjianBookInspector: NSObject {
       styleMask: [.titled, .resizable], backing: .buffered, defer: false)
     super.init()
     panel.identifier = .init("manjian-book-inspector")
-    panel.title = "文件详情"
+    panel.title = ManjianLocale.text("文件详情", "ファイル情報")
     panel.titleVisibility = .hidden
     panel.titlebarAppearsTransparent = true
     panel.contentMinSize = NSSize(width: min(width, 350), height: min(height, 290))
@@ -109,7 +109,7 @@ final class ManjianBookInspector: NSObject {
     divider.boxType = .separator
     divider.translatesAutoresizingMaskIntoConstraints = false
     root.addSubview(divider)
-    let done = NSButton(title: "完成", target: self, action: #selector(donePressed))
+    let done = NSButton(title: ManjianLocale.text("完成", "完了"), target: self, action: #selector(donePressed))
     done.bezelStyle = .rounded
     done.keyEquivalent = "\r"
     done.translatesAutoresizingMaskIntoConstraints = false
@@ -119,7 +119,7 @@ final class ManjianBookInspector: NSObject {
 
     var footerButtons = [done]
     if arguments["editable"] as? Bool == true {
-      let edit = NSButton(title: "编辑章节与资料…", target: self, action: #selector(editPressed))
+      let edit = NSButton(title: ManjianLocale.text("编辑章节与资料…", "目次とメタデータを編集…"), target: self, action: #selector(editPressed))
       edit.bezelStyle = .rounded
       edit.translatesAutoresizingMaskIntoConstraints = false
       root.addSubview(edit)

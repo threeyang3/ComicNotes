@@ -515,8 +515,8 @@ class _JapaneseLookupDialogState extends State<JapaneseLookupDialog> {
                 'Google': !hasNativeReadingTranslation
                     ? ''
                     : Platform.isAndroid
-                    ? '普通翻译由 Google 在本机完成。'
-                    : '普通翻译使用系统服务。',
+                    ? tr('普通翻译由 Google 在本机完成。')
+                    : tr('普通翻译使用系统服务。'),
               }),
               style: TextStyle(fontSize: 12, color: palette.textSecondary),
             ),
@@ -527,9 +527,11 @@ class _JapaneseLookupDialogState extends State<JapaneseLookupDialog> {
                   trf('沿用默认翻译：{AI}。也可单次选用其他服务。', {
                     'AI': switch (preferred) {
                       ReadingTranslationProvider.apple =>
-                        Platform.isAndroid ? localTranslationName : '系统普通翻译',
+                        Platform.isAndroid
+                            ? localTranslationName
+                            : tr('系统普通翻译'),
                       ReadingTranslationProvider.deepl => 'DeepL',
-                      ReadingTranslationProvider.online => 'AI 服务',
+                      ReadingTranslationProvider.online => tr('AI 服务'),
                     },
                   }),
                   key: const ValueKey('japanese-preferred-provider'),
@@ -549,7 +551,7 @@ class _JapaneseLookupDialogState extends State<JapaneseLookupDialog> {
             if (widget.allowParagraph)
               Text(
                 trf('段落翻译最多 8192 字；AI 词句讲解最多 1000 字；生词本最多 2000 字。{null}', {
-                  'null': widget.onSaveNote == null ? '' : '较长段落可存为文字笔记。',
+                  'null': widget.onSaveNote == null ? '' : tr('较长段落可存为文字笔记。'),
                 }),
                 key: const ValueKey('japanese-selection-limits'),
                 style: TextStyle(fontSize: 12, color: palette.textSecondary),
@@ -750,7 +752,7 @@ class _JapaneseLookupDialogState extends State<JapaneseLookupDialog> {
           FilledButton(
             key: const ValueKey('japanese-query-save'),
             onPressed: _busy || _saving ? null : _save,
-            child: Text(_saving ? '正在保存…' : tr('加入生词本')),
+            child: Text(_saving ? tr('正在保存…') : tr('加入生词本')),
           ),
         ],
       ),

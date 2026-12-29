@@ -54,7 +54,14 @@ class LightNovelLibraryPage extends StatefulWidget {
 class _LightNovelLibraryPageState extends State<LightNovelLibraryPage> {
   SeriesId? _selected;
   bool _notes = false;
-  String _query = '';
+  final _search = TextEditingController();
+  String get _query => _search.text;
+
+  @override
+  void dispose() {
+    _search.dispose();
+    super.dispose();
+  }
 
   List<LibraryEntry> get _epubs => widget.catalog.browseEntries
       .where(
@@ -204,7 +211,7 @@ class _LightNovelLibraryPageState extends State<LightNovelLibraryPage> {
               ),
               onTap: () => setState(() {
                 _selected = summary.series.id;
-                _query = '';
+                _search.clear();
               }),
             );
           },
@@ -449,7 +456,7 @@ class _LightNovelLibraryPageState extends State<LightNovelLibraryPage> {
                 padding: const EdgeInsets.fromLTRB(20, 16, 20, 8),
                 child: LibraryPageHeading(
                   heading: Text(
-                    '轻小说',
+                    tr('轻小说'),
                     style: Theme.of(context).textTheme.headlineSmall,
                   ),
                   buildTools: tools,
@@ -465,7 +472,7 @@ class _LightNovelLibraryPageState extends State<LightNovelLibraryPage> {
                     color: palette.accent,
                   ),
                   title: tr('开启轻小说书架'),
-                  description: '启用后可导入 EPUB、管理译本并保存文字笔记。',
+                  description: tr('启用后可导入 EPUB、管理译本并保存文字笔记。'),
                   primaryAction: FilledButton(
                     onPressed: widget.onManageModule,
                     child: Text(tr('启用轻小说模块')),
@@ -530,7 +537,7 @@ class _LightNovelLibraryPageState extends State<LightNovelLibraryPage> {
               tooltip: tr('返回轻小说系列'),
               onPressed: () => setState(() {
                 _selected = null;
-                _query = '';
+                _search.clear();
               }),
               icon: const CNSystemSymbol(
                 'chevron.left',
@@ -540,7 +547,7 @@ class _LightNovelLibraryPageState extends State<LightNovelLibraryPage> {
             ),
           Expanded(
             child: Text(
-              (_notes ? series?.series.title : null) ?? '轻小说',
+              (_notes ? series?.series.title : null) ?? tr('轻小说'),
               maxLines: 1,
               overflow: TextOverflow.ellipsis,
               style: series == null || _notes
@@ -595,7 +602,7 @@ class _LightNovelLibraryPageState extends State<LightNovelLibraryPage> {
                   selected: {_notes},
                   onSelectionChanged: (value) => setState(() {
                     _notes = value.single;
-                    _query = '';
+                    _search.clear();
                   }),
                 ),
                 if (widget.onOpenVocabulary != null)
@@ -610,9 +617,15 @@ class _LightNovelLibraryPageState extends State<LightNovelLibraryPage> {
                       color: palette.textSecondary,
                     ),
                   ),
-                SizedBox(
-                  width: 220,
+                ConstrainedBox(
+                  constraints: BoxConstraints(
+                    maxWidth: MediaQuery.sizeOf(context).width < 520
+                        ? double.infinity
+                        : 240,
+                    minWidth: 160,
+                  ),
                   child: TextField(
+                    controller: _search,
                     key: ValueKey(
                       'novel-search-${series?.series.id.value}-$_notes',
                     ),
@@ -620,8 +633,11 @@ class _LightNovelLibraryPageState extends State<LightNovelLibraryPage> {
                       context,
                       hint: _notes ? tr('搜索摘录、笔记和标签') : tr('搜索系列或版本'),
                       compact: true,
+                      onClear: _query.isEmpty
+                          ? null
+                          : () => setState(_search.clear),
                     ),
-                    onChanged: (value) => setState(() => _query = value),
+                    onChanged: (_) => setState(() {}),
                   ),
                 ),
                 if (!widget.showHeading && series == null) ...actions,
@@ -683,7 +699,7 @@ class _SeriesPickerState extends State<_SeriesPicker> {
       title: Text(tr('管理轻小说系列')),
       content: SizedBox(
         width: 500,
-        height: 400,
+        height: (MediaQuery.sizeOf(context).height * 0.55).clamp(200.0, 400.0),
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
@@ -715,7 +731,7 @@ class _SeriesPickerState extends State<_SeriesPicker> {
                       itemCount: visible.length,
                       itemBuilder: (context, index) {
                         final series = visible[index];
-                        return CheckboxListTile(
+                        return CNCheckboxListTile(
                           value: _selected.contains(series.series.id),
                           title: Text(series.series.title),
                           subtitle: Text(

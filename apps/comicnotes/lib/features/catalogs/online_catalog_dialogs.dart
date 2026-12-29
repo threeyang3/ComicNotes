@@ -38,7 +38,7 @@ Future<bool?> showRenameCatalogConnectionDialog(
           initialValue: connection.name,
           autofocus: true,
           maxLength: 120,
-          decoration: InputDecoration(labelText: '名称', errorText: error),
+          decoration: InputDecoration(labelText: tr('名称'), errorText: error),
           onChanged: (value) => name = value,
         ),
         actions: [
@@ -174,7 +174,7 @@ class _ConnectionDialogState extends State<_ConnectionDialog> {
             enabled: !_saving,
             maxLength: 120,
             decoration: InputDecoration(
-              labelText: '名称',
+              labelText: tr('名称'),
               hintText: tr('例如：家里的漫画书库'),
             ),
           ),
@@ -195,7 +195,7 @@ class _ConnectionDialogState extends State<_ConnectionDialog> {
             ),
           ),
           const SizedBox(height: 12),
-          SwitchListTile.adaptive(
+          CNSwitchListTile(
             contentPadding: EdgeInsets.zero,
             value: _basic,
             onChanged: _saving || widget.existing != null
@@ -223,7 +223,7 @@ class _ConnectionDialogState extends State<_ConnectionDialog> {
             ),
           ],
           const SizedBox(height: 12),
-          CheckboxListTile(
+          CNCheckboxListTile(
             contentPadding: EdgeInsets.zero,
             value: _http,
             onChanged: _saving
@@ -252,7 +252,9 @@ class _ConnectionDialogState extends State<_ConnectionDialog> {
         FilledButton(
           onPressed: _saving ? null : _save,
           child: Text(
-            _saving ? '正在保存…' : (widget.browseOnSave ? tr('保存并浏览') : '保存'),
+            _saving
+                ? tr('正在保存…')
+                : (widget.browseOnSave ? tr('保存并浏览') : tr('保存')),
           ),
         ),
       ],
@@ -352,7 +354,7 @@ class _PromotionDialogState extends State<_PromotionDialog> {
           CNDropdownButtonFormField<SeriesId?>(
             initialValue: _seriesId,
             isExpanded: true,
-            decoration: const InputDecoration(labelText: '作品'),
+            decoration: InputDecoration(labelText: tr('作品')),
             items: [
               DropdownMenuItem<SeriesId?>(value: null, child: Text(tr('新建作品'))),
               for (final item in _series)

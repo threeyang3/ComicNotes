@@ -207,7 +207,7 @@ class _BatchVolumeMetadataDialogState extends State<BatchVolumeMetadataDialog> {
     }
 
     final fieldLabels = [tr('出版社'), 'ISBN', tr('发行日期')];
-    return CheckboxListTile(
+    return CNCheckboxListTile(
       key: ValueKey('batch-volume-metadata:${target.id.value}'),
       controlAffinity: ListTileControlAffinity.leading,
       value: row.selected || row.saved,

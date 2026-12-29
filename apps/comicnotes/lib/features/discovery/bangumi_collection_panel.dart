@@ -135,7 +135,7 @@ class _CollectionDetailsState extends State<_CollectionDetails> {
         color: palette.textSecondary,
       );
       final progress = [
-        if (collection?.statusLabel == '在读') ...[
+        if (collection?.isReading == true) ...[
           if ((collection?.volumes ?? 0) > 0)
             trf('已读 {volumes} 卷', {'volumes': collection!.volumes}),
           if ((collection?.chapters ?? 0) > 0)
@@ -238,10 +238,10 @@ class _ColoredTags extends StatelessWidget {
     final dark = Theme.of(context).brightness == Brightness.dark;
     final palette = CNPalette.of(context);
     const lightColors = [
-      Color(0xFF7254A4),
-      Color(0xFF2F7867),
-      Color(0xFFAD526D),
-      Color(0xFF456CA6),
+      Color(0xFF6B4BA0),
+      Color(0xFF256D5C),
+      Color(0xFF9F3E5D),
+      Color(0xFF395F99),
     ];
     const darkColors = [
       Color(0xFFC5AFE9),
@@ -250,6 +250,7 @@ class _ColoredTags extends StatelessWidget {
       Color(0xFF9DBFEB),
     ];
     final colors = dark ? darkColors : lightColors;
+    final highContrast = MediaQuery.highContrastOf(context);
     return Wrap(
       spacing: 7,
       runSpacing: 6,
@@ -258,7 +259,12 @@ class _ColoredTags extends StatelessWidget {
             final index = tag.codeUnits.fold(0, (sum, code) => sum + code);
             final color = muted
                 ? palette.textSecondary
-                : colors[index % colors.length];
+                : highContrast
+                ? palette.textPrimary
+                : palette.readableTextOn(
+                    colors[index % colors.length],
+                    palette.canvas,
+                  );
             return Container(
               constraints: const BoxConstraints(maxWidth: 180),
               padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 5),

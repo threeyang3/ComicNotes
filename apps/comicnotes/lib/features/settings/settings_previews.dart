@@ -72,11 +72,26 @@ class LibrarySettingPreview extends StatelessWidget {
               Positioned(
                 top: 2,
                 left: 2,
-                child: ColoredBox(
-                  color: palette.canvas,
-                  child: Text(
-                    tr('连载中'),
-                    style: TextStyle(fontSize: 5, color: palette.accent),
+                child: DecoratedBox(
+                  decoration: BoxDecoration(
+                    color: palette.canvas.withValues(alpha: .9),
+                    borderRadius: BorderRadius.circular(999),
+                  ),
+                  child: Padding(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 3,
+                      vertical: 1,
+                    ),
+                    child: SizedBox(
+                      width: 10,
+                      height: 3,
+                      child: DecoratedBox(
+                        decoration: BoxDecoration(
+                          color: palette.accent,
+                          borderRadius: BorderRadius.circular(999),
+                        ),
+                      ),
+                    ),
                   ),
                 ),
               ),
@@ -203,9 +218,15 @@ class LibrarySettingPreview extends StatelessWidget {
                   badge: id == 'showPublicationStatusOnCovers' && value == true,
                 ),
                 if (id == 'showHomeComicTitles' && value == true)
-                  Text(
-                    [tr('月与海'), tr('纸飞机'), tr('星际旅人')][i % 3],
-                    style: const TextStyle(fontSize: 5.5),
+                  SizedBox(
+                    width: width,
+                    child: Text(
+                      [tr('月与海'), tr('纸飞机'), tr('星际旅人')][i % 3],
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      textAlign: TextAlign.center,
+                      style: TextStyle(fontSize: 7, color: palette.textPrimary),
+                    ),
                   ),
               ],
             ),

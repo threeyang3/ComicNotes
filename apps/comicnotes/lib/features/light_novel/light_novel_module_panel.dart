@@ -4,8 +4,8 @@ import 'package:flutter/material.dart';
 import 'light_novel_store.dart';
 import 'package:comicnotes_l10n/comicnotes_l10n.dart';
 
-final _moduleDescription = tr('按系列与卷册整理轻小说，区分语言、译本和修订版，保存文字摘录与段落笔记。');
-final _installationDescription = tr(
+String get _moduleDescription => tr('按系列与卷册整理轻小说，区分语言、译本和修订版，保存文字摘录与段落笔记。');
+String get _installationDescription => tr(
   '这是随漫笺提供的内置可选模块，启用时完成本机配置，无需额外下载。'
   '停用或移除入口会保留书籍、版本信息和笔记，重新启用后恢复。',
 );
@@ -19,7 +19,7 @@ Future<void> showLightNovelModulePanel(
     String? error;
     late final CNNativePanel panel;
     List<Map<String, Object?>> items() => [
-      {'type': 'heading', 'label': '轻小说模块'},
+      {'type': 'heading', 'label': tr('轻小说模块')},
       {'label': _moduleDescription},
       {'label': _installationDescription},
       {'label': _moduleStatus(store)},
@@ -28,7 +28,7 @@ Future<void> showLightNovelModulePanel(
       {
         'type': 'button',
         'id': store.enabled ? 'disable' : 'enable',
-        'label': store.enabled ? tr('停用模块') : '启用轻小说模块',
+        'label': store.enabled ? tr('停用模块') : tr('启用轻小说模块'),
         'enabled': store.loadError == null,
       },
       if (store.installed)
@@ -67,7 +67,7 @@ String _moduleStatus(LightNovelStore store) => store.enabled
     ? tr('已启用 · 系列、卷册与文字笔记入口可用')
     : store.installed
     ? tr('已停用 · 阅读资料已保留')
-    : '未启用';
+    : tr('未启用');
 
 void _mutateModule(LightNovelStore store, String action) {
   switch (action) {
@@ -138,7 +138,7 @@ class _ModuleDialogState extends State<_ModuleDialog> {
                   : CupertinoIcons.book,
               size: 16,
             ),
-            label: Text(widget.store.enabled ? tr('停用模块') : '启用轻小说模块'),
+            label: Text(widget.store.enabled ? tr('停用模块') : tr('启用轻小说模块')),
           ),
           if (widget.store.installed)
             TextButton(

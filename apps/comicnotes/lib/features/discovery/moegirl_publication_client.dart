@@ -11,11 +11,16 @@ import 'publication_search_candidate.dart';
 import 'wikipedia_publication_client.dart';
 import 'package:comicnotes_l10n/comicnotes_l10n.dart';
 
-final _badLink = WikipediaPublicationException(tr('请输入萌娘百科的官方条目链接。'));
-final _badArticle = WikipediaPublicationException(tr('萌娘百科未返回可识别的条目正文。'));
-final _badIdentity = WikipediaPublicationException(tr('无法核对萌娘百科条目身份。'));
-final _badSearch = WikipediaPublicationException(tr('萌娘百科未返回可识别的搜索结果。'));
-final _rateLimited = WikipediaPublicationException(tr('萌娘百科请求受限，请稍后重试。'));
+WikipediaPublicationException get _badLink =>
+    WikipediaPublicationException(tr('请输入萌娘百科的官方条目链接。'));
+WikipediaPublicationException get _badArticle =>
+    WikipediaPublicationException(tr('萌娘百科未返回可识别的条目正文。'));
+WikipediaPublicationException get _badIdentity =>
+    WikipediaPublicationException(tr('无法核对萌娘百科条目身份。'));
+WikipediaPublicationException get _badSearch =>
+    WikipediaPublicationException(tr('萌娘百科未返回可识别的搜索结果。'));
+WikipediaPublicationException get _rateLimited =>
+    WikipediaPublicationException(tr('萌娘百科请求受限，请稍后重试。'));
 const _desktopHost = 'zh.moegirl.org.cn';
 const _mobileHost = 'mzh.moegirl.org.cn';
 const _redirects = {301, 302, 303, 307, 308};

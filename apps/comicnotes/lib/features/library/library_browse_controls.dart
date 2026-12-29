@@ -307,6 +307,8 @@ class LibraryEmptyState extends StatelessWidget {
             _ =>
               filtered
                   ? tr('书架只展示符合条件或手动加入的漫画，全部漫画仍在书库中。')
+                  : CNTheme.usesTouchLayout(context)
+                  ? tr('从顶部工具栏的「导入漫画」开始。')
                   : tr('从左上角的「导入漫画」开始。'),
           },
     primaryAction: onAddToShelf != null

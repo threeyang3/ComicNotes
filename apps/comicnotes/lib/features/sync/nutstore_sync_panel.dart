@@ -13,12 +13,12 @@ import 'personal_data_conflict_dialog.dart';
 import 'reading_data_conflict_dialog.dart';
 import 'package:comicnotes_l10n/comicnotes_l10n.dart';
 
-const _title = '坚果云同步';
-final _scope = tr(
+String get _title => tr('坚果云同步');
+String get _scope => tr(
   '同步笔记、截图、书库与阅读进度、个人评分和短评、阅读时长、词汇收藏及人工翻译校正，以及来源账号配置。'
   '也会同步 OPDS 服务名称、目录地址和个人阅读记录。密码留在本机，新设备需重新连接网盘和自建书库。',
 );
-final _help = tr('选择坚果云中的专用文件夹。要在多台设备间同步，请在每台设备选择同一个文件夹。');
+String get _help => tr('选择坚果云中的专用文件夹。要在多台设备间同步，请在每台设备选择同一个文件夹。');
 
 enum _SyncAction {
   chooseDirectory,
@@ -118,7 +118,7 @@ Future<void> showNutstoreSyncPanel(
       context,
       sources: sources,
       title: tr('选择同步目录'),
-      provider: '坚果云',
+      provider: tr('坚果云'),
       accepts: model.canChooseFolder,
       allowCreate: true,
       parentSettings: parentSettings,
@@ -134,7 +134,9 @@ Future<void> showNutstoreSyncPanel(
       message: trf('同步数据将写入「{displayPath}」下的 {directoryName} 文件夹。{n}', {
         'displayPath': destination.displayPath,
         'directoryName': directoryName,
-        'n': incremental ? '\n\n其他设备需要使用同一个目录和增量模式。已有兼容同步的设备可使用「迁移到增量同步」。' : '',
+        'n': incremental
+            ? tr('\n\n其他设备需要使用同一个目录和增量模式。已有兼容同步的设备可使用「迁移到增量同步」。')
+            : '',
       }),
       confirm: tr('启用同步'),
       parentSettings: parentSettings,
@@ -282,7 +284,7 @@ Future<_SyncAction?> _showOptions(
     builder: (context) => ListenableBuilder(
       listenable: model,
       builder: (context, _) => CNDialog(
-        title: const Text(_title),
+        title: Text(_title),
         content: SizedBox(
           width: 440,
           child: Column(

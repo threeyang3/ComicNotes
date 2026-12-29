@@ -404,7 +404,7 @@ class _PublicationSourcePanelState extends State<_PublicationSourcePanel> {
       context,
       title: tr('解除出版关联？'),
       message: tr('将移除这部作品当前的出版来源和已保存的出版参考。'),
-      confirm: '解除关联',
+      confirm: tr('解除关联'),
       destructive: true,
     );
     if (!mounted) return;
@@ -464,9 +464,9 @@ class _PublicationSourcePanelState extends State<_PublicationSourcePanel> {
                             height: 1.2,
                           ),
                         ),
-                        const TextSpan(
-                          text: ' 卷',
-                          style: TextStyle(
+                        TextSpan(
+                          text: tr(' 卷'),
+                          style: const TextStyle(
                             fontSize: 16,
                             fontWeight: FontWeight.w500,
                           ),
@@ -800,9 +800,9 @@ class _MoegirlPublicationLink extends StatelessWidget {
   final WikipediaPublicationService service;
   final String seriesId;
 
-  static final _title = tr('萌娘百科原文链接');
-  static final _fieldLabel = tr('萌娘百科条目链接');
-  static final _invalidLink = tr('请输入萌娘百科的官方条目链接。');
+  static String get _title => tr('萌娘百科原文链接');
+  static String get _fieldLabel => tr('萌娘百科条目链接');
+  static String get _invalidLink => tr('请输入萌娘百科的官方条目链接。');
 
   Future<void> _edit(BuildContext context, Uri? previous) async {
     final link = await _promptForLink(context, previous?.toString() ?? '');

@@ -234,7 +234,7 @@ class CNDialog extends StatelessWidget {
 
 ThemeData _touchActionTheme(ThemeData theme) {
   const touchSize = ButtonStyle(
-    minimumSize: WidgetStatePropertyAll(Size(44, 44)),
+    minimumSize: WidgetStatePropertyAll(Size.square(CNLayout.minTouchTarget)),
     visualDensity: VisualDensity.standard,
   );
   return theme.copyWith(
@@ -252,19 +252,29 @@ ThemeData _touchActionTheme(ThemeData theme) {
 
 ThemeData _macFormTheme(ThemeData theme, CNPalette palette, bool highContrast) {
   OutlineInputBorder outline(Color color, double width) => OutlineInputBorder(
-    borderRadius: BorderRadius.circular(7),
+    borderRadius: BorderRadius.circular(8),
+    gapPadding: 6,
     borderSide: BorderSide(color: color, width: width),
   );
 
   final edge = highContrast ? palette.textSecondary : palette.separator;
+  final fillColor = palette.dark
+      ? Color.lerp(palette.canvas, Colors.black, .09)!
+      : palette.skin == CNSkin.classic
+      ? Colors.white
+      : palette.canvas;
   return theme.copyWith(
     inputDecorationTheme: theme.inputDecorationTheme.copyWith(
-      fillColor: palette.dark
-          ? Color.lerp(palette.canvas, Colors.black, .09)
-          : palette.skin == CNSkin.classic
-          ? Colors.white
-          : palette.canvas,
-      contentPadding: const EdgeInsets.symmetric(horizontal: 10, vertical: 10),
+      isDense: false,
+      fillColor: fillColor,
+      contentPadding: const EdgeInsets.fromLTRB(12, 14, 12, 12),
+      floatingLabelStyle: theme.inputDecorationTheme.floatingLabelStyle
+          ?.copyWith(
+            fontSize: 12,
+            height: 1.15,
+            fontWeight: FontWeight.w500,
+            color: palette.accentTextOn(fillColor),
+          ),
       enabledBorder: outline(edge, highContrast ? 1 : .75),
       disabledBorder: outline(edge, .5),
       focusedBorder: outline(palette.accent, highContrast ? 2 : 1.25),

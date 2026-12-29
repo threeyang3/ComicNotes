@@ -20,7 +20,7 @@ extension _EpubReaderStudy on _EpubReaderScreenState {
   Widget _studyControls() => Column(
     crossAxisAlignment: CrossAxisAlignment.stretch,
     children: [
-      SwitchListTile.adaptive(
+      CNSwitchListTile(
         key: const ValueKey('epub-study-enable'),
         contentPadding: EdgeInsets.zero,
         title: Text(tr('日语阅读辅助')),

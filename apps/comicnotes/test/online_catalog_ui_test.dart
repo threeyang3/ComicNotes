@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:io';
 
 import 'package:comicnotes/features/catalogs/online_catalog_screen.dart';
+import 'package:comicnotes/features/catalogs/online_catalog_service.dart';
 import 'package:comicnotes_annotations/comicnotes_annotations.dart';
 import 'package:comicnotes_catalogs/comicnotes_catalogs.dart';
 import 'package:comicnotes_core/comicnotes_core.dart';
@@ -238,6 +239,29 @@ CatalogResource _addVersion(
 }
 
 void main() {
+  testWidgets('initial catalog error is shown once and remains retryable', (
+    tester,
+  ) async {
+    final fixture = await _fixture(tester);
+    fixture.service.store.saveConnection(
+      CatalogConnection(
+        id: _connection.id,
+        name: _connection.name,
+        uri: _connection.uri,
+        accountScope: OnlineCatalogService.accountScope('test'),
+      ),
+    );
+    await _mount(tester, fixture, size: const Size(760, 700));
+    final message = find.text('请重新输入此连接的用户名和密码。');
+    expect(message, findsOneWidget);
+    expect(find.text('暂时无法加载目录'), findsOneWidget);
+    final attempts = fixture.secretReads.length;
+    await tester.tap(find.text('重试'));
+    await tester.pumpAndSettle();
+    expect(fixture.secretReads.length, greaterThan(attempts));
+    expect(message, findsOneWidget);
+  });
+
   testWidgets(
     'a sync updates the open catalog and its saved view without contacting the new source',
     (tester) async {
@@ -298,8 +322,8 @@ void main() {
       await _mount(tester, fixture, size: const Size(1000, 800));
       await tester.tap(find.text('重新连接'));
       await tester.pumpAndSettle();
-      final checkbox = find.byType(CheckboxListTile);
-      expect(tester.widget<CheckboxListTile>(checkbox).value, isFalse);
+      final checkbox = find.byType(CNCheckboxListTile);
+      expect(tester.widget<CNCheckboxListTile>(checkbox).value, isFalse);
       await tester.tap(find.text('保存并浏览'));
       await tester.pumpAndSettle();
       expect(fixture.service.store.isConnected(local.id), isFalse);

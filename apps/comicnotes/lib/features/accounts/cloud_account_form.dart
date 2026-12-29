@@ -196,7 +196,7 @@ class CloudAccountDraft {
       : isLocalQuarkSource(row)
       ? tr('更新会话')
       : pan115
-      ? '更新授权'
+      ? tr('更新授权')
       : tr('重新连接');
 
   List<Map<String, Object?>> nativeItems(CloudAccounts model) {
@@ -349,7 +349,7 @@ class CloudAccountDraft {
               'quarkCookie',
               useQuarkCookie ? tr('返回网页登录') : tr('高级：输入 Cookie'),
             ),
-          button('cancel', '取消'),
+          button('cancel', tr('取消')),
         ]),
       ],
       if (model.authorizing)

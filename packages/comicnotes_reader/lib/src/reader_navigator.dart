@@ -35,9 +35,10 @@ class ReaderNavigatorAnnotation {
       };
 
   String get kindLabel => switch (annotation.kind) {
-    AnnotationKind.region => '画面收藏',
-    AnnotationKind.pageNote => annotation.point != null ? '点批注' : '整页笔记',
-    AnnotationKind.bookmark => '页面书签',
+    AnnotationKind.region => tr('画面收藏'),
+    AnnotationKind.pageNote =>
+      annotation.point != null ? tr('点批注') : tr('整页笔记'),
+    AnnotationKind.bookmark => tr('页面书签'),
   };
 
   String get title => annotation.title.trim().isNotEmpty
@@ -61,8 +62,10 @@ enum ReaderNavigatorScope {
   volume('本卷', '本卷还没有笔记或书签。'),
   series('全系列', '这个系列还没有笔记或书签。');
 
-  const ReaderNavigatorScope(this.label, this.emptyLabel);
-  final String label, emptyLabel;
+  const ReaderNavigatorScope(this._label, this._emptyLabel);
+  final String _label, _emptyLabel;
+  String get label => tr(_label);
+  String get emptyLabel => tr(_emptyLabel);
 }
 
 class ReaderNavigatorNotes {
@@ -338,7 +341,7 @@ class _ReaderNavigatorState extends State<ReaderNavigator> {
                             'notesCount': notesCount,
                           }),
                         ),
-                        const Tab(text: '页面'),
+                        Tab(text: tr('页面')),
                       ],
                     ),
                   const SizedBox(height: 8),

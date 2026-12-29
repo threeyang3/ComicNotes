@@ -46,32 +46,31 @@ Future<LibraryColumnSettings?> showLibraryColumnSettings(
     context: context,
     builder: (context) => StatefulBuilder(
       builder: (context, refresh) {
-        Widget styleButton(LibraryListColumn column, String label) => Semantics(
-          label: trf('自定义{label}', {'label': label}),
-          child: IconButton(
-            key: ValueKey('library-column-style-${column.name}'),
-            icon: const Icon(CupertinoIcons.pencil, size: 15),
-            style: CNCompactWindowToolbar.buttonStyle(context),
-            onPressed: () async {
-              final style = await showDialog<LibraryColumnStyle>(
-                context: context,
-                builder: (_) => _ColumnStyleDialog(
-                  column: column,
-                  label: label,
-                  initial: styles[column.name],
-                ),
-              );
-              if (!context.mounted || style == null) return;
-              refresh(() {
-                if (style.title == null && style.template == null) {
-                  styles.remove(column.name);
-                } else {
-                  styles[column.name] = style;
-                }
-              });
-            },
-          ),
-        );
+        Widget styleButton(LibraryListColumn column, String label) =>
+            IconButton(
+              key: ValueKey('library-column-style-${column.name}'),
+              tooltip: trf('自定义{label}', {'label': label}),
+              icon: const Icon(CupertinoIcons.pencil, size: 15),
+              style: CNCompactWindowToolbar.buttonStyle(context),
+              onPressed: () async {
+                final style = await showDialog<LibraryColumnStyle>(
+                  context: context,
+                  builder: (_) => _ColumnStyleDialog(
+                    column: column,
+                    label: label,
+                    initial: styles[column.name],
+                  ),
+                );
+                if (!context.mounted || style == null) return;
+                refresh(() {
+                  if (style.title == null && style.template == null) {
+                    styles.remove(column.name);
+                  } else {
+                    styles[column.name] = style;
+                  }
+                });
+              },
+            );
 
         void apply({required bool auto}) {
           // Preserve the slot of the comic column while editing artbook columns.

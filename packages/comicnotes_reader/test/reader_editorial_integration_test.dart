@@ -64,6 +64,7 @@ void main() {
         home: ComicReaderScreen(
           document: _EditorialDocument(),
           onReadingPausedChanged: paused.add,
+          onRegionCreated: (_, _, _) async => null,
           onEditDocument: (page, turns) async => null,
         ),
       ),

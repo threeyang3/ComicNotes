@@ -194,14 +194,25 @@ class _GenreTagsPageState extends State<GenreTagsPage> {
                     )
                   : GridView.builder(
                       key: const PageStorageKey('genre-tag-grid'),
-                      padding: const EdgeInsets.fromLTRB(32, 0, 24, 28),
-                      gridDelegate:
-                          const SliverGridDelegateWithMaxCrossAxisExtent(
-                            maxCrossAxisExtent: 240,
-                            mainAxisExtent: 64,
-                            crossAxisSpacing: 10,
-                            mainAxisSpacing: 10,
-                          ),
+                      padding: EdgeInsets.fromLTRB(
+                        MediaQuery.sizeOf(context).width < 520 ? 16 : 32,
+                        0,
+                        MediaQuery.sizeOf(context).width < 520 ? 16 : 24,
+                        28,
+                      ),
+                      gridDelegate: SliverGridDelegateWithMaxCrossAxisExtent(
+                        maxCrossAxisExtent: 240,
+                        mainAxisExtent:
+                            (24 +
+                                    MediaQuery.textScalerOf(context).scale(14) *
+                                        1.3 +
+                                    3 +
+                                    MediaQuery.textScalerOf(context).scale(11) *
+                                        1.3)
+                                .clamp(64.0, 120.0),
+                        crossAxisSpacing: 10,
+                        mainAxisSpacing: 10,
+                      ),
                       itemCount: tags.length,
                       itemBuilder: (context, index) {
                         final tag = tags[index];

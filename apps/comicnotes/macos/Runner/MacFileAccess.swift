@@ -132,7 +132,7 @@ final class MacFileAccess {
       result(nil)
     case "pickFolder", "pickFiles", "pickComicToRead":
       guard picker == nil else {
-        result(FlutterError(code: "busy", message: "文件选择窗口已打开", details: nil)); return
+        result(FlutterError(code: "busy", message: ManjianLocale.text("文件选择窗口已打开", "ファイル選択ウィンドウはすでに開いています"), details: nil)); return
       }
       let folder = call.method == "pickFolder"
       let reading = call.method == "pickComicToRead"
@@ -140,9 +140,16 @@ final class MacFileAccess {
       panel.canChooseDirectories = folder
       panel.canChooseFiles = !folder
       panel.allowsMultipleSelection = !folder && !reading
-      panel.prompt = folder ? "扫描文件夹" : (reading ? "打开" : "导入")
+      panel.prompt = folder
+        ? ManjianLocale.text("扫描文件夹", "フォルダをスキャン")
+        : (reading ? ManjianLocale.text("打开", "開く") : ManjianLocale.text("导入", "インポート"))
       if !folder {
-        panel.allowedFileTypes = reading ? ["cbz", "epub", "mobi", "pdf"] : ["cbz", "epub", "mobi", "pdf", "json"]
+        let extensions = reading ? ["cbz", "epub", "mobi", "pdf"] : ["cbz", "epub", "mobi", "pdf", "json"]
+        if #available(macOS 12.0, *) {
+          panel.allowedContentTypes = extensions.compactMap { UTType(filenameExtension: $0) }
+        } else {
+          panel.allowedFileTypes = extensions
+        }
       }
       picker = panel
       let completion: (NSApplication.ModalResponse) -> Void = { [weak self] response in
@@ -156,7 +163,7 @@ final class MacFileAccess {
     case "setDefault":
       guard let ext = call.arguments as? String,
             ManjianLocalFilesInbox.extensions.contains(ext) else {
-        result(FlutterError(code: "unsupported", message: "不支持此文件格式", details: nil)); return
+        result(FlutterError(code: "unsupported", message: ManjianLocale.text("不支持此文件格式", "このファイル形式はサポートされていません"), details: nil)); return
       }
       if #available(macOS 12.0, *), let type = UTType(filenameExtension: ext) {
         NSWorkspace.shared.setDefaultApplication(at: Bundle.main.bundleURL, toOpen: type) { error in
@@ -166,7 +173,7 @@ final class MacFileAccess {
           }
         }
       } else {
-        result(FlutterError(code: "unsupported_system", message: "请在 Finder 的“显示简介 → 打开方式”中选择漫笺，并点“全部更改”。", details: nil))
+        result(FlutterError(code: "unsupported_system", message: ManjianLocale.text("请在 Finder 的“显示简介 → 打开方式”中选择漫笺，并点“全部更改”。", "Finder の「情報を見る → このアプリケーションで開く」で漫箋を選び、「すべてを変更」をクリックしてください。"), details: nil))
       }
     default: result(FlutterMethodNotImplemented)
     }
@@ -182,13 +189,13 @@ final class MacFileAccess {
 
   private static func originalError(_ error: Error? = nil) -> FlutterError {
     if let error, case IPadOriginalFiles.ReadError.changed = error {
-      return FlutterError(code: "original_changed", message: "原文件在阅读期间发生变化。", details: nil)
+      return FlutterError(code: "original_changed", message: ManjianLocale.text("原文件在阅读期间发生变化。", "閲覧中に元のファイルが変更されました。"), details: nil)
     }
-    return FlutterError(code: "original_unavailable", message: "无法读取原文件或保存访问权限，请重新选择。", details: nil)
+    return FlutterError(code: "original_unavailable", message: ManjianLocale.text("无法读取原文件或保存访问权限，请重新选择。", "元のファイルを読み込めないかアクセス権を保存できません。もう一度選択してください。"), details: nil)
   }
 
   private static func folderError() -> FlutterError {
-    FlutterError(code: "import_folder_unavailable", message: "无法打开上次导入的文件夹，请检查位置和访问权限。", details: nil)
+    FlutterError(code: "import_folder_unavailable", message: ManjianLocale.text("无法打开上次导入的文件夹，请检查位置和访问权限。", "前回インポートしたフォルダを開けません。場所とアクセス権を確認してください。"), details: nil)
   }
 
   private static func managedRoots() -> [URL] {

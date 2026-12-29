@@ -104,51 +104,47 @@ class _NoteDialogState extends State<_NoteDialog> {
     title: Text(widget.title),
     content: SizedBox(
       width: 520,
-      child: SingleChildScrollView(
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            if (widget.quote.isNotEmpty) ...[
-              ConstrainedBox(
-                constraints: const BoxConstraints(maxHeight: 180),
-                child: SingleChildScrollView(
-                  child: SelectableText(widget.quote),
-                ),
-              ),
-              const SizedBox(height: 16),
-            ],
-            TextField(
-              key: const ValueKey('novel-note-body'),
-              controller: _body,
-              autofocus: true,
-              minLines: 3,
-              maxLines: 8,
-              maxLength: 16000,
-              decoration: InputDecoration(
-                labelText: '笔记',
-                hintText: tr('写下感想、伏笔或人物线索…'),
-                counterText: '',
-              ),
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          if (widget.quote.isNotEmpty) ...[
+            ConstrainedBox(
+              constraints: const BoxConstraints(maxHeight: 180),
+              child: SingleChildScrollView(child: SelectableText(widget.quote)),
             ),
-            const SizedBox(height: 12),
-            TextField(
-              key: const ValueKey('novel-note-tags'),
-              controller: _tags,
-              maxLength: 1040,
-              decoration: InputDecoration(
-                labelText: '标签',
-                hintText: tr('用逗号分隔，如：人物，伏笔'),
-                counterText: '',
-              ),
-            ),
-            if (_error != null)
-              Text(
-                _error!,
-                style: TextStyle(color: Theme.of(context).colorScheme.error),
-              ),
+            const SizedBox(height: 16),
           ],
-        ),
+          TextField(
+            key: const ValueKey('novel-note-body'),
+            controller: _body,
+            autofocus: true,
+            minLines: 3,
+            maxLines: 8,
+            maxLength: 16000,
+            decoration: InputDecoration(
+              labelText: tr('笔记'),
+              hintText: tr('写下感想、伏笔或人物线索…'),
+              counterText: '',
+            ),
+          ),
+          const SizedBox(height: 12),
+          TextField(
+            key: const ValueKey('novel-note-tags'),
+            controller: _tags,
+            maxLength: 1040,
+            decoration: InputDecoration(
+              labelText: tr('标签'),
+              hintText: tr('用逗号分隔，如：人物，伏笔'),
+              counterText: '',
+            ),
+          ),
+          if (_error != null)
+            Text(
+              _error!,
+              style: TextStyle(color: Theme.of(context).colorScheme.error),
+            ),
+        ],
       ),
     ),
     actions: [

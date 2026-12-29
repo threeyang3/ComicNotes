@@ -712,8 +712,8 @@ final class ManjianSettingsWindow: NSObject, NSToolbarDelegate, NSWindowDelegate
             text(samples[index % 3], x, y - 9, 5.5)
           }
           if id == "showPublicationStatusOnCovers" && value as? Bool == true {
-            block(x + 2, y + height - 10, 17, 8, canvas)
-            text(ManjianLocale.text("连载中", "連載中"), x + 3, y + height - 9.5, 4.5, color: accent)
+            block(x + 2, y + height - 8, min(14, width - 4), 5, canvas)
+            block(x + 4, y + height - 6.5, min(9, width - 8), 2, accent)
           }
         }
       }

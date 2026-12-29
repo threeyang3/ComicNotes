@@ -1,3 +1,4 @@
+import 'package:comicnotes_l10n/comicnotes_l10n.dart';
 import 'package:flutter/cupertino.dart' show CupertinoIcons;
 import 'package:flutter/material.dart';
 
@@ -247,12 +248,33 @@ class CNToolbar extends StatelessWidget {
         children: [
           ?leading,
           if (leading != null) const SizedBox(width: 12),
-          Text(title, style: Theme.of(context).textTheme.titleLarge),
-          if (subtitle != null) ...[
-            const SizedBox(width: 12),
-            Text(subtitle!, style: Theme.of(context).textTheme.bodyMedium),
-          ],
-          const Spacer(),
+          Flexible(
+            child: Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Flexible(
+                  child: Text(
+                    title,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: Theme.of(context).textTheme.titleLarge,
+                  ),
+                ),
+                if (subtitle != null) ...[
+                  const SizedBox(width: 12),
+                  Flexible(
+                    child: Text(
+                      subtitle!,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: Theme.of(context).textTheme.bodyMedium,
+                    ),
+                  ),
+                ],
+              ],
+            ),
+          ),
+          const SizedBox(width: 12),
           if (actions.isNotEmpty)
             CNGlass(
               radius: 20,
@@ -358,7 +380,7 @@ class CNPosterCard extends StatefulWidget {
     this.trailing,
     this.progress,
     this.progressLabel,
-    this.progressSemanticLabel = 'Progress',
+    this.progressSemanticLabel,
     this.status,
     this.onTap,
     this.semanticLabel,
@@ -375,7 +397,7 @@ class CNPosterCard extends StatefulWidget {
   final Widget? trailing;
   final double? progress;
   final String? progressLabel;
-  final String progressSemanticLabel;
+  final String? progressSemanticLabel;
   final String? status;
   final VoidCallback? onTap;
   final String? semanticLabel;
@@ -653,22 +675,33 @@ class CNBadge extends StatelessWidget {
   final Color? color;
 
   @override
-  Widget build(BuildContext context) => DecoratedBox(
-    decoration: BoxDecoration(
-      color: (color ?? CNPalette.of(context).accent).withValues(alpha: .14),
-      borderRadius: CNRadius.pill,
-    ),
-    child: Padding(
-      padding: const EdgeInsets.symmetric(horizontal: CNSpace.xs, vertical: 3),
-      child: Text(
-        label,
-        style: Theme.of(context).textTheme.labelSmall!.copyWith(
-          color: color ?? CNPalette.of(context).accent,
-          fontWeight: FontWeight.w600,
+  Widget build(BuildContext context) {
+    final palette = CNPalette.of(context);
+    final tint = color ?? palette.accent;
+    final blendedBackground = Color(
+      Color.alphaBlend(tint.withValues(alpha: .14), palette.canvas).toARGB32(),
+    );
+    final foreground = palette.readableTextOn(tint, blendedBackground);
+    return DecoratedBox(
+      decoration: BoxDecoration(
+        color: blendedBackground,
+        borderRadius: CNRadius.pill,
+      ),
+      child: Padding(
+        padding: const EdgeInsets.symmetric(
+          horizontal: CNSpace.xs,
+          vertical: 3,
+        ),
+        child: Text(
+          label,
+          style: Theme.of(context).textTheme.labelSmall!.copyWith(
+            color: foreground,
+            fontWeight: FontWeight.w600,
+          ),
         ),
       ),
-    ),
-  );
+    );
+  }
 }
 
 class CNProgressBar extends StatelessWidget {
@@ -676,7 +709,7 @@ class CNProgressBar extends StatelessWidget {
     super.key,
     required this.value,
     this.height = 3,
-    this.semanticLabel = 'Progress',
+    this.semanticLabel,
   });
   final double value;
   final double height;
@@ -684,7 +717,7 @@ class CNProgressBar extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) => Semantics(
-    label: semanticLabel,
+    label: semanticLabel ?? tr('进度'),
     value: '${(value.clamp(0, 1) * 100).round()}%',
     child: ClipRRect(
       borderRadius: CNRadius.pill,
@@ -739,12 +772,13 @@ InputDecoration cnSearchDecoration(
   BuildContext context, {
   required String hint,
   VoidCallback? onClear,
-  String clearLabel = '清除搜索',
+  String? clearLabel,
   bool compact = false,
 }) {
   final dense = compact && !CNTheme.usesTouchLayout(context);
-  final controlSize = dense ? 32.0 : 44.0;
+  final controlSize = dense ? 32.0 : CNLayout.minTouchTarget;
   final palette = CNPalette.of(context);
+  final resolvedClearLabel = clearLabel ?? tr('清除搜索');
   return InputDecoration(
     hintText: hint,
     hintMaxLines: 1,
@@ -769,7 +803,7 @@ InputDecoration cnSearchDecoration(
     suffixIcon: onClear == null
         ? null
         : IconButton(
-            tooltip: clearLabel,
+            tooltip: resolvedClearLabel,
             padding: EdgeInsets.zero,
             onPressed: onClear,
             icon: const Icon(CupertinoIcons.xmark_circle_fill, size: 16),
@@ -948,7 +982,7 @@ class CNIconToggle extends StatelessWidget {
   Widget build(BuildContext context) {
     final palette = CNPalette.of(context);
     final touch = CNTheme.usesTouchLayout(context);
-    final dimension = touch ? 44.0 : (compact ? 28.0 : 32.0);
+    final dimension = touch ? CNLayout.minTouchTarget : (compact ? 28.0 : 32.0);
     return Semantics(
       button: true,
       toggled: selected,

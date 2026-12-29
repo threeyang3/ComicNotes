@@ -160,7 +160,7 @@ class PrivateSeriesDetailScreen extends StatelessWidget {
               builder: (context, constraints) {
                 final width = constraints.maxWidth;
                 final inset = SeriesWorkspaceLayout.horizontalInset(width);
-                final columns = width >= 760 ? 2 : 1;
+                final columns = width >= CNBreakpoints.twoColumn ? 2 : 1;
                 Widget volume(LibraryEntry entry) => DecoratedBox(
                   decoration: BoxDecoration(
                     border: Border(top: BorderSide(color: palette.separator)),

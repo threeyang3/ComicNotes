@@ -32,10 +32,11 @@ class BangumiCollection {
       },
       hasComment = data.containsKey('comment'),
       comment = data['comment'] is String ? data['comment'] as String : null,
+      statusType = data['type'] is int ? data['type'] as int : null,
       statusLabel = switch (data['type']) {
         1 => tr('想读'),
-        2 => '已读',
-        3 => '在读',
+        2 => tr('已读'),
+        3 => tr('在读'),
         4 => tr('搁置'),
         5 => tr('弃读'),
         _ => null,
@@ -46,7 +47,9 @@ class BangumiCollection {
   final int? rating;
   final bool hasRating, hasComment;
   final String? comment;
+  final int? statusType;
   final String? statusLabel;
+  bool get isReading => statusType == 3;
 
   static int? _count(Object? value) =>
       value is int && value >= 0 ? value : null;
@@ -75,9 +78,8 @@ class BangumiAccount extends ChangeNotifier {
   static const _reference = 'comicnotes/bangumi/personal';
   static const _profileId = 'bangumi-personal-access-token';
   static const _timeout = Duration(seconds: 15);
-  static final _invalidResponse = BangumiAccountException(
-    tr('Bangumi 返回的账号资料无法读取。'),
-  );
+  static BangumiAccountException get _invalidResponse =>
+      BangumiAccountException(tr('Bangumi 返回的账号资料无法读取。'));
   static final _bearer = RegExp(r'^[A-Za-z0-9._~+/\-]+=*$');
 
   final CredentialStore _credentials;

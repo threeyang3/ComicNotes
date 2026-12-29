@@ -30,7 +30,7 @@ final class QuarkReaderPreviewDocument extends LeasedDocument {
   ({int size, int bytes, int requests}) get transfer => _transfer();
 }
 
-final _originalChanged = SourceException(
+SourceException get _originalChanged => SourceException(
   kind: SourceErrorKind.integrity,
   message: tr('夸克原文件与书库登记的版本不同。'),
   retryable: false,

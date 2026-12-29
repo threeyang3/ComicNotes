@@ -61,17 +61,31 @@ final class QuarkStorageSource
             _api._run(cancellation, (token) => _loadDirectory(parent, token)),
       );
 
-  static final rangeUnsupported = SourceException(
+  static final _originalDownloadTooLargeByLocale =
+      <AppLanguage, SourceException>{};
+  static SourceException get rangeUnsupported => SourceException(
     kind: SourceErrorKind.rangeUnsupported,
     message: tr('此文件暂时无法在线读取，可以下载后阅读。'),
     retryable: false,
   );
-  static final originalDownloadTooLarge = SourceException(
-    kind: SourceErrorKind.protocol,
-    message: tr('夸克网页版因文件过大拒绝提供原件。请用夸克客户端下载后，在漫笺本地导入。'),
-    retryable: false,
-    cause: (httpStatus: 400, providerCode: _originalDownloadSizeCode),
-  );
+  static SourceException get originalDownloadTooLarge =>
+      _originalDownloadTooLargeByLocale.putIfAbsent(
+        AppLocale.current,
+        () => SourceException(
+          kind: SourceErrorKind.protocol,
+          message: tr('夸克网页版因文件过大拒绝提供原件。请用夸克客户端下载后，在漫笺本地导入。'),
+          retryable: false,
+          cause: (httpStatus: 400, providerCode: _originalDownloadSizeCode),
+        ),
+      );
+
+  // An in-flight request may finish after the user changes the app language.
+  // Recognize only errors issued by this provider, regardless of their locale.
+  static bool isOriginalDownloadTooLarge(SourceException error) =>
+      _originalDownloadTooLargeByLocale.values.any(
+        (known) => identical(known, error),
+      );
+
   final void Function(QuarkReadSample)? onReadSample;
   final _index = <String, _QuarkItem>{};
   final _lastParents = <String, String>{};

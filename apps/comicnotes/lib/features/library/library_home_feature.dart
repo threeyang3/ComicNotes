@@ -427,7 +427,8 @@ class HomeReadingFeature extends StatelessWidget {
           clipBehavior: Clip.antiAlias,
           child: LayoutBuilder(
             builder: (context, constraints) {
-              final wide = !phone && constraints.maxWidth >= 600;
+              final wide =
+                  !phone && constraints.maxWidth >= CNBreakpoints.compact;
               final coverWidth = wide
                   ? (constraints.maxWidth >= 820 ? 176.0 : 160.0)
                   : phone

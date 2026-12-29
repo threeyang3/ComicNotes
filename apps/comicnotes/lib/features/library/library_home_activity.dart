@@ -222,7 +222,9 @@ class _ActivityHeading extends StatelessWidget {
           onPressed: onPressed,
           style: IconButton.styleFrom(
             foregroundColor: palette.textSecondary,
-            minimumSize: const Size.square(24),
+            minimumSize: Size.square(
+              CNTheme.usesTouchLayout(context) ? CNLayout.minTouchTarget : 28,
+            ),
             padding: EdgeInsets.zero,
             tapTargetSize: MaterialTapTargetSize.shrinkWrap,
           ),
@@ -314,7 +316,7 @@ class _WeeklyBars extends StatelessWidget {
                     maxLines: 1,
                     overflow: TextOverflow.ellipsis,
                     style: CNTypography.caption.copyWith(
-                      fontSize: 10,
+                      fontSize: 11,
                       color: day == today
                           ? palette.textPrimary
                           : palette.textSecondary,
@@ -350,7 +352,7 @@ class _RecentNote extends StatelessWidget {
     final date = note.updatedAt.toLocal();
     final secondary = CNTypography.caption.copyWith(
       color: palette.textSecondary,
-      fontSize: 10,
+      fontSize: 11,
     );
     return Tooltip(
       message: label,

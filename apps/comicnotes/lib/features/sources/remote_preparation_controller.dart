@@ -86,7 +86,7 @@ class RemotePreparationController extends ChangeNotifier {
         : _inFlight.containsKey(document.id)
         ? tr('正在解析页数与封面…')
         : document.preparationError != null
-        ? '解析失败 · 点击重试'
+        ? tr('解析失败 · 点击重试')
         : tr('等待后台解析 · 可直接打开');
   }
 

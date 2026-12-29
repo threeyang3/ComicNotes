@@ -9,8 +9,8 @@ import '../sources/sources_controller.dart';
 import 'baidu_import_upload.dart';
 import 'package:comicnotes_l10n/comicnotes_l10n.dart';
 
-const _title = '百度网盘上传';
-final _help = tr('选择存放漫画的百度网盘文件夹。导入本地漫画时，可以选择是否上传。');
+String get _title => tr('百度网盘上传');
+String get _help => tr('选择存放漫画的百度网盘文件夹。导入本地漫画时，可以选择是否上传。');
 
 String _jobStatus(
   BaiduImportUploadController model,
@@ -40,7 +40,7 @@ Future<void> showBaiduImportUploadPanel(
       context,
       sources: sources,
       title: tr('选择上传目录'),
-      provider: '百度网盘',
+      provider: tr('百度网盘'),
       accepts: model.canChooseFolder,
       parentSettings: parentSettings,
     );
@@ -106,7 +106,7 @@ Future<bool> _showOptions(
             {
               'type': 'button',
               'id': 'retry:${job.documentId.value}',
-              'label': '重试',
+              'label': tr('重试'),
             },
           if (job.state != BaiduImportUploadState.uploading)
             {
@@ -151,7 +151,7 @@ Future<bool> _showOptions(
       builder: (context, _) {
         final target = model.target;
         return CNDialog(
-          title: const Text(_title),
+          title: Text(_title),
           content: SizedBox(
             width: 460,
             child: Column(

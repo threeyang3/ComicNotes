@@ -176,7 +176,7 @@ class _ReaderGutterDialogState extends State<ReaderGutterDialog> {
           max: _paired ? (left ? 1 : .35) : .8,
           onChanged: (value) => _setBoundary(left: left, value: value),
           semanticFormatterCallback: (value) => trf('{left} {round}%', {
-            'left': left ? '左侧边缘' : '右侧边缘',
+            'left': left ? tr('左侧边缘') : tr('右侧边缘'),
             'round': (value * 100).round(),
           }),
         ),
@@ -190,56 +190,54 @@ class _ReaderGutterDialogState extends State<ReaderGutterDialog> {
     title: Text(tr('跨页白缝')),
     content: SizedBox(
       width: 620,
-      child: SingleChildScrollView(
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Wrap(
-              spacing: 8,
-              children: [
-                for (final mode in ReaderGutterMode.values)
-                  ChoiceChip(
-                    label: Text(mode.label),
-                    selected: _mode == mode,
-                    onSelected: (_) => setState(() => _mode = mode),
-                  ),
-              ],
-            ),
-            if (_mode == ReaderGutterMode.automatic) ...[
-              const SizedBox(height: 12),
-              Text(tr('自动去除双页内侧或宽页中央连续的窄白缝。')),
-            ],
-            if (_mode == ReaderGutterMode.manual) ...[
-              const SizedBox(height: 12),
-              if (widget.pages.isEmpty)
-                Text(tr('翻到已加载的双页或横向跨页，即可标注边缘。'))
-              else ...[
-                Text(tr('拖动两条边缘线，标出此跨页要去除的部分。')),
-                const SizedBox(height: 8),
-                _previewPane(context),
-                _boundarySlider(left: true),
-                _boundarySlider(left: false),
-                Row(
-                  children: [
-                    TextButton(
-                      onPressed: () => setState(() => _preview = !_preview),
-                      child: Text(_preview ? tr('查看标线') : tr('预览去缝')),
-                    ),
-                    TextButton(
-                      onPressed: () => setState(() {
-                        _bounds = _paired
-                            ? const ReaderGutterBounds(1, 0)
-                            : const ReaderGutterBounds(.5, .5);
-                      }),
-                      child: Text(tr('清除标注')),
-                    ),
-                  ],
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Wrap(
+            spacing: 8,
+            children: [
+              for (final mode in ReaderGutterMode.values)
+                ChoiceChip(
+                  label: Text(mode.label),
+                  selected: _mode == mode,
+                  onSelected: (_) => setState(() => _mode = mode),
                 ),
-              ],
+            ],
+          ),
+          if (_mode == ReaderGutterMode.automatic) ...[
+            const SizedBox(height: 12),
+            Text(tr('自动去除双页内侧或宽页中央连续的窄白缝。')),
+          ],
+          if (_mode == ReaderGutterMode.manual) ...[
+            const SizedBox(height: 12),
+            if (widget.pages.isEmpty)
+              Text(tr('翻到已加载的双页或横向跨页，即可标注边缘。'))
+            else ...[
+              Text(tr('拖动两条边缘线，标出此跨页要去除的部分。')),
+              const SizedBox(height: 8),
+              _previewPane(context),
+              _boundarySlider(left: true),
+              _boundarySlider(left: false),
+              Row(
+                children: [
+                  TextButton(
+                    onPressed: () => setState(() => _preview = !_preview),
+                    child: Text(_preview ? tr('查看标线') : tr('预览去缝')),
+                  ),
+                  TextButton(
+                    onPressed: () => setState(() {
+                      _bounds = _paired
+                          ? const ReaderGutterBounds(1, 0)
+                          : const ReaderGutterBounds(.5, .5);
+                    }),
+                    child: Text(tr('清除标注')),
+                  ),
+                ],
+              ),
             ],
           ],
-        ),
+        ],
       ),
     ),
     actions: [

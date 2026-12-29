@@ -4,10 +4,12 @@ import WebKit
 /// A temporary, app-owned WebKit session opened after the user consents in the account form.
 final class QuarkAuthorizationWindow: NSObject, NSWindowDelegate, WKNavigationDelegate,
   WKHTTPCookieStoreObserver {
-  private static let waitingText = "请在夸克网页内完成登录，漫笺会自动尝试核验。"
+  private static var waitingText: String {
+    ManjianLocale.text("请在夸克网页内完成登录，漫笺会自动尝试核验。", "Quark ウェブページでログインしてください。漫箋が自動的に認証を確認します。")
+  }
   private let window: NSWindow
   private let webView: WKWebView
-  private let status = NSTextField(wrappingLabelWithString: waitingText)
+  private let status = NSTextField(wrappingLabelWithString: QuarkAuthorizationWindow.waitingText)
   private let verifyButton = NSButton()
   private let confirmAccountManually: Bool
   private let verify: ([[String: Any]], @escaping (String?) -> Void) -> Void
@@ -32,20 +34,22 @@ final class QuarkAuthorizationWindow: NSObject, NSWindowDelegate, WKNavigationDe
       styleMask: [.titled, .closable, .resizable], backing: .buffered, defer: false)
     super.init()
 
-    window.title = "登录夸克网盘"
+    window.title = ManjianLocale.text("登录夸克网盘", "Quark Drive にログイン")
     window.minSize = NSSize(width: 620, height: 460)
     window.isReleasedWhenClosed = false
     window.delegate = self
     webView.navigationDelegate = self
 
-    verifyButton.title = confirmAccountManually ? "确认账号一致并连接" : "已登录，立即核验"
+    verifyButton.title = confirmAccountManually
+      ? ManjianLocale.text("确认账号一致并连接", "アカウントを確認して接続")
+      : ManjianLocale.text("已登录，立即核验", "ログイン済み・確認")
     if confirmAccountManually {
-      status.stringValue = "请先在网页内完成登录，核对账号后再确认。"
+      status.stringValue = ManjianLocale.text("请先在网页内完成登录，核对账号后再确认。", "ページ内でログインし、アカウントを確認してから確定してください。")
     }
     verifyButton.bezelStyle = .rounded
     verifyButton.target = self
     verifyButton.action = #selector(verifyManually)
-    let cancel = NSButton(title: "取消", target: self, action: #selector(close))
+    let cancel = NSButton(title: ManjianLocale.text("取消", "キャンセル"), target: self, action: #selector(close))
     cancel.keyEquivalent = "\u{1b}"
     status.textColor = .secondaryLabelColor
     status.maximumNumberOfLines = 2
@@ -126,20 +130,20 @@ final class QuarkAuthorizationWindow: NSObject, NSWindowDelegate, WKNavigationDe
   @objc private func verifyManually() {
     guard completion != nil, verifyButton.isEnabled else { return }
     guard isOnDriveOrigin else {
-      showVerificationFailure("请在夸克网盘页面完成登录后重试。")
+      showVerificationFailure(ManjianLocale.text("请在夸克网盘页面完成登录后重试。", "Quark Drive のページでログインしてからやり直してください。"))
       return
     }
     verifyButton.isEnabled = false
-    status.stringValue = "正在核验夸克登录状态…"
+    status.stringValue = ManjianLocale.text("正在核验夸克登录状态…", "Quark のログイン状態を確認しています…")
     cookieStore.getAllCookies { [weak self] cookies in
       guard let self, self.completion != nil else { return }
       guard self.isOnDriveOrigin else {
-        self.showVerificationFailure("请在夸克网盘页面完成登录后重试。")
+        self.showVerificationFailure(ManjianLocale.text("请在夸克网盘页面完成登录后重试。", "Quark Drive のページでログインしてからやり直してください。"))
         return
       }
       let scoped = QuarkWebFlow.scopedCookies(cookies)
       guard !scoped.isEmpty else {
-        self.showVerificationFailure("请先在网页内完成登录，再核验连接。")
+        self.showVerificationFailure(ManjianLocale.text("请先在网页内完成登录，再核验连接。", "先にページ内でログインしてから接続を確認してください。"))
         return
       }
       self.verifySession(scoped)
@@ -150,7 +154,7 @@ final class QuarkAuthorizationWindow: NSObject, NSWindowDelegate, WKNavigationDe
     // A manual check before login must leave the automatic attempt available.
     if QuarkWebFlow.hasSessionSignal(cookies) { automaticAttempted = true }
     verifyButton.isEnabled = false
-    status.stringValue = "正在核验夸克登录状态…"
+    status.stringValue = ManjianLocale.text("正在核验夸克登录状态…", "Quark のログイン状態を確認しています…")
     verify(QuarkWebFlow.cookiePayload(cookies)) { [weak self] error in
       guard let self, let finish = self.completion else { return }
       if let error {
@@ -167,7 +171,9 @@ final class QuarkAuthorizationWindow: NSObject, NSWindowDelegate, WKNavigationDe
   }
 
   private func showVerificationFailure(_ message: String) {
-    verifyButton.title = confirmAccountManually ? "确认账号一致并连接" : "重试核验"
+    verifyButton.title = confirmAccountManually
+      ? ManjianLocale.text("确认账号一致并连接", "アカウントを確認して接続")
+      : ManjianLocale.text("重试核验", "再確認")
     verifyButton.isEnabled = true
     status.stringValue = message
   }
@@ -240,7 +246,7 @@ final class QuarkAuthorizationWindow: NSObject, NSWindowDelegate, WKNavigationDe
   func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!,
                withError error: Error) {
     guard (error as NSError).code != NSURLErrorCancelled else { return }
-    status.stringValue = "暂时无法打开夸克登录页，请检查网络后重新打开。"
+    status.stringValue = ManjianLocale.text("暂时无法打开夸克登录页，请检查网络后重新打开。", "Quark ログインページを開けません。ネットワークを確認してやり直してください。")
   }
 
   func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
