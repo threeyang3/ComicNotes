@@ -2,6 +2,28 @@ import XCTest
 @testable import Runner
 
 class RunnerTests: XCTestCase {
+  func testQuarkLoginKeepsTheResolvedLanguageThroughRetries() {
+    let ja = QuarkAuthorizationStrings(language: "ja")
+    let zh = QuarkAuthorizationStrings(language: "zh")
+    XCTAssertEqual(ja.title, "Quark ログイン")
+    XCTAssertEqual(ja.cancel, "キャンセル")
+    XCTAssertEqual(ja.verifyButton(manual: false), "ログイン確認")
+    XCTAssertEqual(ja.verifyButton(manual: false, retry: true), "再確認")
+    XCTAssertEqual(ja.verifyButton(manual: true, retry: true), "接続を確認")
+    XCTAssertEqual(ja.verifying, "Quark のログインを確認中…")
+    XCTAssertEqual(zh.verifying, "正在核验夸克登录状态…")
+    XCTAssertEqual(zh.verifyButton(manual: false, retry: true), "重试核验")
+    XCTAssertEqual(QuarkAuthorizationStrings(language: nil).title, zh.title)
+    XCTAssertTrue(ja.instructions(manual: false).contains("自動的に接続を確認します"))
+    for message in [
+      ja.instructions(manual: true),
+      ja.unavailable, ja.loginRequired, ja.loginAgain, ja.missingSession,
+      ja.verificationFailed, ja.pageUnavailable,
+    ] {
+      XCTAssertTrue(message.contains("ください"), message)
+    }
+  }
+
   func testApprovedFolderReferenceReopensAndForgettingLeavesFile() async throws {
     let files = FileManager.default
     let workspace = files.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)

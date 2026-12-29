@@ -149,6 +149,9 @@ void main() {
       expect(bookOpens, 0);
       await tester.tap(find.byKey(const ValueKey('content-search-clear')));
       await tester.pumpAndSettle();
+      expect(find.text('清空本机正文索引？'), findsOneWidget);
+      await tester.tap(find.text('清空索引'));
+      await tester.pumpAndSettle();
       expect(index.enabled, isTrue);
       expect(find.text('已收录范围内没有匹配；未收录内容尚未搜索。'), findsOneWidget);
       expect(find.textContaining('0 章正文 · 0 页识别文字'), findsOneWidget);

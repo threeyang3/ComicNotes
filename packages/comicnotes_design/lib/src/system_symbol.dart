@@ -19,15 +19,19 @@ class CNSystemSymbol extends StatelessWidget {
 
   static const _channel = MethodChannel('comicnotes/native-glass');
   static final _glyphs = <(TargetPlatform, String), Future<Uint8List?>>{};
+  static final _loadedGlyphs = <(TargetPlatform, String), Uint8List?>{};
 
-  static Future<Uint8List?> _load(String name) async {
+  static Future<Uint8List?> _load((TargetPlatform, String) key) async {
+    Uint8List? bytes;
     try {
-      return await _channel.invokeMethod<Uint8List>('systemSymbol', name);
+      bytes = await _channel.invokeMethod<Uint8List>('systemSymbol', key.$2);
     } on MissingPluginException {
-      return null;
+      bytes = null;
     } on PlatformException {
-      return null;
+      bytes = null;
     }
+    _loadedGlyphs[key] = bytes;
+    return bytes;
   }
 
   @override
@@ -43,21 +47,27 @@ class CNSystemSymbol extends StatelessWidget {
     final tint =
         color ?? theme.color ?? Theme.of(context).colorScheme.onSurface;
     final glyph = (platform, name);
+    Widget buildImage(Uint8List bytes) => Image.memory(
+      bytes,
+      width: extent,
+      height: extent,
+      color: tint.withValues(alpha: tint.a * (theme.opacity ?? 1)),
+      colorBlendMode: BlendMode.srcIn,
+      excludeFromSemantics: true,
+      filterQuality: FilterQuality.medium,
+    );
+    if (_loadedGlyphs.containsKey(glyph)) {
+      final cached = _loadedGlyphs[glyph];
+      return cached == null ? icon : buildImage(cached);
+    }
     return FutureBuilder<Uint8List?>(
       key: ValueKey(glyph),
-      future: _glyphs.putIfAbsent(glyph, () => _load(name)),
+      initialData: _loadedGlyphs[glyph],
+      future: _glyphs.putIfAbsent(glyph, () => _load(glyph)),
       builder: (context, snapshot) {
         final bytes = snapshot.data;
         if (bytes == null) return icon;
-        return Image.memory(
-          bytes,
-          width: extent,
-          height: extent,
-          color: tint.withValues(alpha: tint.a * (theme.opacity ?? 1)),
-          colorBlendMode: BlendMode.srcIn,
-          excludeFromSemantics: true,
-          filterQuality: FilterQuality.medium,
-        );
+        return buildImage(bytes);
       },
     );
   }

@@ -12,7 +12,7 @@
   <link rel="icon" href="assets/app-icon.png">
   <link rel="stylesheet" href="styles.css">
   <script>
-    (function(){try{var t=localStorage.getItem('manjian-theme');if(t==='dark'||t==='light')document.documentElement.setAttribute('data-theme',t);}catch(e){}})();
+    (function(){try{var t=localStorage.getItem('manjian-theme');if(t!=='dark'&&t!=='light'){t=window.matchMedia&&window.matchMedia('(prefers-color-scheme: dark)').matches?'dark':'light';}document.documentElement.setAttribute('data-theme',t);}catch(e){}})();
   </script>
   <script defer src="site.js"></script>
 </head>
@@ -97,22 +97,22 @@
           </div>
           <div class="preview-panel" id="panel-frieren-reader" role="tabpanel" aria-labelledby="tab-frieren-reader" hidden>
             <a class="screenshot-link" href="assets/frieren-reader-real.jpg">
-              <img src="assets/frieren-reader-real.jpg" alt="放大查看《葬送的芙莉莲》台版双页阅读器与悬浮玻璃控制栏" width="2160" height="1260" loading="lazy">
+              <img src="assets/frieren-reader-real.jpg" alt="放大查看《葬送的芙莉莲》台版双页阅读器与悬浮玻璃控制栏" width="2160" height="1260" loading="lazy" decoding="async">
             </a>
           </div>
           <div class="preview-panel" id="panel-translation" role="tabpanel" aria-labelledby="tab-translation" hidden>
             <a class="screenshot-link" href="assets/jp-translation-overlay-real.jpg">
-              <img src="assets/jp-translation-overlay-real.jpg" alt="放大查看日文原版漫画页内译文气泡：严格贴合原对白框、不遮挡画面、支持双语对照与单气泡折叠" width="1800" height="1050" loading="lazy">
+              <img src="assets/jp-translation-overlay-real.jpg" alt="放大查看日文原版漫画页内译文气泡：严格贴合原对白框、不遮挡画面、支持双语对照与单气泡折叠" width="1800" height="1050" loading="lazy" decoding="async">
             </a>
           </div>
           <div class="preview-panel" id="panel-library-wall" role="tabpanel" aria-labelledby="tab-library-wall" hidden>
             <a class="screenshot-link" href="assets/library-wall-showcase.jpg">
-              <img src="assets/library-wall-showcase.jpg" alt="放大查看 54 部真实漫画书库海报墙" width="2160" height="1260" loading="lazy">
+              <img src="assets/library-wall-showcase.jpg" alt="放大查看 54 部真实漫画书库海报墙" width="2160" height="1260" loading="lazy" decoding="async">
             </a>
           </div>
           <div class="preview-panel" id="panel-notes" role="tabpanel" aria-labelledby="tab-notes" hidden>
             <a class="screenshot-link" href="assets/reader-annotation-real.jpg">
-              <img src="assets/reader-annotation-real.jpg" alt="放大查看《葬送的芙莉莲》阅读器画面框选与笔记编辑侧栏" width="2160" height="1260" loading="lazy">
+              <img src="assets/reader-annotation-real.jpg" alt="放大查看《葬送的芙莉莲》阅读器画面框选与笔记编辑侧栏" width="2160" height="1260" loading="lazy" decoding="async">
             </a>
           </div>
         </div>
@@ -212,7 +212,7 @@
 
       <figure class="spotlight-frame vf-frame-light" data-reveal data-scan>
         <a class="screenshot-link" href="assets/frieren-detail-real.jpg">
-          <img src="assets/frieren-detail-real.jpg" alt="放大查看《葬送的芙莉莲》台版作品详情页：14 卷正篇、东立台版标签与聚合目录" width="2160" height="1260" loading="lazy">
+          <img src="assets/frieren-detail-real.jpg" alt="放大查看《葬送的芙莉莲》台版作品详情页：14 卷正篇、东立台版标签与聚合目录" width="2160" height="1260" loading="lazy" decoding="async">
         </a>
         <figcaption><strong>《葬送的芙莉莲》沉浸式作品详情实拍</strong> — 大画廊 14 卷「东立 · 台 · 电」版别徽章、海洋主题、本机可读标记、聚合目录入口与阅读进度</figcaption>
       </figure>
@@ -220,13 +220,13 @@
       <div class="dual-showcase">
         <figure class="sub-frame">
           <a class="screenshot-link" href="assets/library-wall-showcase.jpg">
-            <img src="assets/library-wall-showcase.jpg" alt="放大查看 54 部真实漫画书库海报墙" width="2160" height="1260" loading="lazy">
+            <img src="assets/library-wall-showcase.jpg" alt="放大查看 54 部真实漫画书库海报墙" width="2160" height="1260" loading="lazy" decoding="async">
           </a>
           <figcaption><strong>完整海报墙（54 部真实漫画实拍）</strong> · 极简图标侧栏搭配高密度海报墙，按阅读状态、题材、年份与评分多维筛选</figcaption>
         </figure>
         <figure class="sub-frame">
           <a class="screenshot-link" href="assets/home-frieren-real.jpg">
-            <img src="assets/home-frieren-real.jpg" alt="放大查看漫笺主页继续阅读卡片、最近笔记与最近加入漫画" width="2160" height="1260" loading="lazy">
+            <img src="assets/home-frieren-real.jpg" alt="放大查看漫笺主页继续阅读卡片、最近笔记与最近加入漫画" width="2160" height="1260" loading="lazy" decoding="async">
           </a>
           <figcaption><strong>主页续读工作台</strong> · 柔和封面取色续读卡片、最近笔记与最近加入漫画一览</figcaption>
         </figure>
@@ -271,7 +271,7 @@
 
       <figure class="cinema-hero vf-frame" data-reveal data-scan>
         <a class="screenshot-link" href="assets/frieren-reader-real.jpg">
-          <img src="assets/frieren-reader-real.jpg" alt="放大查看《葬送的芙莉莲》台版第 1 卷双页阅读与悬浮玻璃控制栏" width="2160" height="1260" loading="lazy">
+          <img src="assets/frieren-reader-real.jpg" alt="放大查看《葬送的芙莉莲》台版第 1 卷双页阅读与悬浮玻璃控制栏" width="2160" height="1260" loading="lazy" decoding="async">
         </a>
         <figcaption><strong>《葬送的芙莉莲》台版双页阅读实拍</strong> — 悬浮磨砂控制栏集成目录、版式、画面增强、翻译、笔记与底部进度条缩略图预览</figcaption>
       </figure>
@@ -279,13 +279,13 @@
       <div class="cinema-split">
         <figure class="cinema-sub vf-card">
           <a class="screenshot-link" href="assets/reader-annotation-real.jpg">
-            <img src="assets/reader-annotation-real.jpg" alt="放大查看《葬送的芙莉莲》阅读器中的画面选区与笔记编辑侧栏" width="2160" height="1260" loading="lazy">
+            <img src="assets/reader-annotation-real.jpg" alt="放大查看《葬送的芙莉莲》阅读器中的画面选区与笔记编辑侧栏" width="2160" height="1260" loading="lazy" decoding="async">
           </a>
           <figcaption>《葬送的芙莉莲》画面框选、点批注与实时感想编辑</figcaption>
         </figure>
         <figure class="cinema-sub vf-card">
           <a class="screenshot-link" href="assets/notes-workspace-real.jpg">
-            <img src="assets/notes-workspace-real.jpg" alt="放大查看独立笔记工作区中的真实漫画摘录与详情侧栏" width="2160" height="1260" loading="lazy">
+            <img src="assets/notes-workspace-real.jpg" alt="放大查看独立笔记工作区中的真实漫画摘录与详情侧栏" width="2160" height="1260" loading="lazy" decoding="async">
           </a>
           <figcaption>独立笔记工作区 · 《地。－关于地球的运动》《薰香花朵凛然绽放》真实摘录与连续回顾</figcaption>
         </figure>
@@ -342,9 +342,9 @@
 
         <div class="compare-stage vf-frame" data-compare style="--pos: 50%;">
           <div class="compare-viewport">
-            <img class="compare-img compare-after" src="assets/jp-translation-bilingual-real.jpg" alt="日文漫画双语对照模式与单气泡独立折叠效果" width="1800" height="1050" loading="lazy">
+            <img class="compare-img compare-after" src="assets/jp-translation-bilingual-real.jpg" alt="日文漫画双语对照模式与单气泡独立折叠效果" width="1800" height="1050" loading="lazy" decoding="async">
             <div class="compare-before-wrap">
-              <img class="compare-img compare-before" src="assets/jp-translation-overlay-real.jpg" alt="日文漫画页内译文气泡纯净译文模式" width="1800" height="1050" loading="lazy">
+              <img class="compare-img compare-before" src="assets/jp-translation-overlay-real.jpg" alt="日文漫画页内译文气泡纯净译文模式" width="1800" height="1050" loading="lazy" decoding="async">
             </div>
             <span class="compare-pill compare-pill-left">纯净译文模式</span>
             <span class="compare-pill compare-pill-right">双语对照 · 单气泡折叠</span>
@@ -479,13 +479,13 @@
       <div class="cinema-split compact-dual">
         <figure class="cinema-sub vf-card">
           <a class="screenshot-link" href="assets/chapter-directory-real.jpg">
-            <img src="assets/chapter-directory-real.jpg" alt="放大查看《葬送的芙莉莲》跨卷聚合目录中按卷排列的章节与起始页" width="2160" height="1260" loading="lazy">
+            <img src="assets/chapter-directory-real.jpg" alt="放大查看《葬送的芙莉莲》跨卷聚合目录中按卷排列的章节与起始页" width="2160" height="1260" loading="lazy" decoding="async">
           </a>
           <figcaption><strong>跨卷聚合目录</strong> · 按卷浏览《葬送的芙莉莲》全系列章节，点击直达原页</figcaption>
         </figure>
         <figure class="cinema-sub vf-card">
           <a class="screenshot-link" href="assets/metadata-management-real.jpg">
-            <img src="assets/metadata-management-real.jpg" alt="放大查看《葬送的芙莉莲》第 1 卷元数据管理窗口与多源字段核对" width="2160" height="1260" loading="lazy">
+            <img src="assets/metadata-management-real.jpg" alt="放大查看《葬送的芙莉莲》第 1 卷元数据管理窗口与多源字段核对" width="2160" height="1260" loading="lazy" decoding="async">
           </a>
           <figcaption><strong>多源书目校订</strong> · 在线匹配单本资料、系列字段与东立台版信息逐项核对</figcaption>
         </figure>
@@ -603,7 +603,7 @@
           <div class="decode-reveal vf-frame" id="decode-reveal" hidden>
             <div class="decode-reveal-head">
               <span class="mono-tag">Mac {{BUILD}} · 正式版</span>
-              <h4 class="decode-title" data-decode-title="{{BUILD}} 的在线书库更新">0x4D 0x41 0x4E 0x4A 0x49 0x41 0x4E</h4>
+              <h4 class="decode-title" data-decode-title="{{BUILD}} 的在线书库更新">{{BUILD}} 的在线书库更新</h4>
             </div>
             <div class="decode-cards">
               <div>

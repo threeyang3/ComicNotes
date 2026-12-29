@@ -304,7 +304,7 @@ class _SeriesChapterPanelState extends State<_SeriesChapterPanel> {
       ),
       content: SizedBox(
         width: 560,
-        height: 520,
+        height: (MediaQuery.sizeOf(context).height * 0.65).clamp(240.0, 520.0),
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [

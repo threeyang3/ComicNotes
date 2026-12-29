@@ -1,5 +1,6 @@
 import 'dart:async';
 
+import 'package:comicnotes_l10n/comicnotes_l10n.dart';
 import 'package:flutter/foundation.dart' show mapEquals;
 import 'package:flutter/material.dart';
 import 'package:flutter/cupertino.dart' show CupertinoIcons;
@@ -173,7 +174,7 @@ abstract final class CNNativeGlass {
         items.add({
           'id': id,
           'kind': 'button',
-          'label': '返回',
+          'label': tr('返回'),
           'symbol': 'chevron.left',
           'enabled': true,
         });
@@ -204,7 +205,7 @@ abstract final class CNNativeGlass {
           'min': w.min,
           'max': w.max,
           'value': w.value,
-          'label': '阅读进度',
+          'label': tr('阅读进度'),
           'enabled': w.onChanged != null,
         });
         if (w is CNPreviewSlider) {

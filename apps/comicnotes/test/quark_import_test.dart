@@ -5,14 +5,15 @@ import 'package:archive/archive.dart';
 import 'package:comicnotes/features/documents/local_document_factory.dart';
 import 'package:comicnotes/features/documents/quark_reader_preview.dart';
 import 'package:comicnotes/features/sources/remote_preparation_controller.dart';
+import 'package:comicnotes/features/sources/source_errors.dart';
 import 'package:comicnotes/features/sources/sources_controller.dart';
 import 'package:comicnotes_annotations/comicnotes_annotations.dart';
 import 'package:comicnotes_application/comicnotes_application.dart';
 import 'package:comicnotes_core/comicnotes_core.dart';
 import 'package:comicnotes_database/comicnotes_database.dart';
 import 'package:comicnotes_documents/comicnotes_documents.dart';
+import 'package:comicnotes_l10n/comicnotes_l10n.dart';
 import 'package:comicnotes_library/comicnotes_library.dart';
-
 import 'package:comicnotes_source_quark/comicnotes_source_quark.dart';
 import 'package:crypto/crypto.dart';
 import 'package:flutter/services.dart';
@@ -24,6 +25,30 @@ import 'remote_format_fixture.dart';
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
+
+  test(
+    'Quark size errors keep their specific guidance across language changes',
+    () {
+      final previous = AppLocale.current;
+      addTearDown(() => AppLocale.current = previous);
+      AppLocale.current = AppLanguage.zh;
+      final zh = QuarkStorageSource.originalDownloadTooLarge;
+      AppLocale.current = AppLanguage.ja;
+      final ja = QuarkStorageSource.originalDownloadTooLarge;
+      expect(ja.message, contains('ファイルサイズ'));
+      expect(sourceMessage(zh), ja.message);
+      AppLocale.current = AppLanguage.zh;
+      expect(sourceMessage(ja), zh.message);
+      expect(zh.message, contains('文件过大'));
+      // Never surface arbitrary provider-supplied text for protocol failures.
+      const other = SourceException(
+        kind: SourceErrorKind.protocol,
+        message: 'server details',
+        retryable: false,
+      );
+      expect(sourceMessage(other), '来源暂不可用或未能完整加载，请检查账号状态后重试。');
+    },
+  );
 
   test(
     'Quark CBZ registration and reader retain one document after disconnect',

@@ -136,7 +136,7 @@ extension _EpubReaderPanels on _EpubReaderScreenState {
                   onTap: !_ready || _busy
                       ? null
                       : () => _display(bookmark.location.displayTarget),
-                  trailing: PopupMenuButton<String>(
+                  trailing: CNPopupMenuButton<String>(
                     tooltip: tr('书签操作'),
                     icon: const Icon(CupertinoIcons.ellipsis, size: 18),
                     onSelected: (action) async {
@@ -285,9 +285,9 @@ extension _EpubReaderPanels on _EpubReaderScreenState {
               Semantics(
                 button: true,
                 selected: _settings.theme == theme.value,
-                label: tr(theme.title),
+                label: theme.title,
                 child: Tooltip(
-                  message: tr(theme.title),
+                  message: theme.title,
                   excludeFromSemantics: true,
                   child: InkWell(
                     customBorder: const CircleBorder(),

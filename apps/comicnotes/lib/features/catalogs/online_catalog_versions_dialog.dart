@@ -155,7 +155,7 @@ class _CatalogVersionsDialogState extends State<_CatalogVersionsDialog> {
                   children: [
                     Text(
                       offline
-                          ? '离线可读'
+                          ? tr('离线可读')
                           : current
                           ? tr('当前来源版本')
                           : tr('旧版本 · 记录保留'),

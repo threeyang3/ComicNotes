@@ -153,6 +153,7 @@ class _BangumiMatchDialogState extends State<_BangumiMatchDialog> {
         .clamp(112.0, 420.0)
         .toDouble();
     return CNDialog(
+      scrollable: false,
       maxWidth: 660,
       title: mac
           ? Text(AppLocale.isJapanese ? tr('匹配在线漫画资料') : tr('匹配 Bangumi 漫画'))
@@ -234,7 +235,7 @@ class _BangumiMatchDialogState extends State<_BangumiMatchDialog> {
                 child: _searchStatus(context),
               ),
             if (showCoverChoice)
-              CheckboxListTile(
+              CNCheckboxListTile(
                 key: const ValueKey('bangumi-adopt-cover'),
                 contentPadding: EdgeInsets.zero,
                 dense: true,

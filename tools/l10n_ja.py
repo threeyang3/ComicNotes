@@ -7,9 +7,9 @@ catalogue in packages/comicnotes_l10n/lib/src/ja/.
 
 Commands:
   index                 Regenerate ja_catalog.dart from the catalogue parts.
-  check [PATH...]       Report Chinese literals without a Japanese entry,
-                        Chinese literals with `$` interpolation (use trf),
-                        and catalogue placeholder mismatches. Exit 1 on issues.
+  check [PATH...]       Check coverage, interpolation, direct UI literals,
+                        cached translations, conflicting translations across
+                        catalogue parts and placeholders. Exit 1 on issues.
   extract PATH...       List Chinese string literals with line numbers.
 
 Literals that are data rather than interface text (parsing patterns, sample
@@ -29,6 +29,22 @@ DEFAULT_PATHS = ['apps/comicnotes/lib', 'packages']
 NEEDS = re.compile(r'[\u3400-\u4dbf\u4e00-\u9fff\uf900-\ufaff，；]')
 PLACEHOLDER = re.compile(r'\{(\w+)\}')
 IDENT = re.compile(r'[A-Za-z0-9_$]')
+# Only check direct display arguments. Enum values, IDs, and strings passed to
+# helpers which translate them later are intentionally outside this check.
+UI_LITERAL = re.compile(r"""
+    (?:
+        \b(?:Text|SelectableText)\s*\(
+      | \bTextSpan\s*\(\s*text:
+      | \b(?:tooltip|hintText|labelText|helperText|errorText|semanticLabel|semanticsLabel
+           |cancelText|confirmText|message|description|title|label|subtitle|placeholder
+           |button|hint|confirm|submit):
+      | ['"](?:label|title|subtitle|tooltip|message|hint)['"]\s*:
+      | \bbutton\s*\(\s*['"]\w+['"]\s*,
+      | \b_message\s*\(\s*context,
+    )
+    (?:[^(){};,]*[?:])?\s*$
+""", re.VERBOSE)
+TRANSLATION_CALL = re.compile(r'\b(?:tr|trf|trToggle)\s*\(')
 
 
 class Literal:
@@ -178,6 +194,7 @@ def catalog_parts():
 def read_catalog():
     """Returns (entries, problems). entries: key -> (value, file)."""
     entries, problems = {}, []
+    locations = {}
     for path in catalog_parts():
         src = path.read_text(encoding='utf-8')
         gs = groups(src)
@@ -190,11 +207,19 @@ def read_catalog():
                     problems.append(f'{path.relative_to(ROOT)}:{a.line}: catalogue entry uses $ interpolation; escape it as \\$')
                 if a.value in seen:
                     problems.append(f'{path.relative_to(ROOT)}:{a.line}: duplicate key {a.value!r}')
+                elif a.value in entries and entries[a.value][0] != b.value:
+                    previous, previous_path = entries[a.value]
+                    problems.append(
+                        f'{path.relative_to(ROOT)}:{a.line}: conflicting translation for {a.value!r}: '
+                        f'{b.value!r} vs {previous!r} at '
+                        f'{previous_path.relative_to(ROOT)}:{locations[a.value]}'
+                    )
                 seen.add(a.value)
                 ka, kb = set(PLACEHOLDER.findall(a.value)), set(PLACEHOLDER.findall(b.value))
                 if ka != kb:
                     problems.append(f'{path.relative_to(ROOT)}:{a.line}: placeholders differ {sorted(ka)} vs {sorted(kb)} in {a.value!r}')
                 entries[a.value] = (b.value, path)
+                locations[a.value] = a.line
                 k += 2
             else:
                 k += 1
@@ -216,8 +241,9 @@ def dart_files(paths):
                     yield Path(dp) / f
 
 
-def chinese_literals(path):
-    src = path.read_text(encoding='utf-8')
+def chinese_literals(path, src=None):
+    if src is None:
+        src = path.read_text(encoding='utf-8')
     if 'l10n-ignore-file' in src:
         return []
     lines = src.split('\n')
@@ -250,22 +276,71 @@ def cmd_index():
     print(f'indexed {len(names)} catalogue parts')
 
 
+def find_cached_tr_fields(path, src=None):
+    """Detect top-level or static final fields that eagerly translate text."""
+    if src is None:
+        src = path.read_text(encoding='utf-8')
+    if 'l10n-ignore-file' in src:
+        return []
+    lines = src.split('\n')
+    hits = []
+    in_decl = None
+    brace_depth = 0
+    for idx, line in enumerate(lines, 1):
+        stripped = line.strip()
+        if re.match(r'^(?:abstract\s+|base\s+|sealed\s+|interface\s+)?final\s+class\b', stripped):
+            continue
+        is_top_or_static = bool(re.match(r'^final\s+(?!class\b)', line)) or bool(
+            re.match(r'^\s{2}static\s+final\s+', line)
+        )
+        if is_top_or_static and '=>' not in line and '(' not in line.split('=')[0]:
+            in_decl = idx
+            brace_depth = (
+                line.count('{') + line.count('[') + line.count('(')
+                - line.count('}') - line.count(']') - line.count(')')
+            )
+            if TRANSLATION_CALL.search(line) and 'l10n-ignore' not in line:
+                hits.append((idx, stripped[:80]))
+            if ';' in line and brace_depth <= 0:
+                in_decl = None
+        elif in_decl is not None:
+            brace_depth += (
+                line.count('{') + line.count('[') + line.count('(')
+                - line.count('}') - line.count(']') - line.count(')')
+            )
+            if TRANSLATION_CALL.search(line) and 'l10n-ignore' not in line:
+                hits.append((idx, stripped[:80]))
+            if ';' in line and brace_depth <= 0:
+                in_decl = None
+    return hits
+
+
 def cmd_check(paths):
     entries, problems = read_catalog()
-    missing = interp = 0
+    missing = interp = cached = direct = 0
     for path in dart_files(paths or DEFAULT_PATHS):
-        for g in chinese_literals(path):
-            rel = path.relative_to(ROOT)
+        rel = path.relative_to(ROOT)
+        src = path.read_text(encoding='utf-8')
+        for line_no, snippet in find_cached_tr_fields(path, src):
+            cached += 1
+            problems.append(
+                f'{rel}:{line_no}: top-level/static final eagerly caches tr(); use a getter instead: {snippet}'
+            )
+        for g in chinese_literals(path, src):
             if g.interp:
                 interp += 1
                 problems.append(f'{rel}:{g.line}: interpolated Chinese literal, use trf(): {g.value!r}')
-            elif g.value not in entries:
-                missing += 1
-                problems.append(f'{rel}:{g.line}: no Japanese entry: {g.value!r}')
+            else:
+                if g.value not in entries:
+                    missing += 1
+                    problems.append(f'{rel}:{g.line}: no Japanese entry: {g.value!r}')
+                if UI_LITERAL.search(src, max(0, g.start - 240), g.start):
+                    direct += 1
+                    problems.append(f'{rel}:{g.line}: untranslated UI literal, use tr(): {g.value!r}')
     for p in problems:
         print(p)
     print(f'catalogue entries: {len(entries)}; missing: {missing}; interpolated: {interp}; '
-          f'other: {len(problems) - missing - interp}')
+          f'cached: {cached}; direct: {direct}; other: {len(problems) - missing - interp - cached - direct}')
     return 1 if problems else 0
 
 

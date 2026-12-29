@@ -212,202 +212,198 @@ class _SeriesOneClickEnrichDialogState
         maxWidth: 660,
         content: SizedBox(
           width: 580,
-          child: SingleChildScrollView(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              mainAxisSize: MainAxisSize.min,
-              spacing: 8,
-              children: [
-                Text(_service.series.title, style: CNTypography.headline),
-                if (busy) const LinearProgressIndicator(),
-                if (results == null && _request != null)
-                  Text(
-                    AppLocale.isJapanese
-                        ? tr('正在检索日文维基百科与出版资料…')
-                        : tr('正在检索 Bangumi、维基百科和萌娘百科…'),
-                  ),
-                if (results != null)
-                  Card(
-                    margin: EdgeInsets.zero,
-                    child: Padding(
-                      padding: const EdgeInsets.all(12),
-                      child: Column(
-                        mainAxisSize: MainAxisSize.min,
-                        crossAxisAlignment: CrossAxisAlignment.stretch,
-                        children: [
-                          if (results.bangumi.isEmpty)
-                            Text(
-                              trf('{source} · 未找到漫画条目', {
-                                'source': AppLocale.isJapanese
-                                    ? tr('日文维基百科')
-                                    : 'Bangumi',
-                              }),
-                            )
-                          else ...[
-                            DropdownButton<SeriesMetadata>(
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            mainAxisSize: MainAxisSize.min,
+            spacing: 8,
+            children: [
+              Text(_service.series.title, style: CNTypography.headline),
+              if (busy) const LinearProgressIndicator(),
+              if (results == null && _request != null)
+                Text(
+                  AppLocale.isJapanese
+                      ? tr('正在检索日文维基百科与出版资料…')
+                      : tr('正在检索 Bangumi、维基百科和萌娘百科…'),
+                ),
+              if (results != null)
+                Card(
+                  margin: EdgeInsets.zero,
+                  child: Padding(
+                    padding: const EdgeInsets.all(12),
+                    child: Column(
+                      mainAxisSize: MainAxisSize.min,
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                      children: [
+                        if (results.bangumi.isEmpty)
+                          Text(
+                            trf('{source} · 未找到漫画条目', {
+                              'source': AppLocale.isJapanese
+                                  ? tr('日文维基百科')
+                                  : 'Bangumi',
+                            }),
+                          )
+                        else ...[
+                          CNDropdownButton<SeriesMetadata>(
+                            isExpanded: true,
+                            value: selected,
+                            hint: Text(
+                              AppLocale.isJapanese
+                                  ? tr('选择在线作品条目')
+                                  : tr('选择 Bangumi 条目'),
+                            ),
+                            items: [
+                              for (final match in results.bangumi)
+                                DropdownMenuItem(
+                                  value: match,
+                                  child: Text(
+                                    '${match.title} · #${match.id}',
+                                    overflow: TextOverflow.ellipsis,
+                                  ),
+                                ),
+                            ],
+                            onChanged: busy
+                                ? null
+                                : (match) => setState(() {
+                                    _chooseBangumi(match, explicit: true);
+                                  }),
+                          ),
+                          if (selected != null)
+                            CNCheckboxListTile(
+                              key: const ValueKey('enrich-bangumi'),
+                              title: Text(
+                                trf('关联 {source}', {
+                                  'source': selected.providerLabel,
+                                }),
+                              ),
+                              subtitle: currentBangumi == null
+                                  ? null
+                                  : Text(
+                                      trf('当前 · {title}', {
+                                        'title': SeriesMetadata(
+                                          currentBangumi,
+                                        ).title,
+                                      }),
+                                    ),
+                              value: _bind,
+                              onChanged: busy
+                                  ? null
+                                  : (value) => setState(() => _bind = value!),
+                            ),
+                          for (final MapEntry(:key, :value) in _preview.entries)
+                            if (_hasValue(value.proposed))
+                              CNCheckboxListTile(
+                                key: ValueKey('enrich-field-${key.name}'),
+                                dense: true,
+                                title: Text(
+                                  '${key.label} · ${selected?.providerLabel ?? 'Bangumi'}',
+                                ),
+                                subtitle: Text(
+                                  trf('当前 · {locked}\n建议 · {proposed}', {
+                                    'locked': _fieldValue(
+                                      key,
+                                      value.current,
+                                      locked: value.locked,
+                                    ),
+                                    'proposed': _fieldValue(
+                                      key,
+                                      value.proposed,
+                                    ),
+                                  }),
+                                  maxLines: 4,
+                                  overflow: TextOverflow.ellipsis,
+                                ),
+                                value: _bind && _fields.contains(key),
+                                onChanged: busy || !_bind
+                                    ? null
+                                    : (checked) => setState(() {
+                                        if (checked == true) {
+                                          _fields.add(key);
+                                        } else {
+                                          _fields.remove(key);
+                                        }
+                                      }),
+                              ),
+                        ],
+                        if (_service.wikipedia != null) ...[
+                          const Divider(),
+                          if (results.articles.isNotEmpty)
+                            CNDropdownButton<PublicationSearchCandidate>(
                               isExpanded: true,
-                              value: selected,
+                              value: _articleChoice,
                               hint: Text(
-                                AppLocale.isJapanese
-                                    ? tr('选择在线作品条目')
-                                    : tr('选择 Bangumi 条目'),
+                                article?.page.title ?? tr('选择出版参考来源'),
+                                overflow: TextOverflow.ellipsis,
                               ),
                               items: [
-                                for (final match in results.bangumi)
+                                for (final candidate in results.articles)
                                   DropdownMenuItem(
-                                    value: match,
+                                    value: candidate,
                                     child: Text(
-                                      '${match.title} · #${match.id}',
+                                      '${candidate.title} · ${candidate.source.label}',
                                       overflow: TextOverflow.ellipsis,
                                     ),
                                   ),
                               ],
                               onChanged: busy
                                   ? null
-                                  : (match) => setState(() {
-                                      _chooseBangumi(match, explicit: true);
-                                    }),
-                            ),
-                            if (selected != null)
-                              CheckboxListTile(
-                                key: const ValueKey('enrich-bangumi'),
-                                title: Text(
-                                  trf('关联 {source}', {
-                                    'source': selected.providerLabel,
-                                  }),
-                                ),
-                                subtitle: currentBangumi == null
-                                    ? null
-                                    : Text(
-                                        trf('当前 · {title}', {
-                                          'title': SeriesMetadata(
-                                            currentBangumi,
-                                          ).title,
-                                        }),
-                                      ),
-                                value: _bind,
-                                onChanged: busy
-                                    ? null
-                                    : (value) => setState(() => _bind = value!),
-                              ),
-                            for (final MapEntry(:key, :value)
-                                in _preview.entries)
-                              if (_hasValue(value.proposed))
-                                CheckboxListTile(
-                                  key: ValueKey('enrich-field-${key.name}'),
-                                  dense: true,
-                                  title: Text('${key.label} · Bangumi'),
-                                  subtitle: Text(
-                                    trf('当前 · {locked}\n建议 · {proposed}', {
-                                      'locked': _fieldValue(
-                                        key,
-                                        value.current,
-                                        locked: value.locked,
-                                      ),
-                                      'proposed': _fieldValue(
-                                        key,
-                                        value.proposed,
-                                      ),
-                                    }),
-                                    maxLines: 4,
-                                    overflow: TextOverflow.ellipsis,
-                                  ),
-                                  value: _bind && _fields.contains(key),
-                                  onChanged: busy || !_bind
-                                      ? null
-                                      : (checked) => setState(() {
-                                          if (checked == true) {
-                                            _fields.add(key);
-                                          } else {
-                                            _fields.remove(key);
-                                          }
-                                        }),
-                                ),
-                          ],
-                          if (_service.wikipedia != null) ...[
-                            const Divider(),
-                            if (results.articles.isNotEmpty)
-                              DropdownButton<PublicationSearchCandidate>(
-                                isExpanded: true,
-                                value: _articleChoice,
-                                hint: Text(
-                                  article?.page.title ?? tr('选择出版参考来源'),
-                                  overflow: TextOverflow.ellipsis,
-                                ),
-                                items: [
-                                  for (final candidate in results.articles)
-                                    DropdownMenuItem(
-                                      value: candidate,
-                                      child: Text(
-                                        '${candidate.title} · ${candidate.source.label}',
-                                        overflow: TextOverflow.ellipsis,
-                                      ),
-                                    ),
-                                ],
-                                onChanged: busy
-                                    ? null
-                                    : (choice) {
-                                        if (choice != null) {
-                                          unawaited(_chooseArticle(choice));
-                                        }
-                                      },
-                              ),
-                            if (article != null)
-                              CheckboxListTile(
-                                key: const ValueKey('enrich-publication'),
-                                title: Text(
-                                  trf('日版出版参考 · {sourceLabel}', {
-                                    'sourceLabel': article.page.source.label,
-                                  }),
-                                ),
-                                subtitle: Text(
-                                  trf(
-                                    '当前 · {statusLabel}\n建议 · {serializationLabel}',
-                                    {
-                                      'statusLabel': _publicationValue(
-                                        currentArticle
-                                            ?.range
-                                            ?.japaneseVolumeCount,
-                                        statusLabel,
-                                      ),
-                                      'serializationLabel': _publicationValue(
-                                        enrichmentRange(
-                                          article,
-                                        )?.japaneseVolumeCount,
-                                        article.result.serialization?.label,
-                                      ),
+                                  : (choice) {
+                                      if (choice != null) {
+                                        unawaited(_chooseArticle(choice));
+                                      }
                                     },
-                                  ),
+                            ),
+                          if (article != null)
+                            CNCheckboxListTile(
+                              key: const ValueKey('enrich-publication'),
+                              title: Text(
+                                trf('日版出版参考 · {sourceLabel}', {
+                                  'sourceLabel': article.page.source.label,
+                                }),
+                              ),
+                              subtitle: Text(
+                                trf(
+                                  '当前 · {statusLabel}\n建议 · {serializationLabel}',
+                                  {
+                                    'statusLabel': _publicationValue(
+                                      currentArticle
+                                          ?.range
+                                          ?.japaneseVolumeCount,
+                                      statusLabel,
+                                    ),
+                                    'serializationLabel': _publicationValue(
+                                      enrichmentRange(
+                                        article,
+                                      )?.japaneseVolumeCount,
+                                      article.result.serialization?.label,
+                                    ),
+                                  },
                                 ),
-                                value: _adoptArticle,
-                                onChanged: !eligible || busy
-                                    ? null
-                                    : (value) => setState(
-                                        () => _adoptArticle = value!,
-                                      ),
-                              )
-                            else if (results.articles.isEmpty)
-                              Text(tr('日版出版参考 · 未找到匹配文章')),
-                          ],
+                              ),
+                              value: _adoptArticle,
+                              onChanged: !eligible || busy
+                                  ? null
+                                  : (value) =>
+                                        setState(() => _adoptArticle = value!),
+                            )
+                          else if (results.articles.isEmpty)
+                            Text(tr('日版出版参考 · 未找到匹配文章')),
                         ],
-                      ),
+                      ],
                     ),
                   ),
-                if (results?.unavailable.isNotEmpty == true)
-                  Text(
-                    trf('暂时无法访问 {join}', {
-                      'join': results!.unavailable.join('、'),
-                    }),
-                  ),
-                if (_error case final error?)
-                  Text(
-                    error,
-                    style: TextStyle(
-                      color: Theme.of(context).colorScheme.error,
-                    ),
-                  ),
-              ],
-            ),
+                ),
+              if (results?.unavailable.isNotEmpty == true)
+                Text(
+                  trf('暂时无法访问 {join}', {
+                    'join': results!.unavailable.join('、'),
+                  }),
+                ),
+              if (_error case final error?)
+                Text(
+                  error,
+                  style: TextStyle(color: Theme.of(context).colorScheme.error),
+                ),
+            ],
           ),
         ),
         actions: [
@@ -419,7 +415,7 @@ class _SeriesOneClickEnrichDialogState
           FilledButton(
             key: const ValueKey('enrich-save'),
             onPressed: busy || (!_bind && !_adoptArticle) ? null : _save,
-            child: Text(tr('采用并保存资料')),
+            child: Text(_saving ? tr('正在保存…') : tr('采用并保存资料')),
           ),
         ],
       ),

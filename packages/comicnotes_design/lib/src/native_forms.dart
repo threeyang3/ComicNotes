@@ -15,7 +15,7 @@ abstract final class CNNativeForms {
   static Future<Map<String, dynamic>?> show({
     required String title,
     String message = '',
-    String submit = '保存',
+    String? submit,
     String? secondaryAction,
     List<Map<String, Object?>> fields = const [],
     bool destructive = false,
@@ -26,7 +26,7 @@ abstract final class CNNativeForms {
         .invokeMapMethod<String, dynamic>('show', {
           'title': title,
           'message': message,
-          'submit': submit,
+          'submit': submit ?? tr('保存'),
           if (secondaryAction != null) 'secondaryAction': secondaryAction,
           'fields': fields,
           'destructive': destructive,

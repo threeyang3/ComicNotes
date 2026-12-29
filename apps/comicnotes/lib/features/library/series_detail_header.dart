@@ -200,13 +200,11 @@ class SeriesDetailHeader extends StatelessWidget {
           ?buildShelfMenu?.call(compactActions || iconOnlySecondaryActions),
         ];
         final actionButtons = [?readingAction, ...secondaryActions];
-        Widget positionLabel(TextStyle style) => GestureDetector(
-          behavior: HitTestBehavior.opaque,
-          onTap: reading,
-          child: MouseRegion(
-            cursor: reading == null
-                ? MouseCursor.defer
-                : SystemMouseCursors.click,
+        Widget positionLabel(TextStyle style) => Semantics(
+          button: reading != null,
+          child: InkWell(
+            borderRadius: CNRadius.control,
+            onTap: reading,
             child: Text(
               readingPositionLabel ?? position,
               semanticsLabel: readingPositionLabel ?? positionSemantics,
@@ -1049,10 +1047,13 @@ class _SeriesSynopsisState extends State<SeriesSynopsis> {
         final touch = CNTheme.usesTouchLayout(context);
         final toggleMark = Container(
           constraints: BoxConstraints(
-            minWidth: touch ? 36 : 26,
-            minHeight: touch ? 28 : 20,
+            minWidth: touch ? 44 : 28,
+            minHeight: touch ? 36 : 22,
           ),
-          padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2),
+          padding: EdgeInsets.symmetric(
+            horizontal: touch ? 10 : 7,
+            vertical: touch ? 6 : 2,
+          ),
           decoration: BoxDecoration(
             color: palette.surfaceElevated.withValues(alpha: .88),
             borderRadius: CNRadius.pill,
@@ -1135,20 +1136,8 @@ class _SeriesSynopsisState extends State<SeriesSynopsis> {
                       PositionedDirectional(
                         end: 0,
                         bottom: 0,
-                        child: Container(
-                          padding: const EdgeInsetsDirectional.only(start: 28),
-                          decoration: BoxDecoration(
-                            gradient: LinearGradient(
-                              begin: AlignmentDirectional.centerStart,
-                              end: AlignmentDirectional.centerEnd,
-                              colors: [
-                                palette.canvas.withValues(alpha: 0),
-                                palette.canvas.withValues(alpha: .92),
-                                palette.canvas,
-                              ],
-                              stops: const [0, .45, 1],
-                            ),
-                          ),
+                        child: Padding(
+                          padding: const EdgeInsetsDirectional.only(start: 8),
                           child: togglePill,
                         ),
                       ),

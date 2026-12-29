@@ -252,7 +252,7 @@ class _PrivacyDialogState extends State<_PrivacyDialog> {
                     : recoveryCode != null
                     ? tr('我已保存，启用')
                     : settingUp
-                    ? '继续'
+                    ? tr('继续')
                     : _recovering
                     ? tr('重设 PIN')
                     : tr('解锁'),

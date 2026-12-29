@@ -625,7 +625,8 @@ class _LibraryScreenState extends State<LibraryScreen> {
   final _singleBookTable = GlobalKey<LibraryTableState<LibraryEntry>>();
   List<LibraryTableFilter> _tableFilters = const [];
   bool get _usesPhoneLayout => widget.iPhone || widget.androidPhone;
-  bool get _listView => !widget.iPhone && _appPreferences.value.libraryListView;
+  bool get _listView =>
+      !_usesPhoneLayout && _appPreferences.value.libraryListView;
   bool _classicSingleBooks = false;
   Set<Object>? _batchSelection;
   CancellationController? _directoryEditionRequest;
@@ -1665,11 +1666,9 @@ class _LibraryScreenState extends State<LibraryScreen> {
       showArtbooks: _appPreferences.value.showArtbookSection,
       showLightNovels: _appPreferences.value.showLightNovelSection,
       shelves: _catalog.shelves,
-      shelfIcons: widget.androidPhone
-          ? _appPreferences.value.shelfIcons
-          : const {},
-      onCreateShelf: widget.androidPhone ? _createShelf : null,
-      onShelfAction: widget.androidPhone ? _managePhoneShelf : null,
+      shelfIcons: _appPreferences.value.shelfIcons,
+      onCreateShelf: _createShelf,
+      onShelfAction: _managePhoneShelf,
     );
     if (mounted && value != null && value != _filter) {
       await _selectSection(value);
@@ -1910,7 +1909,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
     final collapsed = _appPreferences.value.sidebarCollapsed;
     final novelShelf = _filter == '轻小说'; // l10n-ignore
     final managementAction =
-        !widget.iPhone && LibrarySections.manageable.contains(_filter)
+        !_usesPhoneLayout && LibrarySections.manageable.contains(_filter)
         ? IconButton(
             key: const ValueKey('library-section-management'),
             tooltip: _sectionManagement
@@ -1978,7 +1977,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
             onOpenLocal: _pickLocalToOpen,
             onImportFolder: importFolder,
             onRescanLocalFolder: rescanLocalFolder,
-            onAdd: widget.androidPhone ? addPublication : null,
+            onAdd: addPublication,
             onSources: openSources,
             onCloudLibrary: openCloudLibrary,
             onOnlineCatalogs: openOnlineCatalogs,
@@ -2055,7 +2054,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
             listView: _listView,
             sort: _sort,
             coverWidth: _coverWidth,
-            onToggleView: widget.iPhone
+            onToggleView: _usesPhoneLayout
                 ? null
                 : () {
                     try {
@@ -2356,8 +2355,8 @@ class _LibraryScreenState extends State<LibraryScreen> {
         onToggleWantToRead: (summary) => _toggleWantToRead(summary.series.id),
         showHeading: touch,
         desktopLayout: desktopLayout,
-        onCoverWidthChanged: widget.iPhone ? null : _setMediaCoverWidth,
-        onToggleCardField: widget.iPhone ? null : _toggleMediaCardField,
+        onCoverWidthChanged: _usesPhoneLayout ? null : _setMediaCoverWidth,
+        onToggleCardField: _usesPhoneLayout ? null : _toggleMediaCardField,
         opening: _opening,
       );
     }
@@ -2420,6 +2419,8 @@ class _LibraryScreenState extends State<LibraryScreen> {
         autofocus: true,
         debugLabel: 'library-shell',
         child: Scaffold(
+          // Only the home and media shelves reserve the floating tabs' height
+          // in their own scroll padding. Fixed action rows must sit above them.
           extendBody: phone && (_filter == '主页' || showsMedia), // l10n-ignore
           backgroundColor: phone
               ? switch (_filter) {
@@ -3511,14 +3512,19 @@ class _LibraryScreenState extends State<LibraryScreen> {
       return;
     }
     final syncEnabled = widget.readingProgressSync?.librarySyncEnabled == true;
+    final isMac = Theme.of(context).platform == TargetPlatform.macOS;
     final confirmed = await cnConfirm(
       context,
       title: tr('永久删除书库记录？'),
       message: [
         volumeDisplayName(entry, includeSeries: true),
         syncEnabled
-            ? tr('这本漫画会从已开启书库同步的 Mac 上移除。')
-            : tr('这本漫画会从此 Mac 的书库中移除。开启书库同步后，删除也会同步。'),
+            ? (isMac
+                  ? tr('这本漫画会从已开启书库同步的 Mac 上移除。')
+                  : tr('这本漫画会从已开启书库同步的设备上移除。'))
+            : (isMac
+                  ? tr('这本漫画会从此 Mac 的书库中移除。开启书库同步后，删除也会同步。')
+                  : tr('这本漫画会从此设备的书库中移除。开启书库同步后，删除也会同步。')),
         tr('原文件和笔记会保留。'),
         tr('漫笺账号只同步笔记的原页和选区等信息，不保存笔记图片。移除后可能无法还原图片，请先到笔记页导出或另存。'),
       ].join('\n'),
@@ -4398,7 +4404,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
 
             return SeriesDetailScreen(
               windowsChrome: windowsChrome,
-              phone: widget.iPhone,
+              phone: _usesPhoneLayout,
               onLockPrivacySpace: privateWorkspace
                   ? widget.privacy!.lock
                   : null,
@@ -4928,7 +4934,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
     required WidgetBuilder builder,
     RouteSettings? settings,
   }) {
-    if (widget.iPhone) {
+    if (_usesPhoneLayout) {
       return CupertinoPageRoute<T>(builder: builder);
     }
     return PageRouteBuilder<T>(
@@ -5958,7 +5964,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
     final preparations = widget.preparations;
     return ReaderLauncher(
       privacy: widget.privacy,
-      iPhone: widget.iPhone,
+      iPhone: _usesPhoneLayout,
       lightNovels: _lightNovels,
       contentSearch: widget.contentSearch,
       preferences: _readerPreferences,

@@ -5,9 +5,9 @@ import 'package:flutter/material.dart';
 import 'light_novel_store.dart';
 import 'package:comicnotes_l10n/comicnotes_l10n.dart';
 
-final _languages = <String, String>{
-  '': '未指定',
-  'zh-Hans': '简体中文',
+Map<String, String> get _languages => <String, String>{
+  '': tr('未指定'),
+  'zh-Hans': tr('简体中文'),
   'zh-Hant': tr('繁體中文'),
   'ja': tr('日本語'),
   'en': 'English',
@@ -127,12 +127,13 @@ class _EditionDialogState extends State<_EditionDialog> {
   );
 
   @override
-  Widget build(BuildContext context) => CNDialog(
-    maxWidth: 460,
-    title: Text(tr('轻小说版本信息')),
-    content: SizedBox(
-      width: 460,
-      child: SingleChildScrollView(
+  Widget build(BuildContext context) {
+    final languages = _languages;
+    return CNDialog(
+      maxWidth: 460,
+      title: Text(tr('轻小说版本信息')),
+      content: SizedBox(
+        width: 460,
         child: Column(
           mainAxisSize: MainAxisSize.min,
           crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -149,12 +150,12 @@ class _EditionDialogState extends State<_EditionDialog> {
               initialValue: _language.text,
               decoration: InputDecoration(labelText: tr('正文语言')),
               items: [
-                for (final language in _languages.entries)
+                for (final language in languages.entries)
                   DropdownMenuItem(
                     value: language.key,
                     child: Text(language.value),
                   ),
-                if (!_languages.containsKey(_language.text))
+                if (!languages.containsKey(_language.text))
                   DropdownMenuItem(
                     value: _language.text,
                     child: Text(_language.text),
@@ -180,7 +181,7 @@ class _EditionDialogState extends State<_EditionDialog> {
               },
             ),
             _field(_translator, tr('译者／翻译组')),
-            _field(_publisher, '出版社'),
+            _field(_publisher, tr('出版社')),
             _field(_imprint, tr('文库／出版品牌'), hint: tr('如：MF文库J')),
             _field(_revision, tr('修订信息'), hint: tr('如：初版、2026年校订版')),
             _field(_extras, tr('电子特典'), hint: tr('如：附电子版短篇')),
@@ -195,13 +196,13 @@ class _EditionDialogState extends State<_EditionDialog> {
           ],
         ),
       ),
-    ),
-    actions: [
-      TextButton(
-        onPressed: () => Navigator.pop(context),
-        child: Text(tr('取消')),
-      ),
-      FilledButton(onPressed: _save, child: Text(tr('保存'))),
-    ],
-  );
+      actions: [
+        TextButton(
+          onPressed: () => Navigator.pop(context),
+          child: Text(tr('取消')),
+        ),
+        FilledButton(onPressed: _save, child: Text(tr('保存'))),
+      ],
+    );
+  }
 }

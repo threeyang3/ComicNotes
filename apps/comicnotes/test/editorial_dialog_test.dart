@@ -338,6 +338,33 @@ void main() {
   }
 
   testWidgets(
+    'chapter tools mount OCR on first use and keep it across tab changes',
+    (tester) async {
+      final document = _TrackedDocument();
+      final fixture = EditorialFixture(document: document);
+      addTearDown(fixture.close);
+      await _openEditor(tester, _session(fixture, _OcrNative()));
+      expect(document.pageReads, isEmpty);
+      await tester.tap(find.byTooltip('更多章节工具'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('从页面识别目录…'));
+      await _waitForOcrImage(tester);
+      await tester.tap(find.byTooltip('顺时针旋转'));
+      await tester.pumpAndSettle();
+      await _selectTab(tester, '章节');
+      await tester.pumpAndSettle();
+      await _selectTab(tester, '文字识别');
+      await tester.pumpAndSettle();
+      expect(document.pageReads, [0]);
+      final rotation = find.ancestor(
+        of: find.byType(RawImage),
+        matching: find.byType(RotatedBox),
+      );
+      expect(tester.widget<RotatedBox>(rotation).quarterTurns, 1);
+    },
+  );
+
+  testWidgets(
     'unavailable OCR never reads or recognizes a page and leaves editing usable',
     (tester) async {
       final document = _TrackedDocument();
@@ -732,9 +759,13 @@ Future<void> _selectTab(WidgetTester tester, String label) =>
     tester.tap(find.widgetWithText(ChoiceChip, label));
 
 Future<void> _openOcr(WidgetTester tester) async {
+  await _selectTab(tester, '文字识别');
+  await _waitForOcrImage(tester);
+}
+
+Future<void> _waitForOcrImage(WidgetTester tester) async {
   // ImageDescriptor delegates to the engine; its completion must be allowed
   // to run outside the widget test's fake asynchronous clock.
-  await _selectTab(tester, '文字识别');
   await tester.pump();
   for (
     var attempt = 0;

@@ -282,7 +282,7 @@ class _AccountDialogState extends State<_AccountDialog> {
               Text(form.description),
               if (form.step == _Step.library ||
                   form.step == _Step.publishSettings)
-                SwitchListTile.adaptive(
+                CNSwitchListTile(
                   contentPadding: EdgeInsets.zero,
                   value: model.autoLibrary,
                   title: Text(_autoLibraryLabel),
@@ -298,7 +298,7 @@ class _AccountDialogState extends State<_AccountDialog> {
                   model.libraryUsage != null)
                 Text(model.libraryUsage!),
               if (form.step == _Step.sync) ...[
-                SwitchListTile.adaptive(
+                CNSwitchListTile(
                   contentPadding: EdgeInsets.zero,
                   value: model.autoSync,
                   title: Text(_automatic),
@@ -327,10 +327,6 @@ class _AccountDialogState extends State<_AccountDialog> {
                   children: [
                     for (final (page, label) in form.links)
                       _link('go-${page.name}', label),
-                    if ((form.step == _Step.library ||
-                            form.step == _Step.publishSettings) &&
-                        model.libraryUsage != null)
-                      Text(model.libraryUsage!),
                     if (form.step == _Step.sync) ...[
                       _link('signOut', _signOut),
                       _link('remove', _remove, destructive: true),

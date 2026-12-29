@@ -687,7 +687,13 @@ class _OnlineCatalogScreenState extends State<OnlineCatalogScreen> {
                 minHeight: 2,
                 semanticsLabel: _opening ? tr('正在打开漫画') : tr('正在加载目录'),
               ),
-            if (_model.error != null)
+            // With no results the catalog body already provides the error
+            // and retry action. Preserve the banner above stale results.
+            if (_model.error != null &&
+                (!browsing ||
+                    selected == null ||
+                    pending != null ||
+                    _model.entries.isNotEmpty))
               Padding(
                 padding: const EdgeInsets.symmetric(vertical: 12),
                 child: Text(
@@ -752,7 +758,17 @@ class _OnlineCatalogScreenState extends State<OnlineCatalogScreen> {
 
   Widget _catalogList() {
     final entries = _model.entries;
-    if (entries.isEmpty && _model.error != null) return const SizedBox.shrink();
+    if (entries.isEmpty && _model.error != null) {
+      return _CatalogEmpty(
+        icon: CupertinoIcons.exclamationmark_circle,
+        title: tr('暂时无法加载目录'),
+        message: _model.error!,
+        action: TextButton(
+          onPressed: _model.loading ? null : _model.refresh,
+          child: Text(tr('重试')),
+        ),
+      );
+    }
     if (entries.isEmpty && !_model.loading) {
       return _CatalogEmpty(
         icon: CupertinoIcons.book,
@@ -869,11 +885,11 @@ class _OnlineCatalogScreenState extends State<OnlineCatalogScreen> {
           title: Text(item.title, maxLines: 2, overflow: TextOverflow.ellipsis),
           subtitle: Text(
             trf('{connectionName} · {connectionId}', {
-              'connectionName': connection?.name ?? '原在线书库',
+              'connectionName': connection?.name ?? tr('原在线书库'),
               'connectionId':
                   widget.service.store.isConnected(item.connectionId)
-                  ? '外部记录'
-                  : '连接已断开 · 记录保留',
+                  ? tr('外部记录')
+                  : tr('连接已断开 · 记录保留'),
             }),
           ),
           trailing: canResume
@@ -1282,7 +1298,7 @@ class _CatalogEntryDialogState extends State<_CatalogEntryDialog> {
               Text(
                 trf('{connectionName} · {inCollection}', {
                   'connectionName': connection.name,
-                  'inCollection': inCollection ? '已加入馆藏' : '外部条目',
+                  'inCollection': inCollection ? tr('已加入馆藏') : tr('外部条目'),
                 }),
                 style: secondary,
                 maxLines: 2,
@@ -1591,10 +1607,10 @@ class _CatalogEntryDialogState extends State<_CatalogEntryDialog> {
             onPressed: canRead ? () => _read() : null,
             child: Text(
               _busy
-                  ? '正在保存…'
+                  ? tr('正在打开…')
                   : offline
                   ? tr('离线阅读')
-                  : '阅读',
+                  : tr('阅读'),
             ),
           ),
         ],

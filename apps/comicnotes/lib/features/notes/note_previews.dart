@@ -3,6 +3,7 @@ import 'dart:math' as math;
 import 'dart:typed_data';
 import 'dart:ui' as ui;
 
+import 'package:flutter/foundation.dart' show SynchronousFuture;
 import 'package:comicnotes_annotations/comicnotes_annotations.dart';
 import 'package:comicnotes_core/comicnotes_core.dart';
 import 'package:comicnotes_documents/comicnotes_documents.dart';
@@ -210,13 +211,13 @@ class NoteThumbnails {
   /// At most 400 × 800 pixels, preserving aspect ratio without upscaling.
   Future<Uint8List?> load(NoteGalleryItem item) {
     if (_closed || item.note.kind == AnnotationKind.bookmark) {
-      return Future.value();
+      return SynchronousFuture(null);
     }
     final key = _key(item);
     final cached = _cache.remove(key);
     if (cached != null) {
       _cache[key] = cached;
-      return Future.value(cached);
+      return SynchronousFuture(cached);
     }
     return _pending.putIfAbsent(key, () {
       return _schedule(() async {

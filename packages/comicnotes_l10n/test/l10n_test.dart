@@ -61,6 +61,17 @@ void main() {
     expect(tr('原图'), '元画像');
   });
 
+  test('toggle states and dialog actions have distinct Japanese meanings', () {
+    AppLocale.current = AppLanguage.ja;
+    expect(trToggle(true), 'オン');
+    expect(trToggle(false), 'オフ');
+    expect(tr('关闭'), '閉じる');
+    AppLocale.current = AppLanguage.zh;
+    expect(trToggle(true), '开启');
+    expect(trToggle(false), '关闭');
+    expect(tr('关闭'), '关闭');
+  });
+
   test('AppLocale notifies listeners only when language changes', () {
     var notifications = 0;
     void listener() => notifications++;

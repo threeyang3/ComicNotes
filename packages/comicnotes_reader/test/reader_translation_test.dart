@@ -1,12 +1,14 @@
 import 'dart:async';
-import 'dart:ui' show SemanticsAction;
+import 'dart:ui' show ImageByteFormat, SemanticsAction;
 
 import 'package:comicnotes_annotations/comicnotes_annotations.dart';
 import 'package:comicnotes_core/comicnotes_core.dart';
 import 'package:comicnotes_design/comicnotes_design.dart';
 import 'package:comicnotes_documents/comicnotes_documents.dart';
 import 'package:comicnotes_reader/comicnotes_reader.dart';
+import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/rendering.dart' show RenderRepaintBoundary;
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:image/image.dart' as image;
@@ -166,6 +168,261 @@ void main() {
       variant: TargetPlatformVariant.only(platform),
     );
   }
+
+  testWidgets('source highlight keeps the underlying ink visible', (
+    tester,
+  ) async {
+    _viewport(tester);
+    final document = _TranslationDocument(1, width: 400);
+    final boundary = GlobalKey();
+    await tester.pumpWidget(
+      MaterialApp(
+        home: RepaintBoundary(
+          key: boundary,
+          child: ComicReaderScreen(
+            document: document,
+            onTranslate: (request) =>
+                request.revealRegion(NormalizedRect(.2, .2, .8, .8)),
+          ),
+        ),
+      ),
+    );
+    await _settle(tester);
+    await _select(tester, '翻译当前页（原始整页）');
+    final center = tester.getCenter(
+      find.byKey(const ValueKey('source-region-highlight')),
+    );
+    final box = tester.renderObject<RenderRepaintBoundary>(
+      find.byKey(boundary),
+    );
+    final pixel = box.globalToLocal(center);
+    // The synthetic page is black. A white shadow filling the box washes out
+    // the ink even if the selection fill itself is translucent.
+    final brightness = await tester.runAsync(() async {
+      final frame = await box.toImage();
+      try {
+        final data = await frame.toByteData(format: ImageByteFormat.rawRgba);
+        final start = 4 * (pixel.dy.floor() * frame.width + pixel.dx.floor());
+        return data!.getUint8(start) +
+            data.getUint8(start + 1) +
+            data.getUint8(start + 2);
+      } finally {
+        frame.dispose();
+      }
+    });
+    await tester.pumpWidget(const SizedBox());
+    expect(brightness, lessThan(3 * 90));
+  });
+
+  for (final platform in [TargetPlatform.windows, TargetPlatform.macOS]) {
+    testWidgets(
+      'page gestures respect translation bubbles on $platform',
+      (tester) async {
+        _viewport(tester);
+        final mac = platform == TargetPlatform.macOS;
+        const channel = MethodChannel('comicnotes/reader-gestures');
+        final messenger = tester.binding.defaultBinaryMessenger;
+        if (mac) {
+          messenger.setMockMethodCallHandler(
+            channel,
+            (call) async => call.arguments,
+          );
+          addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
+        }
+        final changes = <int>[];
+        await tester.pumpWidget(
+          MaterialApp(
+            home: ComicReaderScreen(
+              document: _TranslationDocument(4, width: 400),
+              initialPage: 1,
+              preferences: const ReaderPreferences(
+                direction: 'leftToRight',
+                turnEffect: 'none',
+              ),
+              onPageChanged: changes.add,
+              onTranslate: (request) async => request.onOverlayUpdated!([
+                ReaderTranslationOverlayEntry(
+                  id: 'short',
+                  order: 1,
+                  region: NormalizedRect(.25, .2, .75, .4),
+                  sourceText: 'a',
+                  translatedText: 'A',
+                ),
+                ReaderTranslationOverlayEntry(
+                  id: 'long',
+                  order: 2,
+                  region: NormalizedRect(.25, .5, .75, .65),
+                  sourceText: 'b',
+                  translatedText: 'Long text ' * 100,
+                ),
+              ]),
+            ),
+          ),
+        );
+        await _settle(tester);
+        await _select(tester, '翻译当前页（原始整页）');
+        final short = find.byKey(const ValueKey('translation-bubble-short'));
+        final long = find.byKey(const ValueKey('translation-bubble-long'));
+        final collapsed = find.byKey(
+          const ValueKey('translation-bubble-expand-short'),
+        );
+        expect(short.hitTestable(), findsOneWidget);
+        expect(long.hitTestable(), findsOneWidget);
+
+        var tick = 0;
+        Future<void> wheel(Finder target) async {
+          await tester.sendEventToBinding(
+            PointerScrollEvent(
+              kind: PointerDeviceKind.mouse,
+              position: tester.getCenter(target),
+              scrollDelta: const Offset(0, 80),
+              timeStamp: Duration(milliseconds: tick += 250),
+            ),
+          );
+          await tester.pumpAndSettle();
+        }
+
+        Future<void> swipe(Offset point) async {
+          if (mac) {
+            for (final event in [
+              {
+                'phase': 'began',
+                'x': point.dx,
+                'y': point.dy,
+                'trackpad': true,
+              },
+              {'phase': 'changed', 'dx': -120.0, 'dy': 0.0},
+              {'phase': 'ended'},
+            ]) {
+              // ignore: deprecated_member_use
+              await messenger.handlePlatformMessage(
+                channel.name,
+                const StandardMethodCodec().encodeMethodCall(
+                  MethodCall('gesture', event),
+                ),
+                (_) {},
+              );
+            }
+          } else {
+            final touchpad = await tester.createGesture(
+              kind: PointerDeviceKind.trackpad,
+            );
+            await touchpad.panZoomStart(point);
+            await touchpad.panZoomUpdate(point, pan: const Offset(-120, 0));
+            await touchpad.panZoomEnd();
+          }
+          await tester.pumpAndSettle();
+        }
+
+        await tester.tap(short);
+        await tester.pumpAndSettle();
+        expect(collapsed.hitTestable(), findsOneWidget);
+        await swipe(tester.getCenter(collapsed));
+        expect(changes, isEmpty);
+        await wheel(collapsed);
+        expect(changes, isEmpty);
+        await tester.tap(collapsed);
+        await tester.pumpAndSettle();
+        await wheel(short);
+        expect(changes, isEmpty);
+        final scroll = tester
+            .state<ScrollableState>(
+              find.descendant(of: long, matching: find.byType(Scrollable)),
+            )
+            .position;
+        await wheel(long);
+        expect(scroll.pixels, greaterThan(0));
+        scroll.jumpTo(scroll.maxScrollExtent);
+        await tester.pumpAndSettle();
+        await wheel(long);
+        expect(changes, isEmpty);
+        final transform = tester
+            .widget<InteractiveViewer>(find.byType(InteractiveViewer))
+            .transformationController!;
+        await tester.sendKeyEvent(LogicalKeyboardKey.equal);
+        await tester.pumpAndSettle();
+        final zoom = transform.value.getMaxScaleOnAxis();
+        expect(zoom, greaterThan(1));
+        expect(short.hitTestable(), findsOneWidget);
+        await wheel(short);
+        expect(transform.value.getMaxScaleOnAxis(), closeTo(zoom, .001));
+        await tester.sendKeyEvent(LogicalKeyboardKey.digit0);
+        await tester.pumpAndSettle();
+        await swipe(tester.getCenter(short));
+        expect(changes, isEmpty);
+        await swipe(tester.getCenter(short) + const Offset(170, 0));
+        expect(changes, [2]);
+        await tester.pumpWidget(const SizedBox());
+      },
+      variant: TargetPlatformVariant.only(platform),
+    );
+  }
+
+  testWidgets(
+    'continuous reader keeps touch drags in the translation that received them',
+    (tester) async {
+      _viewport(tester);
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: CNTheme.light(androidTablet: true),
+          home: ComicReaderScreen(
+            document: _TranslationDocument(2, width: 400),
+            preferences: const ReaderPreferences(layout: 'continuous'),
+            onTranslate: (request) async => request.onOverlayUpdated!([
+              ReaderTranslationOverlayEntry(
+                id: 'short',
+                order: 1,
+                region: NormalizedRect(.25, .1, .65, .16),
+                sourceText: 'a',
+                translatedText: 'A',
+              ),
+              ReaderTranslationOverlayEntry(
+                id: 'long',
+                order: 2,
+                region: NormalizedRect(.25, .2, .65, .28),
+                sourceText: 'b',
+                translatedText: 'Long text ' * 200,
+              ),
+            ]),
+          ),
+        ),
+      );
+      await _settle(tester);
+      await _select(tester, '翻译当前页（原始整页）');
+      final outer = tester.widget<ListView>(find.byType(ListView)).controller!;
+      final short = find.byKey(const ValueKey('translation-bubble-short'));
+      final long = find.byKey(const ValueKey('translation-bubble-long'));
+      final pill = find.byKey(
+        const ValueKey('translation-bubble-expand-short'),
+      );
+      Future<void> drag(Finder target) async {
+        expect(target.hitTestable(), findsOneWidget);
+        await tester.drag(target, const Offset(0, -100));
+        await tester.pumpAndSettle();
+        expect(outer.offset, 0);
+      }
+
+      await drag(short);
+      await tester.tap(short);
+      await tester.pumpAndSettle();
+      await drag(pill);
+      final inner = tester
+          .state<ScrollableState>(
+            find.descendant(of: long, matching: find.byType(Scrollable)),
+          )
+          .position;
+      await drag(long);
+      expect(inner.pixels, greaterThan(0));
+      inner.jumpTo(inner.maxScrollExtent);
+      await tester.pumpAndSettle();
+      await drag(long);
+      await tester.dragFrom(const Offset(900, 500), const Offset(0, -100));
+      await tester.pumpAndSettle();
+      expect(outer.offset, greaterThan(0));
+      await tester.pumpWidget(const SizedBox());
+    },
+    variant: TargetPlatformVariant.only(TargetPlatform.android),
+  );
 
   testWidgets(
     'explicit page request reuses bytes and reveals a transient box',
@@ -514,6 +771,7 @@ void main() {
         MaterialApp(
           home: ComicReaderScreen(
             document: document,
+            onRegionCreated: (_, _, _) async => null,
             onTranslate: (_) async {},
           ),
         ),
@@ -746,8 +1004,13 @@ void main() {
         home: ComicReaderScreen(
           document: document,
           onTranslate: (value) async => requests.add(value),
+          onMarkChapter: (_) async => true,
           keyboardShortcuts: custom
               ? {
+                  ReaderShortcut.navigator: const SingleActivator(
+                    LogicalKeyboardKey.keyM,
+                    shift: true,
+                  ),
                   ReaderShortcut.focusMode: const SingleActivator(
                     LogicalKeyboardKey.keyT,
                   ),
@@ -755,13 +1018,39 @@ void main() {
               : const {},
         ),
       );
+      Future<void> checkHelp({
+        required bool enabled,
+        bool custom = false,
+      }) async {
+        await tester.tap(find.byTooltip('阅读'));
+        await tester.pumpAndSettle();
+        await tester.tap(find.byKey(const ValueKey('reader-toggle-shortcuts')));
+        await tester.pumpAndSettle();
+        expect(
+          find.byKey(const ValueKey('reader-key-translate-region')),
+          enabled && !custom ? findsOneWidget : findsNothing,
+        );
+        expect(
+          find.byKey(const ValueKey('reader-key-translate-page')),
+          enabled ? findsOneWidget : findsNothing,
+        );
+        expect(
+          find.byKey(const ValueKey('reader-key-mark-chapter')),
+          custom ? findsNothing : findsOneWidget,
+        );
+        await tester.tap(find.text('完成'));
+        await tester.pumpAndSettle();
+      }
+
       await tester.pumpWidget(app());
       await _settle(tester);
+      await checkHelp(enabled: false);
       await tester.sendKeyEvent(LogicalKeyboardKey.keyT);
       await tester.pumpAndSettle();
       expect(_quickTools, findsNothing);
       expect(requests, isEmpty);
       await _select(tester, '开启翻译辅助');
+      await checkHelp(enabled: true);
       await tester.sendKeyDownEvent(LogicalKeyboardKey.shiftLeft);
       await tester.sendKeyEvent(LogicalKeyboardKey.keyT);
       await tester.sendKeyUpEvent(LogicalKeyboardKey.shiftLeft);
@@ -770,6 +1059,7 @@ void main() {
       expect(requests.single.wholePage, isTrue);
       await tester.pumpWidget(app(custom: true));
       await tester.pumpAndSettle();
+      await checkHelp(enabled: true, custom: true);
       expect(find.byTooltip('框选翻译 · T'), findsNothing);
       await tester.sendKeyEvent(LogicalKeyboardKey.keyT);
       await tester.pumpAndSettle();
@@ -842,12 +1132,11 @@ Future<void> _openToolsFromReadingSettings(WidgetTester tester) async {
 }
 
 class _TranslationDocument implements ComicDocument {
-  _TranslationDocument(this.pageCount);
+  _TranslationDocument(this.pageCount, {int width = 4})
+    : bytes = image.encodePng(image.Image(width: width, height: width * 2));
   final reads = <int>[];
   int closes = 0;
-  final bytes = Uint8List.fromList(
-    image.encodePng(image.Image(width: 4, height: 8)),
-  );
+  final Uint8List bytes;
   @override
   DocumentId get id => const DocumentId('translation-reader');
   @override

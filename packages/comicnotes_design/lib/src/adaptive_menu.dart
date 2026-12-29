@@ -20,7 +20,7 @@ final _menuOwners = Expando<Object>('comicnotes-menu-owner');
 
 bool _hasRegularTouchMenuViewport(BuildContext context) =>
     CNTheme.usesTouchLayout(context) &&
-    MediaQuery.sizeOf(context).shortestSide >= 600;
+    !CNBreakpoints.isCompactViewport(MediaQuery.sizeOf(context));
 
 String _menuText(Widget? child, BuildContext context) {
   if (child is Text) return child.data ?? child.textSpan?.toPlainText() ?? '';
@@ -105,7 +105,7 @@ List<PopupMenuEntry<T>> _desktopEntries<T>(
 List<PopupMenuEntry<T>> _tabletEntries<T>(List<PopupMenuEntry<T>> items) => [
   for (final item in items)
     if (item is CheckedPopupMenuItem<T> &&
-        item.height < 44 &&
+        item.height < CNLayout.minTouchTarget &&
         item.runtimeType == CheckedPopupMenuItem<T>)
       CheckedPopupMenuItem<T>(
         key: item.key,
@@ -113,21 +113,21 @@ List<PopupMenuEntry<T>> _tabletEntries<T>(List<PopupMenuEntry<T>> items) => [
         checked: item.checked,
         enabled: item.enabled,
         onTap: item.onTap,
-        height: 44,
+        height: CNLayout.minTouchTarget,
         padding: item.padding,
         labelTextStyle: item.labelTextStyle,
         mouseCursor: item.mouseCursor,
         child: item.child,
       )
     else if (item is PopupMenuItem<T> &&
-        item.height < 44 &&
+        item.height < CNLayout.minTouchTarget &&
         {PopupMenuItem<T>, CNCheckedMenuItem<T>}.contains(item.runtimeType))
       PopupMenuItem<T>(
         key: item.key,
         value: item.value,
         enabled: item.enabled,
         onTap: item.onTap,
-        height: 44,
+        height: CNLayout.minTouchTarget,
         padding: item.padding,
         textStyle: item.textStyle,
         labelTextStyle: item.labelTextStyle,

@@ -7,7 +7,7 @@ class DocumentCapabilities {
   const DocumentCapabilities._({required this.pdf});
   static const all = DocumentCapabilities._(pdf: true);
   static const withoutPdf = DocumentCapabilities._(pdf: false);
-  static final pdfUnavailable = tr('当前设备不支持 PDF 阅读和离线下载。');
+  static String get pdfUnavailable => tr('当前设备不支持 PDF 阅读和离线下载。');
   final bool pdf;
 
   bool supports(DocumentFormat format) => format != DocumentFormat.pdf || pdf;

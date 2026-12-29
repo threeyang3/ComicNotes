@@ -1,3 +1,5 @@
+import 'dart:ui' show SemanticsAction;
+
 import 'package:comicnotes/features/reading_stats/reading_statistics_page.dart';
 import 'package:comicnotes/features/reading_stats/reading_statistics_store.dart';
 import 'package:comicnotes_core/comicnotes_core.dart' show SeriesId;
@@ -187,6 +189,42 @@ void main() {
       ));
     },
   );
+
+  testWidgets('statistics bars allow screen readers to open past days only', (
+    tester,
+  ) async {
+    final now = DateTime(2026, 11, 9);
+    final store = _ObservedStore()..save(_session('today', now, 7));
+    addTearDown(store.dispose);
+    await tester.pumpWidget(
+      MaterialApp(
+        home: ReadingStatisticsPage(store: store, now: now),
+      ),
+    );
+    await tester.pumpAndSettle();
+    final today = find.byKey(const ValueKey('statistics-bar-2026-11-09'));
+    final tomorrow = find.byKey(const ValueKey('statistics-bar-2026-11-10'));
+    await tester.ensureVisible(today);
+    await tester.pumpAndSettle();
+    expect(
+      tester
+          .getSemantics(tomorrow)
+          .getSemanticsData()
+          .hasAction(SemanticsAction.tap),
+      isFalse,
+    );
+    final bar = tester.getSemantics(today);
+    final data = bar.getSemanticsData();
+    expect(data.label, '2026-11-09，阅读7 分钟');
+    expect(data.hasAction(SemanticsAction.tap), isTrue);
+    tester.semantics.tap(
+      find.semantics.byPredicate((node) => node.id == bar.id),
+    );
+    await tester.pumpAndSettle();
+    expect(find.text('2026-11-09 · 阅读明细'), findsOneWidget);
+    expect(store.dayQueries, 1);
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
 
   testWidgets(
     'year, month and day bars drill down and the summary returns to today',

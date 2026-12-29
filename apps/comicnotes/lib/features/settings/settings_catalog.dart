@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:io' show Platform;
 
 import 'package:comicnotes_reader/comicnotes_reader.dart';
 import 'package:comicnotes_design/comicnotes_design.dart'
@@ -517,7 +518,9 @@ List<SettingsSection> get settingsSections => <SettingsSection>[
         '5': tr('5 秒'),
         '10': tr('10 秒'),
       },
-      detail: tr('在 Mac 上打开阅读器时，或点击画面中央显示工具栏后，经过这段空闲时间自动隐藏。'),
+      detail: Platform.isMacOS
+          ? tr('在 Mac 上打开阅读器时，或点击画面中央显示工具栏后，经过这段空闲时间自动隐藏。')
+          : tr('打开阅读器或点击画面中央显示工具栏后，经过这段空闲时间自动隐藏。'),
     ),
   ]),
   SettingsSection('readingContinuation', SettingsCategory.reading, tr('跨卷阅读'), [
@@ -586,7 +589,9 @@ List<SettingsSection> get settingsSections => <SettingsSection>[
         detail: tr('默认应用于未单独设置标注显示的作品。'),
       ),
     ],
-    description: tr('画面亮度仅调整漫笺阅读画面，不改变 Mac 屏幕亮度或系统自动亮度。'),
+    description: Platform.isMacOS
+        ? tr('画面亮度仅调整漫笺阅读画面，不改变 Mac 屏幕亮度或系统自动亮度。')
+        : tr('画面亮度仅调整漫笺阅读画面，不改变设备屏幕亮度或系统自动亮度。'),
   ),
   SettingsSection('translation', SettingsCategory.reading, tr('翻译与日文阅读辅助'), [
     SettingsItem(
@@ -657,7 +662,7 @@ List<SettingsSection> get settingsSections => <SettingsSection>[
       tr('iCloud Drive 同步'),
       'icloud',
       SettingsControl.action,
-      detail: tr('同步 Mac 和 iPad 的书库、阅读进度、图文笔记。'),
+      detail: tr('同步 Mac、iPhone 和 iPad 的书库、阅读进度、图文笔记。'),
       button: tr('管理 iCloud Drive 同步…'),
     ),
     SettingsItem(

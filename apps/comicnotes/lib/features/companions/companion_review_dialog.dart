@@ -53,6 +53,7 @@ class _CompanionReviewDialogState extends State<CompanionReviewDialog> {
   Widget build(BuildContext context) {
     final head = _head;
     return CNDialog(
+      scrollable: false,
       title: Text(tr('比较外挂资料与书库')),
       maxWidth: 800,
       content: SizedBox(
@@ -89,7 +90,7 @@ class _CompanionReviewDialogState extends State<CompanionReviewDialog> {
             if (head != null) ...[
               const Divider(),
               for (final entry in head.content.metadata.entries)
-                CheckboxListTile(
+                CNCheckboxListTile(
                   value: _fields.contains(entry.key),
                   onChanged: (value) => setState(() {
                     if (value == true) {
@@ -109,7 +110,7 @@ class _CompanionReviewDialogState extends State<CompanionReviewDialog> {
                   ),
                 ),
               const Divider(),
-              CheckboxListTile(
+              CNCheckboxListTile(
                 value: _chapters,
                 onChanged: (value) => setState(() => _chapters = value == true),
                 title: Text(tr('采用这份目录设置')),

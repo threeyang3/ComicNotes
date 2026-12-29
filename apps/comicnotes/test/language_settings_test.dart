@@ -101,6 +101,8 @@ void main() {
       expect(find.text('表示言語'), findsOneWidget);
       expect(find.text('外観と起動'), findsOneWidget);
       expect(find.text('一般'), findsOneWidget);
+      expect(find.text('視差効果を減らす：オフ'), findsOneWidget);
+      expect(find.text('高コントラスト：オフ'), findsOneWidget);
 
       // Tap the language selector and switch to 简体中文.
       final languageControl = find.byKey(const ValueKey('setting-language'));

@@ -37,8 +37,9 @@ enum CloudSourceKind {
   pan115('115', '115网盘'),
   quark('quark', '夸克网盘');
 
-  const CloudSourceKind(this.id, this.label);
-  final String id, label;
+  const CloudSourceKind(this.id, this._label);
+  final String id, _label;
+  String get label => tr(_label);
 
   static CloudSourceKind? of(String id) =>
       values.where((kind) => kind.id == id).firstOrNull;
@@ -88,7 +89,9 @@ class CloudAccounts extends ChangeNotifier {
       accounts.problems[row.id] == AccountProblem.denied;
 
   String get keychainRecoveryLabel =>
-      defaultTargetPlatform == TargetPlatform.iOS ? '解锁后重试' : '允许读取本机登录信息';
+      defaultTargetPlatform == TargetPlatform.iOS
+      ? tr('解锁后重试')
+      : tr('允许读取本机登录信息');
 
   String rowStatus(SourceAccount row) {
     final problem = accounts.problems[row.id];
@@ -106,15 +109,15 @@ class CloudAccounts extends ChangeNotifier {
     }
     if (problem != null) return _accountMessage(problem);
     return switch (row.lifecycle) {
-      SourceLifecycle.configured => '已连接',
+      SourceLifecycle.configured => tr('已连接'),
       SourceLifecycle.pending => tr('连接待完成'),
-      SourceLifecycle.disconnecting => '已禁用，凭据清理待完成',
+      SourceLifecycle.disconnecting => tr('已禁用，凭据清理待完成'),
       SourceLifecycle.disconnected =>
-        row.provider == CloudSourceKind.quark.id ? tr('未授权此设备') : '已断开',
+        row.provider == CloudSourceKind.quark.id ? tr('未授权此设备') : tr('已断开'),
       SourceLifecycle.repairRequired
           when row.provider == CloudSourceKind.pan115.id &&
               accounts.registry.contains(row.id) =>
-        '已连接',
+        tr('已连接'),
       SourceLifecycle.repairRequired =>
         row.provider == CloudSourceKind.quark.id
             ? tr('登录已失效，请重新连接')
@@ -190,8 +193,8 @@ class CloudAccounts extends ChangeNotifier {
         };
         status = trf('已收到 115 授权，{subject}验证失败（{detail}）。{null}', {
           'subject': subject,
-          'detail': detail ?? '返回结构不符合预期',
-          'null': _pending115 == null ? '' : '可重试验证，无需重新登录。',
+          'detail': detail ?? tr('返回结构不符合预期'),
+          'null': _pending115 == null ? '' : tr('可重试验证，无需重新登录。'),
         });
       } else {
         status = switch (error.problem) {

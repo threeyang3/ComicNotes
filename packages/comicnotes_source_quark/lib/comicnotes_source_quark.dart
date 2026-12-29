@@ -21,27 +21,27 @@ const _driveHost = 'drive-pc.quark.cn';
 const _origin = 'https://pan.quark.cn';
 const _userAgent = 'Manjian/Quark-Experimental';
 
-final _badResponse = SourceException(
+SourceException get _badResponse => SourceException(
   kind: SourceErrorKind.protocol,
   message: tr('夸克网盘返回了无法识别的响应。'),
   retryable: false,
 );
-final _disconnected = SourceException(
+SourceException get _disconnected => SourceException(
   kind: SourceErrorKind.cancelled,
   message: tr('夸克网盘连接已断开。'),
   retryable: false,
 );
-final _reauth = SourceException(
+SourceException get _reauth => SourceException(
   kind: SourceErrorKind.unauthorized,
   message: tr('夸克网盘登录已失效，请重新连接。'),
   retryable: false,
 );
-final _missing = SourceException(
+SourceException get _missing => SourceException(
   kind: SourceErrorKind.notFound,
   message: tr('夸克网盘中的文件或目录已找不到。'),
   retryable: false,
 );
-final _changed = SourceException(
+SourceException get _changed => SourceException(
   kind: SourceErrorKind.integrity,
   message: tr('夸克网盘文件内容与之前登记的版本不同。'),
   retryable: false,

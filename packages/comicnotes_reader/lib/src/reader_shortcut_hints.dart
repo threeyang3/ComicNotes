@@ -28,10 +28,16 @@ final class ReaderKeyBindings {
   }
 
   bool translationAvailable({required bool shift}) =>
+      _fallbackAvailable(LogicalKeyboardKey.keyT, shift: shift);
+
+  bool get markChapterAvailable =>
+      _fallbackAvailable(LogicalKeyboardKey.keyM, shift: true);
+
+  bool _fallbackAvailable(LogicalKeyboardKey trigger, {required bool shift}) =>
       !ReaderShortcut.values.any(
         (action) => keysFor(action).any(
           (key) =>
-              key.trigger == LogicalKeyboardKey.keyT &&
+              key.trigger == trigger &&
               key.shift == shift &&
               !key.meta &&
               !key.control &&
@@ -45,10 +51,14 @@ class ReaderShortcutHints extends StatelessWidget {
     super.key,
     required this.bindings,
     required this.canAnnotate,
+    this.canTranslate = false,
+    this.canMarkChapter = false,
   });
 
   final ReaderKeyBindings bindings;
   final bool canAnnotate;
+  final bool canTranslate;
+  final bool canMarkChapter;
 
   String _label(ReaderShortcut action) => switch (action) {
     ReaderShortcut.previousPage => tr('上一阅读步'),
@@ -69,6 +79,31 @@ class ReaderShortcutHints extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final palette = CNPalette.of(context);
+    final extras = <(String, String, List<SingleActivator>)>[
+      if (canTranslate && bindings.translationAvailable(shift: false))
+        (
+          'translate-region',
+          tr('框选区域翻译'),
+          const [SingleActivator(LogicalKeyboardKey.keyT)],
+        ),
+      if (canTranslate && bindings.translationAvailable(shift: true))
+        (
+          'translate-page',
+          tr('翻译整页'),
+          const [SingleActivator(LogicalKeyboardKey.keyT, shift: true)],
+        ),
+      if (canMarkChapter && bindings.markChapterAvailable)
+        (
+          'mark-chapter',
+          tr('标记为章节'),
+          const [SingleActivator(LogicalKeyboardKey.keyM, shift: true)],
+        ),
+      (
+        'escape',
+        tr('取消选区 / 退出面板或全屏'),
+        const [SingleActivator(LogicalKeyboardKey.escape)],
+      ),
+    ];
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       mainAxisSize: MainAxisSize.min,
@@ -90,12 +125,28 @@ class ReaderShortcutHints extends StatelessWidget {
                 ),
               ),
             ),
+        for (final (id, label, keys) in extras)
+          MergeSemantics(
+            key: ValueKey('reader-key-$id'),
+            child: Padding(
+              padding: const EdgeInsets.symmetric(vertical: 6),
+              child: Wrap(
+                alignment: WrapAlignment.spaceBetween,
+                crossAxisAlignment: WrapCrossAlignment.center,
+                spacing: 12,
+                runSpacing: 4,
+                children: [Text(label), _keyBadges(keys, palette)],
+              ),
+            ),
+          ),
       ],
     );
   }
 
-  Widget _keys(ReaderShortcut action, CNPalette palette) {
-    final keys = bindings.keysFor(action);
+  Widget _keys(ReaderShortcut action, CNPalette palette) =>
+      _keyBadges(bindings.keysFor(action), palette);
+
+  Widget _keyBadges(List<SingleActivator> keys, CNPalette palette) {
     if (keys.isEmpty) {
       return Text(tr('未设定'), style: TextStyle(color: palette.textSecondary));
     }

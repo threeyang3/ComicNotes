@@ -10,12 +10,15 @@ import 'reader_preview_cache.dart';
 import 'package:comicnotes_l10n/comicnotes_l10n.dart';
 
 class ReaderPageScrubber extends StatefulWidget {
-  static const _barHeight = 42.0;
-  static const _phoneBarHeight = 44.0;
+  static const _desktopBarHeight = 42.0;
   static const _cornerRadius = 22.0;
   static const _barPadding = EdgeInsets.fromLTRB(16, 10, 16, 16);
-  static double overlayHeight({required bool compact}) =>
-      (compact ? _phoneBarHeight : _barHeight) + _barPadding.vertical;
+  static double _barHeight(BuildContext context) =>
+      CNTheme.usesTouchLayout(context)
+      ? CNLayout.minTouchTarget
+      : _desktopBarHeight;
+  static double overlayHeight(BuildContext context) =>
+      _barHeight(context) + _barPadding.vertical;
 
   const ReaderPageScrubber({
     super.key,
@@ -194,7 +197,13 @@ class _ReaderPageScrubberState extends State<ReaderPageScrubber> {
       child: IgnorePointer(
         child: Material(
           elevation: 10,
-          borderRadius: BorderRadius.circular(12),
+          shape: RoundedRectangleBorder(
+            borderRadius: BorderRadius.circular(12),
+            side: BorderSide(
+              color: CNPalette.of(context).separator,
+              width: MediaQuery.highContrastOf(context) ? 1.2 : .7,
+            ),
+          ),
           color: Theme.of(context).colorScheme.surface,
           child: SizedBox(
             width: 140,
@@ -251,21 +260,28 @@ class _ReaderPageScrubberState extends State<ReaderPageScrubber> {
   }
 
   Widget _volumeButton(
+    BuildContext context,
     String tooltip,
     String symbol,
     IconData fallback,
     VoidCallback? onPressed, {
     String? title,
-  }) => Semantics(
-    hint: title,
-    child: IconButton(
-      tooltip: tooltip,
-      onPressed: onPressed,
-      icon: CNSystemSymbol(symbol, fallback: fallback, size: 20),
-      padding: EdgeInsets.zero,
-      constraints: const BoxConstraints.tightFor(width: 34, height: 38),
-    ),
-  );
+  }) {
+    final touch = CNTheme.usesTouchLayout(context);
+    return Semantics(
+      hint: title,
+      child: IconButton(
+        tooltip: tooltip,
+        onPressed: onPressed,
+        icon: CNSystemSymbol(symbol, fallback: fallback, size: 20),
+        padding: EdgeInsets.zero,
+        constraints: BoxConstraints.tightFor(
+          width: touch ? CNLayout.minTouchTarget : 34,
+          height: touch ? CNLayout.minTouchTarget : 38,
+        ),
+      ),
+    );
+  }
 
   Widget _pageButton({required bool next}) {
     final pointsRight = next != widget.rightToLeft;
@@ -273,11 +289,11 @@ class _ReaderPageScrubberState extends State<ReaderPageScrubber> {
         ? CupertinoIcons.chevron_right
         : CupertinoIcons.chevron_left;
     return IconButton(
-      tooltip: next ? '下一页' : '上一页',
+      tooltip: next ? tr('下一页') : tr('上一页'),
       onPressed: next ? widget.onNext : widget.onPrevious,
-      style: widget.compact
+      style: CNTheme.usesTouchLayout(context)
           ? IconButton.styleFrom(
-              fixedSize: const Size.square(44),
+              fixedSize: const Size.square(CNLayout.minTouchTarget),
               visualDensity: VisualDensity.standard,
               padding: EdgeInsets.zero,
               shape: const CircleBorder(),
@@ -340,10 +356,13 @@ class _ReaderPageScrubberState extends State<ReaderPageScrubber> {
     final glass = widget.glass && CNLiquidGlassScope.isEnabled(context);
     final track = highContrast
         ? palette.textSecondary
-        : Colors.black.withValues(alpha: palette.dark ? .58 : .24);
+        : palette.textPrimary.withValues(alpha: palette.dark ? .24 : .20);
     return ValueListenableBuilder<bool>(
       valueListenable: CNNativeGlass.systemAllowsGlass,
-      child: SizedBox(height: ReaderPageScrubber._barHeight, child: slider),
+      child: SizedBox(
+        height: ReaderPageScrubber._desktopBarHeight,
+        child: slider,
+      ),
       builder: (context, allowed, child) => TweenAnimationBuilder<double>(
         tween: Tween<double>(
           begin: 0,
@@ -369,6 +388,9 @@ class _ReaderPageScrubberState extends State<ReaderPageScrubber> {
             thumbShape: _MacPageThumbShape(
               press: glass && allowed ? press : 0,
               highContrast: highContrast,
+              borderColor: highContrast
+                  ? palette.textPrimary
+                  : const Color(0x34000000),
             ),
             overlayShape: SliderComponentShape.noOverlay,
             overlayColor: WidgetStateColor.resolveWith(
@@ -468,19 +490,19 @@ class _ReaderPageScrubberState extends State<ReaderPageScrubber> {
                   radius: ReaderPageScrubber._cornerRadius,
                   fallbackDecoration: _barBackground(context),
                   child: SizedBox(
-                    height: widget.compact
-                        ? ReaderPageScrubber._phoneBarHeight
-                        : ReaderPageScrubber._barHeight,
+                    height: ReaderPageScrubber._barHeight(context),
                     child: Row(
                       children: [
                         if (widget.showVolumeControls) ...[
                           _volumeButton(
+                            context,
                             tr('选择卷册'),
                             'square.stack',
                             CupertinoIcons.square_stack,
                             widget.onChooseVolume,
                           ),
                           _volumeButton(
+                            context,
                             tr('上一卷'),
                             'backward.end',
                             CupertinoIcons.backward_end,
@@ -493,12 +515,10 @@ class _ReaderPageScrubberState extends State<ReaderPageScrubber> {
                             endIndent: 9,
                           ),
                         ],
-                        _pageButton(next: widget.compact && widget.rightToLeft),
+                        _pageButton(next: widget.rightToLeft),
                         Expanded(child: _buildSlider(context)),
                         _pageCountLabel(context),
-                        _pageButton(
-                          next: !widget.compact || !widget.rightToLeft,
-                        ),
+                        _pageButton(next: !widget.rightToLeft),
                         if (widget.showVolumeControls) ...[
                           const VerticalDivider(
                             width: 6,
@@ -506,7 +526,8 @@ class _ReaderPageScrubberState extends State<ReaderPageScrubber> {
                             endIndent: 9,
                           ),
                           _volumeButton(
-                            '下一卷',
+                            context,
+                            tr('下一卷'),
                             'forward.end',
                             CupertinoIcons.forward_end,
                             widget.onNextVolume,
@@ -588,10 +609,15 @@ class _MacPageTrackShape extends SliderTrackShape {
 }
 
 class _MacPageThumbShape extends SliderComponentShape {
-  const _MacPageThumbShape({required this.press, required this.highContrast});
+  const _MacPageThumbShape({
+    required this.press,
+    required this.highContrast,
+    required this.borderColor,
+  });
 
   final double press;
   final bool highContrast;
+  final Color borderColor;
 
   static const _rest = Size(18, 12);
   static const _pressed = Size(32, 17);
@@ -626,7 +652,7 @@ class _MacPageThumbShape extends SliderComponentShape {
     final border = Paint()
       ..style = PaintingStyle.stroke
       ..strokeWidth = highContrast ? 1.25 : .65
-      ..color = highContrast ? Colors.black : const Color(0x34000000);
+      ..color = borderColor;
     final fill = Paint()
       ..color = Color.lerp(
         sliderTheme.disabledThumbColor,

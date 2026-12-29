@@ -370,10 +370,26 @@ class CNPalette {
     separator = c == null
         ? (dark ? CNColors.separator : const Color(0xFFE2E2E7))
         : Color.lerp(sidebar, textPrimary, dark ? .14 : .13)!;
-    textTertiary = c == null
+    final rawTertiary = c == null
         ? (dark ? CNColors.textTertiary : const Color(0xFF74747C))
         : Color.lerp(textSecondary, canvas, dark ? .26 : .22)!;
-    accent = c?.accent ?? (dark ? CNColors.accent : const Color(0xFF007AFF));
+    textTertiary = _ensureReadableOnBoth(
+      rawTertiary,
+      canvas,
+      sidebar,
+      textPrimary,
+      minRatio: 4.5,
+    );
+    selected =
+        c?.selected ??
+        (dark ? const Color(0xFF3C3C3F) : const Color(0xFFE0E0E5));
+    // Links and actions also appear on selected rows and chips.
+    accent = _ensureReadableOnBoth(
+      c?.accent ?? (dark ? CNColors.accent : const Color(0xFF007AFF)),
+      canvas,
+      selected,
+      textPrimary,
+    );
     final preferred = dark ? canvas : Colors.white;
     if (_contrastRatio(accent, preferred) >= 4.5) {
       onAccent = preferred;
@@ -382,9 +398,6 @@ class CNPalette {
           ? Colors.black
           : Colors.white;
     }
-    selected =
-        c?.selected ??
-        (dark ? const Color(0xFF3C3C3F) : const Color(0xFFE0E0E5));
     hover = c == null
         ? (dark ? CNColors.hover : const Color(0xFFE9E9ED))
         : Color.lerp(sidebar, textPrimary, dark ? .08 : .07)!;
@@ -428,13 +441,45 @@ class CNPalette {
     );
   }
 
-  Color accentTextOn(Color background) {
-    if (_contrastRatio(accent, background) >= 4.5) return accent;
-    final tintedInk = Color.lerp(accent, textPrimary, .35)!;
-    return _contrastRatio(tintedInk, background) >= 4.5
-        ? tintedInk
-        : textPrimary;
+  Color accentTextOn(Color background) => readableTextOn(accent, background);
+
+  /// Shifts [foreground] toward [textPrimary] just enough to achieve WCAG AA
+  /// contrast (>= 4.5:1) against [background] while preserving hue.
+  Color readableTextOn(
+    Color foreground,
+    Color background, {
+    double minRatio = 4.5,
+  }) {
+    if (_contrastRatio(foreground, background) >= minRatio) return foreground;
+    for (final step in const [.2, .35, .5, .65, .8, .92]) {
+      final candidate = Color(
+        Color.lerp(foreground, textPrimary, step)!.toARGB32(),
+      );
+      if (_contrastRatio(candidate, background) >= minRatio) return candidate;
+    }
+    return textPrimary;
   }
+}
+
+Color _ensureReadableOnBoth(
+  Color foreground,
+  Color bgA,
+  Color bgB,
+  Color ink, {
+  double minRatio = 4.5,
+}) {
+  if (_contrastRatio(foreground, bgA) >= minRatio &&
+      _contrastRatio(foreground, bgB) >= minRatio) {
+    return foreground;
+  }
+  for (final step in const [.15, .3, .45, .6, .75, .88, 1.0]) {
+    final candidate = Color(Color.lerp(foreground, ink, step)!.toARGB32());
+    if (_contrastRatio(candidate, bgA) >= minRatio &&
+        _contrastRatio(candidate, bgB) >= minRatio) {
+      return candidate;
+    }
+  }
+  return ink;
 }
 
 double _contrastRatio(Color a, Color b) {
@@ -462,7 +507,20 @@ abstract final class CNRadius {
   static const pill = BorderRadius.all(Radius.circular(999));
 }
 
+abstract final class CNBreakpoints {
+  /// Minimum available width for an unstacked layout, in logical pixels.
+  static const compact = 600.0;
+  static const twoColumn = 760.0;
+  static const filtersPane = 800.0;
+  static const detailPane = 1050.0;
+
+  /// Touch device class stays stable on rotation. Individual panes use their
+  /// own width constraints when deciding whether their contents fit.
+  static bool isCompactViewport(Size size) => size.shortestSide < compact;
+}
+
 abstract final class CNLayout {
+  static const minTouchTarget = 44.0;
   static const sidebarWidth = 208.0;
   static const collapsedSidebarWidth = 64.0;
   static const toolbarHeight = 80.0;
@@ -558,7 +616,8 @@ abstract final class CNTheme {
           'Meiryo UI',
           'Microsoft YaHei UI',
         ],
-        (_, true, _) => const [],
+        (_, true, false) => const [],
+        (_, true, true) => const ['Noto Sans CJK JP', 'Droid Sans Japanese'],
         (_, _, false) => const ['PingFang SC'],
         (_, _, true) => const ['Hiragino Sans', 'PingFang SC'],
       };
@@ -607,53 +666,50 @@ abstract final class CNTheme {
             theme.extension<_CNWorkspaceTheme>()?.androidTablet == true);
   }
 
-  static InputDecorationTheme _inputs(bool dark) => InputDecorationTheme(
-    isDense: true,
-    filled: true,
-    fillColor: dark ? const Color(0xFF232326) : const Color(0xFFF1F1F3),
-    contentPadding: const EdgeInsets.symmetric(horizontal: 12, vertical: 13),
-    labelStyle: withSystemFont(
-      TextStyle(
-        fontSize: 13,
-        color: dark ? CNColors.textSecondary : const Color(0xFF64646B),
-      ),
-    ),
-    floatingLabelStyle: withSystemFont(
-      TextStyle(
-        fontSize: 12,
-        color: dark ? CNColors.accent : const Color(0xFF007AFF),
-      ),
-    ),
-    hintStyle: withSystemFont(
-      TextStyle(
-        fontSize: 13,
-        color: dark ? CNColors.textTertiary : const Color(0xFF74747C),
-      ),
-    ),
-    border: const OutlineInputBorder(
-      borderRadius: CNRadius.control,
-      borderSide: BorderSide.none,
-    ),
-    enabledBorder: const OutlineInputBorder(
-      borderRadius: CNRadius.control,
-      borderSide: BorderSide.none,
-    ),
-    focusedBorder: OutlineInputBorder(
-      borderRadius: CNRadius.control,
-      borderSide: BorderSide(
-        color: dark ? CNColors.accent : const Color(0xFF007AFF),
-        width: 1.5,
-      ),
-    ),
-    errorBorder: const OutlineInputBorder(
-      borderRadius: CNRadius.control,
-      borderSide: BorderSide(color: Color(0xFFDB554D)),
-    ),
-    focusedErrorBorder: const OutlineInputBorder(
-      borderRadius: CNRadius.control,
-      borderSide: BorderSide(color: Color(0xFFDB554D), width: 1.5),
-    ),
-  );
+  static InputDecorationTheme _inputs(bool dark, CNPalette palette) =>
+      InputDecorationTheme(
+        isDense: true,
+        filled: true,
+        fillColor: dark ? const Color(0xFF232326) : const Color(0xFFF1F1F3),
+        contentPadding: const EdgeInsets.symmetric(
+          horizontal: 12,
+          vertical: 13,
+        ),
+        labelStyle: withSystemFont(
+          TextStyle(fontSize: 13, color: palette.textSecondary),
+        ),
+        floatingLabelStyle: withSystemFont(
+          TextStyle(
+            fontSize: 12,
+            color: palette.accentTextOn(
+              dark ? const Color(0xFF232326) : const Color(0xFFF1F1F3),
+            ),
+          ),
+        ),
+        hintStyle: withSystemFont(
+          TextStyle(fontSize: 13, color: palette.textTertiary),
+        ),
+        border: const OutlineInputBorder(
+          borderRadius: CNRadius.control,
+          borderSide: BorderSide.none,
+        ),
+        enabledBorder: const OutlineInputBorder(
+          borderRadius: CNRadius.control,
+          borderSide: BorderSide.none,
+        ),
+        focusedBorder: OutlineInputBorder(
+          borderRadius: CNRadius.control,
+          borderSide: BorderSide(color: palette.accent, width: 1.5),
+        ),
+        errorBorder: OutlineInputBorder(
+          borderRadius: CNRadius.control,
+          borderSide: BorderSide(color: palette.destructive),
+        ),
+        focusedErrorBorder: OutlineInputBorder(
+          borderRadius: CNRadius.control,
+          borderSide: BorderSide(color: palette.destructive, width: 1.5),
+        ),
+      );
   static DialogThemeData _dialogs(bool dark) => DialogThemeData(
     backgroundColor: dark ? const Color(0xFF303033) : const Color(0xFFFAFAFC),
     surfaceTintColor: Colors.transparent,
@@ -687,23 +743,27 @@ abstract final class CNTheme {
     CNSkin skin = CNSkin.classic,
     bool androidTablet = false,
   }) {
-    final base = dark();
+    final base = dark(androidTablet: androidTablet);
+    final palette = CNPalette.forSkin(CNSkin.classic, dark: false);
     const ink = Color(0xFF202024);
     const secondary = Color(0xFF64646B);
     const surface = Colors.white;
     final theme = base.copyWith(
       brightness: Brightness.light,
-      colorScheme: const ColorScheme.light(
-        primary: Color(0xFF007AFF),
-        onPrimary: Colors.white,
-        secondary: Color(0xFF007AFF),
+      colorScheme: ColorScheme.light(
+        primary: palette.accent,
+        onPrimary: palette.onAccent,
+        secondary: palette.accent,
+        onSecondary: palette.onAccent,
+        error: palette.destructive,
+        onError: Colors.white,
         surface: surface,
         onSurface: ink,
         onSurfaceVariant: secondary,
-        surfaceContainerLow: Color(0xFFF5F5F7),
-        surfaceContainerHighest: Color(0xFFEDEDF0),
-        outline: Color(0xFFB8B8C0),
-        outlineVariant: Color(0xFFE2E2E7),
+        surfaceContainerLow: const Color(0xFFF5F5F7),
+        surfaceContainerHighest: const Color(0xFFEDEDF0),
+        outline: const Color(0xFFB8B8C0),
+        outlineVariant: const Color(0xFFE2E2E7),
       ),
       canvasColor: surface, // Uncolored Material still uses this fallback.
       scaffoldBackgroundColor: const Color(0xFFFCFCFC),
@@ -714,24 +774,26 @@ abstract final class CNTheme {
       ),
       hoverColor: const Color(0xFFE9E9ED),
       iconTheme: const IconThemeData(color: secondary),
-      textTheme: _textTheme(base.textTheme, CNPalette._(false, CNSkin.classic)),
-      appBarTheme: const AppBarTheme(
-        backgroundColor: Color(0xFFFCFCFC),
+      textTheme: _textTheme(base.textTheme, palette),
+      appBarTheme: AppBarTheme(
+        backgroundColor: const Color(0xFFFCFCFC),
         foregroundColor: ink,
         elevation: 0,
         scrolledUnderElevation: 0,
         surfaceTintColor: Colors.transparent,
+        titleTextStyle: withSystemFont(
+          CNTypography.headline.copyWith(color: ink),
+        ),
       ),
-      inputDecorationTheme: _inputs(false),
+      inputDecorationTheme: _inputs(false, palette),
       dialogTheme: _dialogs(false),
-      tooltipTheme: _tooltipTheme(CNPalette._(false, CNSkin.classic)),
-      progressIndicatorTheme: _progressIndicatorTheme(
-        CNPalette._(false, CNSkin.classic),
-      ),
-      checkboxTheme: _checkboxTheme(CNPalette._(false, CNSkin.classic)),
-      scrollbarTheme: _scrollbarTheme(CNPalette._(false, CNSkin.classic)),
-      chipTheme: _chips(CNPalette._(false, CNSkin.classic)),
-      expansionTileTheme: _expansionTiles(CNPalette._(false, CNSkin.classic)),
+      tooltipTheme: _tooltipTheme(palette),
+      progressIndicatorTheme: _progressIndicatorTheme(palette),
+      checkboxTheme: _checkboxTheme(palette),
+      scrollbarTheme: _scrollbarTheme(palette),
+      snackBarTheme: _snackBars(palette),
+      chipTheme: _chips(palette),
+      expansionTileTheme: _expansionTiles(palette),
       popupMenuTheme: PopupMenuThemeData(
         color: Color(0xF5F8F8FA),
         elevation: 12,
@@ -744,6 +806,20 @@ abstract final class CNTheme {
     );
     return _applySkin(theme, skin, androidTablet);
   }
+
+  static SnackBarThemeData _snackBars(CNPalette palette) => SnackBarThemeData(
+    behavior: SnackBarBehavior.floating,
+    backgroundColor: palette.surfaceElevated,
+    contentTextStyle: withSystemFont(
+      TextStyle(color: palette.textPrimary, fontSize: 13, height: 1.35),
+    ),
+    actionTextColor: palette.accentTextOn(palette.surfaceElevated),
+    closeIconColor: palette.textSecondary,
+    shape: RoundedRectangleBorder(
+      borderRadius: BorderRadius.circular(14),
+      side: BorderSide(color: palette.separator, width: .6),
+    ),
+  );
 
   static TextTheme _textTheme(TextTheme base, CNPalette palette) =>
       base.copyWith(
@@ -875,12 +951,20 @@ abstract final class CNTheme {
     CNSkin skin = CNSkin.classic,
     bool androidTablet = false,
   }) {
+    final palette = CNPalette.forSkin(CNSkin.classic, dark: true);
+    final touch =
+        androidTablet ||
+        (!kIsWeb && defaultTargetPlatform == TargetPlatform.iOS);
+    final buttonMinSize = touch
+        ? const Size.square(CNLayout.minTouchTarget)
+        : const Size(0, 34);
     final scheme = ColorScheme.dark(
-      primary: CNColors.accent,
-      onPrimary: CNColors.canvas,
-      secondary: CNColors.accent,
-      onSecondary: CNColors.canvas,
-      error: CNColors.destructive,
+      primary: palette.accent,
+      onPrimary: palette.onAccent,
+      secondary: palette.accent,
+      onSecondary: palette.onAccent,
+      error: palette.destructive,
+      onError: CNColors.canvas,
       surface: CNColors.surface,
       onSurface: CNColors.textPrimary,
       onSurfaceVariant: CNColors.textSecondary,
@@ -934,7 +1018,7 @@ abstract final class CNTheme {
         surfaceTintColor: Colors.transparent,
         titleTextStyle: withSystemFont(CNTypography.headline),
       ),
-      inputDecorationTheme: _inputs(true),
+      inputDecorationTheme: _inputs(true, palette),
       dialogTheme: _dialogs(true),
       popupMenuTheme: PopupMenuThemeData(
         color: Color(0xF536373B),
@@ -950,13 +1034,17 @@ abstract final class CNTheme {
       actionIconTheme: ActionIconThemeData(
         backButtonIconBuilder: (_) => const Icon(CupertinoIcons.chevron_left),
       ),
-      visualDensity: VisualDensity.compact,
-      materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
+      visualDensity: touch ? VisualDensity.standard : VisualDensity.compact,
+      materialTapTargetSize: touch
+          ? MaterialTapTargetSize.padded
+          : MaterialTapTargetSize.shrinkWrap,
       splashFactory: NoSplash.splashFactory,
       iconButtonTheme: IconButtonThemeData(
         style: ButtonStyle(
           iconSize: const WidgetStatePropertyAll(19),
-          minimumSize: const WidgetStatePropertyAll(Size(34, 34)),
+          minimumSize: WidgetStatePropertyAll(
+            Size.square(buttonMinSize.height),
+          ),
           padding: const WidgetStatePropertyAll(EdgeInsets.all(8)),
           shape: WidgetStatePropertyAll(
             RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
@@ -965,7 +1053,7 @@ abstract final class CNTheme {
       ),
       filledButtonTheme: FilledButtonThemeData(
         style: FilledButton.styleFrom(
-          minimumSize: const Size(0, 34),
+          minimumSize: buttonMinSize,
           padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
           textStyle: withSystemFont(
             const TextStyle(fontSize: 13, fontWeight: FontWeight.w600),
@@ -977,7 +1065,7 @@ abstract final class CNTheme {
       ),
       textButtonTheme: TextButtonThemeData(
         style: TextButton.styleFrom(
-          minimumSize: const Size(0, 34),
+          minimumSize: buttonMinSize,
           padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 9),
           textStyle: withSystemFont(
             const TextStyle(fontSize: 13, fontWeight: FontWeight.w500),
@@ -987,7 +1075,7 @@ abstract final class CNTheme {
       ),
       outlinedButtonTheme: OutlinedButtonThemeData(
         style: OutlinedButton.styleFrom(
-          minimumSize: const Size(0, 34),
+          minimumSize: buttonMinSize,
           padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 9),
           textStyle: withSystemFont(
             const TextStyle(fontSize: 13, fontWeight: FontWeight.w500),
@@ -997,8 +1085,8 @@ abstract final class CNTheme {
       ),
       segmentedButtonTheme: SegmentedButtonThemeData(
         style: ButtonStyle(
-          visualDensity: VisualDensity.compact,
-          minimumSize: const WidgetStatePropertyAll(Size(0, 34)),
+          visualDensity: touch ? VisualDensity.standard : VisualDensity.compact,
+          minimumSize: WidgetStatePropertyAll(buttonMinSize),
           textStyle: WidgetStatePropertyAll(
             withSystemFont(
               const TextStyle(fontSize: 12, fontWeight: FontWeight.w500),
@@ -1009,23 +1097,18 @@ abstract final class CNTheme {
           ),
         ),
       ),
-      tooltipTheme: _tooltipTheme(CNPalette._(true, CNSkin.classic)),
-      progressIndicatorTheme: _progressIndicatorTheme(
-        CNPalette._(true, CNSkin.classic),
-      ),
-      checkboxTheme: _checkboxTheme(CNPalette._(true, CNSkin.classic)),
-      scrollbarTheme: _scrollbarTheme(CNPalette._(true, CNSkin.classic)),
-      snackBarTheme: SnackBarThemeData(
-        behavior: SnackBarBehavior.floating,
-        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
-      ),
+      tooltipTheme: _tooltipTheme(palette),
+      progressIndicatorTheme: _progressIndicatorTheme(palette),
+      checkboxTheme: _checkboxTheme(palette),
+      scrollbarTheme: _scrollbarTheme(palette),
+      snackBarTheme: _snackBars(palette),
       sliderTheme: const SliderThemeData(
         trackHeight: 3,
         thumbShape: RoundSliderThumbShape(enabledThumbRadius: 6),
         overlayShape: RoundSliderOverlayShape(overlayRadius: 12),
       ),
-      chipTheme: _chips(CNPalette._(true, CNSkin.classic)),
-      expansionTileTheme: _expansionTiles(CNPalette._(true, CNSkin.classic)),
+      chipTheme: _chips(palette),
+      expansionTileTheme: _expansionTiles(palette),
       useMaterial3: true,
     );
     return _applySkin(theme, skin, androidTablet);
@@ -1035,18 +1118,29 @@ abstract final class CNTheme {
     final workspace = _CNWorkspaceTheme(skin, androidTablet);
     final dark = base.brightness == Brightness.dark;
     final tones = skin._tones(dark);
-    if (tones == null) {
-      return androidTablet ? base.copyWith(extensions: [workspace]) : base;
-    }
-    final palette = CNPalette._(dark, skin);
+    final palette = CNPalette.forSkin(skin, dark: dark);
     final actionText = palette.accentTextOn(palette.selected);
     final foreground = WidgetStateProperty.resolveWith<Color?>(
       (states) => states.contains(WidgetState.disabled) ? null : actionText,
     );
+    final actions = base.copyWith(
+      extensions: [workspace],
+      textButtonTheme: TextButtonThemeData(
+        style: base.textButtonTheme.style?.copyWith(
+          foregroundColor: foreground,
+        ),
+      ),
+      outlinedButtonTheme: OutlinedButtonThemeData(
+        style: base.outlinedButtonTheme.style?.copyWith(
+          foregroundColor: foreground,
+        ),
+      ),
+    );
+    if (tones == null) return actions;
     final scheme = base.colorScheme.copyWith(
-      primary: tones.accent,
+      primary: palette.accent,
       onPrimary: palette.onAccent,
-      secondary: tones.accent,
+      secondary: palette.accent,
       onSecondary: palette.onAccent,
       primaryContainer: palette.selected,
       onPrimaryContainer: palette.textPrimary,
@@ -1063,15 +1157,14 @@ abstract final class CNTheme {
       outlineVariant: palette.separator,
     );
     final inputs = base.inputDecorationTheme;
-    return base.copyWith(
-      extensions: [workspace],
+    return actions.copyWith(
       colorScheme: scheme,
       canvasColor: tones.canvas,
       scaffoldBackgroundColor: tones.canvas,
       cardColor: tones.panel,
       dividerColor: palette.separator,
       dividerTheme: base.dividerTheme.copyWith(color: palette.separator),
-      focusColor: tones.accent.withValues(alpha: .22),
+      focusColor: palette.accent.withValues(alpha: .22),
       hoverColor: palette.hover,
       iconTheme: base.iconTheme.copyWith(color: palette.textSecondary),
       textTheme: _textTheme(base.textTheme, palette),
@@ -1091,7 +1184,7 @@ abstract final class CNTheme {
         ),
         focusedBorder: OutlineInputBorder(
           borderRadius: CNRadius.control,
-          borderSide: BorderSide(color: tones.accent, width: 1.5),
+          borderSide: BorderSide(color: palette.accent, width: 1.5),
         ),
       ),
       popupMenuTheme: base.popupMenuTheme.copyWith(
@@ -1114,25 +1207,16 @@ abstract final class CNTheme {
         ),
       ),
       tooltipTheme: _tooltipTheme(palette),
-      textButtonTheme: TextButtonThemeData(
-        style: base.textButtonTheme.style?.copyWith(
-          foregroundColor: foreground,
-        ),
-      ),
-      outlinedButtonTheme: OutlinedButtonThemeData(
-        style: base.outlinedButtonTheme.style?.copyWith(
-          foregroundColor: foreground,
-        ),
-      ),
       progressIndicatorTheme: _progressIndicatorTheme(palette),
       checkboxTheme: _checkboxTheme(palette),
       scrollbarTheme: _scrollbarTheme(palette),
+      snackBarTheme: _snackBars(palette),
       chipTheme: _chips(palette),
       expansionTileTheme: _expansionTiles(palette),
       cupertinoOverrideTheme: CupertinoThemeData(
         textTheme: base.cupertinoOverrideTheme?.textTheme,
         brightness: base.brightness,
-        primaryColor: tones.accent,
+        primaryColor: palette.accent,
         scaffoldBackgroundColor: tones.canvas,
         barBackgroundColor: tones.panel,
       ),

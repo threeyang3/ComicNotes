@@ -49,47 +49,47 @@ String? _id(Object? value) {
   return text is String && _decimalId.hasMatch(text) ? text : null;
 }
 
-final _protocol = SourceException(
+SourceException get _protocol => SourceException(
   kind: SourceErrorKind.protocol,
   message: tr('115 返回了无法使用的数据。'),
   retryable: false,
 );
-final _changed = SourceException(
+SourceException get _changed => SourceException(
   kind: SourceErrorKind.integrity,
   message: tr('115 文件内容已变化或校验失败。'),
   retryable: false,
 );
-final _notFound = SourceException(
+SourceException get _notFound => SourceException(
   kind: SourceErrorKind.notFound,
   message: tr('115 文件或目录不存在。'),
   retryable: false,
 );
-final _forbidden = SourceException(
+SourceException get _forbidden => SourceException(
   kind: SourceErrorKind.forbidden,
   message: tr('当前 115 授权无权访问此文件或目录。'),
   retryable: false,
 );
-final _originalUnavailable = SourceException(
+SourceException get _originalUnavailable => SourceException(
   kind: SourceErrorKind.originalUnavailable,
   message: tr('115 暂时不允许访问此文件的原件。'),
   retryable: false,
 );
-final _unauthorized = SourceException(
+SourceException get _unauthorized => SourceException(
   kind: SourceErrorKind.unauthorized,
   message: tr('115 账号需要更新授权。'),
   retryable: false,
 );
-final _unavailable = SourceException(
+SourceException get _unavailable => SourceException(
   kind: SourceErrorKind.unavailable,
   message: tr('115 服务暂时不可用，请稍后重试。'),
   retryable: true,
 );
-final _timeout = SourceException(
+SourceException get _timeout => SourceException(
   kind: SourceErrorKind.timeout,
   message: tr('等待 115 响应超时。'),
   retryable: true,
 );
-final _offline = SourceException(
+SourceException get _offline => SourceException(
   kind: SourceErrorKind.offline,
   message: tr('无法连接 115 服务，请检查网络。'),
   retryable: true,

@@ -294,62 +294,68 @@ class _SettingsPageState extends State<SettingsPage>
                   if (!touch) ...[
                     const SizedBox(height: 4),
                     Text(
-                      tr('立即保存 · 原生窗口与应用内共用同一份设置'),
+                      Theme.of(context).platform == TargetPlatform.macOS
+                          ? tr('立即保存 · 原生窗口与应用内共用同一份设置')
+                          : tr('修改后立即生效并保存'),
                       style: Theme.of(context).textTheme.bodySmall,
                     ),
                   ],
                   SizedBox(height: touch ? 10 : 14),
                   _searchField(),
                   SizedBox(height: touch ? 6 : 10),
-                  TabBar(
-                    controller: _tabs,
-                    onTap: (_) {
-                      if (_search.text.isNotEmpty) setState(_search.clear);
-                    },
-                    dividerColor: CNPalette.of(
-                      context,
-                    ).separator.withValues(alpha: .55),
-                    dividerHeight: .5,
-                    indicatorSize: TabBarIndicatorSize.tab,
-                    indicatorPadding: const EdgeInsets.symmetric(
-                      horizontal: 2,
-                      vertical: 4,
-                    ),
-                    indicator: BoxDecoration(
-                      color: CNPalette.of(context).selected,
-                      borderRadius: CNRadius.control,
-                    ),
-                    splashBorderRadius: CNRadius.control,
-                    labelColor: CNPalette.of(context).textPrimary,
-                    unselectedLabelColor: CNPalette.of(context).textSecondary,
-                    labelPadding: const EdgeInsets.symmetric(horizontal: 4),
-                    tabs: [
-                      for (final value in SettingsCategory.values)
-                        if (touch)
-                          Tab(
-                            height: 44,
-                            child: Row(
-                              mainAxisSize: MainAxisSize.min,
-                              spacing: 6,
-                              children: [
-                                if (!compact)
-                                  Icon(_categoryIcon(value), size: 16),
-                                Flexible(
-                                  child: Text(
-                                    settingsCategoryLabel(value),
-                                    maxLines: 1,
-                                    overflow: TextOverflow.ellipsis,
+                  AnimatedOpacity(
+                    duration: CNMotion.fast,
+                    opacity: _search.text.trim().isEmpty ? 1.0 : 0.55,
+                    child: TabBar(
+                      controller: _tabs,
+                      onTap: (_) {
+                        if (_search.text.isNotEmpty) setState(_search.clear);
+                      },
+                      dividerColor: CNPalette.of(
+                        context,
+                      ).separator.withValues(alpha: .55),
+                      dividerHeight: .5,
+                      indicatorSize: TabBarIndicatorSize.tab,
+                      indicatorPadding: const EdgeInsets.symmetric(
+                        horizontal: 2,
+                        vertical: 4,
+                      ),
+                      indicator: BoxDecoration(
+                        color: CNPalette.of(context).selected,
+                        borderRadius: CNRadius.control,
+                      ),
+                      splashBorderRadius: CNRadius.control,
+                      labelColor: CNPalette.of(context).textPrimary,
+                      unselectedLabelColor: CNPalette.of(context).textSecondary,
+                      labelPadding: const EdgeInsets.symmetric(horizontal: 4),
+                      tabs: [
+                        for (final value in SettingsCategory.values)
+                          if (touch)
+                            Tab(
+                              height: 44,
+                              child: Row(
+                                mainAxisSize: MainAxisSize.min,
+                                spacing: 6,
+                                children: [
+                                  if (!compact)
+                                    Icon(_categoryIcon(value), size: 16),
+                                  Flexible(
+                                    child: Text(
+                                      settingsCategoryLabel(value),
+                                      maxLines: 1,
+                                      overflow: TextOverflow.ellipsis,
+                                    ),
                                   ),
-                                ),
-                              ],
+                                ],
+                              ),
+                            )
+                          else
+                            Tab(
+                              icon: Icon(_categoryIcon(value), size: 18),
+                              text: settingsCategoryLabel(value),
                             ),
-                          )
-                        else
-                          Tab(
-                            icon: Icon(_categoryIcon(value), size: 18),
-                            text: settingsCategoryLabel(value),
-                          ),
-                    ],
+                      ],
+                    ),
                   ),
                   if (_error != null)
                     Padding(
@@ -801,14 +807,13 @@ class _SettingsPageState extends State<SettingsPage>
   }
 
   Widget _systemStatus() {
-    final media = MediaQuery.of(context);
+    final platformBrightness = MediaQuery.platformBrightnessOf(context);
+    final disableAnimations = MediaQuery.disableAnimationsOf(context);
+    final highContrast = MediaQuery.highContrastOf(context);
     final statuses = [
-      (
-        tr('系统外观'),
-        media.platformBrightness == Brightness.dark ? tr('深色') : tr('浅色'),
-      ),
-      (tr('减少动态效果'), media.disableAnimations ? tr('开启') : tr('关闭')),
-      (tr('高对比度'), media.highContrast ? tr('开启') : tr('关闭')),
+      (tr('系统外观'), platformBrightness == Brightness.dark ? tr('深色') : tr('浅色')),
+      (tr('减少动态效果'), trToggle(disableAnimations)),
+      (tr('高对比度'), trToggle(highContrast)),
     ];
     if (widget.phone) {
       final palette = CNPalette.of(context);
@@ -1199,72 +1204,77 @@ class _SettingsPageState extends State<SettingsPage>
               final skin = CNSkin.values.byName(entry.key);
               final preview = CNPalette.forSkin(skin, dark: activePalette.dark);
               final selected = entry.key == currentValue;
-              return InkWell(
-                onTap: () => _change(item.id, entry.key),
-                borderRadius: BorderRadius.circular(10),
-                child: AnimatedContainer(
-                  duration: CNMotion.fast,
-                  padding: const EdgeInsets.symmetric(
-                    horizontal: 9,
-                    vertical: 6,
-                  ),
-                  decoration: BoxDecoration(
-                    color: selected
-                        ? activePalette.selected
-                        : activePalette.canvas,
-                    borderRadius: BorderRadius.circular(10),
-                    border: Border.all(
-                      color: selected
-                          ? activePalette.accent
-                          : activePalette.separator.withValues(alpha: .8),
-                      width: selected ? 1.5 : .6,
+              return Semantics(
+                button: true,
+                selected: selected,
+                label: entry.value,
+                child: InkWell(
+                  onTap: () => _change(item.id, entry.key),
+                  borderRadius: BorderRadius.circular(10),
+                  child: AnimatedContainer(
+                    duration: CNMotion.fast,
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 9,
+                      vertical: 6,
                     ),
-                  ),
-                  child: Row(
-                    mainAxisSize: MainAxisSize.min,
-                    spacing: 7,
-                    children: [
-                      Container(
-                        width: 20,
-                        height: 14,
-                        clipBehavior: Clip.antiAlias,
-                        decoration: BoxDecoration(
-                          color: preview.canvas,
-                          borderRadius: BorderRadius.circular(4),
-                          border: Border.all(
-                            color: preview.separator,
-                            width: .6,
+                    decoration: BoxDecoration(
+                      color: selected
+                          ? activePalette.selected
+                          : activePalette.canvas,
+                      borderRadius: BorderRadius.circular(10),
+                      border: Border.all(
+                        color: selected
+                            ? activePalette.accent
+                            : activePalette.separator.withValues(alpha: .8),
+                        width: selected ? 1.5 : .6,
+                      ),
+                    ),
+                    child: Row(
+                      mainAxisSize: MainAxisSize.min,
+                      spacing: 7,
+                      children: [
+                        Container(
+                          width: 20,
+                          height: 14,
+                          clipBehavior: Clip.antiAlias,
+                          decoration: BoxDecoration(
+                            color: preview.canvas,
+                            borderRadius: BorderRadius.circular(4),
+                            border: Border.all(
+                              color: preview.separator,
+                              width: .6,
+                            ),
                           ),
-                        ),
-                        child: Row(
-                          children: [
-                            Container(width: 6, color: preview.sidebar),
-                            Expanded(
-                              child: Center(
-                                child: Container(
-                                  width: 6,
-                                  height: 6,
-                                  decoration: BoxDecoration(
-                                    color: preview.accent,
-                                    shape: BoxShape.circle,
+                          child: Row(
+                            children: [
+                              Container(width: 6, color: preview.sidebar),
+                              Expanded(
+                                child: Center(
+                                  child: Container(
+                                    width: 6,
+                                    height: 6,
+                                    decoration: BoxDecoration(
+                                      color: preview.accent,
+                                      shape: BoxShape.circle,
+                                    ),
                                   ),
                                 ),
                               ),
-                            ),
-                          ],
+                            ],
+                          ),
                         ),
-                      ),
-                      Text(
-                        entry.value,
-                        style: TextStyle(
-                          fontSize: 12,
-                          fontWeight: selected
-                              ? FontWeight.w600
-                              : FontWeight.w400,
-                          color: activePalette.textPrimary,
+                        Text(
+                          entry.value,
+                          style: TextStyle(
+                            fontSize: 12,
+                            fontWeight: selected
+                                ? FontWeight.w600
+                                : FontWeight.w400,
+                            color: activePalette.textPrimary,
+                          ),
                         ),
-                      ),
-                    ],
+                      ],
+                    ),
                   ),
                 ),
               );

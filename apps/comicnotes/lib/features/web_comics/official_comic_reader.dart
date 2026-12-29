@@ -1617,7 +1617,18 @@ class _OfficialComicReaderState extends State<OfficialComicReader>
                 if (_message != null)
                   _failurePage()
                 else
-                  Text(_loadingBrowse ? tr('正在读取网站内容…') : tr('正在打开章节…')),
+                  Column(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      const SizedBox(
+                        width: 24,
+                        height: 24,
+                        child: CircularProgressIndicator(strokeWidth: 2.2),
+                      ),
+                      const SizedBox(height: CNSpace.sm),
+                      Text(_loadingBrowse ? tr('正在读取网站内容…') : tr('正在打开章节…')),
+                    ],
+                  ),
                 if (recent.isNotEmpty) ...[
                   const SizedBox(height: CNSpace.lg),
                   Align(

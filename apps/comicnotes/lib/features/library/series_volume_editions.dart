@@ -148,7 +148,7 @@ class SeriesEditionFilterMenu extends StatelessWidget {
                 const SizedBox(height: 8),
                 if (options.isEmpty) Text(tr('暂无版本标签。')),
                 for (final option in options)
-                  CheckboxListTile(
+                  CNCheckboxListTile(
                     key: ValueKey(
                       option.label == null
                           ? 'series-edition-untagged'
@@ -184,7 +184,7 @@ class SeriesEditionFilterMenu extends StatelessWidget {
                       if (tags.isEmpty && !untagged) inverted = false;
                     }),
                   ),
-                CheckboxListTile(
+                CNCheckboxListTile(
                   key: const ValueKey('series-edition-draft-invert'),
                   contentPadding: const EdgeInsets.symmetric(horizontal: 4),
                   dense: true,

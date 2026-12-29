@@ -76,7 +76,7 @@ Future<DocumentReplicaId?> chooseDownloadSource(
       fields: [
         {
           'id': 'source',
-          'label': '来源账号',
+          'label': tr('来源账号'),
           'value': candidates.first.id.value,
           'options': [
             for (var i = 0; i < candidates.length; i++)
@@ -154,7 +154,7 @@ void finishDownloadEnqueue(
           [
             if (results.isNotEmpty)
               trf('{null} {resultsLength} 个文件，{join}。', {
-                'null': failure == null ? '所选' : '已处理',
+                'null': failure == null ? tr('所选') : tr('已处理'),
                 'resultsLength': results.length,
                 'join': details.join('，'),
               }),

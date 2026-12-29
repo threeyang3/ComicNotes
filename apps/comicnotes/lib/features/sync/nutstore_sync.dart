@@ -52,7 +52,7 @@ class NutstoreSyncTarget {
 class NutstoreSyncController extends ChangeNotifier
     implements DriveConflictResolver {
   static const _forbiddenRetryDelay = Duration(hours: 6);
-  static final _forbiddenMessage = tr(
+  static String get _forbiddenMessage => tr(
     '坚果云拒绝同步（HTTP 403）。请检查账户流量额度和目录权限。'
     '自动重试已推迟 6 小时，恢复后可点「立即同步」。',
   );

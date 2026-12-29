@@ -904,68 +904,85 @@ class _TimeBars extends StatelessWidget {
         final chartHeight = 160 + measure.height.ceilToDouble();
         measure.dispose();
         final width = math.max(constraints.maxWidth, buckets.length * minWidth);
-        return SingleChildScrollView(
-          key: ValueKey('reading-chart-${period.name}'),
-          scrollDirection: Axis.horizontal,
-          child: SizedBox(
-            width: width,
-            height: chartHeight,
-            child: Row(
-              crossAxisAlignment: CrossAxisAlignment.end,
-              children: [
-                for (final bucket in buckets)
-                  Expanded(
-                    child: Tooltip(
-                      message:
-                          '${bucket.key} · ${formatReadingTime(bucket.milliseconds)}',
-                      child: Semantics(
-                        label: trf('{key}，阅读{milliseconds}', {
-                          'key': bucket.key,
-                          'milliseconds': formatReadingTime(
-                            bucket.milliseconds,
-                          ),
-                        }),
-                        child: InkWell(
-                          key: ValueKey('statistics-bar-${bucket.key}'),
-                          borderRadius: CNRadius.card,
-                          onTap: open(bucket),
-                          child: Column(
-                            mainAxisAlignment: MainAxisAlignment.end,
-                            children: [
-                              Container(
-                                margin: const EdgeInsets.symmetric(
-                                  horizontal: 4,
-                                ),
-                                height: math.max(
-                                  2,
-                                  148 * bucket.milliseconds / maximum,
-                                ),
-                                decoration: BoxDecoration(
-                                  color: bucket.milliseconds == 0
-                                      ? palette.progressTrack
-                                      : palette.accent,
-                                  borderRadius: BorderRadius.circular(5),
-                                ),
+        return Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Align(
+              alignment: AlignmentDirectional.centerEnd,
+              child: Text(
+                trf('峰值 {time}', {'time': formatReadingTime(maximum)}),
+                style: labelStyle,
+              ),
+            ),
+            const SizedBox(height: 4),
+            SingleChildScrollView(
+              key: ValueKey('reading-chart-${period.name}'),
+              scrollDirection: Axis.horizontal,
+              child: SizedBox(
+                width: width,
+                height: chartHeight,
+                child: Row(
+                  crossAxisAlignment: CrossAxisAlignment.end,
+                  children: [
+                    for (final bucket in buckets)
+                      Expanded(
+                        child: Tooltip(
+                          message:
+                              '${bucket.key} · ${formatReadingTime(bucket.milliseconds)}',
+                          excludeFromSemantics: true,
+                          child: Semantics(
+                            button: open(bucket) != null,
+                            label: trf('{key}，阅读{milliseconds}', {
+                              'key': bucket.key,
+                              'milliseconds': formatReadingTime(
+                                bucket.milliseconds,
                               ),
-                              const SizedBox(height: 8),
-                              Text(
-                                period == ReadingStatisticsPeriod.all
-                                    ? bucket.key
-                                    : bucket.key.substring(
-                                        bucket.key.length - 2,
-                                      ),
-                                maxLines: 1,
-                                style: labelStyle,
+                            }),
+                            child: InkWell(
+                              key: ValueKey('statistics-bar-${bucket.key}'),
+                              borderRadius: CNRadius.card,
+                              onTap: open(bucket),
+                              child: Column(
+                                mainAxisAlignment: MainAxisAlignment.end,
+                                children: [
+                                  Container(
+                                    margin: const EdgeInsets.symmetric(
+                                      horizontal: 4,
+                                    ),
+                                    height: math.max(
+                                      2,
+                                      148 * bucket.milliseconds / maximum,
+                                    ),
+                                    decoration: BoxDecoration(
+                                      color: bucket.milliseconds == 0
+                                          ? palette.progressTrack
+                                          : palette.accent,
+                                      borderRadius: BorderRadius.circular(5),
+                                    ),
+                                  ),
+                                  const SizedBox(height: 8),
+                                  ExcludeSemantics(
+                                    child: Text(
+                                      period == ReadingStatisticsPeriod.all
+                                          ? bucket.key
+                                          : bucket.key.substring(
+                                              bucket.key.length - 2,
+                                            ),
+                                      maxLines: 1,
+                                      style: labelStyle,
+                                    ),
+                                  ),
+                                ],
                               ),
-                            ],
+                            ),
                           ),
                         ),
                       ),
-                    ),
-                  ),
-              ],
+                  ],
+                ),
+              ),
             ),
-          ),
+          ],
         );
       },
     );
@@ -1079,7 +1096,15 @@ class _YearActivity extends StatelessWidget {
                 Column(
                   children: [
                     SizedBox(width: step + 6, height: step),
-                    for (final weekday in tr('一二三四五六日').split(''))
+                    for (final weekday in [
+                      tr('一'),
+                      tr('二'),
+                      tr('三'),
+                      tr('四'),
+                      tr('五'),
+                      tr('六'),
+                      tr('日'),
+                    ])
                       SizedBox(
                         width: step + 6,
                         height: step,

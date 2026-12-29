@@ -437,6 +437,35 @@ void main() {
     },
   );
 
+  testWidgets('novel search clears both the visible text and active filter', (
+    tester,
+  ) async {
+    final store = _store();
+    addTearDown(store.dispose);
+    await _mount(tester, store);
+    final field = find.byType(TextField);
+    String input() =>
+        tester.widget<EditableText>(find.byType(EditableText)).controller.text;
+    await tester.enterText(field, 'no match');
+    await tester.pumpAndSettle();
+    expect(find.text('合成轻小说'), findsNothing);
+    await tester.tap(find.byTooltip('清除搜索'));
+    await tester.pumpAndSettle();
+    expect(input(), isEmpty);
+    expect(find.byTooltip('清除搜索'), findsNothing);
+    expect(find.text('合成轻小说'), findsOneWidget);
+    await tester.enterText(field, '合成');
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('合成轻小说'));
+    await tester.pumpAndSettle();
+    expect(input(), isEmpty);
+    await tester.enterText(field, '版本');
+    await tester.tap(find.text('文字笔记'));
+    await tester.pumpAndSettle();
+    expect(input(), isEmpty);
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
+
   testWidgets('series opens volumes and keeps translated editions separate', (
     tester,
   ) async {

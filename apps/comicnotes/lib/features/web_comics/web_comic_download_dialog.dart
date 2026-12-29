@@ -187,46 +187,129 @@ class _WebChapterChoicesState extends State<WebChapterChoices> {
   late final _scroll = ScrollController(
     initialScrollOffset: widget.selected * _extent,
   );
+  final _search = TextEditingController();
+
+  void _filterChanged() {
+    if (_scroll.hasClients) _scroll.jumpTo(0);
+    setState(() {});
+  }
+
   @override
   void dispose() {
+    _search.dispose();
     _scroll.dispose();
     super.dispose();
   }
 
   @override
-  Widget build(BuildContext context) => CNDialog(
-    title: Text(widget.label),
-    content: SizedBox(
-      width: 420,
-      height: (widget.count * _extent).clamp(_extent, 390.0),
-      child: Scrollbar(
-        controller: _scroll,
-        child: ListView.builder(
-          controller: _scroll,
-          itemExtent: _extent,
-          itemCount: widget.count,
-          itemBuilder: (context, i) => ListTile(
-            title: Text(
-              widget.title(i),
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
+  Widget build(BuildContext context) {
+    final trimmed = _search.text.trim().toLowerCase();
+    final indices = [
+      for (var i = 0; i < widget.count; i++)
+        if (trimmed.isEmpty || widget.title(i).toLowerCase().contains(trimmed))
+          i,
+    ];
+    final size = MediaQuery.sizeOf(context);
+    final available = size.height - MediaQuery.viewInsetsOf(context).vertical;
+    final searchable = widget.count >= 20;
+    // Keep the same input mounted as the keyboard opens. When space is tight
+    // the close action moves alongside it, leaving room for a full result.
+    // On landscape phones the footer would reappear before the dialog's
+    // animated keyboard inset has finished shrinking.
+    final compact = searchable && (size.height < 480 || available < 300);
+    // Short landscape keyboards can leave too little height to stack even
+    // one result below the field. Reflow the same children to keep focus.
+    final sideBySide = compact && available < 190 && size.width >= 460;
+    final maxHeight = (size.height * 0.55).clamp(140.0, 390.0);
+    final listHeight = (indices.length * _extent).clamp(_extent, maxHeight);
+    return CNDialog(
+      scrollable: false,
+      title: compact ? const SizedBox.shrink() : Text(widget.label),
+      titlePadding: compact ? EdgeInsets.zero : null,
+      insetPadding: EdgeInsets.symmetric(
+        horizontal: 20,
+        vertical: compact ? 6 : 24,
+      ),
+      contentPadding: compact ? const EdgeInsets.all(8) : null,
+      content: SizedBox(
+        width: 420,
+        child: Flex(
+          direction: sideBySide ? Axis.horizontal : Axis.vertical,
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            if (searchable) ...[
+              SizedBox(
+                width: sideBySide ? 220 : null,
+                child: Row(
+                  children: [
+                    Expanded(
+                      child: TextField(
+                        controller: _search,
+                        onChanged: (_) => _filterChanged(),
+                        decoration: cnSearchDecoration(
+                          context,
+                          hint: compact ? widget.label : tr('筛选章节'),
+                          compact: true,
+                          onClear: _search.text.isEmpty
+                              ? null
+                              : () {
+                                  _search.clear();
+                                  _filterChanged();
+                                },
+                        ),
+                      ),
+                    ),
+                    if (compact) const CloseButton(),
+                  ],
+                ),
+              ),
+              const SizedBox(width: CNSpace.xs, height: CNSpace.xs),
+            ],
+            Flexible(
+              child: SizedBox(
+                height: listHeight,
+                child: Scrollbar(
+                  controller: _scroll,
+                  child: ListView.builder(
+                    controller: _scroll,
+                    itemExtent: _extent,
+                    // Keep the scroll position attached through empty
+                    // results so clearing the field starts at chapter one.
+                    itemCount: indices.isEmpty ? 1 : indices.length,
+                    itemBuilder: (context, pos) {
+                      if (indices.isEmpty) {
+                        return Center(child: Text(tr('没有匹配的章节')));
+                      }
+                      final i = indices[pos];
+                      return ListTile(
+                        title: Text(
+                          widget.title(i),
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                        ),
+                        selected: i == widget.selected,
+                        trailing: i == widget.selected
+                            ? const Icon(CupertinoIcons.check_mark)
+                            : null,
+                        onTap: () => Navigator.pop(context, i),
+                      );
+                    },
+                  ),
+                ),
+              ),
             ),
-            selected: i == widget.selected,
-            trailing: i == widget.selected
-                ? const Icon(CupertinoIcons.check_mark)
-                : null,
-            onTap: () => Navigator.pop(context, i),
-          ),
+          ],
         ),
       ),
-    ),
-    actions: [
-      TextButton(
-        onPressed: () => Navigator.pop(context),
-        child: Text(tr('取消')),
-      ),
-    ],
-  );
+      actions: [
+        if (!compact)
+          TextButton(
+            onPressed: () => Navigator.pop(context),
+            child: Text(tr('取消')),
+          ),
+      ],
+    );
+  }
 }
 
 Future<void> showWebDownload(
@@ -372,9 +455,9 @@ class _DownloadProgressState extends State<_DownloadProgress> {
               : () => setState(_cancel.cancel),
           child: Text(
             _error.isNotEmpty
-                ? '关闭'
+                ? tr('关闭')
                 : _cancel.token.isCancelled
-                ? '正在取消…'
+                ? tr('正在取消…')
                 : tr('取消下载'),
           ),
         ),

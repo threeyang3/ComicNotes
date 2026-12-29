@@ -78,19 +78,21 @@ import UIKit
       quarkAuthorization?.cancel()
       result(nil)
     case "openQuarkAuthorization":
+      let args = call.arguments as? [String: String]
+      let strings = QuarkAuthorizationStrings(language: args?["language"])
       guard authorization == nil, quarkAuthorization == nil, oneDriveAuthorization == nil,
             let channel = quarkVerificationChannel,
             let presenter = authorizationPresenter() else {
-        result(FlutterError(code: "unavailable", message: "请关闭当前系统窗口后再登录。", details: nil)); return
+        result(FlutterError(code: "unavailable", message: strings.unavailable, details: nil)); return
       }
-      let args = call.arguments as? [String: String]
       let sheet = IPadQuarkAuthorization(
         confirmAccountManually: args?["confirmAccount"] == "true",
+        strings: strings,
         verify: { cookies, verified in
           channel.invokeMethod("verifyQuarkAuthorization", arguments: cookies) { response in
             if response == nil || response is NSNull { verified(nil) }
             else if let message = response as? String, !message.isEmpty { verified(message) }
-            else { verified("暂时无法核验夸克登录，请重试。") }
+            else { verified(strings.verificationFailed) }
           }
         },
         completion: { [weak self] verified in

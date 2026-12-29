@@ -1230,6 +1230,7 @@ void main() {
                       builder: (readerContext) => ComicReaderScreen(
                         document: _TestDocument(6, portrait: true),
                         preferences: ReaderPreferences(layout: layout.name),
+                        onRegionCreated: (_, _, _) async => null,
                         onReturnHome: () {
                           returned++;
                           Navigator.of(readerContext).pop();
@@ -1284,6 +1285,12 @@ void main() {
         await send(move(2, cross: 28));
         expect(ring, findsNothing);
         await send(move(40, cross: 28));
+        if (layout == ReaderLayout.continuous) {
+          expect(
+            tester.widget<ListView>(find.byType(ListView)).physics,
+            isA<NeverScrollableScrollPhysics>(),
+          );
+        }
         expect(
           tester.getTopLeft(viewport) - originalPosition,
           horizontal ? const Offset(0, 40) : const Offset(40, 0),
@@ -1297,6 +1304,12 @@ void main() {
         );
         expect(returned, 0);
         await send(end);
+        if (layout == ReaderLayout.continuous) {
+          expect(
+            tester.widget<ListView>(find.byType(ListView)).physics,
+            isNot(isA<NeverScrollableScrollPhysics>()),
+          );
+        }
         expect(tester.getTopLeft(viewport), originalPosition);
         expect(ring, findsNothing);
         expect(returned, 0);
@@ -1763,6 +1776,41 @@ void main() {
       await tester.pumpAndSettle();
     },
     variant: TargetPlatformVariant.only(TargetPlatform.iOS),
+  );
+
+  testWidgets(
+    'tablet page and volume controls keep their full touch targets',
+    (tester) async {
+      await _setViewport(tester);
+      var volumeChoices = 0;
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: CNTheme.light(androidTablet: true),
+          home: ComicReaderScreen(
+            document: _TestDocument(4),
+            initialPage: 1,
+            onChooseVolume: () => volumeChoices++,
+            onPreviousVolume: () {},
+            onNextVolume: () {},
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      for (final label in ['选择卷册', '上一卷', '下一卷', '上一页', '下一页']) {
+        final control = find.byTooltip(label).hitTestable();
+        expect(control, findsOneWidget);
+        final size = tester.getSize(control);
+        expect(size.width, greaterThanOrEqualTo(44), reason: label);
+        expect(size.height, greaterThanOrEqualTo(44), reason: label);
+      }
+      await tester.tap(find.byTooltip('选择卷册'));
+      await tester.pumpAndSettle();
+      expect(volumeChoices, 1);
+    },
+    variant: TargetPlatformVariant({
+      TargetPlatform.android,
+      TargetPlatform.iOS,
+    }),
   );
 
   testWidgets(
@@ -4398,6 +4446,57 @@ void main() {
     expect(find.text('2b / 3'), findsOneWidget);
   });
 
+  testWidgets(
+    'continuous reading locks scroll during return and selection then resumes',
+    (tester) async {
+      await _setViewport(tester);
+      var selections = 0;
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: CNTheme.light(androidTablet: true),
+          home: ComicReaderScreen(
+            document: _TestDocument(5, portrait: true),
+            preferences: const ReaderPreferences(layout: 'continuous'),
+            onReturnHome: () => fail('A short pull must not leave the reader'),
+            onRegionCreated: (_, _, _) async {
+              selections++;
+              return null;
+            },
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      final list = find.byType(ListView);
+      final controller = tester.widget<ListView>(list).controller!;
+      final start = tester.getCenter(list);
+      final pull = await tester.startGesture(start);
+      await pull.moveBy(const Offset(48, 0));
+      await tester.pump();
+      expect(
+        find.byKey(const ValueKey('reader-return-progress')),
+        findsOneWidget,
+      );
+      await pull.moveBy(const Offset(0, -30));
+      await pull.moveBy(const Offset(0, -15));
+      await tester.pump();
+      expect(controller.offset, 0);
+      await pull.up();
+      await tester.pumpAndSettle();
+      await tester.tap(find.byTooltip('选择区域添加批注'));
+      await tester.pumpAndSettle();
+      await tester.dragFrom(start, const Offset(100, -220));
+      await tester.pumpAndSettle();
+      expect(selections, 1);
+      expect(controller.offset, 0);
+      expect(find.byTooltip('退出批注模式'), findsNothing);
+      await tester.dragFrom(start, const Offset(0, -180));
+      await tester.pumpAndSettle();
+      expect(controller.offset, greaterThan(0));
+      await tester.pumpWidget(const SizedBox.shrink());
+    },
+    variant: TargetPlatformVariant.only(TargetPlatform.android),
+  );
+
   testWidgets('supports a lazy vertical continuous stream', (tester) async {
     await _setViewport(tester);
     final document = _TestDocument(5);
@@ -5017,6 +5116,49 @@ void main() {
     expect(tester.takeException(), isNull);
     await tester.pumpWidget(const SizedBox.shrink());
   });
+
+  testWidgets(
+    'hides annotation action when no annotation callbacks are provided',
+    (tester) async {
+      await _setViewport(tester);
+      await tester.pumpWidget(
+        MaterialApp(home: ComicReaderScreen(document: _TestDocument(3))),
+      );
+      await tester.pumpAndSettle();
+      expect(find.byTooltip('添加笔记'), findsNothing);
+      expect(find.byTooltip('选择区域添加批注'), findsNothing);
+      expect(tester.takeException(), isNull);
+      await tester.pumpWidget(const SizedBox.shrink());
+    },
+  );
+
+  testWidgets(
+    'phone menu omits unsupported annotation actions',
+    (tester) async {
+      await _setViewport(tester);
+      tester.view.physicalSize = const Size(390, 844);
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: CNTheme.light(androidTablet: true),
+          home: ComicReaderScreen(
+            document: _TestDocument(3),
+            onTranslate: (_) async {},
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      await tester.tap(find.byTooltip('更多阅读操作'));
+      await tester.pumpAndSettle();
+      expect(find.text('日文阅读辅助…'), findsOneWidget);
+      expect(find.text('笔记与书签…'), findsNothing);
+      expect(find.text('选择区域添加批注'), findsNothing);
+      await tester.pumpWidget(const SizedBox.shrink());
+    },
+    variant: TargetPlatformVariant({
+      TargetPlatform.android,
+      TargetPlatform.iOS,
+    }),
+  );
 }
 
 Future<void> _awaitProgressPreview(WidgetTester tester, int page) async {

@@ -116,29 +116,27 @@ Future<void> showLibraryFoldersPanel(
         title: Text(title),
         content: SizedBox(
           width: 440,
-          child: SingleChildScrollView(
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                for (final line in details())
-                  Padding(
-                    padding: const EdgeInsets.only(bottom: 8),
-                    child: Text(line),
-                  ),
-                Wrap(
-                  spacing: 8,
-                  runSpacing: 8,
-                  children: [
-                    for (final action in actions())
-                      OutlinedButton(
-                        onPressed: folders.busy ? null : () => run(action),
-                        child: Text(action.label),
-                      ),
-                  ],
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              for (final line in details())
+                Padding(
+                  padding: const EdgeInsets.only(bottom: 8),
+                  child: Text(line),
                 ),
-              ],
-            ),
+              Wrap(
+                spacing: 8,
+                runSpacing: 8,
+                children: [
+                  for (final action in actions())
+                    OutlinedButton(
+                      onPressed: folders.busy ? null : () => run(action),
+                      child: Text(action.label),
+                    ),
+                ],
+              ),
+            ],
           ),
         ),
         actions: [

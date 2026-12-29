@@ -246,7 +246,7 @@ enum SeriesMetadataAction {
           context,
           title: tr('解除 Bangumi 关联？'),
           message: tr('已采纳的在线资料和题材会移除，作品资料及人工编辑会保留。'),
-          confirm: '解除关联',
+          confirm: tr('解除关联'),
         );
         if (confirmed && context.mounted) model.removeMetadata(seriesId);
     }
@@ -259,7 +259,6 @@ enum SeriesMetadataAction {
     required String detail,
     required String error,
   }) {
-    if (!CNTheme.usesDesktopControls(context)) return;
     cnShowNotice(
       context,
       CNNotice(
@@ -377,7 +376,7 @@ class SeriesMetadataPanel extends StatelessWidget {
                   semanticsLabel: summaryOnly
                       ? trf('评分 {ratingValue}', {'ratingValue': ratingValue})
                       : trf('{usePersonal} {ratingValue}', {
-                          'usePersonal': usePersonal ? '我的评分' : '社区评分',
+                          'usePersonal': usePersonal ? tr('我的评分') : tr('社区评分'),
                           'ratingValue': ratingValue,
                         }),
                   style: CNTypography.bodySecondary.copyWith(

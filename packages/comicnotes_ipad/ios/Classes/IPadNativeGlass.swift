@@ -44,8 +44,14 @@ final class IPadNativeGlass: NSObject, @preconcurrency FlutterPlatformViewFactor
     }
     if available {
       NotificationCenter.default.addObserver(
-        self, selector: #selector(reduceTransparencyChanged),
+        self, selector: #selector(glassPolicyChanged),
         name: UIAccessibility.reduceTransparencyStatusDidChangeNotification, object: nil)
+      NotificationCenter.default.addObserver(
+        self, selector: #selector(glassPolicyChanged),
+        name: UIAccessibility.darkerSystemColorsStatusDidChangeNotification, object: nil)
+      NotificationCenter.default.addObserver(
+        self, selector: #selector(glassPolicyChanged),
+        name: Notification.Name.NSProcessInfoPowerStateDidChange, object: nil)
     }
   }
 
@@ -75,10 +81,13 @@ final class IPadNativeGlass: NSObject, @preconcurrency FlutterPlatformViewFactor
   }
 
   private var systemAllowsGlass: Bool {
-    available && !UIAccessibility.isReduceTransparencyEnabled
+    available &&
+      !UIAccessibility.isReduceTransparencyEnabled &&
+      !UIAccessibility.isDarkerSystemColorsEnabled &&
+      !ProcessInfo.processInfo.isLowPowerModeEnabled
   }
 
-  @objc nonisolated private func reduceTransparencyChanged() {
+  @objc nonisolated private func glassPolicyChanged() {
     Task { @MainActor [weak self] in
       guard let self else { return }
       self.refreshPlates()

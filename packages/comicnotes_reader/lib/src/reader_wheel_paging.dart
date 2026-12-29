@@ -43,13 +43,16 @@ class ReaderWheelPaging {
   }
 }
 
-/// Suppresses InteractiveViewer's direct scale updates during a paging signal.
+enum ReaderWheelTarget { viewer, page, translation }
+
+/// Suppresses InteractiveViewer's direct scale updates while turning a page
+/// or scrolling a translation bubble.
 /// The viewport brackets the signal using listeners inside and outside it.
 class ReaderWheelTransformationController extends TransformationController {
-  bool pagingWheelSignal = false;
+  ReaderWheelTarget wheelTarget = ReaderWheelTarget.viewer;
 
   @override
   set value(Matrix4 matrix) {
-    if (!pagingWheelSignal) super.value = matrix;
+    if (wheelTarget == ReaderWheelTarget.viewer) super.value = matrix;
   }
 }

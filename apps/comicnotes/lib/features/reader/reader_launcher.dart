@@ -331,7 +331,7 @@ class ReaderLauncher {
       } else if (active() && targetPageIndex != null) {
         _message(context, tr('这章所属的卷册已不在当前书库。'));
       } else if (active() && fromStart) {
-        _message(context, '当前漫笺资料库中找不到链接指定的单本文件。');
+        _message(context, tr('当前漫笺资料库中找不到链接指定的单本文件。'));
       }
       return;
     }
@@ -842,7 +842,7 @@ class ReaderLauncher {
         bool canLeave() => route.isCurrent && active() && !switching;
         bool blocked() {
           if (context.mounted) {
-            _message(context, '请先完成当前操作，再打开漫笺链接。');
+            _message(context, tr('请先完成当前操作，再打开漫笺链接。'));
           }
           return false;
         }
@@ -2174,7 +2174,11 @@ class ReaderLauncher {
       );
 
   static void _message(BuildContext context, String text) {
-    ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(text)));
+    cnShowNotice(
+      context,
+      CNNotice(title: text, kind: CNNoticeKind.warning),
+      replaceCurrent: true,
+    );
   }
 
   static String _readerMessage(Object error) => switch (error) {

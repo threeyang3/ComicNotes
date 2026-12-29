@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import 'package:comicnotes/features/accounts/quark_web_authorization.dart';
+import 'package:comicnotes_l10n/comicnotes_l10n.dart';
 import 'package:comicnotes_source_quark/comicnotes_source_quark.dart';
 import 'package:comicnotes_sources/comicnotes_sources.dart';
 import 'package:flutter/services.dart';
@@ -71,7 +72,10 @@ void main() {
           }
         },
       );
-      expect((await opened.future).arguments, {'confirmAccount': 'true'});
+      expect((await opened.future).arguments, {
+        'language': 'zh',
+        'confirmAccount': 'true',
+      });
       final failure = await confirmInWebView();
       expect(failure, contains('未返回可核验的账号标识'));
       expect(failure, isNot(contains('private provider payload')));
@@ -106,7 +110,7 @@ void main() {
         ),
       ),
     );
-    expect((await opened.future).arguments, isNull);
+    expect((await opened.future).arguments, {'language': 'zh'});
     final reply = confirmInWebView();
     await verifying.future;
     closed.complete(false);
@@ -115,6 +119,27 @@ void main() {
     network.complete();
     expect(committed, isFalse);
   });
+
+  test(
+    'uses the resolved app language for the login sheet and verification errors',
+    () async {
+      final original = AppLocale.current;
+      addTearDown(() => AppLocale.current = original);
+      AppLocale.current = AppLanguagePreference.ja.resolve(['zh-CN']);
+      final result = authorizeQuarkInWebView(
+        cancellation: CancellationController().token,
+        connect: (_, _) async {
+          throw const AccountException(AccountProblem.accountMismatch);
+        },
+      );
+      expect((await opened.future).arguments, {'language': 'ja'});
+      AppLocale.current = AppLanguage.zh;
+      expect(await confirmInWebView(), contains('元のアカウントでログインしてください'));
+      final cancelled = expectLater(result, throwsA(isA<AccountException>()));
+      closed.complete(false);
+      await cancelled;
+    },
+  );
 
   test(
     'provider identity mismatch keeps the same login sheet available',

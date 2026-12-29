@@ -2,6 +2,53 @@ import Flutter
 import UIKit
 import WebKit
 
+/// Use the app's resolved language throughout one authorization, including retries.
+struct QuarkAuthorizationStrings {
+  let language: String?
+  private var japanese: Bool { language == "ja" }
+
+  var title: String { japanese ? "Quark ログイン" : "登录夸克网盘" }
+  var cancel: String { japanese ? "キャンセル" : "取消" }
+  var verifying: String { japanese ? "Quark のログインを確認中…" : "正在核验夸克登录状态…" }
+  var unavailable: String {
+    japanese ? "現在のウインドウを閉じてからログインしてください。" : "请关闭当前系统窗口后再登录。"
+  }
+  var verificationFailed: String {
+    japanese ? "Quark のログインを確認できませんでした。もう一度お試しください。" : "暂时无法核验夸克登录，请重试。"
+  }
+  var loginRequired: String {
+    japanese ? "先に Quark のページでログインしてください。" : "请先在夸克网盘页面完成登录。"
+  }
+  var loginAgain: String {
+    japanese ? "Quark のページでログインしてからもう一度お試しください。" : "请在夸克网盘页面完成登录后重试。"
+  }
+  var missingSession: String {
+    japanese ? "ページでログインしてから接続を確認してください。" : "请先完成网页登录，再核验连接。"
+  }
+  var pageUnavailable: String {
+    japanese
+      ? "Quark のログインページを開けません。ネットワークを確認して開き直してください。"
+      : "暂时无法打开夸克登录页，请检查网络后重新打开。"
+  }
+
+  func verifyButton(manual: Bool, retry: Bool = false) -> String {
+    if manual { return japanese ? "接続を確認" : "确认连接" }
+    if retry { return japanese ? "再確認" : "重试核验" }
+    return japanese ? "ログイン確認" : "核验连接"
+  }
+
+  func instructions(manual: Bool) -> String {
+    if manual {
+      return japanese
+        ? "Web ページで元の Quark アカウントにログインし、確認後に接続してください。"
+        : "请在网页内登录原来的夸克账号，核对后再确认。"
+    }
+    return japanese
+      ? "Quark のページでログインすると、自動的に接続を確認します。"
+      : "请在夸克网页内完成登录，漫笺会自动尝试核验。"
+  }
+}
+
 /// Keeps one ephemeral login session alive while Dart verifies its identity.
 /// The receiving iPad always obtains its own cookies; sync never supplies them.
 final class IPadQuarkAuthorization: UINavigationController, WKNavigationDelegate,
@@ -9,6 +56,7 @@ final class IPadQuarkAuthorization: UINavigationController, WKNavigationDelegate
   private let webView: WKWebView
   private let status = UILabel()
   private let confirmAccountManually: Bool
+  private let strings: QuarkAuthorizationStrings
   private let verify: ([[String: Any]], @escaping (String?) -> Void) -> Void
   private var completion: ((Bool) -> Void)?
   private var verifyButton: UIBarButtonItem!
@@ -18,9 +66,11 @@ final class IPadQuarkAuthorization: UINavigationController, WKNavigationDelegate
   private var cookieStore: WKHTTPCookieStore { webView.configuration.websiteDataStore.httpCookieStore }
 
   init(confirmAccountManually: Bool,
+       strings: QuarkAuthorizationStrings,
        verify: @escaping ([[String: Any]], @escaping (String?) -> Void) -> Void,
        completion: @escaping (Bool) -> Void) {
     self.confirmAccountManually = confirmAccountManually
+    self.strings = strings
     self.verify = verify
     self.completion = completion
     let configuration = WKWebViewConfiguration()
@@ -33,18 +83,18 @@ final class IPadQuarkAuthorization: UINavigationController, WKNavigationDelegate
   }
 
   @available(*, unavailable)
-  required init?(coder: NSCoder) { fatalError("Use init(confirmAccountManually:verify:completion:)") }
+  required init?(coder: NSCoder) { fatalError("Use init(confirmAccountManually:strings:verify:completion:)") }
 
   override func viewDidLoad() {
     super.viewDidLoad()
     let page = UIViewController()
     page.view.backgroundColor = .systemBackground
-    page.title = "登录夸克网盘"
+    page.title = strings.title
     page.navigationItem.leftBarButtonItem = UIBarButtonItem(
-      barButtonSystemItem: .cancel, target: self, action: #selector(cancel)
+      title: strings.cancel, style: .plain, target: self, action: #selector(cancel)
     )
     verifyButton = UIBarButtonItem(
-      title: confirmAccountManually ? "确认账号并连接" : "已登录，核验连接",
+      title: strings.verifyButton(manual: confirmAccountManually),
       style: .done, target: self, action: #selector(verifyManually)
     )
     page.navigationItem.rightBarButtonItem = verifyButton
@@ -52,9 +102,7 @@ final class IPadQuarkAuthorization: UINavigationController, WKNavigationDelegate
     webView.navigationDelegate = self
     webView.uiDelegate = self
     webView.allowsLinkPreview = false
-    status.text = confirmAccountManually
-      ? "请在网页内登录原来的夸克账号，核对后再确认。"
-      : "请在夸克网页内完成登录，漫笺会自动尝试核验。"
+    status.text = strings.instructions(manual: confirmAccountManually)
     status.font = .preferredFont(forTextStyle: .footnote)
     status.adjustsFontForContentSizeCategory = true
     status.textColor = .secondaryLabel
@@ -128,20 +176,20 @@ final class IPadQuarkAuthorization: UINavigationController, WKNavigationDelegate
   @objc private func verifyManually() {
     guard completion != nil, verifyButton.isEnabled else { return }
     guard QuarkWebFlow.isDriveOrigin(webView.url) else {
-      showFailure("请先在夸克网盘页面完成登录。")
+      showFailure(strings.loginRequired)
       return
     }
     verifyButton.isEnabled = false
-    status.text = "正在核验夸克登录状态…"
+    status.text = strings.verifying
     cookieStore.getAllCookies { [weak self] cookies in
       guard let self, self.completion != nil else { return }
       guard QuarkWebFlow.isDriveOrigin(self.webView.url) else {
-        self.showFailure("请在夸克网盘页面完成登录后重试。")
+        self.showFailure(self.strings.loginAgain)
         return
       }
       let scoped = QuarkWebFlow.scopedCookies(cookies)
       guard !scoped.isEmpty else {
-        self.showFailure("请先完成网页登录，再核验连接。")
+        self.showFailure(self.strings.missingSession)
         return
       }
       self.verifySession(scoped)
@@ -150,7 +198,7 @@ final class IPadQuarkAuthorization: UINavigationController, WKNavigationDelegate
 
   private func verifySession(_ cookies: [HTTPCookie]) {
     verifyButton.isEnabled = false
-    status.text = "正在核验夸克登录状态…"
+    status.text = strings.verifying
     verify(QuarkWebFlow.cookiePayload(cookies)) { [weak self] error in
       guard let self, self.completion != nil else { return }
       if let error { self.showFailure(error) }
@@ -160,7 +208,7 @@ final class IPadQuarkAuthorization: UINavigationController, WKNavigationDelegate
 
   private func showFailure(_ message: String) {
     verifyButton.isEnabled = true
-    verifyButton.title = confirmAccountManually ? "确认账号并连接" : "重试核验"
+    verifyButton.title = strings.verifyButton(manual: confirmAccountManually, retry: true)
     status.text = message
   }
 
@@ -203,7 +251,7 @@ final class IPadQuarkAuthorization: UINavigationController, WKNavigationDelegate
   func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!,
                withError error: Error) {
     if (error as NSError).code != NSURLErrorCancelled {
-      showFailure("暂时无法打开夸克登录页，请检查网络后重新打开。")
+      showFailure(strings.pageUnavailable)
     }
   }
 

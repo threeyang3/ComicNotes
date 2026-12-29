@@ -106,6 +106,7 @@ class _CompanionCloudPickerState extends State<CompanionCloudPicker> {
     return CNDialog(
       title: Text(tr('选择同一漫画的百度网盘文件')),
       maxWidth: 720,
+      scrollable: false,
       content: SizedBox(
         width: 620,
         height: math.min(500.0, MediaQuery.sizeOf(context).height * .62),

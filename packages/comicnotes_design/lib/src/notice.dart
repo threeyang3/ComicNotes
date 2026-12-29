@@ -61,7 +61,6 @@ class _CNNoticeThemeState extends State<CNNoticeTheme> {
 
   @override
   Widget build(BuildContext context) {
-    if (!CNTheme.usesDesktopControls(context)) return widget.child;
     final palette = CNPalette.of(context);
     final highContrast = MediaQuery.highContrastOf(context);
     final surface = palette.skin != CNSkin.classic
@@ -69,30 +68,34 @@ class _CNNoticeThemeState extends State<CNNoticeTheme> {
         : palette.dark
         ? const Color(0xFF303033)
         : const Color(0xFFF9F9FA);
+    final snackTheme = SnackBarThemeData(
+      behavior: SnackBarBehavior.floating,
+      insetPadding: const EdgeInsets.fromLTRB(16, 0, 16, 18),
+      backgroundColor: surface,
+      elevation: 2,
+      shape: RoundedRectangleBorder(
+        borderRadius: BorderRadius.circular(15),
+        side: BorderSide(
+          color: highContrast ? palette.textSecondary : palette.separator,
+          width: highContrast ? 1.0 : .75,
+        ),
+      ),
+      contentTextStyle: CNTheme.withSystemFont(
+        TextStyle(color: palette.textPrimary, fontSize: 13, height: 1.3),
+      ),
+      actionTextColor: palette.skin == CNSkin.classic
+          ? (palette.dark ? const Color(0xFF85C1FF) : const Color(0xFF0059B3))
+          : palette.accentTextOn(surface),
+      closeIconColor: palette.textSecondary,
+    );
+    if (!CNTheme.usesDesktopControls(context)) {
+      return SnackBarTheme(data: snackTheme, child: widget.child);
+    }
     return LayoutBuilder(
       builder: (context, constraints) => SnackBarTheme(
-        data: SnackBarThemeData(
-          behavior: SnackBarBehavior.floating,
+        data: snackTheme.copyWith(
           width: (constraints.maxWidth - 32).clamp(1.0, 380.0),
           insetPadding: const EdgeInsets.only(bottom: 18),
-          backgroundColor: surface,
-          elevation: 2,
-          shape: RoundedRectangleBorder(
-            borderRadius: BorderRadius.circular(15),
-            side: BorderSide(
-              color: highContrast ? palette.textSecondary : palette.separator,
-              width: highContrast ? 1.0 : .75,
-            ),
-          ),
-          contentTextStyle: CNTheme.withSystemFont(
-            TextStyle(color: palette.textPrimary, fontSize: 13, height: 1.3),
-          ),
-          actionTextColor: palette.skin == CNSkin.classic
-              ? (palette.dark
-                    ? const Color(0xFF85C1FF)
-                    : const Color(0xFF0059B3))
-              : palette.accentTextOn(surface),
-          closeIconColor: palette.textSecondary,
         ),
         child: _NoticeScope(
           host: this,
@@ -186,13 +189,7 @@ class CNNotice extends StatelessWidget {
   final CNNoticeKind kind;
 
   @override
-  Widget build(BuildContext context) {
-    final detail = this.detail;
-    if (!CNTheme.usesDesktopControls(context)) {
-      return Text(detail == null ? title : '$title\n$detail');
-    }
-    return _NoticeContent(notice: this);
-  }
+  Widget build(BuildContext context) => _NoticeContent(notice: this);
 }
 
 class _NoticeContent extends StatelessWidget {

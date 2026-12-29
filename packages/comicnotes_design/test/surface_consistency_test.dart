@@ -1,6 +1,8 @@
 import 'package:comicnotes_design/comicnotes_design.dart';
+import 'package:comicnotes_l10n/comicnotes_l10n.dart';
 import 'package:flutter/cupertino.dart'
-    show CupertinoSearchTextField, CupertinoTextField;
+    show CupertinoCheckbox, CupertinoSearchTextField, CupertinoTextField;
+import 'package:flutter/foundation.dart' show defaultTargetPlatform;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -8,50 +10,105 @@ import 'package:flutter_test/flutter_test.dart';
 void main() {
   tearDown(() => CNNativeGlass.available = false);
 
-  test('skin controls keep readable foregrounds across appearances', () {
+  test('workspace breakpoints keep phones compact through rotation', () {
+    for (final size in [const Size(390, 844), const Size(844, 390)]) {
+      expect(CNBreakpoints.isCompactViewport(size), isTrue);
+    }
+    expect(CNBreakpoints.isCompactViewport(const Size(1024, 599)), isTrue);
+    expect(CNBreakpoints.isCompactViewport(const Size(1024, 600)), isFalse);
+    expect(CNBreakpoints.isCompactViewport(const Size(600, 1024)), isFalse);
+  });
+
+  testWidgets('skin controls keep readable foregrounds across appearances', (
+    tester,
+  ) async {
     double contrast(Color a, Color b) {
       final first = a.computeLuminance() + .05;
       final second = b.computeLuminance() + .05;
       return first >= second ? first / second : second / first;
     }
 
-    for (final skin in CNSkin.values.where((skin) => skin != CNSkin.classic)) {
+    Color textColor(String label) => tester
+        .widget<RichText>(
+          find.descendant(
+            of: find.text(label),
+            matching: find.byType(RichText),
+          ),
+        )
+        .text
+        .style!
+        .color!;
+
+    for (final skin in CNSkin.values) {
       for (final dark in [false, true]) {
         final theme = dark
             ? CNTheme.dark(skin: skin)
             : CNTheme.light(skin: skin);
         final palette = CNPalette.forSkin(skin, dark: dark);
         final reason = '${skin.name} ${theme.brightness.name}';
-        expect(
-          contrast(theme.colorScheme.onPrimary, palette.accent),
-          greaterThanOrEqualTo(4.5),
-          reason: reason,
+        void readable(String control, Color foreground, Color background) {
+          expect(
+            contrast(foreground, background),
+            greaterThanOrEqualTo(4.5),
+            reason: '$reason $control',
+          );
+          expect(
+            contrast(
+              Color(foreground.toARGB32()),
+              Color(background.toARGB32()),
+            ),
+            greaterThanOrEqualTo(4.5),
+            reason: '$reason $control on 8-bit displays',
+          );
+        }
+
+        final scheme = theme.colorScheme;
+        readable('primary', scheme.onPrimary, scheme.primary);
+        readable('secondary', scheme.onSecondary, scheme.secondary);
+        readable('error', scheme.onError, scheme.error);
+        expect(scheme.error, palette.destructive, reason: reason);
+        final snack = theme.snackBarTheme;
+        readable(
+          'snack bar',
+          snack.contentTextStyle!.color!,
+          snack.backgroundColor!,
         );
-        expect(
-          contrast(
-            theme.textButtonTheme.style!.foregroundColor!.resolve({})!,
-            palette.selected,
-          ),
-          greaterThanOrEqualTo(4.5),
-          reason: reason,
+        readable(
+          'snack action',
+          snack.actionTextColor!,
+          snack.backgroundColor!,
         );
-        expect(
-          contrast(
-            theme.inputDecorationTheme.floatingLabelStyle!.color!,
-            theme.inputDecorationTheme.fillColor!,
-          ),
-          greaterThanOrEqualTo(4.5),
-          reason: reason,
+        for (final bg in [palette.canvas, palette.sidebar]) {
+          readable('textTertiary on $bg', palette.textTertiary, bg);
+          readable(
+            'small label on $bg',
+            theme.textTheme.labelSmall!.color!,
+            bg,
+          );
+          readable('accent on $bg', palette.accent, bg);
+        }
+        readable('accent on selection', palette.accent, palette.selected);
+        readable(
+          'selected chip checkmark',
+          theme.chipTheme.checkmarkColor!,
+          theme.chipTheme.selectedColor!,
+        );
+        readable(
+          'floating label',
+          theme.inputDecorationTheme.floatingLabelStyle!.color!,
+          theme.inputDecorationTheme.fillColor!,
+        );
+        readable(
+          'app bar title',
+          theme.appBarTheme.titleTextStyle!.color!,
+          theme.appBarTheme.backgroundColor!,
         );
         final checkbox = theme.checkboxTheme;
         const selected = {WidgetState.selected};
-        expect(
-          contrast(
-            checkbox.checkColor!.resolve(selected)!,
-            checkbox.fillColor!.resolve(selected)!,
-          ),
-          greaterThanOrEqualTo(4.5),
-          reason: '$reason check mark',
+        readable(
+          'check mark',
+          checkbox.checkColor!.resolve(selected)!,
+          checkbox.fillColor!.resolve(selected)!,
         );
         final outline = (checkbox.side! as WidgetStateBorderSide).resolve({})!;
         expect(
@@ -59,9 +116,167 @@ void main() {
           greaterThanOrEqualTo(3),
           reason: '$reason checkbox outline',
         );
+
+        await tester.pumpWidget(
+          MaterialApp(
+            theme: theme.copyWith(platform: TargetPlatform.macOS),
+            themeAnimationDuration: Duration.zero,
+            home: Scaffold(
+              backgroundColor: palette.selected,
+              body: Column(
+                children: [
+                  FilledButton(onPressed: () {}, child: const Text('Fill')),
+                  TextButton(onPressed: () {}, child: const Text('Text')),
+                  OutlinedButton(
+                    onPressed: () {},
+                    child: const Text('Outline'),
+                  ),
+                  const CNBadge(label: 'Badge'),
+                  CNCheckboxListTile(value: true, onChanged: (_) {}),
+                ],
+              ),
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+        final fill = tester.widget<Material>(
+          find.descendant(
+            of: find.byType(FilledButton),
+            matching: find.byType(Material),
+          ),
+        );
+        readable('filled button', textColor('Fill'), fill.color!);
+        readable('text button', textColor('Text'), palette.selected);
+        readable('outlined button', textColor('Outline'), palette.selected);
+        final check = tester.widget<CupertinoCheckbox>(
+          find.byType(CupertinoCheckbox),
+        );
+        readable('adaptive checkbox', check.checkColor!, check.activeColor!);
+        final badge = tester.widget<DecoratedBox>(
+          find.descendant(
+            of: find.byType(CNBadge),
+            matching: find.byType(DecoratedBox),
+          ),
+        );
+        final background = (badge.decoration as BoxDecoration).color!;
+        readable(
+          'badge',
+          textColor('Badge'),
+          Color.alphaBlend(background, palette.selected),
+        );
       }
     }
   });
+
+  testWidgets(
+    'touch controls keep their hit targets in dense and compact toolbars',
+    (tester) async {
+      final android = defaultTargetPlatform == TargetPlatform.android;
+      var back = 0, add = 0;
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: CNTheme.light(androidTablet: android),
+          home: Builder(
+            builder: (context) => Scaffold(
+              appBar: CNCompactWindowToolbar(
+                onBack: () => back++,
+                reserveWindowButtons: false,
+                actions: [
+                  IconButton(
+                    style: CNCompactWindowToolbar.buttonStyle(context),
+                    icon: const Icon(Icons.add),
+                    onPressed: () => add++,
+                  ),
+                ],
+              ),
+              body: Column(
+                children: [
+                  FilledButton(onPressed: () {}, child: const Text('A')),
+                  TextButton(onPressed: () {}, child: const Text('B')),
+                  OutlinedButton(onPressed: () {}, child: const Text('C')),
+                  CNDropdownButton<int>(
+                    isDense: true,
+                    value: 1,
+                    items: const [DropdownMenuItem(value: 1, child: Text('D'))],
+                    onChanged: (_) {},
+                  ),
+                  CNSegmentedButton<int>(
+                    segments: const [
+                      ButtonSegment(value: 1, label: Text('E')),
+                      ButtonSegment(value: 2, label: Text('F')),
+                    ],
+                    selected: const {1},
+                    onSelectionChanged: (_) {},
+                  ),
+                ],
+              ),
+            ),
+          ),
+        ),
+      );
+      final icons = find.byType(IconButton);
+      expect(icons, findsNWidgets(2));
+      for (final icon in [icons.first, icons.last]) {
+        final bounds = tester.getRect(icon);
+        expect(bounds.shortestSide, greaterThanOrEqualTo(44));
+        await tester.tapAt(bounds.topLeft + const Offset(3, 3));
+      }
+      expect([back, add], [1, 1]);
+      expect(
+        tester.getSize(find.byType(CNSegmentedButton<int>)).width,
+        greaterThanOrEqualTo(2 * 44),
+      );
+      for (final type in [
+        FilledButton,
+        TextButton,
+        OutlinedButton,
+        CNDropdownButton<int>,
+        CNSegmentedButton<int>,
+      ]) {
+        final control = find.byType(type);
+        expect(
+          tester.getSize(control).shortestSide,
+          greaterThanOrEqualTo(44),
+          reason: type.toString(),
+        );
+        expect(control.hitTestable(), findsOneWidget, reason: type.toString());
+      }
+    },
+    variant: const TargetPlatformVariant({
+      TargetPlatform.iOS,
+      TargetPlatform.android,
+    }),
+  );
+
+  testWidgets(
+    'Japanese Android themes follow app language when rebuilt',
+    (tester) async {
+      final initial = AppLocale.current;
+      addTearDown(() => AppLocale.current = initial);
+      AppLocale.current = AppLanguage.ja;
+      for (final theme in [
+        CNTheme.light(androidTablet: true),
+        CNTheme.dark(androidTablet: true),
+      ]) {
+        expect(
+          theme.textTheme.bodyMedium!.fontFamilyFallback!.first,
+          'Noto Sans CJK JP',
+        );
+        expect(
+          theme.appBarTheme.titleTextStyle!.fontFamilyFallback!.first,
+          'Noto Sans CJK JP',
+        );
+      }
+      AppLocale.current = AppLanguage.zh;
+      expect(
+        CNTheme.light(
+          androidTablet: true,
+        ).textTheme.bodyMedium!.fontFamilyFallback,
+        isEmpty,
+      );
+    },
+    variant: TargetPlatformVariant.only(TargetPlatform.android),
+  );
 
   testWidgets(
     'Android workspace uses the platform font in text and controls',

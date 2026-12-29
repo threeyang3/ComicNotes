@@ -55,10 +55,14 @@ Future<void> showReadingDataConflicts(
       selected = await showDialog<ReadingDataVersion>(
         context: context,
         builder: (dialogContext) => CNDialog(
+          scrollable: false,
           title: Text(title),
           content: SizedBox(
             width: 600,
-            height: 460,
+            height: (MediaQuery.sizeOf(dialogContext).height * 0.6).clamp(
+              220.0,
+              460.0,
+            ),
             child: ListView(
               children: [
                 Text(help),

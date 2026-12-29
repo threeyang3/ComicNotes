@@ -185,11 +185,16 @@ class AppDelegate: FlutterAppDelegate {
   }
 
   @IBAction func showManjianAbout(_ sender: Any?) {
+    #if DEBUG
+    let suffix = "\nDebug Build"
+    #else
+    let suffix = ""
+    #endif
     NSApp.orderFrontStandardAboutPanel(options: [
       .applicationName: ManjianLocale.text("漫笺 Manjian", "漫箋 Manjian"),
       .credits: NSAttributedString(string: ManjianLocale.text(
-        "ComicNotes · Comic Reading & Annotation\n阅读漫画，收藏灵感，记录思考。\nMac Internal Test",
-        "ComicNotes · Comic Reading & Annotation\nマンガを読み、ひらめきを集め、思考を残す。\nMac Internal Test"
+        "ComicNotes · Comic Reading & Annotation\n阅读漫画，收藏灵感，记录思考。\(suffix)",
+        "ComicNotes · Comic Reading & Annotation\nマンガを読み、ひらめきを集め、思考を残す。\(suffix)"
       ))
     ])
   }

@@ -260,7 +260,7 @@ Future<void> openWebComicReader<T extends Object>(
     final operation = pending = reuse
         ? warm.operation
         : CancellationController();
-    refresh(() => loading = trf('正在打开 {name}…', {'name': name ?? "章节"}));
+    refresh(() => loading = trf('正在打开 {name}…', {'name': name ?? tr('章节')}));
     WebReaderChapter<T>? candidate;
     try {
       final prepared = reuse ? await warm.ready : null;

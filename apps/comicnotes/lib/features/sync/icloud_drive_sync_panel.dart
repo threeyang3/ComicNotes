@@ -10,8 +10,8 @@ import 'personal_data_conflict_dialog.dart';
 import 'reading_data_conflict_dialog.dart';
 import 'package:comicnotes_l10n/comicnotes_l10n.dart';
 
-final _title = 'iCloud Drive 同步';
-final _description = tr(
+String get _title => tr('iCloud Drive 同步');
+String get _description => tr(
   '在 Mac、iPhone 或 iPad 上选择 iCloud Drive 中的同一专用文件夹，就能同步书库资料、阅读进度、笔记、截图、'
   '个人评分和短评、阅读时长、词汇收藏及人工翻译校正。'
   '也会同步 OPDS 服务名称、目录地址和个人阅读记录。密码留在本机，漫画原件需分别导入或下载。',
@@ -182,94 +182,92 @@ Future<void> showICloudDriveSyncPanel(
         title: Text(_title),
         content: SizedBox(
           width: 420,
-          child: SingleChildScrollView(
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text(_description),
-                if (model.personalData?.unavailableReason case final reason?)
-                  Padding(
-                    padding: const EdgeInsets.only(top: 8),
-                    child: Text(reason),
-                  ),
-                if ((model.personalData?.untrackedCorrections ?? 0) > 0)
-                  Padding(
-                    padding: EdgeInsets.only(top: 8),
-                    child: Text(personalDataUntrackedCorrectionsNotice),
-                  ),
-                const SizedBox(height: 12),
-                Semantics(
-                  liveRegion: true,
-                  child: Text(_statusLines(model).join('\n')),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(_description),
+              if (model.personalData?.unavailableReason case final reason?)
+                Padding(
+                  padding: const EdgeInsets.only(top: 8),
+                  child: Text(reason),
                 ),
-                if (model.personalData?.conflicts.isNotEmpty == true)
-                  TextButton(
-                    onPressed: model.busy
-                        ? null
-                        : () async {
-                            final data = model.personalData!;
-                            await showPersonalDataConflicts(
-                              context,
-                              data,
-                              canResolve: () =>
-                                  !model.busy &&
-                                  identical(model.personalData, data),
-                            );
-                          },
-                    child: Text(tr('检查个人资料冲突…')),
-                  ),
-                if (model.readingData?.conflicts.isNotEmpty == true)
-                  TextButton(
-                    onPressed: model.busy
-                        ? null
-                        : () => showReadingDataConflicts(
+              if ((model.personalData?.untrackedCorrections ?? 0) > 0)
+                Padding(
+                  padding: EdgeInsets.only(top: 8),
+                  child: Text(personalDataUntrackedCorrectionsNotice),
+                ),
+              const SizedBox(height: 12),
+              Semantics(
+                liveRegion: true,
+                child: Text(_statusLines(model).join('\n')),
+              ),
+              if (model.personalData?.conflicts.isNotEmpty == true)
+                TextButton(
+                  onPressed: model.busy
+                      ? null
+                      : () async {
+                          final data = model.personalData!;
+                          await showPersonalDataConflicts(
                             context,
-                            model.readingData!,
-                            canResolve: () => !model.busy,
+                            data,
+                            canResolve: () =>
+                                !model.busy &&
+                                identical(model.personalData, data),
+                          );
+                        },
+                  child: Text(tr('检查个人资料冲突…')),
+                ),
+              if (model.readingData?.conflicts.isNotEmpty == true)
+                TextButton(
+                  onPressed: model.busy
+                      ? null
+                      : () => showReadingDataConflicts(
+                          context,
+                          model.readingData!,
+                          canResolve: () => !model.busy,
+                        ),
+                  child: Text(tr('检查 EPUB 书签与文字笔记冲突…')),
+                ),
+              if (model.conflictResolver case final resolver?) ...[
+                if (resolver.noteConflicts.isNotEmpty)
+                  TextButton(
+                    onPressed: model.busy
+                        ? null
+                        : () => reviewDriveNoteConflicts(
+                            context,
+                            resolver,
+                            parentSettings: false,
                           ),
-                    child: Text(tr('检查 EPUB 书签与文字笔记冲突…')),
+                    child: Text(tr('检查笔记冲突…')),
                   ),
-                if (model.conflictResolver case final resolver?) ...[
-                  if (resolver.noteConflicts.isNotEmpty)
-                    TextButton(
-                      onPressed: model.busy
-                          ? null
-                          : () => reviewDriveNoteConflicts(
-                              context,
-                              resolver,
-                              parentSettings: false,
-                            ),
-                      child: Text(tr('检查笔记冲突…')),
-                    ),
-                  if (resolver.organizationConflicts.isNotEmpty)
-                    TextButton(
-                      onPressed: model.busy
-                          ? null
-                          : () => reviewDriveOrganizationConflicts(
-                              context,
-                              resolver,
-                              parentSettings: false,
-                            ),
-                      child: Text(tr('检查书库整理冲突…')),
+                if (resolver.organizationConflicts.isNotEmpty)
+                  TextButton(
+                    onPressed: model.busy
+                        ? null
+                        : () => reviewDriveOrganizationConflicts(
+                            context,
+                            resolver,
+                            parentSettings: false,
+                          ),
+                    child: Text(tr('检查书库整理冲突…')),
+                  ),
+              ],
+              const Divider(height: 28),
+              Wrap(
+                spacing: 8,
+                runSpacing: 8,
+                children: [
+                  for (final action in _actions(model))
+                    OutlinedButton(
+                      onPressed: action.available(model)
+                          ? () => action.run(model)
+                          : null,
+                      child: Text(action.label),
                     ),
                 ],
-                const Divider(height: 28),
-                Wrap(
-                  spacing: 8,
-                  runSpacing: 8,
-                  children: [
-                    for (final action in _actions(model))
-                      OutlinedButton(
-                        onPressed: action.available(model)
-                            ? () => action.run(model)
-                            : null,
-                        child: Text(action.label),
-                      ),
-                  ],
-                ),
-              ],
-            ),
+              ),
+            ],
           ),
         ),
         actions: [

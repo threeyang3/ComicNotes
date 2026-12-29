@@ -72,15 +72,32 @@ PreferredSizeWidget buildReaderToolbar(
       glass: liveGlass,
     );
   } else if (compact) {
+    final highContrast = MediaQuery.highContrastOf(context);
+    final compactTitle = DecoratedBox(
+      decoration: BoxDecoration(
+        color: palette.surfaceElevated.withValues(
+          alpha: highContrast ? .98 : .86,
+        ),
+        borderRadius: CNRadius.pill,
+        border: Border.all(
+          color: highContrast
+              ? palette.textSecondary
+              : palette.separator.withValues(alpha: .7),
+          width: highContrast ? 1 : .5,
+        ),
+      ),
+      child: Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 3),
+        child: MediaQuery.withClampedTextScaling(
+          maxScaleFactor: 1.15,
+          child: titleWithSubtitle,
+        ),
+      ),
+    );
     toolbar = CNCompactWindowToolbar(
       onBack: onBack,
       reserveWindowButtons: CNCompactWindowToolbar.available,
-      title: Theme.of(context).platform == TargetPlatform.windows
-          ? MediaQuery.withClampedTextScaling(
-              maxScaleFactor: 1.15,
-              child: titleWithSubtitle,
-            )
-          : heading,
+      title: compactTitle,
       actions: actions,
       foregroundColor: palette.textPrimary,
       // Paged reading reserves its live material for the scrubber.

@@ -607,7 +607,7 @@ final class QuarkApi {
       if (!_compareOriginalLinkRoute ||
           !_allowLegacyDownloadIdentityForComparison ||
           !ranged ||
-          !identical(error, QuarkStorageSource.originalDownloadTooLarge) ||
+          !QuarkStorageSource.isOriginalDownloadTooLarge(error) ||
           !(name.endsWith('.epub') || name.endsWith('.cbz'))) {
         rethrow;
       }

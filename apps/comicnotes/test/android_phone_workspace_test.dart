@@ -136,6 +136,74 @@ void main() {
     variant: _android,
   );
 
+  for (final platform in [TargetPlatform.android, TargetPlatform.iOS]) {
+    testWidgets(
+      'phone cloud selection stays above the navigation bar on $platform',
+      (tester) async {
+        _phoneViewport(tester);
+        tester.view.physicalSize = const Size(390, 844);
+        tester.view.padding = FakeViewPadding(
+          top: 24,
+          bottom: platform == TargetPlatform.iOS ? 34 : 10,
+        );
+        final catalog = MemoryLibraryCatalog();
+        final remote = RemoteFixture(remoteArchive(count: 1));
+        final sources = SourcesController(
+          registry: SourceRegistry([remote]),
+          catalog: catalog,
+          importer: AddRemotePublication(
+            catalog: catalog,
+            validateFirstPage: checkImage,
+          ),
+          describeSources: () => [
+            BrowseSourceInfo(
+              remote.id,
+              '测试网盘',
+              SourceLocator('opaque-root'),
+              '',
+              providerId: 'baidu',
+            ),
+          ],
+        );
+        addTearDown(sources.dispose);
+        addTearDown(() => tester.pumpWidget(const SizedBox.shrink()));
+        await tester.pumpWidget(
+          ComicNotesApp(
+            catalog: catalog,
+            sources: sources,
+            iPhone: platform == TargetPlatform.iOS,
+            androidTablet: platform == TargetPlatform.android,
+          ),
+        );
+        await tester.pumpAndSettle();
+        await _tap(tester, _tab('网盘'));
+        await _tap(tester, find.text('测试网盘'));
+        await _tap(tester, find.text('Folder'));
+        await _tap(tester, find.text('选择'));
+        await _tap(tester, find.text('全选当前结果').hitTestable());
+        final button = find.widgetWithText(FilledButton, '导入所选 1 本');
+        final nav = find.byKey(const ValueKey('phone-library-tabs'));
+        void expectSelectionAboveTabs() {
+          expect(button.hitTestable(), findsOneWidget);
+          expect(
+            tester.getRect(button).bottom,
+            lessThanOrEqualTo(tester.getRect(nav).top),
+          );
+        }
+
+        expectSelectionAboveTabs();
+        tester.view.physicalSize = const Size(844, 390);
+        await tester.pumpAndSettle();
+        expectSelectionAboveTabs();
+        expect(tester.takeException(), isNull);
+        await _tap(tester, button.hitTestable());
+        expect(find.text('加入书库'), findsOneWidget);
+        expect(find.byType(SettingsPage), findsNothing);
+      },
+      variant: TargetPlatformVariant.only(platform),
+    );
+  }
+
   testWidgets(
     'Android tablet resize preserves the phone library section and workspace state',
     (tester) async {

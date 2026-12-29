@@ -37,7 +37,9 @@ class SeriesResourceOverviewPanel extends StatelessWidget {
               message: trf('已入库 {count} 个文件', {'count': scope.fileCount}),
               child: Text(
                 trf('{count} 个文件', {'count': scope.fileCount}),
-                style: CNTypography.caption,
+                style: CNTypography.caption.copyWith(
+                  color: palette.textSecondary,
+                ),
               ),
             ),
             Tooltip(

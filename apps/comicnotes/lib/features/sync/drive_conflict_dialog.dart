@@ -255,62 +255,61 @@ Future<void> _showNoteVersions(
         title: Text(_noteLabel(conflict.local ?? conflict.versions.first.note)),
         content: SizedBox(
           width: 560,
-          child: SingleChildScrollView(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                if (conflict.anchorConflict) ...[
-                  Text(tr('同一笔记编号出现了不同出处。已保留各版本供核对。')),
-                  for (final version in conflict.versions)
-                    ListTile(
-                      title: Text(
-                        version.note.source?.publicationTitle ??
-                            version.note.documentId.value,
-                      ),
-                      subtitle: SelectableText(
-                        '${version.note.pageId.value}\n${version.note.body}',
-                      ),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              if (conflict.anchorConflict) ...[
+                Text(tr('同一笔记编号出现了不同出处。已保留各版本供核对。')),
+                for (final version in conflict.versions)
+                  ListTile(
+                    title: Text(
+                      version.note.source?.publicationTitle ??
+                          version.note.documentId.value,
                     ),
-                ] else ...[
-                  if (conflict.contentConflict) ...[
-                    Text(tr('选择要保留的正文与标签版本')),
-                    RadioGroup<String>(
-                      groupValue: content,
-                      onChanged: (value) => refresh(() => content = value),
-                      child: Column(
-                        children: [
-                          for (final version in conflict.contentVersions)
-                            CNRadioListTile<String>(
-                              value: version.key,
-                              title: Text(_noteLabel(version.note)),
-                              subtitle: SelectableText(
-                                _noteVersionDetails(version.note),
-                              ),
+                    subtitle: SelectableText(
+                      '${version.note.pageId.value}\n${version.note.body}',
+                    ),
+                  ),
+              ] else ...[
+                if (conflict.contentConflict) ...[
+                  Text(tr('选择要保留的正文与标签版本')),
+                  RadioGroup<String>(
+                    groupValue: content,
+                    onChanged: (value) => refresh(() => content = value),
+                    child: Column(
+                      children: [
+                        for (final version in conflict.contentVersions)
+                          CNRadioListTile<String>(
+                            value: version.key,
+                            title: Text(_noteLabel(version.note)),
+                            subtitle: SelectableText(
+                              _noteVersionDetails(version.note),
                             ),
-                        ],
-                      ),
+                          ),
+                      ],
                     ),
-                  ],
-                  if (conflict.trashConflict) ...[
-                    Text(tr('选择是否保留在回收站')),
-                    RadioGroup<String>(
-                      groupValue: trash,
-                      onChanged: (value) => refresh(() => trash = value),
-                      child: Column(
-                        children: [
-                          for (final version in conflict.trashVersions)
-                            CNRadioListTile<String>(
-                              value: version.key,
-                              title: Text(_noteTrashLabel(version.note)),
-                            ),
-                        ],
-                      ),
-                    ),
-                  ],
+                  ),
                 ],
-                if (error case final message?) Text(message),
+                if (conflict.trashConflict) ...[
+                  Text(tr('选择是否保留在回收站')),
+                  RadioGroup<String>(
+                    groupValue: trash,
+                    onChanged: (value) => refresh(() => trash = value),
+                    child: Column(
+                      children: [
+                        for (final version in conflict.trashVersions)
+                          CNRadioListTile<String>(
+                            value: version.key,
+                            title: Text(_noteTrashLabel(version.note)),
+                          ),
+                      ],
+                    ),
+                  ),
+                ],
               ],
-            ),
+              if (error case final message?) Text(message),
+            ],
           ),
         ),
         actions: [
@@ -379,8 +378,8 @@ String _noteVersionDetails(Annotation note) => [
   trf('标签：{join}', {'join': note.tags.join('、')}),
   trf('整理状态：{organized}', {
     'organized': note.reviewStatus == AnnotationReviewStatus.organized
-        ? '已整理'
-        : '待整理',
+        ? tr('已整理')
+        : tr('待整理'),
   }),
   _versionTime(note.updatedAt),
 ].join('\n');
