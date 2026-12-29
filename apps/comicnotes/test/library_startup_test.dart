@@ -1,8 +1,11 @@
+import 'dart:convert';
 import 'dart:io';
 
 import 'package:comicnotes/app/app_bootstrap.dart';
 import 'package:comicnotes/app/library_startup.dart';
+import 'package:comicnotes/app/startup_progress.dart';
 import 'package:comicnotes_database/comicnotes_database.dart';
+import 'package:crypto/crypto.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:sqlite3/sqlite3.dart';
@@ -156,13 +159,38 @@ void main() {
       // A released schema exercises the real migration and lets the new
       // catalogue observers depend on the same tables as a user's library.
       final writer = sqlite3.open(path('comicnotes.sqlite'));
+      addTearDown(writer.dispose);
+      writer.execute('PRAGMA page_size=8192');
       writer.execute(legacyLibraryV7Sql);
+      writer.execute('CREATE TABLE payload(data BLOB)');
+      writer.execute('INSERT INTO payload VALUES (zeroblob(17 * 1024 * 1024))');
       writer.execute('PRAGMA journal_mode=WAL');
       writer.execute('PRAGMA wal_autocheckpoint=0');
       writer.execute("UPDATE series SET title='保留标题' WHERE id='legacy-series'");
-      final database = await openLibraryDatabase(root);
+      final events = <StartupProgress>[];
+      final database = await openLibraryDatabase(
+        root,
+        onProgress: (event) {
+          // Like widget state, this live connection cannot cross isolates.
+          if (event.stage == StartupStage.copyingSnapshot) {
+            expect(writer.userVersion, 7);
+          }
+          events.add(event);
+        },
+      );
       try {
         expect(database.userVersion, comicNotesSchemaVersion);
+        expect(database.select('PRAGMA foreign_keys').single.values.single, 1);
+        expect(events.map((e) => e.stage).toSet().toList(), [
+          StartupStage.inspectingDatabase,
+          StartupStage.checkingSource,
+          StartupStage.copyingSnapshot,
+          StartupStage.checkingSnapshot,
+          StartupStage.hashingSnapshot,
+          StartupStage.migrating,
+          StartupStage.checkingUpgrade,
+          StartupStage.openingLibrary,
+        ]);
         expect(
           database.select('SELECT title FROM series').single['title'],
           '保留标题',
@@ -188,14 +216,109 @@ void main() {
         } finally {
           saved.dispose();
         }
-        expect(File('${checkpoint.path}/recovery.json').existsSync(), isTrue);
+        final snapshot = File('${checkpoint.path}/comicnotes.sqlite');
+        final length = await snapshot.length();
+        final metadata = jsonDecode(
+          await File('${checkpoint.path}/recovery.json').readAsString(),
+        );
+        expect(
+          metadata['databaseSha256'],
+          (await sha256.bind(snapshot.openRead()).first).toString(),
+        );
+        for (final stage in [
+          StartupStage.copyingSnapshot,
+          StartupStage.hashingSnapshot,
+        ]) {
+          final updates = events.where((e) => e.stage == stage).toList();
+          expect(updates.length, greaterThan(2));
+          expect(updates.first.fraction, 0);
+          expect(updates.last.fraction, 1);
+          var last = -1;
+          for (final update in updates) {
+            expect(update.totalBytes, length);
+            expect(update.completedBytes, inInclusiveRange(last + 1, length));
+            last = update.completedBytes;
+          }
+          expect(last, length);
+        }
         expect(
           File('${checkpoint.path}/comicnotes.sqlite-wal').existsSync(),
           isFalse,
         );
       } finally {
         database.dispose();
+      }
+      events.clear();
+      final reopened = await openLibraryDatabase(root, onProgress: events.add);
+      reopened.dispose();
+      expect(events.map((e) => e.stage), [
+        StartupStage.inspectingDatabase,
+        StartupStage.openingLibrary,
+      ]);
+      expect(Directory(path('upgrade-recovery')).listSync(), hasLength(1));
+    },
+  );
+
+  test(
+    'a concurrent WAL commit stops the upgrade and is preserved on retry',
+    () async {
+      final writer = sqlite3.open(path('comicnotes.sqlite'));
+      addTearDown(writer.dispose);
+      writer.execute(legacyLibraryV7Sql);
+      writer.execute('CREATE TABLE payload(data BLOB)');
+      writer.execute('INSERT INTO payload VALUES (zeroblob(17 * 1024 * 1024))');
+      writer.execute('PRAGMA journal_mode=WAL');
+      writer.execute("UPDATE series SET title='提交前' WHERE id='legacy-series'");
+      var wrote = false;
+      final stages = <StartupStage>[];
+      await expectLater(
+        openLibraryDatabase(
+          root,
+          onProgress: (event) {
+            stages.add(event.stage);
+            if (!wrote && event.stage == StartupStage.copyingSnapshot) {
+              writer.execute(
+                "UPDATE series SET title='新提交' WHERE id='legacy-series'",
+              );
+              wrote = true;
+            }
+          },
+        ),
+        throwsA(isA<LibraryStartupException>()),
+      );
+      expect(wrote, isTrue, reason: stages.toString());
+      expect(stages, isNot(contains(StartupStage.migrating)));
+      expect(writer.userVersion, 7);
+      expect(writer.select('SELECT title FROM series').single['title'], '新提交');
+      final retry = await openLibraryDatabase(root);
+      try {
+        expect(retry.userVersion, comicNotesSchemaVersion);
+        expect(retry.select('SELECT title FROM series').single['title'], '新提交');
+      } finally {
+        retry.dispose();
+      }
+    },
+  );
+
+  test(
+    'upgrades a cleanly closed WAL library with its original journal files',
+    () async {
+      final writer = sqlite3.open(path('comicnotes.sqlite'));
+      try {
+        writer.execute('PRAGMA journal_mode=WAL');
+        writer.execute(legacyLibraryV7Sql);
+      } finally {
         writer.dispose();
+      }
+      final database = await openLibraryDatabase(root);
+      try {
+        expect(database.userVersion, comicNotesSchemaVersion);
+        expect(
+          database.select('SELECT id FROM series').single['id'],
+          'legacy-series',
+        );
+      } finally {
+        database.dispose();
       }
     },
   );

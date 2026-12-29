@@ -7,6 +7,7 @@ import 'package:flutter/foundation.dart';
 import '../features/catalogs/online_catalog_service.dart';
 import '../platform/keychain_credential_store.dart';
 import 'app_dependencies_base.dart' as base;
+import 'startup_progress.dart';
 export 'app_dependencies_base.dart' hide openAppDependencies;
 
 /// Attach additional catalog sources to the library.
@@ -15,13 +16,16 @@ Future<base.AppDependencies> openAppDependencies({
   bool enableICloudDriveSyncForTesting = false,
   bool iPhone = false,
   ValueChanged<OfflineRecoveryProgress>? onOfflineRecovery,
+  ValueChanged<StartupProgress>? onProgress,
 }) async {
   final dependencies = await base.openAppDependencies(
     isolatedTestDirectory: isolatedTestDirectory,
     enableICloudDriveSyncForTesting: enableICloudDriveSyncForTesting,
     iPhone: iPhone,
     onOfflineRecovery: onOfflineRecovery,
+    onProgress: onProgress,
   );
+  onProgress?.call(const StartupProgress(StartupStage.connectingCatalogs));
   final catalog = dependencies.catalog;
   if (catalog is SqliteLibraryCatalog) {
     const credentials = KeychainCredentialStore();

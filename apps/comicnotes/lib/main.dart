@@ -1,7 +1,6 @@
 import 'dart:async';
 import 'dart:io';
 
-import 'package:comicnotes_application/comicnotes_application.dart';
 import 'package:comicnotes_design/comicnotes_design.dart';
 import 'package:comicnotes_l10n/comicnotes_l10n.dart';
 import 'package:flutter/foundation.dart' show kDebugMode;
@@ -14,6 +13,7 @@ import 'app/app_bootstrap.dart';
 import 'app/app_dependencies.dart';
 import 'app/ipad_comicnotes_app.dart';
 import 'app/local_error_log.dart';
+import 'app/startup_progress.dart';
 import 'app/workspace_app.dart';
 import 'features/accounts/cloud_accounts.dart';
 import 'features/backup/library_backup.dart';
@@ -78,7 +78,7 @@ String? _windowsTestRoot() {
 }
 
 Future<Widget> _initializeApp(
-  ValueChanged<OfflineRecoveryProgress> onOfflineRecovery,
+  ValueChanged<StartupProgress> onProgress,
   String? testRoot,
 ) async {
   await CNNativeGlass.initialize();
@@ -94,7 +94,14 @@ Future<Widget> _initializeApp(
     isolatedTestDirectory: testRoot == null
         ? null
         : await Directory(p.join(testRoot, 'Library')).create(),
-    onOfflineRecovery: onOfflineRecovery,
+    onProgress: onProgress,
+  );
+  onProgress(const StartupProgress(StartupStage.openingHome));
+  // Allow a frame for the label, even if home construction takes time.
+  // A hidden window may stop receiving frames during startup.
+  await WidgetsBinding.instance.endOfFrame.timeout(
+    const Duration(milliseconds: 100),
+    onTimeout: () {},
   );
   if (Platform.isIOS) {
     if (iPhone) {

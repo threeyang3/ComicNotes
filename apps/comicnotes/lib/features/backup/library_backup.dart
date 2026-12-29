@@ -19,6 +19,7 @@ import '../library/series_background_selection.dart';
 import '../reader/epub_reader_state.dart';
 import '../privacy/private_library_store.dart';
 import '../web_comics/web_comic_store.dart' show WebComicBackup;
+import 'database_snapshot.dart';
 
 /// Snapshots for the same library directory.
 /// Credentials and disposable caches stay local.
@@ -113,9 +114,10 @@ class LibraryBackup {
       final targetPath = p.join(stage.path, _databaseFile);
       await Isolate.run(() async {
         final source = sqlite3.open(sourcePath, mode: OpenMode.readOnly);
-        final target = sqlite3.open(targetPath);
+        Database? target;
         try {
-          await source.backup(target, nPage: 64).drain<void>();
+          target = sqlite3.open(targetPath);
+          await copyDatabaseSnapshot(source, target);
           target.execute('PRAGMA wal_checkpoint(TRUNCATE)');
           if (target
                   .select('PRAGMA journal_mode=DELETE')
@@ -127,7 +129,7 @@ class LibraryBackup {
           }
           _validateDatabase(target);
         } finally {
-          target.dispose();
+          target?.dispose();
           source.dispose();
         }
       });

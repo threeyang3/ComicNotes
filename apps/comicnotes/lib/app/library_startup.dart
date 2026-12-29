@@ -1,5 +1,6 @@
 import 'dart:convert';
 import 'dart:io';
+import 'dart:isolate';
 
 import 'package:comicnotes_database/comicnotes_database.dart';
 import 'package:comicnotes_l10n/comicnotes_l10n.dart';
@@ -7,7 +8,9 @@ import 'package:crypto/crypto.dart';
 import 'package:path/path.dart' as p;
 import 'package:sqlite3/sqlite3.dart';
 
+import '../features/backup/database_snapshot.dart';
 import '../features/settings/local_storage_service.dart' show StorageCacheKind;
+import 'startup_progress.dart';
 
 /// Safe, user-facing startup failures; never display a raw SQLite exception.
 class LibraryStartupException implements Exception {
@@ -22,11 +25,15 @@ const _recoveryName = 'upgrade-recovery';
 /// Opens the effective library directory AFTER any explicitly requested restore.
 /// Existing files are opened without CREATE; errors never fall back to an empty
 /// database. This does not change the bundle ID or relocate an existing library.
-Future<Database> openLibraryDatabase(Directory directory) async {
+Future<Database> openLibraryDatabase(
+  Directory directory, {
+  void Function(StartupProgress)? onProgress,
+}) async {
   Database? probe;
   Database? database;
   String? recovery;
   try {
+    onProgress?.call(const StartupProgress(StartupStage.inspectingDatabase));
     await directory.create(recursive: true);
     final file = File(p.join(directory.path, _databaseName));
     final type = await FileSystemEntity.type(file.path, followLinks: false);
@@ -78,26 +85,30 @@ Future<Database> openLibraryDatabase(Directory directory) async {
           .isEmpty) {
         throw LibraryStartupException(tr('已有数据库中没有书库表。已停止启动，不会用空书库替换原资料。'));
       }
-      if (previous < comicNotesSchemaVersion) {
-        recovery = await _checkpoint(probe, directory, previous);
-      }
       probe.dispose();
       probe = null;
+      if (previous < comicNotesSchemaVersion) {
+        final result = await _upgrade(directory.path, previous, onProgress);
+        recovery = result.recovery;
+        if (!result.success) throw StateError('Library upgrade failed');
+      }
     }
 
+    onProgress?.call(const StartupProgress(StartupStage.openingLibrary));
+    if (existed) _requireDatabaseFile(file);
     database = sqlite3.open(
       file.path,
       mode: existed ? OpenMode.readWrite : OpenMode.readWriteCreate,
     );
-    if (database.userVersion != previous) {
+    if (database.userVersion != (existed ? comicNotesSchemaVersion : 0)) {
       throw LibraryStartupException(tr('资料库版本在启动期间发生变化。请退出其他漫笺版本后重试；未重建资料库。'));
     }
-    // The existing migrator supplies the transaction and rollback. Retain its
-    // fixed migration chain rather than inventing a second schema writer.
-    migrateComicNotesDatabase(database);
-    if (!existed || previous < comicNotesSchemaVersion) {
+    if (!existed) {
+      migrateComicNotesDatabase(database);
       _checkDatabase(database);
     }
+    // Connection-local pragmas from the migration worker do not carry over.
+    database.execute('PRAGMA foreign_keys = ON');
     final marker = File(p.join(directory.path, _establishedName));
     final markerType = await FileSystemEntity.type(
       marker.path,
@@ -134,6 +145,93 @@ Future<Database> openLibraryDatabase(Directory directory) async {
   }
 }
 
+typedef _UpgradeResult = ({String? recovery, bool success});
+
+void _requireDatabaseFile(File file) {
+  if (FileSystemEntity.typeSync(file.path, followLinks: false) !=
+      FileSystemEntityType.file) {
+    throw StateError('Missing library');
+  }
+}
+
+/// Never pass an open database or a widget callback to another isolate.
+/// Both connections close before the UI opens its long-lived connection.
+Future<_UpgradeResult> _upgrade(
+  String path,
+  int previous,
+  void Function(StartupProgress)? onProgress,
+) async {
+  final progress = ReceivePort();
+  progress.listen((message) => onProgress?.call(message as StartupProgress));
+  try {
+    return await _spawnUpgrade(path, previous, progress.sendPort);
+  } finally {
+    progress.close();
+  }
+}
+
+// Keep the worker closure out of the scope that captures the UI listener.
+Future<_UpgradeResult> _spawnUpgrade(
+  String path,
+  int previous,
+  SendPort port,
+) => Isolate.run(
+  () => _runUpgrade(path, previous, port),
+  debugName: 'manjian-library-upgrade',
+);
+
+Future<_UpgradeResult> _runUpgrade(
+  String path,
+  int previous,
+  SendPort progress,
+) async {
+  final file = File(p.join(path, _databaseName));
+  String? recovery;
+  try {
+    _requireDatabaseFile(file);
+    final source = sqlite3.open(file.path, mode: OpenMode.readOnly);
+    try {
+      if (source.userVersion != previous) throw StateError('Library changed');
+      final revision = source
+          .select('PRAGMA data_version')
+          .single
+          .values
+          .single;
+      recovery = await _checkpoint(source, Directory(path), previous, progress);
+      if (source.select('PRAGMA data_version').single.values.single !=
+          revision) {
+        throw StateError('Library changed during backup');
+      }
+    } finally {
+      source.dispose();
+    }
+
+    // Keep the existing migrator's transaction and rollback semantics. Never
+    // open a writable connection until the verified snapshot is published.
+    _requireDatabaseFile(file);
+    final database = sqlite3.open(file.path, mode: OpenMode.readWrite);
+    try {
+      if (database.userVersion != previous) throw StateError('Library changed');
+      progress.send(
+        StartupProgress(
+          StartupStage.migrating,
+          fromVersion: previous,
+          toVersion: comicNotesSchemaVersion,
+        ),
+      );
+      migrateComicNotesDatabase(database);
+      progress.send(const StartupProgress(StartupStage.checkingUpgrade));
+      _checkDatabase(database);
+    } finally {
+      database.dispose();
+    }
+    return (recovery: recovery, success: true);
+  } catch (_) {
+    // The UI selects the localized, safe error using the recovery location.
+    return (recovery: recovery, success: false);
+  }
+}
+
 void _checkDatabase(Database database) {
   if (database.select('PRAGMA integrity_check').single.values.single != 'ok' ||
       database.select('PRAGMA foreign_key_check').isNotEmpty) {
@@ -148,7 +246,9 @@ Future<String> _checkpoint(
   Database source,
   Directory directory,
   int previous,
+  SendPort progress,
 ) async {
+  progress.send(const StartupProgress(StartupStage.checkingSource));
   _checkDatabase(source);
   final root = Directory(p.join(directory.path, _recoveryName));
   final type = await FileSystemEntity.type(root.path, followLinks: false);
@@ -163,7 +263,20 @@ Future<String> _checkpoint(
     final snapshot = File(p.join(stage.path, _databaseName));
     final target = sqlite3.open(snapshot.path);
     try {
-      await source.backup(target, nPage: 64).drain<void>();
+      await copyDatabaseSnapshot(
+        source,
+        target,
+        onProgress: (copied, total) {
+          progress.send(
+            StartupProgress(
+              StartupStage.copyingSnapshot,
+              completedBytes: copied,
+              totalBytes: total,
+            ),
+          );
+        },
+      );
+      progress.send(const StartupProgress(StartupStage.checkingSnapshot));
       target.execute('PRAGMA wal_checkpoint(TRUNCATE)');
       if (target.select('PRAGMA journal_mode=DELETE').single.values.single !=
           'delete') {
@@ -181,7 +294,31 @@ Future<String> _checkpoint(
       final sidecar = File('${snapshot.path}$suffix');
       if (await sidecar.exists()) await sidecar.delete();
     }
-    final digest = await sha256.bind(snapshot.openRead()).first;
+    final size = await snapshot.length();
+    var hashed = 0;
+    var last = 0;
+    void reportHash() => progress.send(
+      StartupProgress(
+        StartupStage.hashingSnapshot,
+        completedBytes: hashed,
+        totalBytes: size,
+      ),
+    );
+    reportHash();
+    final digest = await sha256
+        .bind(
+          snapshot.openRead().map((chunk) {
+            hashed += chunk.length;
+            if (hashed < size && hashed - last >= 4 * 1024 * 1024) {
+              last = hashed;
+              reportHash();
+            }
+            return chunk;
+          }),
+        )
+        .first;
+    if (hashed != size || size == 0) throw StateError('Snapshot size changed');
+    reportHash();
     await File(p.join(stage.path, 'recovery.json')).writeAsString(
       jsonEncode({
         'format': 'manjian-database-recovery',
