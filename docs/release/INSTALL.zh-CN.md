@@ -2,9 +2,9 @@
 
 ## 安装
 
-2026-12-29 发布的 [Mac 1.0.6+65](https://github.com/threeyang3/ComicNotes/releases/tag/v1.0.6) 适用于 macOS 12 及以上的 Apple Silicon 或 Intel Mac。Windows、Android、iPhone 和 iPad 继续使用 1.0.5+64，请看[其他平台下载与安装](../guide/getting-started.md#获取正式版)。
+[漫笺 1.0.7+66](https://github.com/threeyang3/ComicNotes/releases/tag/v1.0.7) 适用于 macOS 12 及以上的 Apple 芯片和 Intel Mac。Windows、Android、iPhone 和 iPad 也可在[同一发行页](https://github.com/threeyang3/ComicNotes/releases/tag/v1.0.7)下载对应安装包。
 
-首次安装请下载 `Manjian-1.0.6+65-macOS-universal.dmg`，对照[校验值](https://github.com/threeyang3/ComicNotes/releases/download/v1.0.6/SHA256SUMS.txt)核对文件。打开 DMG，将「漫笺」拖入「应用程序」，推出磁盘映像后从「应用程序」启动。普通使用不需要 Flutter、Xcode、Python 或源码。
+首次安装请下载 `Manjian-1.0.7+66-macOS-universal.dmg`，对照[校验值](https://github.com/threeyang3/ComicNotes/releases/download/v1.0.7/SHA256SUMS.txt)核对文件。打开 DMG，将「漫笺」拖入「应用程序」，推出磁盘映像后从「应用程序」启动。普通使用不需要 Flutter、Xcode、Python 或源码。
 
 DMG 中的应用采用 Ad Hoc 签名，未经 Apple 公证。首次打开被系统拦截时，仅在确信来源可信且文件未被篡改的情况下，按 Apple 官方说明操作：先尝试打开，然后进入「系统设置 → 隐私与安全性」，对「漫笺」选择「仍要打开」并再次确认。受单位管理的 Mac 可能禁止此操作；如果系统没有正常的确认入口，请停止并反馈，不要关闭 Gatekeeper 或运行来源不明的绕过命令。
 
@@ -14,9 +14,9 @@ Apple 说明：https://support.apple.com/zh-cn/102445
 
 ## 从 1.0.5 升级
 
-**先做完整备份。** 1.0.6 会将本机数据库从 schema 45 升级到 46。若其他设备仍在使用 1.0.5，建议先只用账号进度同步。新版本将 OPDS 数据合入账号书库后，1.0.5 会停止合并该书库。iCloud Drive 和坚果云中的独立 OPDS 清单会被 1.0.5 忽略。[同步兼容性](../guide/data-and-sync.md#opds-在线书库同步)
+**先做完整备份。** 从 1.0.5 升级到 1.0.7 时，本机数据库将从 schema 45 升级到 46。从 1.0.6 升级时沿用 schema 46。若其他设备仍在使用 1.0.5，建议先只用账号进度同步。新版本将 OPDS 数据合入账号书库后，1.0.5 会停止合并该书库。iCloud Drive 和坚果云中的独立 OPDS 清单会被 1.0.5 忽略。[同步兼容性](https://github.com/threeyang3/ComicNotes/blob/v1.0.7/docs/guide/data-and-sync.md#opds-在线书库同步)
 
-1.0.5 需要手动更新一次。可用 DMG 替换应用，或在原应用位于 `/Applications/漫笺.app` 时使用 `Manjian-1.0.6+65-macOS-universal.pkg`。这个 PKG 未签名、未经 Apple 公证。核对校验值并退出应用后，打开 PKG，按系统提示确认安装。系统阻止安装时可改用 DMG。
+1.0.5 需要手动更新一次。可用 DMG 替换应用，或在原应用位于 `/Applications/漫笺.app` 时使用 `Manjian-1.0.7+66-macOS-universal.pkg`。这个 PKG 未签名、未经 Apple 公证。核对校验值并退出应用后，打开 PKG，按系统提示确认安装。系统阻止安装时可改用 DMG。
 
 ### 用新版 DMG 更新
 
