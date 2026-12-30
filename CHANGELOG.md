@@ -4,6 +4,13 @@ All notable changes to **Manjian (漫笺 / ComicNotes)** will be documented in t
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [1.0.7] - 2026-12-30
+
+- Build 66 brings macOS, Windows x64, Android arm64 and the shared unsigned iPhone and iPad package back to the same version. Devices upgrading from 1.0.5 also receive the cloud library and OPDS sync changes from 1.0.6. Back up before upgrading and update all devices before syncing OPDS records.
+- Improved Japanese publication metadata, search, text selection and reading aids. Updated Japanese interface text, native prompts and help.
+- Improved reader gestures, draft protection, import feedback and accessibility. Startup now shows library checks and migration progress, with faster pre-upgrade snapshots.
+- Fixed managed file copies on macOS and iOS so a symbolic link inside a managed directory cannot redirect a new copy outside it.
+
 ## [1.0.6] - 2026-12-29
 
 - Released build 65 for macOS Universal only. Windows, Android, iPhone and iPad stay on 1.0.5 (build 64).
