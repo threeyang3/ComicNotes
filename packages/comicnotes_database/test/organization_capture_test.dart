@@ -71,6 +71,64 @@ List<Object?>? _journal(Database db, String name) => db
 }
 
 void main() {
+  test(
+    'Japanese cover paths stay out of new, legacy and concurrent metadata heads',
+    () async {
+      final db = _seed();
+      final sender = SqliteLibraryOrganization(db);
+      final data = {
+        'provider': 'ja_wikipedia',
+        'id': 123,
+        'localImage': '/Users/private/metadata-covers/test.img',
+        'thumbnail': 'file:///Users/private/thumbnail.jpg',
+        'image': 'https://ndlsearch.ndl.go.jp/thumbnail/9784088829999.jpg',
+        'coverLocal': _cover,
+        'applied': {'cover_uri': _cover},
+      };
+      db.execute('INSERT INTO series_metadata VALUES (?,?,?)', [
+        'series',
+        jsonEncode(data),
+        _date,
+      ]);
+      final snapshot = sender.capture(_actor, encodeCover: _encodeCover);
+      void verify(OrganizationSnapshot value) {
+        for (final wire in [value.encodeJson(), jsonEncode(value.toJson())]) {
+          expect(wire, isNot(contains('localImage')));
+          expect(wire, isNot(contains('/Users/private')));
+          expect(wire, isNot(contains('file:')));
+          expect(wire, contains('https://ndlsearch.ndl.go.jp'));
+          expect(wire, contains('manjian-cover:'));
+        }
+      }
+
+      verify(snapshot);
+      final wire = snapshot.toJson() as List;
+      final item = wire.singleWhere(
+        (e) => e[0][0] == 'series_metadata' && e[0][2] == 'data',
+      );
+      final legacy = jsonEncode({
+        ...jsonDecode(item[1][0][1] as String) as Map,
+        'localImage': '/Users/private/old.img',
+      });
+      item[1][0][1] = legacy;
+      item[1].add([
+        {_other: 1},
+        legacy,
+        false,
+      ]);
+      verify(OrganizationSnapshot.fromJson(wire));
+      db.execute('UPDATE library_organization_sync SET revisions=?', [
+        jsonEncode(wire),
+      ]);
+      final prepared = await sender.prepareCapture(
+        _actor,
+        encodeCover: _encodeCover,
+      );
+      verify(prepared.snapshot);
+      sender.commitCapture(prepared);
+      verify(sender.capture(_actor, encodeCover: _encodeCover));
+    },
+  );
   for (final remarks in [false, true]) {
     test(
       'first merge publishes the sequential journal in one write, remarks=$remarks',

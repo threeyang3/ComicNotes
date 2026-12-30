@@ -9,6 +9,7 @@ import 'package:comicnotes_l10n/comicnotes_l10n.dart';
 import 'package:comicnotes_library/comicnotes_library.dart';
 import 'package:flutter/material.dart';
 
+import '../discovery/series_metadata.dart';
 import '../library/book_file_paths.dart';
 import 'editorial_catalog_document.dart';
 import 'editorial_dialog.dart';
@@ -20,8 +21,11 @@ List<MetadataSuggestion> editorialSourceSuggestions(
   Map<String, dynamic>? source,
 ) {
   if (source == null) return const [];
-  final id = source['id'];
-  final url = id is int && id > 0 ? 'https://bgm.tv/subject/$id' : null;
+  final metadata = SeriesMetadata(source);
+  final url = metadata.articleUri?.toString();
+  final attribution = metadata.isJapaneseWikipedia
+      ? trf('{provider} · 已保存资料', {'provider': metadata.providerLabel})
+      : tr('已关联 Bangumi 资料');
   final fields = <EditorialField, Object?>{
     EditorialField.seriesTitle: source['name_cn'],
     EditorialField.originalTitle: source['name'],
@@ -39,7 +43,7 @@ List<MetadataSuggestion> editorialSourceSuggestions(
         MetadataSuggestion(
           item.key,
           item.value as String,
-          tr('已关联 Bangumi 资料'),
+          attribution,
           url: url,
         ),
   ];

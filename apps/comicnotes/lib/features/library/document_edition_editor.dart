@@ -206,6 +206,7 @@ class _EditionEditorState extends State<_EditionEditor> {
                     _selected.contains('民间') // l10n-ignore
                     ? tr('可填写翻译组名称，多个标签用间隔号或逗号分隔。')
                     : tr('多个标签可用间隔号或逗号分隔。'),
+                helperMaxLines: 3,
                 errorText: _error,
               ),
               onChanged: _customChanged,

@@ -187,7 +187,9 @@ class _ResourceFiles extends StatelessWidget {
     return _ResourceFileRow(
       title: other
           ? entry.publication.title
-          : ImportTitle.volumeLabel(confirmedVolumeNumber(entry.publication)!),
+          : ImportTitle.displayVolumeLabel(
+              confirmedVolumeNumber(entry.publication)!,
+            ),
       filename: entry.document.title?.trim(),
       hasLocalCopy: edition.availableLocalDocuments.contains(entry.document.id),
       needsPreparation: entry.document.needsPreparation,

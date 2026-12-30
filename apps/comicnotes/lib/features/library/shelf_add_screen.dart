@@ -108,7 +108,7 @@ class _ShelfAddScreenState extends State<ShelfAddScreen> {
   }
 
   List<_ShelfChoice> _visibleRows() {
-    final query = _query.trim().toLowerCase();
+    final query = japaneseSearchKey(_query.trim());
     final section = _singleBooks ? _sectionFilter : null;
     final rows = (_singleBooks ? _bookRows : _seriesRows).where((row) {
       if (!_author.includes(row.series) ||
@@ -131,13 +131,12 @@ class _ShelfAddScreenState extends State<ShelfAddScreen> {
               entry.document.originalFilename ?? '',
               entry.document.title ?? '',
             ],
-          ].any((value) => value.toLowerCase().contains(query));
+          ].any((value) => japaneseSearchKey(value).contains(query));
     }).toList();
     rows.sort((a, b) {
-      final titleOrder = a
-          .title(_singleBooks)
-          .toLowerCase()
-          .compareTo(b.title(_singleBooks).toLowerCase());
+      final titleOrder = japaneseSearchKey(
+        a.title(_singleBooks),
+      ).compareTo(japaneseSearchKey(b.title(_singleBooks)));
       final order = switch (_sort) {
         _ShelfAddSort.title => titleOrder,
         _ShelfAddSort.titleDescending => -titleOrder,

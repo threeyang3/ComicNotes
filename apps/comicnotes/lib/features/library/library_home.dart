@@ -1631,7 +1631,12 @@ String? _shortVolumeName(LibraryEntry entry) {
       entry.publication.title == entry.series.title) {
     return null;
   }
-  return _leadingVolumeLabel.stringMatch(entry.publication.title.trimLeft());
+  final label = _leadingVolumeLabel.stringMatch(
+    entry.publication.title.trimLeft(),
+  );
+  return AppLocale.isJapanese && label != null
+      ? label.replaceFirst(RegExp(r'[卷册冊]$'), '巻') // l10n-ignore
+      : label;
 }
 
 class _HomeProgressLine extends StatelessWidget {

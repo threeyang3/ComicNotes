@@ -26,6 +26,9 @@ class MainActivity : FlutterActivity() {
     private var platformChannel: MethodChannel? = null
     private var shareChannel: MethodChannel? = null
     private var clipboardChannel: MethodChannel? = null
+    private var localeChannel: MethodChannel? = null
+    private var japanese = false
+    private fun localized(zh: String, ja: String) = if (japanese) ja else zh
     private var updateChannel: MethodChannel? = null
     private var selection: ((Intent?) -> Unit)? = null
     private val pendingFiles = ArrayDeque<Map<String, Any>>()
@@ -41,6 +44,14 @@ class MainActivity : FlutterActivity() {
     override fun configureFlutterEngine(engine: FlutterEngine) {
         super.configureFlutterEngine(engine)
         val messenger = engine.dartExecutor.binaryMessenger
+        localeChannel = MethodChannel(messenger, "comicnotes/locale").apply {
+            setMethodCallHandler { call, reply ->
+                if (call.method == "setLanguage") {
+                    japanese = call.arguments == "ja"
+                    reply.success(null)
+                } else reply.notImplemented()
+            }
+        }
         updateChannel = MethodChannel(messenger, "comicnotes/update").apply {
             setMethodCallHandler(AndroidUpdateInstaller(this@MainActivity, worker))
         }
@@ -86,7 +97,7 @@ class MainActivity : FlutterActivity() {
 
     override fun cleanUpFlutterEngine(engine: FlutterEngine) {
         val channels = listOf(
-            fileChannel, linkChannel, transferChannel, platformChannel, shareChannel, clipboardChannel, updateChannel,
+            fileChannel, linkChannel, transferChannel, platformChannel, shareChannel, clipboardChannel, updateChannel, localeChannel,
         )
         for (channel in channels) {
             channel?.setMethodCallHandler(null)
@@ -97,6 +108,7 @@ class MainActivity : FlutterActivity() {
         platformChannel = null
         shareChannel = null
         clipboardChannel = null
+        localeChannel = null
         updateChannel = null
         filesReady = false
         linksReady = false
@@ -204,12 +216,12 @@ class MainActivity : FlutterActivity() {
                 if (name == null || !AndroidDocuments.validJsonFilename(name) ||
                     text == null || text.length > MAX_EXPORT_TEXT_BYTES
                 ) {
-                    reply.error("invalid_export", "无法导出这份 JSON。", null)
+                    reply.error("invalid_export", localized("无法导出这份 JSON。", "この JSON を書き出せません。"), null)
                     return
                 }
                 val bytes = text.toByteArray(Charsets.UTF_8)
                 if (bytes.size > MAX_EXPORT_TEXT_BYTES) {
-                    reply.error("invalid_export", "JSON 大小超过 4 MiB。", null)
+                    reply.error("invalid_export", localized("JSON 大小超过 4 MiB。", "JSON が 4 MiB を超えています。"), null)
                     return
                 }
                 choose(createDocumentIntent("application/json", name), reply) { selected ->
@@ -264,7 +276,7 @@ class MainActivity : FlutterActivity() {
     private fun handleImage(call: MethodCall, reply: MethodChannel.Result) {
         val png = call.argument<ByteArray>("png")
         if (!AndroidImages.validPng(png)) {
-            reply.error("invalid_image", "图片为空、格式不正确或超过大小限制。", null)
+            reply.error("invalid_image", localized("图片为空、格式不正确或超过大小限制。", "画像が空か、形式が正しくないか、サイズの上限を超えています。"), null)
             return
         }
         if (call.method == "exportPageImage") {
@@ -282,12 +294,12 @@ class MainActivity : FlutterActivity() {
             val uri = try {
                 images.stagePng(png!!)
             } catch (_: Exception) {
-                runOnUiThread { reply.error("share_failed", "无法准备图片，请检查剩余存储空间。", null) }
+                runOnUiThread { reply.error("share_failed", localized("无法准备图片，请检查剩余存储空间。", "画像を準備できませんでした。ストレージの空き容量を確認してください。"), null) }
                 return@execute
             }
             runOnUiThread {
                 try {
-                    val clip = ClipData.newUri(contentResolver, "漫笺图片", uri)
+                    val clip = ClipData.newUri(contentResolver, localized("漫笺图片", "漫箋の画像"), uri)
                     if (call.method == "writeImage") {
                         val clipboard = getSystemService(ClipboardManager::class.java)
                             ?: throw IllegalStateException("Clipboard unavailable")
@@ -304,7 +316,7 @@ class MainActivity : FlutterActivity() {
                     }
                     reply.success(null)
                 } catch (_: RuntimeException) {
-                    reply.error("share_failed", "系统暂时无法分享或复制图片。", null)
+                    reply.error("share_failed", localized("系统暂时无法分享或复制图片。", "現在、画像を共有またはコピーできません。"), null)
                 }
             }
         }

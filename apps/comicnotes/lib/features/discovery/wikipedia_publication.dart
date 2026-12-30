@@ -1,5 +1,8 @@
 import 'dart:convert';
 
+import 'package:comicnotes_database/comicnotes_database.dart'
+    show validEditorialIsbn;
+
 import 'package:html/dom.dart';
 import 'package:html/parser.dart' as html_parser;
 
@@ -206,12 +209,14 @@ class WikipediaPublicationParse {
     required List<WikipediaPublicationRange> ranges,
     required List<String> reasons,
     this.serialization,
+    this.japaneseFirstVolumeIsbn,
   }) : ranges = List.unmodifiable(ranges),
        reasons = List.unmodifiable(reasons);
 
   final List<WikipediaPublicationRange> ranges;
   final List<String> reasons;
   final SerializationEvidence? serialization;
+  final String? japaneseFirstVolumeIsbn;
 }
 
 class WikipediaPublicationParser {
@@ -222,6 +227,8 @@ class WikipediaPublicationParser {
   }) {
     final headings = <int, ({String label, String? anchor})>{};
     final ranges = <WikipediaPublicationRange>[];
+    final coverIsbns = <WikipediaPublicationRange, String>{};
+    var conflictingOrdinals = false;
     final seenKeys = <String>{};
     final duplicateKeys = <String>{};
     final unqualifiedSections = <String>{};
@@ -270,15 +277,19 @@ class WikipediaPublicationParser {
         continue;
       }
 
+      if (japaneseWikipedia && _otherEditionIntro(element)) continue;
       if (element.localName == 'ol' || element.localName == 'ul') {
         if (_insideList(element)) continue;
-        final listRange = _parseJapaneseList(
+        final parsed = _parseJapaneseList(
           element,
           section: section,
           anchor: headings.values.last.anchor,
           today: currentDay,
+          onConflict: () => conflictingOrdinals = true,
         );
-        if (listRange != null) {
+        if (parsed != null) {
+          final (listRange, isbn) = parsed;
+          if (isbn != null) coverIsbns[listRange] = isbn;
           final key = _rangeKey(listRange.section, listRange.headers);
           if (!seenKeys.add(key)) duplicateKeys.add(key);
           ranges.add(listRange);
@@ -351,6 +362,12 @@ class WikipediaPublicationParser {
       }
       final volumeColumn = volumeColumns.single;
       final data = grid.skip(headerRows).toList();
+      if (japaneseWikipedia &&
+          data.any(
+            (row) => row.any((cell) => _nonOrdinary.hasMatch(_text(cell))),
+          )) {
+        continue;
+      }
       final volumeLabels = [for (final row in data) _text(row[volumeColumn])];
       // A standalone unnumbered book does not identify a numbered manga scope.
       if (volumeLabels.length == 1 && volumeLabels.single == '全') {
@@ -426,15 +443,25 @@ class WikipediaPublicationParser {
                 _hasJapaneseIsbns(grid, headerRows, headers, column, records)
             ? _adjacentJapanesePublisher(element, candidateSection)
             : null;
-        ranges.add(
-          WikipediaPublicationRange(
-            section: candidateSection,
-            headers: path,
-            records: records,
-            anchor: headings.values.last.anchor,
-            japanesePublisher: japanesePublisher,
-          ),
+        final range = WikipediaPublicationRange(
+          section: candidateSection,
+          headers: path,
+          records: records,
+          anchor: headings.values.last.anchor,
+          japanesePublisher: japanesePublisher,
         );
+        ranges.add(range);
+        if (japaneseWikipedia && range.isJapaneseOriginal) {
+          final first = records.indexWhere((record) => record.volume == 1);
+          if (first >= 0) {
+            final row = data[first]
+                .toSet()
+                .map((cell) => _text(cell))
+                .join(' ');
+            final isbn = _ordinaryJapaneseIsbn(row);
+            if (isbn != null) coverIsbns[range] = isbn;
+          }
+        }
       }
       if (!foundDateHeader) {
         reasons.add(
@@ -470,16 +497,46 @@ class WikipediaPublicationParser {
       }
       return false;
     });
-    if (!ranges.any((range) => range.japaneseVolumeCount != null)) {
-      if (_infoboxCount(
+    final ordinary = ranges.where((range) => range.isJapaneseOriginal).toList();
+    final hasCount = ordinary.any((range) => range.japaneseVolumeCount != null);
+    final infobox = japaneseWikipedia || !hasCount
+        ? _infoboxCount(
             document,
             currentDay,
             japaneseWikipedia: japaneseWikipedia,
           )
-          case final evidence?) {
-        ranges.add(WikipediaPublicationRange.fromInfobox(evidence));
+        : null;
+    if (conflictingOrdinals) {
+      ranges.removeWhere((range) => range.isJapaneseOriginal);
+      reasons.add(tr('日版卷次不明确，请核对。'));
+    } else if (japaneseWikipedia && ordinary.isNotEmpty) {
+      // A partial list beginning at e.g. volume 7 is not proof of one release.
+      // Keep its actual volume numbers for review. Never silently substitute
+      // an infobox count when an ordinary listing conflicts with it.
+      final counts = {
+        for (final range in ordinary) ?range.japaneseVolumeCount,
+        ?infobox?.count,
+      };
+      if (counts.length > 1 ||
+          infobox != null &&
+              ordinary.any(
+                (range) => range.records.any(
+                  (row) =>
+                      row.status == WikipediaVolumeStatus.released &&
+                      row.volume > infobox.count,
+                ),
+              )) {
+        ranges.removeWhere((range) => range.isJapaneseOriginal);
+        reasons.add(tr('日版卷数与书目信息不一致，请核对。'));
+      } else if (!hasCount) {
+        reasons.add(tr('日版卷次不明确，请核对。'));
       }
+    } else if (!hasCount && infobox != null) {
+      ranges.add(WikipediaPublicationRange.fromInfobox(infobox));
     }
+    final confirmed = ranges
+        .where((r) => r.japaneseVolumeCount != null)
+        .singleOrNull;
     if (ranges.isEmpty && reasons.isEmpty) {
       reasons.add(tr('条目没有可识别的漫画出版表或明确卷数。'));
     }
@@ -487,6 +544,7 @@ class WikipediaPublicationParser {
       ranges: ranges,
       reasons: reasons.toList(),
       serialization: parseWikiSerialization(document, today: today),
+      japaneseFirstVolumeIsbn: coverIsbns[confirmed],
     );
   }
 }
@@ -946,48 +1004,86 @@ final _jaListDate = RegExp(
   r'(\d{4})\s*年\s*(\d{1,2})\s*月\s*(\d{1,2})\s*日(?:\s*(?:発売|発行)?\s*(予定))?', // l10n-ignore
 );
 final _jaIsbn10or13 = RegExp(
-  r'(?:ISBN\s*)?(?:97[89][- ]?4(?:[- ]?[0-9]){9}|4(?:[- ]?[0-9]){8}[- ]?[0-9Xx])(?![0-9])',
+  r'(?<![0-9])(?:ISBN\s*)?(?:97[89][- ]?4(?:[- ]?[0-9]){9}|4(?:[- ]?[0-9]){8}[- ]?[0-9Xx])(?![0-9])',
 );
 
-WikipediaPublicationRange? _parseJapaneseList(
-  Element list, {
-  required List<String> section,
-  required String? anchor,
-  required DateTime today,
-}) {
-  // Skip lists whose immediate introductory paragraph describes a non-ordinary
-  // edition (e.g. 文庫版, 新装版, 完全版) or non-comic books (e.g. 小説).
-  var previous = list.previousElementSibling;
+String? _ordinaryJapaneseIsbn(String row) {
+  if (_nonOrdinary.hasMatch(row) || _nonComicHeading.hasMatch(row)) return null;
+  return _jaIsbn10or13
+      .allMatches(_numberText(row))
+      .map((match) => match[0]!.replaceAll(RegExp(r'[^0-9Xx]'), ''))
+      .where((isbn) => isbn.length == 13 && validEditorialIsbn(isbn))
+      .toSet()
+      .singleOrNull;
+}
+
+bool _otherEditionIntro(Element element) {
+  // Editions may be identified by a preceding paragraph rather than a heading.
+  var previous = element.previousElementSibling;
   if (previous?.localName == 'p' && _text(previous!).isEmpty) {
     previous = previous.previousElementSibling;
   }
   if (previous != null && {'p', 'dl', 'div'}.contains(previous.localName)) {
     final intro = _text(previous);
-    if (_nonOrdinary.hasMatch(intro) || _nonComicHeading.hasMatch(intro)) {
-      return null;
-    }
+    return _nonOrdinary.hasMatch(intro) || _nonComicHeading.hasMatch(intro);
   }
+  return false;
+}
 
+(WikipediaPublicationRange, String?)? _parseJapaneseList(
+  Element list, {
+  required List<String> section,
+  required String? anchor,
+  required DateTime today,
+  required void Function() onConflict,
+}) {
   final items = list.children
       .where((child) => child.localName == 'li')
       .toList();
   if (items.isEmpty) return null;
 
   final ordered = list.localName == 'ol';
+  final step = list.attributes.containsKey('reversed') ? -1 : 1;
+  int? ordinal(String? raw) =>
+      raw == null ? null : int.tryParse(_numberText(raw));
+  final start = list.attributes['start'];
+  var next = start == null ? (step == 1 ? 1 : items.length) : ordinal(start);
+  if (next == null) return null;
+  String? firstIsbn;
   final records = <WikipediaVolumeRecord>[];
   final seenVolumes = <int>{};
   var hasJapaneseIsbn = false;
 
-  for (var i = 0; i < items.length; i++) {
-    final raw = _numberText(_text(items[i]));
-    if (raw.isEmpty) return null;
-    // If a list item itself is purely a non-ordinary edition (and not a regular
-    // volume with a bundled special edition note), bail out.
+  for (final item in items) {
+    final primary = item.clone(true);
+    for (final nested in primary.querySelectorAll('ol,ul,dl')) {
+      nested.remove();
+    }
+    final raw = _numberText(_text(primary));
+    if (raw.isEmpty ||
+        _nonOrdinary.hasMatch(raw) ||
+        _nonComicHeading.hasMatch(raw)) {
+      return null;
+    }
+    final marker = item.attributes['value'];
+    final marked = ordinal(marker);
+    if (marker != null && marked == null) return null;
     final explicit = _jaListExplicitVolume.firstMatch(raw);
     final volume = explicit != null
         ? int.tryParse(explicit[1]!)
-        : (ordered ? i + 1 : null);
-    if (volume == null || volume < 1 || !seenVolumes.add(volume)) return null;
+        : (ordered ? marked ?? next : null);
+    final htmlNumber =
+        marked ?? (records.isEmpty && start != null ? next : null);
+    if (volume == null || volume < 1) return null;
+    if (!seenVolumes.add(volume) ||
+        htmlNumber != null && htmlNumber != volume) {
+      if (_jaListDate.hasMatch(raw) && _jaIsbn10or13.hasMatch(raw)) {
+        onConflict();
+      }
+      return null;
+    }
+    next = volume + step;
+    if (volume == 1) firstIsbn = _ordinaryJapaneseIsbn(raw);
 
     final dateMatch = _jaListDate.firstMatch(raw);
     if (dateMatch == null) {
@@ -1030,10 +1126,13 @@ WikipediaPublicationRange? _parseJapaneseList(
   }
 
   if (!hasJapaneseIsbn || records.isEmpty) return null;
-  return WikipediaPublicationRange(
-    section: section,
-    headers: const ['日本版', '発売日'], // l10n-ignore
-    records: records,
-    anchor: anchor,
+  return (
+    WikipediaPublicationRange(
+      section: section,
+      headers: const ['日本版', '発売日'], // l10n-ignore
+      records: records,
+      anchor: anchor,
+    ),
+    firstIsbn,
   );
 }

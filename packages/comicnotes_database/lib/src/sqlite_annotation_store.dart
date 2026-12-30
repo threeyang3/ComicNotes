@@ -6,6 +6,7 @@ import 'package:sqlite3/sqlite3.dart';
 
 import 'annotation_sync_state.dart';
 import 'database_schema.dart';
+import 'japanese_search_sql.dart';
 import 'package:comicnotes_l10n/comicnotes_l10n.dart';
 
 class SqliteAnnotationStore implements AnnotationStore {
@@ -13,6 +14,7 @@ class SqliteAnnotationStore implements AnnotationStore {
     : _database = database,
       isCatalogSync = false {
     migrateComicNotesDatabase(_database);
+    registerJapaneseSearch(_database);
     // Early migrations retained tags_json without populating its query index.
     // Repair only missing relations, including partially indexed annotations.
     _database.execute(
@@ -369,14 +371,13 @@ class SqliteAnnotationStore implements AnnotationStore {
     }
     if (query.text.isNotEmpty) {
       final text = <String>[
-        "instr(lower(COALESCE(json_extract(a.source_json, '\$.seriesTitle'), '')), ?) > 0",
-        "instr(lower(COALESCE(json_extract(a.source_json, '\$.publicationTitle'), '')), ?) > 0",
-        'instr(lower(a.title), ?) > 0',
-        'instr(lower(a.body), ?) > 0',
+        '''manjian_contains(?,a.title,a.body,
+          json_extract(a.source_json, '\$.seriesTitle'),
+          json_extract(a.source_json, '\$.publicationTitle'))''',
         'EXISTS (SELECT 1 FROM annotation_tags t WHERE t.annotation_id = a.id '
-            'AND instr(lower(t.tag), ?) > 0)',
+            'AND manjian_contains(?,t.tag))',
       ];
-      parameters.addAll(List.filled(5, query.text));
+      parameters.addAll([query.text, query.text]);
       if (query.sourceMatchDocumentIds.isNotEmpty) {
         text.add(
           'a.document_id IN '

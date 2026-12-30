@@ -221,7 +221,7 @@ class _DiscoveryScreenState extends State<DiscoveryScreen> {
     model.candidates[key] = [
       result,
       for (final candidate in model.candidates[key] ?? [])
-        if (candidate.id != result.id) candidate,
+        if (candidate.identity != result.identity) candidate,
     ];
     model.selectedMetadata[key] = result;
     model.matchingErrors.remove(key);
@@ -692,7 +692,9 @@ class _DiscoveryScreenState extends State<DiscoveryScreen> {
             TextButton(
               style: quietAction,
               onPressed: model.busy ? null : () => search(root, title),
-              child: Text(tr('查找 Bangumi 作品')),
+              child: Text(
+                AppLocale.isJapanese ? tr('匹配在线漫画资料') : tr('查找 Bangumi 作品'),
+              ),
             ),
             Builder(
               builder: (context) => TextButton(
@@ -714,7 +716,7 @@ class _DiscoveryScreenState extends State<DiscoveryScreen> {
           rule,
           BangumiCandidateRow(
             candidate: candidate,
-            selected: match?.id == candidate.id,
+            selected: match?.identity == candidate.identity,
             onSelected: model.busy
                 ? null
                 : () {

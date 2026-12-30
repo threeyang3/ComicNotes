@@ -93,9 +93,11 @@ final class JapaneseReadingService {
       if (!availability.ready) {
         throw TranslationFailure(
           availability.available ? 'resources_not_ready' : 'unsupported',
-          availability.available
-              ? tr('请先点击“准备系统语言资源”，再使用普通翻译。')
-              : availability.message,
+          !availability.available
+              ? availability.message
+              : usesGoogleReadingTranslation
+              ? tr('请先点击“下载本机翻译语言包”，再使用 Google 翻译。')
+              : tr('请先点击“准备系统语言资源”，再使用普通翻译。'),
         );
       }
       final result = await _wait(

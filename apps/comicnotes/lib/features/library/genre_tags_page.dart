@@ -96,10 +96,10 @@ class _GenreTagsPageState extends State<GenreTagsPage> {
   @override
   Widget build(BuildContext context) {
     final palette = CNPalette.of(context);
-    final query = _search.text.trim().toLowerCase();
+    final query = japaneseSearchKey(_search.text.trim());
     final tags =
         widget.tagCounts.keys
-            .where((tag) => tag.toLowerCase().contains(query))
+            .where((tag) => japaneseSearchKey(tag).contains(query))
             .toList()
           ..sort((a, b) {
             final count = widget.tagCounts[b]!.compareTo(widget.tagCounts[a]!);

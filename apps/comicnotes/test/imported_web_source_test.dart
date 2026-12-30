@@ -3,6 +3,7 @@ import 'dart:isolate';
 
 import 'package:comicnotes/features/web_comics/imported_web_source.dart';
 import 'package:comicnotes/features/web_comics/web_source_catalog.dart';
+import 'package:comicnotes_l10n/comicnotes_l10n.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 
@@ -94,6 +95,32 @@ void main() {
   group(
     'QuickJS imports',
     () {
+      test(
+        'legacy script receives the UI language at startup and per call',
+        () async {
+          final previous = AppLocale.current;
+          addTearDown(() => AppLocale.current = previous);
+          AppLocale.current = AppLanguage.ja;
+          final source = await ImportedWebSource.open(r"""
+class Localized extends ComicSource {
+  key = 'localized';
+  name = APP.locale;
+  translation = {ja_JP:{title:'日本語'},zh_CN:{title:'中文'}};
+  search = {load: () => ({comics: [], maxPage: 1})};
+  comic = {loadInfo: () => ({title:this.translate('title')}), loadEp: () => ({images:['p']})};
+}
+""");
+          addTearDown(source.close);
+          expect(source.metadata['name'], 'ja_JP');
+          final japanese = await source.call('details', ['id']) as Map;
+          expect(japanese['title'], '日本語');
+          expect(japanese['chapters'].single['title'], '読み始める');
+          AppLocale.current = AppLanguage.zh;
+          final chinese = await source.call('details', ['id']) as Map;
+          expect(chinese['title'], '中文');
+          expect(chinese['chapters'].single['title'], '开始阅读');
+        },
+      );
       test(
         'Manjian script handles DOM, cursor, settings and invalid pages',
         () async {

@@ -301,7 +301,7 @@ class SingleBookView extends StatelessWidget {
             column: LibraryListColumn.edition,
             width: 112,
             minTableWidth: 460,
-            value: (entry) => editionIdentityLabel(entry) ?? '—',
+            value: (entry) => editionDisplayLabel(entry) ?? '—',
             buildValue: (entry) {
               final tags = editionLabelsForEntry(entry);
               return tags.isEmpty

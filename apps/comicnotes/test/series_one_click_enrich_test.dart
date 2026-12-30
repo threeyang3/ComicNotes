@@ -23,6 +23,53 @@ const _articleUri = 'https://zh.wikipedia.org/wiki/测试漫画';
 
 void main() {
   testWidgets(
+    'same numeric ID on another source cannot preselect replacement',
+    (tester) async {
+      tester.view.physicalSize = const Size(900, 840);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+      final fixture = _Fixture();
+      fixture.store.applyMetadata(_id.value, {
+        'id': 42,
+        'name': '测试漫画',
+        'publicationStatus': 'ongoing',
+      });
+      fixture.metadata.response = Future.value([
+        SeriesMetadata({'provider': 'ja_wikipedia', 'id': 42, 'name': '测试漫画'}),
+      ]);
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Scaffold(
+            body: SeriesOneClickEnrichButton(
+              series: fixture.series,
+              model: fixture.model,
+            ),
+          ),
+        ),
+      );
+      await tester.tap(find.byKey(const ValueKey('series-one-click-enrich')));
+      await tester.pumpAndSettle();
+      expect(
+        tester
+            .widget<CheckboxListTile>(
+              find.byKey(const ValueKey('enrich-bangumi')),
+            )
+            .value,
+        isFalse,
+      );
+      expect(fixture.store.metadata(_id.value)?['provider'], isNull);
+      await tester.pumpWidget(const SizedBox.shrink());
+      fixture.store.applyMetadata(_id.value, {
+        'provider': 'ja_wikipedia',
+        'id': 42,
+        'name': '测试漫画',
+      }, fields: {});
+      expect(fixture.store.metadata(_id.value)?['publicationStatus'], isNull);
+    },
+  );
+
+  testWidgets(
     'opens parallel lookups, previews locked fields and adopts both sources with one save',
     (tester) async {
       tester.view.physicalSize = const Size(900, 840);

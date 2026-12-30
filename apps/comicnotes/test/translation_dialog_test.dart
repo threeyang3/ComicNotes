@@ -16,6 +16,28 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:sqlite3/sqlite3.dart';
 
 void main() {
+  testWidgets(
+    'Android shows one missing-resource prompt and its download action',
+    (tester) async {
+      const status = NativeTranslationAvailability.onDevice(
+        status: NativeTranslationStatus.supported,
+        android: true,
+      );
+      final session = _DialogSession()
+        ..stage = ReaderTranslationStage.unavailable
+        ..appleAvailability = status
+        ..message = status.message;
+      await _open(tester, session, platform: TargetPlatform.android);
+      expect(find.text(status.message), findsOneWidget);
+      expect(find.text('下载本机翻译语言包'), findsOneWidget);
+      expect(find.text('用 Google 翻译'), findsOneWidget);
+      expect(find.text('准备系统语言资源'), findsNothing);
+      await tester.tap(find.text('关闭'));
+      await tester.pumpAndSettle();
+    },
+    variant: TargetPlatformVariant.only(TargetPlatform.android),
+  );
+
   for (final failure in ['storage', 'stale']) {
     testWidgets(
       '$failure correction save keeps the editor and its complete draft',
@@ -121,6 +143,7 @@ void main() {
       await tester.tap(find.text('关闭'));
       await tester.pumpAndSettle();
     },
+    variant: TargetPlatformVariant.only(TargetPlatform.macOS),
   );
 
   for (final platform in [TargetPlatform.macOS, TargetPlatform.iOS]) {
@@ -151,6 +174,7 @@ void main() {
         await tester.tap(find.text('关闭'));
         await tester.pumpAndSettle();
       },
+      variant: TargetPlatformVariant.only(platform),
     );
   }
 
@@ -455,50 +479,53 @@ void main() {
     await tester.pumpAndSettle();
   });
 
-  testWidgets('historical saved results remain readable but cannot be edited', (
-    tester,
-  ) async {
-    final session = _DialogSession(historical: true)
-      ..stage = ReaderTranslationStage.unavailable
-      ..message = '当前系统不支持日文识别，下面是以前保存的结果。';
-    await _open(tester, session);
-    expect(find.text('以前保存的结果'), findsOneWidget);
-    expect(_selectable('こんにちは'), findsOneWidget);
-    expect(_selectable('人工译文'), findsOneWidget);
-    expect(find.text('以前保存的机器译文'), findsOneWidget);
-    final edits = tester.widgetList<TextButton>(
-      find.widgetWithText(TextButton, '修订'),
-    );
-    expect(edits, hasLength(2));
-    for (final button in edits) {
-      expect(button.onPressed, isNull);
-    }
-    expect(
-      tester
-          .widget<TextButton>(find.widgetWithText(TextButton, '重译此条'))
-          .onPressed,
-      isNull,
-    );
-    expect(
-      tester
-          .widget<FilledButton>(find.widgetWithText(FilledButton, '翻译'))
-          .onPressed,
-      isNull,
-    );
-    final copies = tester.widgetList<IconButton>(
-      find.byWidgetPredicate(
-        (widget) =>
-            widget is IconButton && (widget.tooltip?.startsWith('复制') ?? false),
-      ),
-    );
-    expect(copies, hasLength(2));
-    expect(copies.every((button) => button.onPressed != null), isTrue);
-    await tester.tap(find.text('定位原文'));
-    await tester.pumpAndSettle();
-    expect(session.disposed, isTrue);
-    expect(session.translations, isEmpty);
-    expect(session.sourceEdits, isEmpty);
-  });
+  testWidgets(
+    'historical saved results remain readable but cannot be edited',
+    (tester) async {
+      final session = _DialogSession(historical: true)
+        ..stage = ReaderTranslationStage.unavailable
+        ..message = '当前系统不支持日文识别，下面是以前保存的结果。';
+      await _open(tester, session);
+      expect(find.text('以前保存的结果'), findsOneWidget);
+      expect(_selectable('こんにちは'), findsOneWidget);
+      expect(_selectable('人工译文'), findsOneWidget);
+      expect(find.text('以前保存的机器译文'), findsOneWidget);
+      final edits = tester.widgetList<TextButton>(
+        find.widgetWithText(TextButton, '修订'),
+      );
+      expect(edits, hasLength(2));
+      for (final button in edits) {
+        expect(button.onPressed, isNull);
+      }
+      expect(
+        tester
+            .widget<TextButton>(find.widgetWithText(TextButton, '重译此条'))
+            .onPressed,
+        isNull,
+      );
+      expect(
+        tester
+            .widget<FilledButton>(find.widgetWithText(FilledButton, '翻译'))
+            .onPressed,
+        isNull,
+      );
+      final copies = tester.widgetList<IconButton>(
+        find.byWidgetPredicate(
+          (widget) =>
+              widget is IconButton &&
+              (widget.tooltip?.startsWith('复制') ?? false),
+        ),
+      );
+      expect(copies, hasLength(2));
+      expect(copies.every((button) => button.onPressed != null), isTrue);
+      await tester.tap(find.text('定位原文'));
+      await tester.pumpAndSettle();
+      expect(session.disposed, isTrue);
+      expect(session.translations, isEmpty);
+      expect(session.sourceEdits, isEmpty);
+    },
+    variant: TargetPlatformVariant.only(TargetPlatform.macOS),
+  );
 }
 
 Finder _selectable(String value) => find.byWidgetPredicate(

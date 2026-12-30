@@ -23,10 +23,12 @@ class _NoteTagManagerState extends State<NoteTagManager> {
 
   @override
   Widget build(BuildContext context) {
-    final query = _search.text.trim().toLowerCase();
+    final query = japaneseSearchKey(_search.text.trim());
     final tags =
         widget.counts.keys
-            .where((tag) => tag.toLowerCase().contains(query))
+            .where(
+              (tag) => query.isEmpty || japaneseSearchKey(tag).contains(query),
+            )
             .toList()
           ..sort();
     return CNDialog(

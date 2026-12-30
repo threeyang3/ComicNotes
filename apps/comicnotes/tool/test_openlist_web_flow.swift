@@ -7,6 +7,9 @@ struct TestOpenListWebFlow {
   static func main() throws {
     let fragment = URL(string: "https://api.oplist.org/#fixture")!
     let direct = OpenListWebFlow(provider: "baidu")!
+    precondition(direct.title == "百度网盘授权")
+    precondition(OpenListWebFlow(provider: "baidu", japanese: true)?.title == "バイドゥ網盤の認証")
+    precondition(OpenListWebFlow(provider: "115", japanese: true)?.title == "115 クラウドの認証")
     let baidu = URL(string: "https://openapi.baidu.com/oauth/2.0/authorize?response_type=code&scope=basic%2Cnetdisk&client_id=fixture&redirect_uri=https%3A%2F%2Fapi.oplist.org%2Fbaiduyun%2Fcallback")!
 
     let login = try enter(direct, providerURL: baidu)

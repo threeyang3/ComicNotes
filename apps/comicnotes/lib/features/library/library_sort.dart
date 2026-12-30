@@ -1,3 +1,4 @@
+import 'package:comicnotes_l10n/comicnotes_l10n.dart';
 import 'package:comicnotes_library/comicnotes_library.dart';
 
 enum LibrarySort {
@@ -9,7 +10,9 @@ enum LibrarySort {
     int order;
     switch (this) {
       case title:
-        order = a.series.title.compareTo(b.series.title);
+        order = japaneseSearchKey(
+          a.series.title,
+        ).compareTo(japaneseSearchKey(b.series.title));
         if (order == 0) {
           order = a.publication.sortOrder.compareTo(b.publication.sortOrder);
         }
@@ -35,7 +38,8 @@ enum LibrarySort {
     if (series.length < 2) return series;
     final titles = <SeriesSummary, String>{};
     final dates = <SeriesSummary, DateTime>{};
-    String name(SeriesSummary s) => titles[s] ??= s.series.title.toLowerCase();
+    String name(SeriesSummary s) =>
+        titles[s] ??= japaneseSearchKey(s.series.title);
     DateTime added(SeriesSummary s) => dates[s] ??= s.documents
         .map((entry) => entry.document.createdAt)
         .reduce((a, b) => a.isAfter(b) ? a : b);

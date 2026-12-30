@@ -1,4 +1,5 @@
 // l10n-ignore-file
+import 'package:comicnotes_l10n/comicnotes_l10n.dart';
 import 'package:path/path.dart' as p;
 
 import 'edition_tags.dart'
@@ -44,6 +45,11 @@ class ImportTitle {
     }
     return _number(match.group(1) ?? match.group(2)!);
   }
+
+  // Persisted import labels also participate in matching and re-import.
+  // Keep their spelling stable even when the interface language changes.
+  static String displayVolumeLabel(int number) =>
+      trf('第 {number} 卷', {'number': number});
 
   static String volumeLabel(int number) => '第 $number 卷';
 
@@ -96,8 +102,8 @@ class ImportTitle {
       number == null
       ? title
       : series.isEmpty
-      ? volumeLabel(number)
-      : '$series · ${volumeLabel(number)}';
+      ? displayVolumeLabel(number)
+      : '$series · ${displayVolumeLabel(number)}';
 
   static ImportTitle forScan(
     String filename,

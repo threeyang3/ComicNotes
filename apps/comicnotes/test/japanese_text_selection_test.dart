@@ -1,9 +1,46 @@
 import 'package:comicnotes/features/translation/japanese_text_selection.dart';
+import 'package:comicnotes_l10n/comicnotes_l10n.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 void main() {
+  testWidgets('clipboard failure stays Japanese and preserves the selection', (
+    tester,
+  ) async {
+    final previous = AppLocale.current;
+    AppLocale.current = AppLanguage.ja;
+    final messenger = tester.binding.defaultBinaryMessenger;
+    messenger.setMockMethodCallHandler(SystemChannels.platform, (call) async {
+      if (call.method == 'Clipboard.setData') {
+        throw PlatformException(code: 'clipboard');
+      }
+      return null;
+    });
+    addTearDown(() {
+      messenger.setMockMethodCallHandler(SystemChannels.platform, null);
+      AppLocale.current = previous;
+    });
+    String? selected;
+    await tester.pumpWidget(
+      _host(
+        JapaneseSelectableText(
+          text: '昨日の話',
+          onLookup: (text) async => selected = text,
+          onAddVocabulary: (_) async {},
+        ),
+      ),
+    );
+    await _select(tester, 0, 2);
+    await tester.tap(find.byKey(const ValueKey('japanese-selected-copy')));
+    await tester.pump();
+    expect(find.text('コピーできませんでした。再試行してください。'), findsOneWidget);
+    await tester.tap(find.byKey(const ValueKey('japanese-lookup')));
+    await tester.pumpAndSettle();
+    expect(selected, '昨日');
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
+
   testWidgets(
     'native substring selection copies and queries only that phrase',
     (tester) async {

@@ -158,7 +158,7 @@ class _VocabularyDialogState extends State<VocabularyDialog> {
         );
       }
     } catch (_) {
-      if (mounted) setState(() => _error = '未能复制，请重试。');
+      if (mounted) setState(() => _error = tr('未能复制，请重试。'));
     }
   }
 

@@ -80,7 +80,7 @@ class _JapaneseSelectableTextState extends State<JapaneseSelectableText> {
       await Clipboard.setData(ClipboardData(text: selected));
       if (mounted) setState(() => _message = tr('已复制所选文字'));
     } catch (_) {
-      if (mounted) setState(() => _message = '未能复制，请重试。');
+      if (mounted) setState(() => _message = tr('未能复制，请重试。'));
     }
   }
 

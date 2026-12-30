@@ -14,6 +14,7 @@ import 'package:path/path.dart' as p;
 import 'package:xml/xml.dart';
 
 import 'comic_document.dart';
+import 'zip_page_name.dart';
 import 'package:comicnotes_l10n/comicnotes_l10n.dart';
 
 part 'zip_entry_reader.dart';
@@ -49,7 +50,7 @@ class CbzDocument
            ComicPage(
              id: pageIds[index],
              index: index,
-             name: pageEntries[index].name,
+             name: pageEntries[index].pageName,
              size: pageEntries[index].uncompressedSize,
              locator: pageEntries[index].locator,
            ),
@@ -140,6 +141,28 @@ class CbzDocument
           actual: actualFingerprint,
         );
       }
+      // Legacy bookmarks, companion chapters and some sync records refer to a
+      // page index, not a UUID. Keep the old layout only when every persisted
+      // locator still proves that layout. New imports get the corrected order.
+      if (pageMap.length == pages.length &&
+          pages.any(
+            (entry) =>
+                entry.pageName != entry.name ||
+                _wideDigits.hasMatch(entry.name),
+          )) {
+        final legacy = _sortedPages(pages, display: false);
+        final saved = [...pageMap]
+          ..sort((a, b) => a.pageIndex.compareTo(b.pageIndex));
+        if (saved.indexed.every((item) {
+          final (index, record) = item;
+          final actual = legacy[index].locator;
+          return record.pageIndex == index &&
+              record.locator.matchBaseKey == actual.matchBaseKey &&
+              record.locator.entryOccurrence == actual.entryOccurrence;
+        })) {
+          pages.setAll(0, legacy);
+        }
+      }
       final persisted = _pageIdsByMatchSignature(pageMap);
       final matchOccurrences = <String, int>{};
       final pageIds = <PageId>[];
@@ -202,8 +225,35 @@ class CbzDocument
         'The CBZ archive contains no comic pages',
       );
     }
+    // The fingerprint and locators predate Unicode display names. Preserve
+    // that exact identity so old imports, companion files and annotations
+    // still match, even when correcting the reading order.
+    final legacy = _sortedPages(pages, display: false);
+    final needsSorting = pages.any(
+      (entry) =>
+          entry.pageName != entry.name || _wideDigits.hasMatch(entry.name),
+    );
+    return (
+      needsSorting ? _sortedPages(pages, display: true) : legacy,
+      infoCount == 1 ? comicInfo : null,
+      _fingerprint(legacy),
+    );
+  }
+
+  static final _wideDigits = RegExp(r'[０-９]');
+
+  static List<_ZipEntry> _sortedPages(
+    List<_ZipEntry> pages, {
+    required bool display,
+  }) {
+    String sortKey(_ZipEntry page) => display
+        ? page.pageName.replaceAllMapped(
+            _wideDigits,
+            (digit) => String.fromCharCode(digit[0]!.codeUnitAt(0) - 0xfee0),
+          )
+        : page.name;
     final keyed = [
-      for (final entry in pages) (entry: entry, parts: _parts(entry.name)),
+      for (final entry in pages) (entry: entry, parts: _parts(sortKey(entry))),
     ];
     keyed.sort((a, b) {
       final compared = _compareParts(a.parts, b.parts);
@@ -211,12 +261,7 @@ class CbzDocument
           ? a.entry.archiveOrder.compareTo(b.entry.archiveOrder)
           : compared;
     });
-    final sortedPages = [for (final item in keyed) item.entry];
-    return (
-      sortedPages,
-      infoCount == 1 ? comicInfo : null,
-      _fingerprint(sortedPages),
-    );
+    return [for (final item in keyed) item.entry];
   }
 
   // ComicInfo is independent of the page identities and fingerprint.
@@ -374,7 +419,7 @@ class CbzDocument
       DocumentPage(
         id: page.id,
         pageIndex: page.index,
-        sourceName: page.name,
+        sourceName: page.locator.entryName,
         locator: page.locator,
       ),
   ];
@@ -637,6 +682,16 @@ class CbzDocument
       entries.add(
         _ZipEntry(
           name: _decodeName(nameBytes, flags),
+          decodedName: (flags & 0x800) != 0
+              ? null
+              : zipPageName(
+                  nameBytes,
+                  Uint8List.sublistView(
+                    directory,
+                    dataStart + nameLength,
+                    dataStart + nameLength + extraLength,
+                  ),
+                ),
           nameByteLength: nameLength,
           archiveOrder: i,
           flags: flags,
@@ -879,6 +934,7 @@ class _ZipEntry {
   _ZipEntry({
     required this.name,
     required this.nameByteLength,
+    required this.decodedName,
     required this.archiveOrder,
     required this.flags,
     required this.compressionMethod,
@@ -890,6 +946,8 @@ class _ZipEntry {
   });
 
   final String name;
+  final String? decodedName;
+  String get pageName => decodedName ?? name;
   final int nameByteLength;
   final int archiveOrder;
   final int flags;

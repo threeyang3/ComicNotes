@@ -66,13 +66,13 @@ final class ManjianReadingProgressSync {
 
   private func chooseFolder(parent: NSWindow?, result: @escaping FlutterResult) {
     guard let parent, parent.attachedSheet == nil else {
-      result(FlutterError(code: "picker_unavailable", message: "请先关闭当前窗口再选择同步文件夹。", details: nil))
+      result(FlutterError(code: "picker_unavailable", message: ManjianLocale.text("请先关闭当前窗口再选择同步文件夹。", "現在のウインドウを閉じてから同期フォルダを選んでください。"), details: nil))
       return
     }
     let panel = NSOpenPanel()
-    panel.title = "选择 iCloud Drive 同步文件夹"
-    panel.message = "请在 iCloud Drive 中选择或新建文件夹。其他 Mac 也需要选择同一个文件夹。"
-    panel.prompt = "选择文件夹"
+    panel.title = ManjianLocale.text("选择 iCloud Drive 同步文件夹", "iCloud Drive の同期フォルダを選択")
+    panel.message = ManjianLocale.text("请在 iCloud Drive 中选择或新建文件夹。其他 Mac 也需要选择同一个文件夹。", "iCloud Drive でフォルダを選択または作成してください。ほかの Mac でも同じフォルダを選んでください。")
+    panel.prompt = ManjianLocale.text("选择文件夹", "フォルダを選択")
     panel.canChooseDirectories = true
     panel.canChooseFiles = false
     panel.canCreateDirectories = true

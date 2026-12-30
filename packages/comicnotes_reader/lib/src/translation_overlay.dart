@@ -34,6 +34,7 @@ class ReaderTranslationOverlay extends StatelessWidget {
     required this.onToggleBubble,
     this.badgeMode = ReaderTranslationBubbleBadgeMode.onHover,
     this.onOpenPanel,
+    this.onOpenEntry,
     this.darkSurface = false,
     this.onClaimPointer,
     this.onReleasePointer,
@@ -45,6 +46,7 @@ class ReaderTranslationOverlay extends StatelessWidget {
   final ValueChanged<String> onToggleBubble;
   final ReaderTranslationBubbleBadgeMode badgeMode;
   final VoidCallback? onOpenPanel;
+  final ValueChanged<ReaderTranslationOverlayEntry>? onOpenEntry;
   final bool darkSurface;
   final ValueChanged<int>? onClaimPointer;
   final ValueChanged<int>? onReleasePointer;
@@ -273,7 +275,9 @@ class ReaderTranslationOverlay extends StatelessWidget {
         darkSurface: darkSurface,
         badgeMode: badgeMode,
         onToggle: () => onToggleBubble(entry.id),
-        onOpenPanel: onOpenPanel,
+        onOpenPanel: onOpenEntry == null
+            ? onOpenPanel
+            : () => onOpenEntry!(entry),
         onClaimPointer: onClaimPointer,
         onReleasePointer: onReleasePointer,
       ),

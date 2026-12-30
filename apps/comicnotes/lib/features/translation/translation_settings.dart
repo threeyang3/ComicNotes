@@ -13,8 +13,17 @@ enum ReadingTranslationProvider { apple, online, deepl }
 bool get hasNativeReadingTranslation =>
     defaultTargetPlatform != TargetPlatform.windows;
 
+bool get usesGoogleReadingTranslation =>
+    defaultTargetPlatform == TargetPlatform.android;
+
+String get windowsJapaneseOcrHint =>
+    tr('请在 Windows「设置 → 时间和语言 → 语言和区域」中安装日语光学字符识别（OCR）组件。');
+
+String get prepareTranslationLabel =>
+    usesGoogleReadingTranslation ? tr('下载本机翻译语言包') : tr('准备系统语言资源');
+
 String get localTranslationName =>
-    Platform.isAndroid ? tr('Google 本机翻译') : tr('Apple 系统翻译（本机）');
+    usesGoogleReadingTranslation ? tr('Google 本机翻译') : tr('Apple 系统翻译（本机）');
 
 /// Small local preferences only. API keys belong to the existing Keychain.
 final class TranslationSettings {

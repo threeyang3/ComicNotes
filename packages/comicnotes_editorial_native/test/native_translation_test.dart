@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import 'package:comicnotes_editorial_native/comicnotes_editorial_native.dart';
+import 'package:comicnotes_l10n/comicnotes_l10n.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 
@@ -32,6 +33,13 @@ void main() {
       final availability = await native.availability();
       expect(availability.status, NativeTranslationStatus.unsupported);
       expect(availability.available, isFalse);
+      final previous = AppLocale.current;
+      addTearDown(() => AppLocale.current = previous);
+      AppLocale.current = AppLanguage.zh;
+      final chinese = availability.message;
+      AppLocale.current = AppLanguage.ja;
+      expect(availability.message, isNot(chinese));
+      expect(availability.message, matches(RegExp('[ぁ-んァ-ヴ]')));
     },
   );
 
@@ -47,6 +55,47 @@ void main() {
     expect(methods, ['availability']);
     expect(native.busy, isFalse);
   });
+
+  test(
+    'availability uses status codes and follows interface language changes',
+    () async {
+      final previous = AppLocale.current;
+      addTearDown(() => AppLocale.current = previous);
+      messenger.setMockMethodCallHandler(
+        channel,
+        (call) async => {
+          ...response(call),
+          'status': 'unsupported',
+          'reason': 'system_version',
+        },
+      );
+      final version = await native.availability();
+      AppLocale.current = AppLanguage.ja;
+      expect(version.message, contains('実機'));
+      for (final android in [false, true]) {
+        for (final status in NativeTranslationStatus.values) {
+          final availability = NativeTranslationAvailability.onDevice(
+            status: status,
+            android: android,
+          );
+          final ja = availability.message;
+          expect(ja, matches(RegExp('[ぁ-んァ-ヴ]')));
+          AppLocale.current = AppLanguage.zh;
+          expect(availability.message, isNot(ja));
+          AppLocale.current = AppLanguage.ja;
+        }
+      }
+      messenger.setMockMethodCallHandler(
+        channel,
+        (call) async => {
+          ...response(call),
+          'status': 'installed',
+          'message': 'Do not display this',
+        },
+      );
+      expect((await native.availability()).message, contains('端末'));
+    },
+  );
 
   test('explicit preparation checks request and language identity', () async {
     messenger.setMockMethodCallHandler(channel, (call) async {

@@ -14,7 +14,8 @@ Commands:
 
 Literals that are data rather than interface text (parsing patterns, sample
 metadata, stored keys) are skipped when the line, or the line before, has
-`// l10n-ignore`. A file containing `// l10n-ignore-file` is skipped.
+`// l10n-ignore`. A file containing `// l10n-ignore-file` is skipped
+for raw text checks. Explicit tr/trf calls are checked even in ignored code.
 """
 import os
 import re
@@ -59,7 +60,7 @@ class Literal:
 ESCAPES = {'n': '\n', 't': '\t', 'r': '\r', 'b': '\b', 'f': '\f', 'v': '\v'}
 
 
-def lex(src):
+def lex(src, nested=None):
     """Yield (start, end, value, interp) for every string literal."""
     i, n = 0, len(src)
     out = []
@@ -124,7 +125,11 @@ def lex(src):
                             j = com; continue
                         if cj in '\'"' or (cj == 'r' and j + 1 < n and src[j + 1] in '\'"'
                                            and not IDENT.match(src[j - 1])):
-                            j, _, _ = read_string(j); continue
+                            start = j
+                            j, inner, dynamic = read_string(j)
+                            if nested is not None:
+                                nested.append((start, j, inner, dynamic))
+                            continue
                         if cj == '{':
                             depth += 1
                         elif cj == '}':
@@ -155,9 +160,11 @@ def lex(src):
     return out
 
 
-def groups(src):
+def groups(src, *, include_nested=False):
     """Adjacent string literals concatenate in Dart; merge them."""
-    lits = lex(src)
+    nested = []
+    lits = lex(src, nested if include_nested else None)
+    lits.extend(sorted(nested))
     line_starts = [0] + [m.end() for m in re.finditer('\n', src)]
 
     def line_of(pos):
@@ -177,7 +184,7 @@ def groups(src):
             gap = src[prev.end:start]
             gap = re.sub(r'//[^\n]*', '', gap)
             gap = re.sub(r'/\*.*?\*/', '', gap, flags=re.S)
-            if gap.strip() == '':
+            if start >= prev.end and gap.strip() == '':
                 prev.end = end
                 prev.end_line = line_of(end)
                 prev.value += value
@@ -215,7 +222,9 @@ def read_catalog():
                         f'{previous_path.relative_to(ROOT)}:{locations[a.value]}'
                     )
                 seen.add(a.value)
-                ka, kb = set(PLACEHOLDER.findall(a.value)), set(PLACEHOLDER.findall(b.value))
+                if not b.value.strip():
+                    problems.append(f'{path.relative_to(ROOT)}:{a.line}: empty translation for {a.value!r}')
+                ka, kb = sorted(PLACEHOLDER.findall(a.value)), sorted(PLACEHOLDER.findall(b.value))
                 if ka != kb:
                     problems.append(f'{path.relative_to(ROOT)}:{a.line}: placeholders differ {sorted(ka)} vs {sorted(kb)} in {a.value!r}')
                 entries[a.value] = (b.value, path)
@@ -244,16 +253,18 @@ def dart_files(paths):
 def chinese_literals(path, src=None):
     if src is None:
         src = path.read_text(encoding='utf-8')
-    if 'l10n-ignore-file' in src:
-        return []
+    ignore_file = 'l10n-ignore-file' in src
     lines = src.split('\n')
     result = []
-    for g in groups(src):
+    for g in groups(src, include_nested=True):
         if not NEEDS.search(g.value):
             continue
         span = lines[max(0, g.line - 2):g.end_line]
-        if any('l10n-ignore' in line for line in span):
-            continue
+        if ignore_file or any('l10n-ignore' in line for line in span):
+            # An ignore may describe a stored key next to the display label.
+            # It must never hide a request for a literal translation.
+            if not re.search(r'\btrf?\s*\(\s*$', src[max(0, g.start - 240):g.start]):
+                continue
         result.append(g)
     return result
 

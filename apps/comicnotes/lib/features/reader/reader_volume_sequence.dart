@@ -3,7 +3,7 @@ import 'package:comicnotes_l10n/comicnotes_l10n.dart';
 import 'package:comicnotes_library/comicnotes_library.dart';
 
 import '../library/edition_tags.dart'
-    show editionIdentityLabel, editionLabelsForEntry;
+    show editionDisplayLabel, editionIdentityLabel, editionLabelsForEntry;
 import '../library/series_edition_filter.dart';
 import '../library/import_title.dart' show ImportTitle;
 import '../library/publication_names.dart' show publicationFullName;
@@ -256,8 +256,8 @@ String readerVolumeTitle(LibraryEntry entry, {bool includeEdition = true}) {
   final suggestedNumber = readerVolumeSuggestedNumber(entry);
   final title = suggestedNumber == null
       ? _volumeTitle(entry.publication)
-      : ImportTitle.volumeLabel(suggestedNumber);
-  final edition = includeEdition ? readerVolumeEdition(entry) : null;
+      : ImportTitle.displayVolumeLabel(suggestedNumber);
+  final edition = includeEdition ? editionDisplayLabel(entry) : null;
   return edition == null ? title : '$title · $edition';
 }
 
@@ -281,7 +281,7 @@ String _volumeTitle(Publication publication) {
   final number = confirmedVolumeNumber(publication);
   return number == null || publication.hasDisplayTitle
       ? publication.title
-      : ImportTitle.volumeLabel(number);
+      : ImportTitle.displayVolumeLabel(number);
 }
 
 (int?, PublicationId?) _volumeKey(LibraryEntry entry) {

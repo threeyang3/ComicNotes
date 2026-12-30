@@ -1,11 +1,6 @@
 import Cocoa
 import FlutterMacOS
 
-enum ManjianLocale {
-  static var isJapanese = false
-  static func text(_ zh: String, _ ja: String) -> String { isJapanese ? ja : zh }
-}
-
 /// The application may receive a URL before the window, engine, or Dart library
 /// screen exists. Keep the newest request until Dart explicitly installs its
 /// receiver, then deliver later requests directly on the AppKit main thread.
@@ -130,6 +125,7 @@ class AppDelegate: FlutterAppDelegate {
 
   private func updateMenuTitles(_ menu: NSMenu) {
     let pairs: [(String, String)] = [
+      ("漫笺", "漫箋"),
       ("关于 漫笺", "漫箋について"),
       ("设置…", "設定…"),
       ("服务", "サービス"),
@@ -138,8 +134,8 @@ class AppDelegate: FlutterAppDelegate {
       ("显示全部", "すべてを表示"),
       ("退出 漫笺", "漫箋を終了"),
       ("文件", "ファイル"),
-      ("打开本地漫画…", "ローカルマンガを開く…"),
-      ("导入漫画…", "マンガを読み込む…"),
+      ("打开本地漫画…", "端末のマンガを開く…"),
+      ("导入漫画…", "マンガをインポート…"),
       ("搜索…", "検索…"),
       ("编辑", "編集"),
       ("撤销", "取り消す"),

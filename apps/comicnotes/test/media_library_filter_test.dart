@@ -61,6 +61,26 @@ List<String> _ids(List<MediaLibraryItem> values) => [
 ];
 
 void main() {
+  test(
+    'Japanese Wikipedia IDs do not read Bangumi ratings or personal tags',
+    () {
+      final index = MediaLibraryIndex(
+        summarizeSeries([_entry('wiki')]),
+        metadataFor: (_) => {
+          'provider': 'ja_wikipedia',
+          'id': 17,
+          'tags': ['冒険'],
+        },
+        personalRatingFor: (_) => fail('wrong rating provider'),
+        personalTagsFor: (_) => fail('wrong tags provider'),
+      );
+      expect(
+        index.select(const MediaLibraryFilter(tag: '冒険')).single.personalRating,
+        isNull,
+      );
+    },
+  );
+
   test('single books select individual editions with shared series facets', () {
     const series = '远行列车';
     final reading = _entry(

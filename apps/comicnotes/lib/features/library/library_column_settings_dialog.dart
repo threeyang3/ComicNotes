@@ -433,11 +433,7 @@ class _ColumnStyleDialogState extends State<_ColumnStyleDialog> {
               ),
             ),
             const SizedBox(height: 6),
-            Text(
-              trf('可用占位符 {tokens}。留空使用默认格式。', {
-                'tokens': column.tokens.join('、'),
-              }),
-            ),
+            Text(trf('可用占位符 {tokens}。留空使用默认格式。', {'tokens': column.tokenHelp})),
             const SizedBox(height: 12),
             Container(
               width: double.infinity,

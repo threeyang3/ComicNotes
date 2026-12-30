@@ -61,7 +61,7 @@ async function main() {
   }
   const interactions = host.ManjianEpubInteractions.create({window:host, getBook:() => book,
     getRendition:() => ({views:() => ({all:() => views})}), getSettings:() => settings,
-    getFontFamily:() => settings.fontFamily === 'publisher' ? null : 'system-ui',
+    getFontFamily:language => settings.fontFamily === 'publisher' ? null : language === 'ja' ? 'Japanese' : 'system-ui',
     getColors:() => ({background:'#f5f0e5',foreground:'#302d29',link:'#496b85'}), internalUrl,
     archiveHref:value => internalUrl(value).pathname.slice('/book/'.length),
     emit:(kind,value) => events.push({kind,value}),
@@ -82,6 +82,16 @@ async function main() {
     const ref = doc.getElementById('ref');
     assert.equal(click(ref.querySelector('img')), false, 'Noteref stops EPUB.js navigation');
     assert.equal(host.document.querySelector('[role=dialog]').getAttribute('aria-label'), '注释');
+    doc.documentElement.setAttribute('xml:lang', 'ja-JP');
+    interactions.refresh();
+    assert.equal(doc.body.style.fontFamily, 'Japanese', 'Chapter language wins over the host language');
+    doc.documentElement.removeAttribute('xml:lang');
+    settings = {...settings,uiLanguage:'ja'}; interactions.refresh();
+    assert.equal(host.document.documentElement.lang, 'ja');
+    assert.equal(doc.body.style.fontFamily, 'system-ui');
+    assert.equal(host.document.querySelector('[role=dialog]').getAttribute('aria-label'), '注釈');
+    assert.equal(host.document.querySelector('button[aria-label="注釈を閉じる"]').textContent, '閉じる');
+    settings = {...settings,uiLanguage:'zh'}; interactions.refresh();
     assert(body().textContent.includes('合成的说明内容'));
     assert(!body().textContent.includes('同名无关元素'));
     assert.equal(body().querySelectorAll('li').length, 1);
@@ -148,6 +158,10 @@ async function main() {
       const zoom = Array.from(host.document.querySelectorAll('button')).find(button => button.textContent === '放大');
       click(zoom); assert.equal(zoom.textContent, '适应');
       assert(host.document.querySelector('.mj-image-expanded'));
+      settings = {...settings,uiLanguage:'ja'}; interactions.refresh();
+      assert.equal(host.document.querySelector('[role=dialog]').getAttribute('aria-label'), '挿絵');
+      assert.equal(host.document.querySelector('button[aria-pressed=true]').textContent, '画面に合わせる');
+      settings = {...settings,uiLanguage:'zh'}; interactions.refresh();
       click(zoom); assert.equal(zoom.textContent, '放大');
       interactions.closeOverlay();
     }
@@ -241,11 +255,18 @@ async function main() {
     bounded.appendChild(doc.createTextNode('い'));
     boundedRange.selectNodeContents(bounded);
     assert.equal(await selectRange(boundedRange), null, 'An oversized multi-node paragraph is rejected, not truncated');
+    const status = host.document.getElementById('selection-status');
+    assert.match(status.textContent, /8,192/);
+    settings = {...settings,uiLanguage:'ja'}; interactions.refresh();
+    assert.match(status.textContent, /範囲を狭めてください/);
     bounded.textContent = 'う'.repeat(8193);
     boundedRange.selectNodeContents(bounded.firstChild);
     assert.equal(await selectRange(boundedRange), null, 'An oversized single text node is also rejected');
+    assert.match(status.textContent, /8,192/);
     bounded.remove();
     interactions.command('clearSelection');
+    assert.equal(status.textContent, '');
+    settings = {...settings,uiLanguage:'zh'}; interactions.refresh();
     checks++;
 
     const unicodeContext = doc.createElement('p');

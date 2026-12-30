@@ -12,6 +12,7 @@ import 'package:comicnotes_application/comicnotes_application.dart';
 import 'package:comicnotes_core/comicnotes_core.dart';
 import 'package:comicnotes_database/comicnotes_database.dart';
 import 'package:comicnotes_library/comicnotes_library.dart';
+import 'package:comicnotes_l10n/comicnotes_l10n.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:sqlite3/sqlite3.dart';
@@ -205,6 +206,64 @@ void main() {
     expect(applied?.id, current.id);
     expect(tester.takeException(), isNull);
   });
+
+  testWidgets(
+    'switching language replaces pending results and allows an ISBN cover',
+    (tester) async {
+      final original = AppLocale.current;
+      addTearDown(() => AppLocale.current = original);
+      AppLocale.current = AppLanguage.zh;
+      final pending = Completer<List<SeriesMetadata>>();
+      BangumiMatchSelection? applied;
+      final languages = <AppLanguage>[];
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Scaffold(
+            body: Builder(
+              builder: (context) => TextButton(
+                onPressed: () async {
+                  applied = await showBangumiMatchSelection(
+                    context,
+                    title: 'テスト',
+                    confirmLabel: 'OK',
+                    adoptCoverByDefault: true,
+                    search: (_) {
+                      languages.add(AppLocale.current);
+                      if (!AppLocale.isJapanese) return pending.future;
+                      return Future.value([
+                        SeriesMetadata({
+                          'provider': 'ja_wikipedia',
+                          'id': 7,
+                          'name': '新候補',
+                          'isbn': '9784088829999',
+                        }),
+                      ]);
+                    },
+                  );
+                },
+                child: const Text('Open'),
+              ),
+            ),
+          ),
+        ),
+      );
+      await tester.tap(find.text('Open'));
+      await tester.pump();
+      AppLocale.current = AppLanguage.ja;
+      pending.complete([
+        SeriesMetadata({'id': 7, 'name': '旧候補'}),
+      ]);
+      await tester.pumpAndSettle();
+      expect(languages, [AppLanguage.zh, AppLanguage.ja]);
+      expect(find.text('旧候補'), findsNothing);
+      await tester.tap(find.byType(BangumiCandidateRow));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('OK'));
+      await tester.pumpAndSettle();
+      expect(applied?.metadata.provider, 'ja_wikipedia');
+      expect(applied?.adoptCover, isTrue);
+    },
+  );
 
   for (final manualCover in [false, true]) {
     testWidgets('matches and adopts the cover with manual cover=$manualCover', (

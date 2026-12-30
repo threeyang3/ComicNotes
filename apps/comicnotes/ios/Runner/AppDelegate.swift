@@ -16,6 +16,15 @@ import UIKit
   func didInitializeImplicitFlutterEngine(_ engineBridge: FlutterImplicitEngineBridge) {
     GeneratedPluginRegistrant.register(with: engineBridge.pluginRegistry)
     let messenger = engineBridge.applicationRegistrar.messenger()
+    FlutterMethodChannel(name: "comicnotes/locale", binaryMessenger: messenger)
+      .setMethodCallHandler { call, result in
+        guard call.method == "setLanguage", let language = call.arguments as? String else {
+          result(FlutterMethodNotImplemented)
+          return
+        }
+        ManjianLocale.isJapanese = language == "ja"
+        result(nil)
+      }
     localFileAccess = IPadFileAccess(messenger: messenger)
     libraryFolders = LibraryFolders(messenger: messenger) { [weak self] in
       self?.authorizationPresenter()
@@ -117,7 +126,7 @@ import UIKit
     case "start":
       guard authorization == nil, quarkAuthorization == nil, oneDriveAuthorization == nil,
             let provider = args?["provider"],
-            let flow = OpenListWebFlow(provider: provider),
+            let flow = OpenListWebFlow(provider: provider, japanese: ManjianLocale.isJapanese),
             let presenter = authorizationPresenter() else {
         result(FlutterError(code: "unavailable", message: nil, details: nil)); return
       }

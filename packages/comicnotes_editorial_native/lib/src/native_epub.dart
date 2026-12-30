@@ -175,6 +175,7 @@ class _NativeEpubViewState extends State<NativeEpubView> {
       session: _session,
       readResource: widget.readResource,
     );
+    AppLocale.addListener(_applySettings);
     if (NativeEpubView._windowsSurface) {
       _desktopCreating = _createWindowsSurface();
       unawaited(_desktopCreating);
@@ -197,15 +198,16 @@ class _NativeEpubViewState extends State<NativeEpubView> {
       return;
     }
     _loader.readResource = widget.readResource;
-    if (!mapEquals(oldWidget.settings, widget.settings)) {
-      unawaited(
-        widget.controller.updateSettings(widget.settings).catchError((
-          Object e,
-        ) {
-          if (mounted && !_closed) widget.onError?.call(tr('阅读设置未能应用，请重试。'));
-        }),
-      );
-    }
+    if (!mapEquals(oldWidget.settings, widget.settings)) _applySettings();
+  }
+
+  void _applySettings() {
+    if (_closed) return;
+    unawaited(
+      _controller.updateSettings(widget.settings).catchError((Object _) {
+        if (mounted && !_closed) widget.onError?.call(tr('阅读设置未能应用，请重试。'));
+      }),
+    );
   }
 
   Future<void> _createWindowsSurface() async {
@@ -219,7 +221,7 @@ class _NativeEpubViewState extends State<NativeEpubView> {
       await _attach(_session, windows: true);
     } on PlatformException catch (error) {
       if (mounted && !_closed) {
-        widget.onError?.call(error.message ?? tr('EPUB 阅读器未能启动。'));
+        widget.onError?.call(epubHostErrorMessage(error.code, starting: true));
       }
     } on MissingPluginException {
       if (mounted && !_closed) {
@@ -257,7 +259,7 @@ class _NativeEpubViewState extends State<NativeEpubView> {
       );
     } on PlatformException catch (error) {
       if (mounted && !_closed) {
-        widget.onError?.call(error.message ?? tr('EPUB 阅读器未能启动。'));
+        widget.onError?.call(epubHostErrorMessage(error.code, starting: true));
       }
     } on MissingPluginException {
       if (mounted && !_closed) {
@@ -311,11 +313,7 @@ class _NativeEpubViewState extends State<NativeEpubView> {
         }
         widget.onReady?.call();
       case 'error':
-        widget.onError?.call(
-          call.arguments is String
-              ? call.arguments as String
-              : tr('EPUB 页面显示失败，请重新打开。'),
-        );
+        widget.onError?.call(epubHostErrorMessage(call.arguments));
       default:
         throw MissingPluginException('Unknown EPUB event: ${call.method}');
     }
@@ -436,9 +434,9 @@ class _NativeEpubViewState extends State<NativeEpubView> {
       await channel.invokeMethod<void>('bounds', bounds);
     } on MissingPluginException {
       // Geometry can follow the native session's disposal.
-    } on PlatformException catch (error) {
+    } on PlatformException {
       if (mounted && !_closed) {
-        widget.onError?.call(error.message ?? tr('EPUB 页面无法调整大小。'));
+        widget.onError?.call(tr('EPUB 页面无法调整大小。'));
       }
     }
   }
@@ -453,6 +451,7 @@ class _NativeEpubViewState extends State<NativeEpubView> {
 
   Future<void> _close() async {
     _closed = true;
+    AppLocale.removeListener(_applySettings);
     _pendingSettings = null;
     final creating = _desktopCreating;
     if (creating != null) {
@@ -560,6 +559,21 @@ class _EpubWindowsRenderBox extends RenderProxyBox {
   }
 }
 
+/// Host events carry stable codes. Never display arbitrary web content or
+/// native diagnostics as user-facing text.
+String epubHostErrorMessage(Object? code, {bool starting = false}) =>
+    switch (code) {
+      'epub_webview' when Platform.isAndroid => tr(
+        '请启用并更新 Android 系统 WebView 后重新打开文字 EPUB。',
+      ),
+      'epub_webview' => tr('请确认已安装 Microsoft Edge WebView2 运行时，再返回重试。'),
+      'epub_protection' => tr('EPUB 本地资源保护未能初始化，请重新打开。'),
+      'epub_terminated' => tr('系统已回收阅读页面，请退出后重新打开，阅读进度已保留。'),
+      'epub_content' => tr('EPUB 页面显示失败，请检查文件或网络后重试。'),
+      'epub_start' => tr('EPUB 阅读器未能启动。'),
+      _ => starting ? tr('EPUB 阅读器未能启动。') : tr('EPUB 页面显示失败，请重新打开。'),
+    };
+
 /// Only known bounded values reach the JS style bridge; no user-provided CSS,
 /// URLs or font downloads are accepted by this interface.
 Map<String, Object?> normalizeEpubSettings(Map<String, Object?> input) {
@@ -574,6 +588,8 @@ Map<String, Object?> normalizeEpubSettings(Map<String, Object?> input) {
       values.contains(input[key]) ? input[key] as String : fallback;
 
   return {
+    // Never take the host UI language from the book or saved typography.
+    'uiLanguage': AppLocale.current.code,
     'fontSize': number('fontSize', 20, 12, 40),
     'lineHeight': number('lineHeight', 1.7, 1.2, 2.4),
     'margin': number('margin', 24, 8, 64),

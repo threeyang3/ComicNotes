@@ -605,7 +605,7 @@ class MainFlutterWindow: NSWindow, NSWindowDelegate, NSSharingServicePickerDeleg
     imageClipboardChannel.setMethodCallHandler { call, result in
       guard call.method == "writeImage" else { result(FlutterMethodNotImplemented); return }
       guard let args = call.arguments as? [String: Any], let png = args["png"] as? FlutterStandardTypedData else {
-        result(FlutterError(code: "invalid_image", message: "笔记图片为空", details: nil)); return
+        result(FlutterError(code: "invalid_image", message: ManjianLocale.text("笔记图片为空", "ノート画像がありません"), details: nil)); return
       }
       do {
         try ManjianImageClipboard.write(png.data)
@@ -613,7 +613,7 @@ class MainFlutterWindow: NSWindow, NSWindowDelegate, NSSharingServicePickerDeleg
       } catch let error as ManjianImageClipboard.Failure {
         result(FlutterError(code: error.code, message: error.message, details: nil))
       } catch {
-        result(FlutterError(code: "clipboard_failed", message: "无法复制笔记图片，请重试", details: nil))
+        result(FlutterError(code: "clipboard_failed", message: ManjianLocale.text("无法复制笔记图片，请重试", "ノート画像をコピーできませんでした。やり直してください"), details: nil))
       }
     }
 
@@ -626,7 +626,7 @@ class MainFlutterWindow: NSWindow, NSWindowDelegate, NSSharingServicePickerDeleg
       guard let args = call.arguments as? [String: Any],
             let png = args["png"] as? FlutterStandardTypedData,
             ManjianReaderShare.isPNG(png.data) else {
-        result(FlutterError(code: "invalid_image", message: "漫画图片无法解码。", details: nil)); return
+        result(FlutterError(code: "invalid_image", message: ManjianLocale.text("漫画图片无法解码。", "マンガ画像をデコードできません。"), details: nil)); return
       }
       if call.method == "saveToPhotos" {
         ManjianReaderShare.saveToPhotos(png.data, result: result)
@@ -634,7 +634,7 @@ class MainFlutterWindow: NSWindow, NSWindowDelegate, NSSharingServicePickerDeleg
       }
       if call.method == "exportPageImage" {
         guard let self, self.isVisible else {
-          result(FlutterError(code: "export_unavailable", message: "阅读窗口已关闭。", details: nil)); return
+          result(FlutterError(code: "export_unavailable", message: ManjianLocale.text("阅读窗口已关闭。", "読書ウインドウは閉じられました。"), details: nil)); return
         }
         ManjianReaderShare.exportPageImage(png.data, filename: args["filename"] as? String,
                                           parent: self, result: result)
@@ -642,7 +642,7 @@ class MainFlutterWindow: NSWindow, NSWindowDelegate, NSSharingServicePickerDeleg
       }
       guard let self, let view = self.contentViewController?.view,
             view.window === self, let image = NSImage(data: png.data) else {
-        result(FlutterError(code: "share_unavailable", message: "无法打开系统分享，请重试。", details: nil)); return
+        result(FlutterError(code: "share_unavailable", message: ManjianLocale.text("无法打开系统分享，请重试。", "共有メニューを開けませんでした。やり直してください。"), details: nil)); return
       }
       self.shareReaderImage(image, arguments: args, in: view)
       result(nil)
@@ -657,14 +657,14 @@ class MainFlutterWindow: NSWindow, NSWindowDelegate, NSSharingServicePickerDeleg
         let parent: NSWindow
         if fromSettings {
           guard let settings = self.settingsWindow?.visibleWindow else {
-            result(FlutterError(code: "settings_closed", message: "请重新打开设置窗口。", details: nil)); return
+            result(FlutterError(code: "settings_closed", message: ManjianLocale.text("请重新打开设置窗口。", "設定ウインドウを開き直してください。"), details: nil)); return
           }
           parent = settings
         } else {
           parent = self
         }
         guard self.livePanel == nil, parent.attachedSheet == nil else {
-          result(FlutterError(code: "panel_open", message: "请先关闭当前面板", details: nil)); return
+          result(FlutterError(code: "panel_open", message: ManjianLocale.text("请先关闭当前面板", "現在のパネルを先に閉じてください"), details: nil)); return
         }
         let items = args["items"] as? [[String: Any]] ?? []
         let navigator = items.first.flatMap { $0["type"] as? String == "navigator" ? $0 : nil }
@@ -684,7 +684,7 @@ class MainFlutterWindow: NSWindow, NSWindowDelegate, NSSharingServicePickerDeleg
       } else if call.method == "directory" || call.method == "file" {
         let parent = self.livePanel?.window ?? self
         guard parent.attachedSheet == nil else {
-          result(FlutterError(code: "sheet_open", message: "请先关闭当前窗口", details: nil)); return
+          result(FlutterError(code: "sheet_open", message: ManjianLocale.text("请先关闭当前窗口", "現在のウインドウを先に閉じてください"), details: nil)); return
         }
         let picker = NSOpenPanel()
         let directory = call.method == "directory"
@@ -695,7 +695,7 @@ class MainFlutterWindow: NSWindow, NSWindowDelegate, NSSharingServicePickerDeleg
           picker.allowedContentTypes = [UTType(filenameExtension: ext) ?? .data]
         }
         picker.allowsMultipleSelection = false
-        picker.prompt = args["prompt"] as? String ?? "选择"
+        picker.prompt = args["prompt"] as? String ?? ManjianLocale.text("选择", "選択")
         picker.beginSheetModal(for: parent) { response in
           result(response == .OK ? picker.url?.path : nil)
         }
@@ -716,14 +716,14 @@ class MainFlutterWindow: NSWindow, NSWindowDelegate, NSSharingServicePickerDeleg
       let parent: NSWindow
       if args["parentSettings"] as? Bool == true {
         guard let settings = self.settingsWindow?.visibleWindow else {
-          result(FlutterError(code: "settings_closed", message: "请重新打开设置窗口。", details: nil)); return
+          result(FlutterError(code: "settings_closed", message: ManjianLocale.text("请重新打开设置窗口。", "設定ウインドウを開き直してください。"), details: nil)); return
         }
         parent = settings.attachedSheet ?? settings
       } else {
         parent = self.livePanel?.window ?? self
       }
       guard parent.attachedSheet == nil else {
-        result(FlutterError(code: "sheet_open", message: "请先关闭当前窗口", details: nil)); return
+        result(FlutterError(code: "sheet_open", message: ManjianLocale.text("请先关闭当前窗口", "現在のウインドウを先に閉じてください"), details: nil)); return
       }
       if call.method == "alert" {
         showManjianAlert(window: parent, args: args, result: result)
@@ -744,7 +744,7 @@ class MainFlutterWindow: NSWindow, NSWindowDelegate, NSSharingServicePickerDeleg
     seriesChannel.setMethodCallHandler { [weak self] call, result in
       guard let self = self, let args = call.arguments as? [String:Any], ["edit", "move"].contains(call.method) else { result(FlutterMethodNotImplemented); return }
       guard self.attachedSheet == nil else {
-        result(FlutterError(code: "sheet_open", message: "请先关闭当前窗口", details: nil)); return
+        result(FlutterError(code: "sheet_open", message: ManjianLocale.text("请先关闭当前窗口", "現在のウインドウを先に閉じてください"), details: nil)); return
       }
       showManjianSeriesEditor(window: self, mode: call.method, args: args, result: result)
     }
@@ -755,7 +755,7 @@ class MainFlutterWindow: NSWindow, NSWindowDelegate, NSSharingServicePickerDeleg
         result(FlutterMethodNotImplemented); return
       }
       guard self.noteEditor == nil, self.attachedSheet == nil else {
-        result(FlutterError(code: "editor_open", message: "笔记窗口已打开", details: nil)); return
+        result(FlutterError(code: "editor_open", message: ManjianLocale.text("笔记窗口已打开", "ノートウインドウはすでに開いています"), details: nil)); return
       }
       let editor = ManjianNoteEditor(title: args["title"] as? String ?? "", page: args["page"] as? Int ?? 1)
       self.noteEditor = editor
@@ -783,7 +783,7 @@ class MainFlutterWindow: NSWindow, NSWindowDelegate, NSSharingServicePickerDeleg
         guard self.openListAuthorization == nil else {
           result(FlutterError(code: "unavailable", message: nil, details: nil)); return
         }
-        guard let provider = args["provider"], let flow = OpenListWebFlow(provider: provider) else {
+        guard let provider = args["provider"], let flow = OpenListWebFlow(provider: provider, japanese: ManjianLocale.isJapanese) else {
           result(FlutterError(code: "protocol", message: nil, details: nil)); return
         }
         let authorization = OpenListAuthorizationWindow(sessionId: sessionId, flow: flow) { [weak self] response in

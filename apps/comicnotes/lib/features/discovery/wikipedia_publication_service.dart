@@ -279,7 +279,10 @@ class WikipediaPublicationService {
     ];
     final result = WikipediaPublicationParse(
       reasons: [
-        if (ranges.isEmpty) tr('没有找到可确认的日版普通单行本卷数。'),
+        if (ranges.isEmpty &&
+            (page.identity.source != PublicationSource.japaneseWikipedia ||
+                parsed.reasons.isEmpty))
+          tr('没有找到可确认的日版普通单行本卷数。'),
         ...parsed.reasons,
       ],
       ranges: ranges,

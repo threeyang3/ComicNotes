@@ -1,6 +1,10 @@
 import 'dart:io';
 
 import 'package:comicnotes/app/comicnotes_app.dart';
+import 'package:comicnotes/features/library/document_edition_editor.dart';
+import 'package:comicnotes/features/library/edition_tags.dart';
+import 'package:comicnotes/features/library/import_title.dart';
+import 'package:comicnotes/features/library/library_columns.dart';
 import 'package:comicnotes/features/reader/reader_preferences_store.dart';
 import 'package:comicnotes/features/settings/app_preferences.dart';
 import 'package:comicnotes/features/settings/native_settings.dart';
@@ -14,6 +18,92 @@ import 'package:flutter_localizations/flutter_localizations.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 void main() {
+  testWidgets(
+    'Japanese library, downloads and edition presets never display data keys',
+    (tester) async {
+      tester.view.physicalSize = const Size(1240, 820);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+      final prefs = AppPreferencesStore()
+        ..setLanguage(AppLanguagePreference.ja);
+      addTearDown(prefs.dispose);
+      missingTranslations.clear();
+      recordMissingTranslations = true;
+      addTearDown(() {
+        recordMissingTranslations = false;
+        missingTranslations.clear();
+      });
+      await tester.pumpWidget(
+        ComicNotesApp(catalog: MemoryLibraryCatalog(), appPreferences: prefs),
+      );
+      await tester.pumpAndSettle();
+      for (final route in {
+        'マンガ': '好きなマンガをライブラリに追加しましょう',
+        '読みたいリスト': '読みたいリストはまだ空です',
+        'ファイル': 'ダウンロード済みのマンガはありません',
+      }.entries) {
+        await tester.tap(find.text(route.key).hitTestable().first);
+        await tester.pumpAndSettle();
+        expect(find.text(route.value), findsWidgets);
+      }
+      expect(find.text('すべてのマンガを見る'), findsWidgets);
+      expect(find.textContaining('各巻の詳細画面から'), findsOneWidget);
+      await tester.tap(find.text('ローカルインポート').first);
+      await tester.pumpAndSettle();
+      expect(find.text('この端末から取り込んだマンガはありません'), findsWidgets);
+      expect(tr('这个书架还没有漫画'), 'この本棚にはまだマンガがありません');
+      expect(tr('本机使用有界逐字搜索；支持中日韩短词，内容较多时可能稍慢。'), contains('日本語'));
+      await tester.pumpWidget(const SizedBox.shrink());
+      AppLocale.current = AppLanguage.ja;
+      String? result;
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Scaffold(
+            body: Builder(
+              builder: (context) => TextButton(
+                onPressed: () async {
+                  result = (await chooseDocumentEdition(
+                    context,
+                    title: '設定',
+                    message: '',
+                    current: '自分の名前',
+                  ))?.edition;
+                },
+                child: const Text('open'),
+              ),
+            ),
+          ),
+        ),
+      );
+      await tester.tap(find.text('open'));
+      await tester.pumpAndSettle();
+      expect(find.text('中国大陸版'), findsOneWidget);
+      expect(find.text('モノクロ'), findsOneWidget);
+      expect(find.text('民间'), findsNothing);
+      await tester.tap(find.text('有志訳'));
+      await tester.pumpAndSettle();
+      expect(find.textContaining('翻訳グループ名'), findsOneWidget);
+      await tester.tap(find.text('保存'));
+      await tester.pumpAndSettle();
+      expect(result, '民间版 · 自分の名前');
+      expect(missingTranslations, isEmpty);
+      expect(editionTagDisplayLabel('设置'), '设置');
+      expect(nativeEditionTag('黑白')['label'], 'モノクロ');
+      expect(ImportTitle.volumeLabel(2), '第 2 卷');
+      expect(ImportTitle.displayName('星', '第 2 卷', 2), '星 · 第2巻');
+      expect(LibraryListColumn.localFiles.tokenHelp, contains('{本机数}（端末内の冊数）'));
+      expect(
+        LibraryListColumn.localFiles.formatValue(
+          '3 / 4',
+          '{本机数}',
+          fields: {'本机数': '3'},
+        ),
+        '3',
+      );
+    },
+  );
+
   tearDown(() {
     AppLocale.current = AppLanguage.zh;
   });

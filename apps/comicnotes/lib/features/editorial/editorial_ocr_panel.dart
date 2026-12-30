@@ -1,11 +1,12 @@
 import 'dart:async';
-import 'dart:io';
 import 'dart:math' as math;
 import 'dart:ui' as ui;
 import 'package:comicnotes_core/comicnotes_core.dart';
 import 'package:comicnotes_design/comicnotes_design.dart';
 import 'package:comicnotes_editorial_native/comicnotes_editorial_native.dart';
 import 'package:comicnotes_l10n/comicnotes_l10n.dart';
+import 'package:crypto/crypto.dart';
+import 'package:flutter/foundation.dart' show defaultTargetPlatform;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
@@ -42,6 +43,7 @@ class EditorialOcrPanel extends StatefulWidget {
 class _EditorialOcrPanelState extends State<EditorialOcrPanel> {
   NativeEditorialCapabilities? _capabilities;
   Uint8List? _bytes;
+  String? _pageDigest;
   ui.Image? _preview;
   OcrResult? _result;
   String? _language, _error;
@@ -57,7 +59,8 @@ class _EditorialOcrPanelState extends State<EditorialOcrPanel> {
 
   Future<void> _study(String text, {bool addOnly = false}) async {
     final result = _result;
-    if (result == null || _recognizing || _loading) return;
+    final bytes = _bytes;
+    if (result == null || bytes == null || _recognizing || _loading) return;
     final page = _page;
     final region = rotateTranslationRegion(
       NormalizedRect(_region.left, _region.top, _region.right, _region.bottom),
@@ -72,6 +75,7 @@ class _EditorialOcrPanelState extends State<EditorialOcrPanel> {
       documentId: widget.session.document.id.value,
       pageId: widget.session.document.pageAt(page).id.value,
       pageIndex: page,
+      pageDigest: _pageDigest ??= sha256.convert(bytes).toString(),
       region: region,
       addOnly: addOnly,
       isCurrent: () =>
@@ -98,9 +102,9 @@ class _EditorialOcrPanelState extends State<EditorialOcrPanel> {
       if (!mounted) return;
       setState(() {
         _capabilities = value;
-        _language =
-            value.languages.where((s) => s.startsWith('ja')).firstOrNull ??
-            (Platform.isWindows ? value.languages.firstOrNull : null);
+        _language = value.languages
+            .where((s) => s == 'ja' || s.startsWith('ja-'))
+            .firstOrNull;
       });
       if (value.available) await _loadPage();
     } catch (error) {
@@ -115,6 +119,7 @@ class _EditorialOcrPanelState extends State<EditorialOcrPanel> {
     _preview?.dispose();
     _preview = null;
     _bytes = null;
+    _pageDigest = null;
     setState(() {
       _loading = true;
       _result = null;
@@ -198,6 +203,19 @@ class _EditorialOcrPanelState extends State<EditorialOcrPanel> {
     } finally {
       if (_ownedRequest == request) _ownedRequest = null;
       if (mounted) setState(() => _recognizing = false);
+    }
+  }
+
+  Future<void> _copyText(String text) async {
+    try {
+      await Clipboard.setData(ClipboardData(text: text));
+    } catch (_) {
+      if (mounted) {
+        cnShowNotice(
+          context,
+          CNNotice(title: tr('未能复制，请重试。'), kind: CNNoticeKind.error),
+        );
+      }
     }
   }
 
@@ -344,7 +362,7 @@ class _EditorialOcrPanelState extends State<EditorialOcrPanel> {
           padding: const EdgeInsets.all(24),
           child: Text(
             _error ??
-                (Platform.isWindows
+                (defaultTargetPlatform == TargetPlatform.windows
                     ? tr(
                         '当前设备没有可用的本机文字识别。请在 Windows「设置 → 时间和语言 → 语言和区域」中安装所需语言的光学字符识别组件。章节和资料仍可手动编辑。',
                       )
@@ -468,7 +486,11 @@ class _EditorialOcrPanelState extends State<EditorialOcrPanel> {
         if (_language == null)
           Padding(
             padding: const EdgeInsets.symmetric(horizontal: 12),
-            child: Text(tr('当前系统不支持日语，请明确选择本页的识别语言。')),
+            child: Text(
+              defaultTargetPlatform == TargetPlatform.windows
+                  ? windowsJapaneseOcrHint
+                  : tr('当前系统不支持日语，请明确选择本页的识别语言。'),
+            ),
           ),
         Padding(
           padding: const EdgeInsets.symmetric(horizontal: 12),
@@ -521,9 +543,7 @@ class _EditorialOcrPanelState extends State<EditorialOcrPanel> {
                             TextButton.icon(
                               onPressed: result.text.isEmpty
                                   ? null
-                                  : () => Clipboard.setData(
-                                      ClipboardData(text: result.text),
-                                    ),
+                                  : () => _copyText(result.text),
                               icon: const CNSystemSymbol(
                                 'doc.on.doc',
                                 fallback: CupertinoIcons.doc_on_doc,

@@ -5,6 +5,7 @@ import 'dart:typed_data';
 
 import 'package:comicnotes/features/search/content_search_store.dart';
 import 'package:comicnotes_annotations/comicnotes_annotations.dart';
+import 'package:comicnotes_l10n/comicnotes_l10n.dart';
 import 'package:comicnotes_translation/comicnotes_translation.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:sqlite3/sqlite3.dart';
@@ -64,6 +65,72 @@ Future<bool> _chapter(ContentSearchStore store, String html, {int index = 0}) =>
     );
 
 void main() {
+  test(
+    'OCR excerpts follow original offsets and titles follow the active locale',
+    () {
+      final previous = AppLocale.current;
+      addTearDown(() => AppLocale.current = previous);
+      AppLocale.current = AppLanguage.zh;
+      final store = _store();
+      expect(_ocr(store, '${'📚ﾍﾟ' * 90}ﾊﾟﾋﾟﾌﾟ元の文', index: 4), isTrue);
+      final hit = store.search('ぱぴぷ', validDocuments: _live).hits.single;
+      expect(hit.snippet, contains('ﾊﾟﾋﾟﾌﾟ元の文'));
+      expect(hit.title, '第 5 页 · 已识别文字');
+      AppLocale.current = AppLanguage.ja;
+      expect(hit.title, '5 ページ · 認識テキスト');
+    },
+  );
+
+  for (final trigram in [true, false]) {
+    test('ruby-free text and original excerpts, trigram=$trigram', () async {
+      final store = _store(trigram: trigram);
+      expect(
+        await _chapter(
+          store,
+          '<ruby>学<rp>（</rp><rt>がっ</rt><rp>）</rp>校<rt>こう</rt></ruby>へ行く。'
+          '<ruby><rb>東京</rb><rtc>とうきょう</rtc></ruby>でﾍﾟﾝを買う。',
+        ),
+        isTrue,
+      );
+      for (final query in ['学校', '学校へ', '東京で', 'ペン', 'ぺんを', 'ヘ\u309aンを']) {
+        final hit = store.search(query, validDocuments: _live).hits.single;
+        expect(hit.snippet, contains('学校へ行く。東京でﾍﾟﾝを買う。'));
+        expect(hit.unitKey, 'OPS/0.xhtml');
+      }
+      expect(store.search('がっ', validDocuments: _live).total, 0);
+      expect(store.search('とうきょう', validDocuments: _live).total, 0);
+    });
+  }
+  test(
+    'v1 keeps opt-in and OCR, reparses unchanged chapter on next capture',
+    () async {
+      final db = sqlite3.openInMemory();
+      addTearDown(db.dispose);
+      final old = ContentSearchStore(db)..setEnabled(true);
+      _ocr(old, 'ﾍﾟﾝを持つ');
+      const ruby = '<ruby>学<rt>がっ</rt>校<rt>こう</rt></ruby>へ';
+      await _chapter(old, ruby);
+      old.dispose();
+      db.execute('ALTER TABLE content_search_units DROP COLUMN extractor');
+      db.execute(
+        "UPDATE content_search_units SET body='学がっ校こうへ' WHERE kind='epub'",
+      );
+      db.execute('UPDATE content_search_units SET search_text=body');
+      db.execute('PRAGMA user_version=1');
+      final migrated = ContentSearchStore(db, useTrigram: false);
+      expect(migrated.enabled, isTrue);
+      expect(migrated.search('ぺんを', validDocuments: _live).total, 1);
+      expect(migrated.search('学校へ', validDocuments: _live).total, 0);
+      expect(await _chapter(migrated, ruby), isTrue);
+      migrated.dispose();
+      final reopened = ContentSearchStore(db);
+      addTearDown(reopened.dispose);
+      expect(reopened.search('学校へ', validDocuments: _live).total, 1);
+      expect(reopened.search('がっ', validDocuments: _live).total, 0);
+      expect(reopened.search('ペンを', validDocuments: _live).total, 1);
+    },
+  );
+
   TestWidgetsFlutterBinding.ensureInitialized();
 
   test(

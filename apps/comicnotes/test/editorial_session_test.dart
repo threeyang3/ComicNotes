@@ -226,6 +226,23 @@ void main() {
     },
   );
 
+  test('linked Japanese metadata never suggests a same-number Bangumi URL', () {
+    const data = {'provider': 'ja_wikipedia', 'id': 42, 'name': '原文名'};
+    const link = 'https://ja.wikipedia.org/wiki/ONE_PIECE';
+    final values = editorialSourceSuggestions({...data, 'url': link});
+    expect(
+      values.where((v) => v.field == EditorialField.sourceLinks).single.value,
+      link,
+    );
+    expect(values.first.source, contains('日文维基百科'));
+    expect(values.first.url, link);
+    for (final invalid in [null, 'https://bgm.tv/subject/42']) {
+      final unlinked = editorialSourceSuggestions({...data, 'url': ?invalid});
+      expect(unlinked.single.field, EditorialField.originalTitle);
+      expect(unlinked.single.url, isNull);
+    }
+  });
+
   test('old drafts and proposals require explicit comparison consent', () {
     session.setField(EditorialField.publisher, '旧草稿出版社');
     session.saveDraft();

@@ -11,11 +11,44 @@ enum NativeTranslationStatus { installed, supported, unsupported }
 final class NativeTranslationAvailability {
   const NativeTranslationAvailability({
     required this.status,
-    required this.message,
-  });
+    required String message,
+  }) : _message = message,
+       _android = false,
+       _reason = null;
+
+  const NativeTranslationAvailability.onDevice({
+    required this.status,
+    required bool android,
+    String? reason,
+  }) : _message = null,
+       _android = android,
+       _reason = reason;
 
   final NativeTranslationStatus status;
-  final String message;
+  final String? _message;
+  final bool _android;
+  final String? _reason;
+
+  // The status can outlive an interface-language switch. Keep the translated
+  // copy in Dart so neither the native host nor a cache fixes its language.
+  String get message =>
+      _message ??
+      switch ((_android, status)) {
+        (true, NativeTranslationStatus.installed) => tr('由 Google 提供本机翻译。'),
+        (true, NativeTranslationStatus.supported) => tr(
+          '请先通过 Wi-Fi 下载 Google 本机翻译语言包。',
+        ),
+        (true, NativeTranslationStatus.unsupported) =>
+          _reason == 'missing_plugin'
+              ? tr('设备上的本机翻译服务不可用。')
+              : tr('本机翻译目前支持日语到简体中文。'),
+        (false, NativeTranslationStatus.installed) => tr('语言资源已就绪，在本机翻译。'),
+        (false, NativeTranslationStatus.supported) => tr('请先准备系统语言资源，下载由系统确认。'),
+        (false, NativeTranslationStatus.unsupported) =>
+          _reason == 'system_version' || _reason == 'missing_plugin'
+              ? tr('系统翻译需要 macOS 15、iOS 18 或 iPadOS 18 及以上版本，模拟器不可用。')
+              : tr('此设备的系统翻译不支持所选语言组合。'),
+      };
   bool get available => status != NativeTranslationStatus.unsupported;
   bool get ready => status == NativeTranslationStatus.installed;
 }
@@ -61,17 +94,21 @@ class NativeTranslation {
         'unsupported' => NativeTranslationStatus.unsupported,
         _ => throw FormatException(tr('系统翻译能力信息无效。')),
       };
+      // Older hosts supply a localized message instead of a reason code.
       final message = value['message'];
-      if (message is! String || message.length > 1024) {
+      if (message != null && (message is! String || message.length > 1024)) {
         throw FormatException(tr('系统翻译能力说明无效。'));
       }
-      return NativeTranslationAvailability(status: status, message: message);
+      return NativeTranslationAvailability.onDevice(
+        status: status,
+        android: Platform.isAndroid,
+        reason: value['reason'] == 'system_version' ? 'system_version' : null,
+      );
     } on MissingPluginException {
-      return NativeTranslationAvailability(
+      return NativeTranslationAvailability.onDevice(
         status: NativeTranslationStatus.unsupported,
-        message: Platform.isAndroid
-            ? tr('设备上的本机翻译服务不可用。')
-            : tr('系统翻译需要 macOS 15 或 iPadOS 18 及以上版本。'),
+        android: Platform.isAndroid,
+        reason: 'missing_plugin',
       );
     }
   }

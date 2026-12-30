@@ -14,6 +14,7 @@ import '../covers/comic_cover.dart';
 import '../covers/cover_cache.dart';
 import '../discovery/discovery_store.dart';
 import '../library/edition_tags.dart';
+import '../library/volume_display_name.dart' show publicationDisplayTitle;
 import '../notes/note_editor.dart' show noteTitle;
 import '../notes/note_sources.dart' show notePageLabel;
 import '../privacy/privacy_space_controller.dart';
@@ -142,6 +143,7 @@ class _GlobalSearchPageState extends State<GlobalSearchPage> {
   bool _searching = false;
   String? _error;
   String? _opening;
+  Locale? _locale;
   String _loadedQuery = '';
 
   @override
@@ -158,6 +160,9 @@ class _GlobalSearchPageState extends State<GlobalSearchPage> {
   @override
   void didChangeDependencies() {
     super.didChangeDependencies();
+    final locale = Localizations.localeOf(context);
+    if (_locale != null && _locale != locale) _reloadOnReturn = true;
+    _locale = locale;
     _routeCurrent = ModalRoute.isCurrentOf(context) != false;
     if (_routeCurrent && _reloadOnReturn && _opening == null) _load();
   }
@@ -738,7 +743,9 @@ class _GlobalSearchPageState extends State<GlobalSearchPage> {
       title: hit.title,
       subtitle: trf('{tr} · {title}\n{OCR} · {version}', {
         'tr': entry?.series.title ?? tr('原作不可用'),
-        'title': entry?.publication.title ?? '',
+        'title': entry == null
+            ? ''
+            : publicationDisplayTitle(entry.publication),
         'OCR': hit.kind == ContentSearchKind.epub
             ? tr('EPUB 原文')
             : tr('OCR 原文'),
@@ -798,7 +805,7 @@ class _GlobalSearchPageState extends State<GlobalSearchPage> {
       ),
       title: entry.series.title,
       subtitle: [
-        entry.publication.title,
+        publicationDisplayTitle(entry.publication),
         if (entry.series.author != null) entry.series.author!,
       ].join(' · '),
       detail: hit.detail,
@@ -821,10 +828,10 @@ class _GlobalSearchPageState extends State<GlobalSearchPage> {
             'documentIdValue':
                 note.source?.publicationTitle ?? note.documentId.value,
           })
-        : '${entry.series.title} · ${entry.publication.title}';
-    final query = _loadedQuery.toLowerCase();
+        : '${entry.series.title} · ${publicationDisplayTitle(entry.publication)}';
+    final query = japaneseSearchKey(_loadedQuery);
     final tag = note.tags
-        .where((tag) => tag.toLowerCase().contains(query))
+        .where((tag) => japaneseSearchKey(tag).contains(query))
         .firstOrNull;
     return SearchResultRow(
       query: _loadedQuery,

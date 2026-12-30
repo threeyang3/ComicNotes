@@ -16,6 +16,33 @@ Annotation draft() => Annotation(
 );
 
 void main() {
+  testWidgets('kana tag suggestion replaces only the typed fragment', (
+    tester,
+  ) async {
+    Annotation? saved;
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: NoteComposer(
+            note: draft(),
+            recentTags: const ['ボールﾍﾟﾝ', '鉛筆'],
+            onSave: (note) async => saved = note,
+            onCancel: () {},
+            onSaved: (_) {},
+          ),
+        ),
+      ),
+    );
+    await tester.enterText(find.byKey(const ValueKey('note-tags')), '保留，ぺん');
+    await tester.pumpAndSettle();
+    expect(find.text('鉛筆'), findsNothing);
+    await tester.tap(find.text('ボールﾍﾟﾝ'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('保存'));
+    await tester.pumpAndSettle();
+    expect(saved!.tags, unorderedEquals(['保留', 'ボールﾍﾟﾝ']));
+  });
+
   testWidgets(
     'empty capture saves with no implicit tags and keeps its anchor',
     (tester) async {

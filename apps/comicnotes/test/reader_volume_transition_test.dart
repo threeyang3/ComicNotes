@@ -12,6 +12,7 @@ import 'package:comicnotes_core/comicnotes_core.dart';
 import 'package:comicnotes_database/comicnotes_database.dart';
 import 'package:comicnotes_design/comicnotes_design.dart';
 import 'package:comicnotes_documents/comicnotes_documents.dart';
+import 'package:comicnotes_l10n/comicnotes_l10n.dart';
 import 'package:comicnotes_library/comicnotes_library.dart';
 import 'package:comicnotes_reader/comicnotes_reader.dart';
 import 'package:flutter/gestures.dart' show PointerDeviceKind;
@@ -444,6 +445,22 @@ void main() {
     },
     variant: TargetPlatformVariant.only(TargetPlatform.macOS),
   );
+
+  for (final language in AppLanguage.values) {
+    testWidgets('stored Japanese edition selects RTL in ${language.name}', (
+      tester,
+    ) async {
+      final previous = AppLocale.current;
+      AppLocale.current = language;
+      addTearDown(() => AppLocale.current = previous);
+      final fixture = _Fixture([
+        _VolumeDocument('book', 1, edition: '日版 · 爱藏版'),
+      ]);
+      await fixture.mount(tester);
+      expect(_reader(tester).preferences.direction, 'rightToLeft');
+      expect(tester.widget<PageView>(find.byType(PageView)).reverse, isTrue);
+    });
+  }
 
   for (final (label, size, japanese, saved, spread) in const [
     (

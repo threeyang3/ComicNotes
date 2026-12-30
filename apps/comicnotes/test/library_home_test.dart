@@ -3,11 +3,13 @@ import 'dart:ui' as ui;
 
 import 'package:comicnotes/app/comicnotes_app.dart';
 import 'package:comicnotes/features/covers/comic_cover.dart';
+import 'package:comicnotes/features/library/edition_tags.dart';
 import 'package:comicnotes/features/library/library_home.dart';
 import 'package:comicnotes/features/library/library_home_feature.dart';
 import 'package:comicnotes/features/library/library_series_views.dart';
 import 'package:comicnotes/features/library/library_sort.dart';
 import 'package:comicnotes/features/library/series_detail_screen.dart';
+import 'package:comicnotes/features/library/volume_display_name.dart';
 import 'package:comicnotes/features/privacy/privacy_space_controller.dart';
 import 'package:comicnotes/features/privacy/private_library_store.dart';
 import 'package:comicnotes/features/settings/app_preferences.dart';
@@ -131,6 +133,88 @@ Widget _app(
 Finder _key(String value) => find.byKey(ValueKey(value));
 
 void main() {
+  test('Japanese labels do not rewrite edition identity or a custom title', () {
+    final previous = AppLocale.current;
+    addTearDown(() => AppLocale.current = previous);
+    AppLocale.current = AppLanguage.ja;
+    final entry = _entry(
+      '星の旅',
+      'one',
+      volumeTitle: '第 2 卷',
+      number: 2,
+      edition: '日版',
+    );
+    expect(publicationDisplayTitle(entry.publication), '第2巻');
+    expect(editionDisplayLabel(entry), '日本版');
+    expect(editionIdentityLabel(entry), '日版');
+    expect(
+      publicationDisplayTitle(
+        Publication(
+          id: entry.publication.id,
+          seriesId: entry.series.id,
+          title: '第 2 卷',
+          number: 2,
+          hasDisplayTitle: true,
+        ),
+      ),
+      '第 2 卷',
+    );
+    AppLocale.current = AppLanguage.zh;
+    expect(publicationDisplayTitle(entry.publication), '第 2 卷');
+    expect(editionDisplayLabel(entry), '日版');
+  });
+
+  for (final target in [
+    TargetPlatform.macOS,
+    TargetPlatform.windows,
+    TargetPlatform.iOS,
+    TargetPlatform.android,
+  ]) {
+    testWidgets(
+      'localized volume on home after switching back from Chinese on $target',
+      (tester) async {
+        final previous = AppLocale.current;
+        addTearDown(() => AppLocale.current = previous);
+        tester.view.physicalSize = switch (target) {
+          TargetPlatform.macOS ||
+          TargetPlatform.windows => const Size(1240, 820),
+          _ => const Size(360, 780),
+        };
+        tester.view.devicePixelRatio = 1;
+        addTearDown(tester.view.resetPhysicalSize);
+        addTearDown(tester.view.resetDevicePixelRatio);
+        tester.platformDispatcher.localesTestValue = [const Locale('ja', 'JP')];
+        addTearDown(tester.platformDispatcher.clearLocalesTestValue);
+        final prefs = AppPreferencesStore();
+        addTearDown(prefs.dispose);
+        final entry = _entry(
+          '星の旅',
+          'jp',
+          number: 2,
+          volumeTitle: '第 2 巻',
+          readDay: 1,
+          pageIndex: 4,
+        );
+        final catalog = MemoryLibraryCatalog([entry]);
+        await tester.pumpWidget(
+          ComicNotesApp(catalog: catalog, appPreferences: prefs),
+        );
+        await tester.pumpAndSettle();
+        expect(find.textContaining('第2巻'), findsWidgets);
+        prefs.setLanguage(AppLanguagePreference.zh);
+        await tester.pumpAndSettle();
+        expect(find.textContaining('第 2 卷'), findsWidgets);
+        prefs.setLanguage(AppLanguagePreference.ja);
+        await tester.pumpAndSettle();
+        expect(find.textContaining('第 2 卷'), findsNothing);
+        expect(find.textContaining('第2巻'), findsWidgets);
+        expect(entry.publication.title, '第 2 巻');
+        await tester.pumpWidget(const SizedBox.shrink());
+      },
+      variant: TargetPlatformVariant.only(target),
+    );
+  }
+
   test(
     'series sorting preserves read ties and checks all editions for additions',
     () {

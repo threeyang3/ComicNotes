@@ -67,6 +67,28 @@ Text('关闭'); // l10n-ignore
 String get label => tr('关闭');
 """)[0], 0)
 
+    def test_ignore_only_applies_to_data_not_translation_calls(self):
+        for src in (
+            "Text(tr('菜单')); // l10n-ignore",
+            "// l10n-ignore-file\nText(trf('菜单', {}));",
+            "// l10n-ignore\nText(tr('菜' '单'));",
+            """// l10n-ignore-file
+Text("x ${tr('菜单')}");""",
+        ):
+            status, output = self.check(src)
+            self.assertEqual(status, 1, src)
+            self.assertIn("no Japanese entry: '菜单'", output)
+        self.assertEqual(self.check("// l10n-ignore-file\nvar key = '菜单';")[0], 0)
+        self.assertEqual(self.check("Text(trf('{a} · {b}', args));")[0], 0)
+
+    def test_placeholder_repetitions_and_empty_translations(self):
+        self.entry('first', ' ')
+        self.assertIn('empty translation', self.check('')[1])
+        self.entry('first', '{x} {x}')
+        p = self.catalog / 'first.dart'
+        p.write_text(p.read_text().replace('关闭', '关闭{x}'))
+        self.assertIn('placeholders differ', self.check('')[1])
+
     def test_eager_translation_cache_is_flagged_but_getters_are_not(self):
         status, output = self.check("""
 final label = tr('关闭');

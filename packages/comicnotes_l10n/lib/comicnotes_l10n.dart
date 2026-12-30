@@ -7,3 +7,4 @@ library;
 
 export 'src/app_locale.dart';
 export 'src/translate.dart';
+export 'src/japanese_search.dart';

@@ -116,7 +116,10 @@ class _SeriesChapterPanelState extends State<_SeriesChapterPanel> {
         final label = editionIdentityLabel(candidate) ?? '';
         final edition = _editions.putIfAbsent(
           label,
-          () => (label: label.isEmpty ? tr('未注明版本') : label, volumes: {}),
+          () => (
+            label: editionDisplayLabel(candidate) ?? tr('未注明版本'),
+            volumes: {},
+          ),
         );
         edition.volumes.putIfAbsent(index, () => []).add(candidate);
       }

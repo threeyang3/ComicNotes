@@ -5,7 +5,9 @@ const HtmlDocument = Manjian.Page;
 Object.defineProperty(HtmlElement.prototype, 'idInDocument', {
   get() { return this.handle; }
 });
-const APP = Object.freeze({locale: 'zh_CN'});
+// Capture the UI language of the current call without changing a script's
+// persisted chapter/translation preferences.
+const APP = Object.freeze({get locale() { return sendMessage('appLocale', '{}'); }});
 class Comic {
   constructor(properties) { Object.assign(this, properties); }
 }
@@ -60,7 +62,7 @@ function registerClassSource(instance) {
   }
   function* flatten(list) {
     if (list == null) {
-      yield {id: null, title: '开始阅读'};
+      yield {id: null, title: APP.locale === 'ja_JP' ? '読み始める' : '开始阅读'};
       return;
     }
     for (const [label, value] of rows(list)) {

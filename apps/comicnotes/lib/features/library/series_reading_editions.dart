@@ -12,9 +12,13 @@ import 'series_volume_actions.dart' show seriesReadingMenuStyle;
 /// A reading scope, not a new identity or a replacement for any source file.
 /// Every registered file and special publication in this edition is retained.
 final class SeriesReadingEdition {
-  SeriesReadingEdition._(this.key, this.label, this.isTaiwan, this.documents);
+  SeriesReadingEdition._(this.key, this._labels, this.isTaiwan, this.documents);
 
-  final String key, label;
+  final String key;
+  final List<String> _labels;
+  String get label => isUnlabelled
+      ? tr('未标注版本')
+      : _labels.map(editionTagAccessibleLabel).join(' · ');
   final bool isTaiwan;
   final List<LibraryEntry> documents;
   bool get isUnlabelled => key == '[]';
@@ -44,9 +48,7 @@ List<SeriesReadingEdition> seriesReadingEditions(
     for (final group in byEdition.entries)
       SeriesReadingEdition._(
         group.key,
-        labelsByEdition[group.key]!.isEmpty
-            ? tr('未标注版本')
-            : labelsByEdition[group.key]!.join(' · '),
+        labelsByEdition[group.key]!,
         taiwan.contains(group.key),
         List.unmodifiable(
           group.value..sort(
@@ -58,7 +60,7 @@ List<SeriesReadingEdition> seriesReadingEditions(
   groups.sort((a, b) {
     if (a.isTaiwan != b.isTaiwan) return a.isTaiwan ? -1 : 1;
     if (a.isUnlabelled != b.isUnlabelled) return a.isUnlabelled ? 1 : -1;
-    final label = a.label.compareTo(b.label);
+    final label = a._labels.join(' · ').compareTo(b._labels.join(' · '));
     return label == 0 ? a.key.compareTo(b.key) : label;
   });
   return List.unmodifiable(groups);

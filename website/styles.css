@@ -1893,3 +1893,13 @@ html[data-theme="dark"] .site-nav { background: transparent; }
 @media (max-width: 580px) {
   .viz-label { display: none; }
 }
+
+html:lang(ja) body {
+  font-family: system-ui, "Hiragino Sans", "Yu Gothic UI", "Noto Sans CJK JP", sans-serif;
+  line-break: strict;
+}
+html:lang(ja) .guide-sidebar { max-height: calc(100vh - 105px); overflow-y: auto; }
+html:lang(ja) .prose h2, html:lang(ja) #topics { scroll-margin-top: 86px; }
+@media (max-width: 900px) {
+  html:lang(ja) .guide-sidebar { max-height: none; }
+}

@@ -70,8 +70,12 @@ class MetadataFixture implements SeriesMetadataProvider {
   }
 
   @override
-  Future<SeriesMetadata> subject(String link, {bool refresh = false}) async =>
-      (await search(link)).last;
+  Future<SeriesMetadata> subject(String link, {bool refresh = false}) async {
+    final result = (await search(link)).last;
+    final id = int.tryParse(link);
+    return id == null ? result : SeriesMetadata({...result.data, 'id': id});
+  }
+
   @override
   Future<SeriesMetadata> artwork(SeriesMetadata data) async => data;
 }

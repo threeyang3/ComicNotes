@@ -19,7 +19,7 @@ class AppBootstrap extends StatefulWidget {
   });
 
   final Future<Widget> Function(ValueChanged<StartupProgress>) initialize;
-  final String errorMessage;
+  final String Function() errorMessage;
   final Future<bool> Function()? canCancelPendingRestore;
   final Future<void> Function()? cancelPendingRestore;
 
@@ -45,13 +45,21 @@ class _AppBootstrapState extends State<AppBootstrap> {
         (locale) => locale.toLanguageTag(),
       ),
     );
+    AppLocale.addListener(_onLanguageChanged);
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (mounted) unawaited(_initialize());
     });
   }
 
+  void _onLanguageChanged() {
+    // Startup paints before preferences are available. Keep that first frame
+    // responsive, then follow the restored library's language during recovery.
+    if (mounted && _app == null) setState(() {});
+  }
+
   @override
   void dispose() {
+    AppLocale.removeListener(_onLanguageChanged);
     _progress.dispose();
     super.dispose();
   }
@@ -85,7 +93,7 @@ class _AppBootstrapState extends State<AppBootstrap> {
           _canCancelRestore = canCancel;
           _failure = error is LibraryStartupException
               ? error.message
-              : widget.errorMessage;
+              : widget.errorMessage();
         });
       }
     } finally {
@@ -116,7 +124,9 @@ class _AppBootstrapState extends State<AppBootstrap> {
   Widget build(BuildContext context) {
     if (_app case final app?) return app;
     return MaterialApp(
-      locale: AppLocale.isJapanese ? const Locale('ja') : null,
+      locale: AppLocale.isJapanese
+          ? const Locale('ja')
+          : const Locale('zh', 'CN'),
       supportedLocales: const [
         Locale('en', 'US'),
         Locale('zh', 'CN'),

@@ -2,6 +2,7 @@ import 'dart:async';
 
 import 'package:comicnotes_editorial_native/src/epub_resource_loader.dart';
 import 'package:comicnotes_editorial_native/src/native_epub.dart';
+import 'package:comicnotes_l10n/comicnotes_l10n.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 
@@ -187,6 +188,7 @@ void main() {
           'arbitraryCss': 'body { display:none }',
         }),
         {
+          'uiLanguage': 'zh',
           'fontSize': 20.0,
           'lineHeight': 2.4,
           'margin': 8.0,
@@ -196,6 +198,26 @@ void main() {
           'imageZoom': true,
         },
       );
+    },
+  );
+
+  test(
+    'host language comes from the app and errors are safe local messages',
+    () {
+      final previous = AppLocale.current;
+      addTearDown(() => AppLocale.current = previous);
+      AppLocale.current = AppLanguage.ja;
+      expect(normalizeEpubSettings({'uiLanguage': 'zh'})['uiLanguage'], 'ja');
+      expect(epubHostErrorMessage('epub_terminated'), contains('読書位置'));
+      expect(epubHostErrorMessage('epub_content'), contains('ファイル'));
+      expect(epubHostErrorMessage('epub_protection'), contains('初期化'));
+      expect(
+        epubHostErrorMessage('untrusted diagnostic'),
+        isNot(contains('untrusted')),
+      );
+      AppLocale.current = AppLanguage.zh;
+      expect(normalizeEpubSettings({'uiLanguage': 'ja'})['uiLanguage'], 'zh');
+      expect(epubHostErrorMessage('epub_terminated'), contains('已保留'));
     },
   );
 

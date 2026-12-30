@@ -219,11 +219,17 @@ class ReaderTranslationSession extends ChangeNotifier {
     if (blocks == null) {
       if (!capabilities.available || japanese == null) {
         _historicalResults = true;
-        entries = store.savedResults(key, engine: config.engine);
+        _refresh();
         stage = ReaderTranslationStage.unavailable;
-        message = entries.isEmpty
-            ? tr('当前系统的文字识别不支持日文，请在支持日文识别的系统上使用此功能。')
-            : tr('当前系统的文字识别不支持日文。以下为以前保存的结果，可复制和定位；重新识别后可继续修订和翻译。');
+        final windows = defaultTargetPlatform == TargetPlatform.windows;
+        if (entries.isEmpty) {
+          message = windows
+              ? windowsJapaneseOcrHint
+              : tr('当前系统的文字识别不支持日文，请在支持日文识别的系统上使用此功能。');
+        } else {
+          final history = tr('当前系统的文字识别不支持日文。以下为以前保存的结果，可复制和定位；重新识别后可继续修订和翻译。');
+          message = windows ? '$history\n$windowsJapaneseOcrHint' : history;
+        }
         return;
       }
       stage = ReaderTranslationStage.recognizing;
@@ -275,16 +281,26 @@ class ReaderTranslationSession extends ChangeNotifier {
         message = tr('点击“翻译”将识别文字发送到 DeepL；首次使用请先配置 API 密钥。');
         return;
       case ReadingTranslationProvider.apple:
-        await _translate(generation);
+        await _translate(generation, requested: config);
     }
   });
 
-  Future<void> translate({String? blockId, bool force = false}) => _run(
-    (generation) => _translate(generation, blockId: blockId, force: force),
-  );
+  Future<void> translate({String? blockId, bool force = false}) {
+    final requested = config;
+    return _run(
+      (generation) => _translate(
+        generation,
+        requested: requested,
+        blockId: blockId,
+        force: force,
+      ),
+    );
+  }
 
   Future<void> _translate(
     int generation, {
+    required TranslationSettings requested,
+    bool afterPreparation = false,
     String? blockId,
     bool force = false,
   }) async {
@@ -299,7 +315,27 @@ class ReaderTranslationSession extends ChangeNotifier {
       message = tr('请先识别当前页面。');
       return;
     }
+    // Consent applies to the operation that started here. A different window
+    // may have changed the file without updating our in-memory preferences.
+    // Recheck before picking a cache, reading a key or sending any text.
+    _check(generation);
+    settings.reload();
+    final value = config;
+    final engine = value.engine;
     _refresh();
+    if (settings.loadWarning case final warning?) {
+      stage = ReaderTranslationStage.unconfigured;
+      message = warning;
+      return;
+    }
+    if (value.provider != requested.provider ||
+        engine.cacheKey != requested.engine.cacheKey) {
+      stage = ReaderTranslationStage.ready;
+      message = afterPreparation
+          ? tr('系统语言资源已准备。翻译服务已改变，请点击“翻译”继续。')
+          : tr('翻译服务已改变，请确认后再点击“翻译”。');
+      return;
+    }
     final pending = entries
         .where(
           (entry) =>
@@ -317,14 +353,6 @@ class ReaderTranslationSession extends ChangeNotifier {
       message = entries.isEmpty ? tr('请先识别当前页面。') : tr('已显示保存的译文。');
       return;
     }
-    settings.reload();
-    if (settings.loadWarning case final warning?) {
-      stage = ReaderTranslationStage.unconfigured;
-      message = warning;
-      return;
-    }
-    final value = config;
-    final engine = value.engine;
     stage = ReaderTranslationStage.checking;
     _notify();
     switch (value.provider) {
@@ -429,21 +457,15 @@ class ReaderTranslationSession extends ChangeNotifier {
   }
 
   Future<void> prepareApple() => _run((generation) async {
-    if (config.provider != ReadingTranslationProvider.apple) return;
+    final requested = config;
+    if (requested.provider != ReadingTranslationProvider.apple) return;
     stage = ReaderTranslationStage.preparing;
-    message = tr('正在准备日文和中文语言资源。');
+    message = usesGoogleReadingTranslation
+        ? tr('正在下载本机翻译语言包…')
+        : tr('正在准备日文和中文语言资源。');
     _notify();
     await _wait(apple.prepare(), generation);
-    if (config.provider == ReadingTranslationProvider.apple) {
-      await _translate(generation);
-    } else {
-      // Another settings view may have changed the selected provider while
-      // the system preparation sheet was open. Preparing local resources is
-      // never consent to a newly selected online request.
-      _refresh();
-      stage = ReaderTranslationStage.ready;
-      message = tr('系统语言资源已准备。翻译服务已改变，请点击“翻译”继续。');
-    }
+    await _translate(generation, requested: requested, afterPreparation: true);
   });
 
   void cancel() {
@@ -535,6 +557,7 @@ class ReaderTranslationSession extends ChangeNotifier {
   void clearMachineCaches() {
     if (busy || _disposed) return;
     store.clearMachineCaches();
+    if (request.isCurrent()) request.onClearMachineOverlays?.call();
     ocrCacheHit = false;
     _refresh();
     stage = entries.isEmpty

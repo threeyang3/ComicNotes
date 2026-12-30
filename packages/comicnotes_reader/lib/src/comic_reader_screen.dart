@@ -1870,8 +1870,20 @@ class _ComicReaderScreenState extends State<ComicReaderScreen>
             }
           },
           onOverlayUpdated: (entries) {
-            if (!mounted || !identical(widget.document, document)) return;
-            _mergeTranslationOverlays(pageId, entries);
+            if (isCurrent()) {
+              _replaceTranslationOverlays(pageId, region, entries);
+            }
+          },
+          onClearMachineOverlays: () {
+            if (!isCurrent()) return;
+            setState(() {
+              for (final id in _translationOverlays.keys.toList()) {
+                _setTranslationOverlays(
+                  id,
+                  _translationOverlays[id]!.where((e) => e.isManualCorrection),
+                );
+              }
+            });
           },
         ),
       );
@@ -1941,29 +1953,52 @@ class _ComicReaderScreenState extends State<ComicReaderScreen>
         _rotationFor(previous.page).quarterTurns == previous.quarterTurns;
   }
 
-  void _mergeTranslationOverlays(
+  void _replaceTranslationOverlays(
     PageId pageId,
+    NormalizedRect? selection,
     List<ReaderTranslationOverlayEntry> incoming,
   ) {
-    final visible = incoming.where((e) => e.hasVisibleText).toList();
-    if (visible.isEmpty) return;
     final existing = _translationOverlays[pageId] ?? const [];
-    final mergedById = <String, ReaderTranslationOverlayEntry>{
-      for (final item in existing) item.id: item,
-      for (final item in visible) item.id: item,
+    // A fresh crop may shift OCR boxes and IDs. Replace old bubbles centered
+    // inside that crop while preserving independent selections on the page.
+    bool replaced(ReaderTranslationOverlayEntry entry) {
+      if (selection == null || entry.sourceSelection == selection) return true;
+      final rect = entry.region;
+      final x = (rect.left + rect.right) / 2;
+      final y = (rect.top + rect.bottom) / 2;
+      return x >= selection.left &&
+          x <= selection.right &&
+          y >= selection.top &&
+          y <= selection.bottom;
+    }
+
+    final next = <String, ReaderTranslationOverlayEntry>{
+      for (final item in existing)
+        if (!replaced(item)) item.id: item,
+      for (final item in incoming)
+        if (item.hasVisibleText)
+          item.id: item.copyWith(sourceSelection: selection),
     };
+    setState(() => _setTranslationOverlays(pageId, next.values));
+  }
+
+  void _setTranslationOverlays(
+    PageId pageId,
+    Iterable<ReaderTranslationOverlayEntry> entries,
+  ) {
     final ordered = [
-      for (final (i, item) in mergedById.values.indexed)
-        item.copyWith(order: i + 1),
+      for (final (i, item) in entries.indexed) item.copyWith(order: i + 1),
     ];
-    if (!mounted) return;
-    setState(() {
-      _translationOverlays[pageId] = ordered;
-      final validIds = {for (final item in ordered) item.id};
-      _collapsedTranslationBubbles[pageId]?.removeWhere(
-        (id) => !validIds.contains(id),
-      );
-    });
+    if (ordered.isEmpty) {
+      _translationOverlays.remove(pageId);
+      _collapsedTranslationBubbles.remove(pageId);
+      return;
+    }
+    _translationOverlays[pageId] = ordered;
+    final validIds = {for (final item in ordered) item.id};
+    _collapsedTranslationBubbles[pageId]?.removeWhere(
+      (id) => !validIds.contains(id),
+    );
   }
 
   bool get _hasTranslationOverlaysOnVisiblePages => _pagesFor(
@@ -7699,8 +7734,9 @@ class _ComicReaderScreenState extends State<ComicReaderScreen>
               collapsedIds: _collapsedTranslationBubbles[pageId] ?? const {},
               onToggleBubble: (blockId) =>
                   _toggleTranslationBubble(pageId, blockId),
-              onOpenPanel: _canCapture && _canReopenTranslation
-                  ? () => _chooseTranslation(_ReaderTranslationAction.reopen)
+              onOpenEntry: _canCapture && _translationEnabled
+                  ? (entry) =>
+                        unawaited(_translatePage(page, entry.sourceSelection))
                   : null,
               darkSurface: darkSurface,
               onClaimPointer: _claimedOverlayPointers.add,

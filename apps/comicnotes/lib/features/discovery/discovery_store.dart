@@ -10,6 +10,7 @@ import 'package:comicnotes_sources/comicnotes_sources.dart';
 import 'package:sqlite3/sqlite3.dart';
 
 import '../library/import_title.dart';
+import 'metadata_identity.dart';
 import 'publication_status_adoption.dart';
 import 'scan_report.dart';
 
@@ -461,7 +462,7 @@ class DiscoveryStore {
     final column = field._column;
     final current = column == null ? (old?[field._dataKey]) : row[column];
     final proposed = field == SeriesMetadataField.cover
-        ? data['image'] ?? data['coverLocal']
+        ? data['image'] ?? data['coverLocal'] ?? japaneseCoverIsbn(data)
         : data[field._dataKey];
     final locked = locks.contains(column);
     return SeriesMetadataFieldPreview(
@@ -490,6 +491,14 @@ class DiscoveryStore {
     db.execute('SAVEPOINT adopt_series_metadata');
     try {
       final old = metadata(series);
+      final previousIdentity = metadataIdentity(old);
+      final sameSubject =
+          previousIdentity != null &&
+          previousIdentity == metadataIdentity(data);
+      final legacyCover =
+          sameSubject &&
+          previousIdentity.provider == 'ja_wikipedia' &&
+          old?['localImage'] is String;
       final locks = _seriesLocks(series);
       final applied = <String, dynamic>{
         ...?old?['applied'] as Map<String, dynamic>?,
@@ -510,6 +519,7 @@ class DiscoveryStore {
               (fields == null &&
                   adoptCover != true &&
                   !freshSeries &&
+                  !legacyCover &&
                   applied[column] == null)) {
             continue;
           }
@@ -523,7 +533,7 @@ class DiscoveryStore {
         db.execute('UPDATE series SET $column=? WHERE id=?', [value, series]);
         applied[column] = value;
       }
-      final snapshot = {...data, 'applied': applied};
+      final snapshot = {...data, 'applied': applied}..remove('localImage');
       if (fields != null) {
         if (!fields.contains(SeriesMetadataField.tags) ||
             _isBlank(data['tags'])) {
@@ -531,7 +541,7 @@ class DiscoveryStore {
         }
         // The explicit workflow adopts serialization evidence via the
         // publication reference the user selects.
-        snapshot['publicationStatus'] = old?['id'] == data['id']
+        snapshot['publicationStatus'] = sameSubject
             ? (old?['publicationStatus'])
             : null;
       }

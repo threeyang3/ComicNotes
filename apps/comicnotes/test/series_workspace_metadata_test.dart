@@ -212,6 +212,42 @@ void main() {
     },
   );
 
+  testWidgets('Japanese Wikipedia has no Bangumi account or link actions', (
+    tester,
+  ) async {
+    _viewport(tester, const Size(1100, 1000));
+    final account = _CountingAccount();
+    final fixture = _DiscoveryFixture(account: account);
+    addTearDown(() async {
+      await tester.pumpWidget(const SizedBox.shrink());
+      fixture.close();
+    });
+    fixture.store.applyMetadata('work', {
+      'provider': 'ja_wikipedia',
+      'url': 'https://ja.wikipedia.org/wiki/作品',
+      'id': 101,
+      'tags': ['冒険'],
+    });
+    await tester.pumpWidget(
+      _host(
+        child: SeriesWorkspaceMetadata(
+          summary: _summary(Series(id: const SeriesId('work'), title: '作品')),
+          onEdit: () {},
+          discovery: fixture.model,
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(account.requests, 0);
+    expect(find.text('冒険'), findsOneWidget);
+    expect(find.text('日文维基百科 · 已保存资料'), findsOneWidget);
+    expect(find.byTooltip('打开 Bangumi 条目'), findsNothing);
+    expect(
+      find.byKey(const ValueKey('series-metadata-load-personal-tags')),
+      findsNothing,
+    );
+  });
+
   testWidgets('uncached personal tags wait for an explicit request', (
     tester,
   ) async {

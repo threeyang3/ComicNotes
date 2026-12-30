@@ -43,6 +43,20 @@ enum LibraryListColumn {
     for (final field in sampleFields.keys) '{$field}',
   ];
 
+  // These are persisted template tokens. Translate their explanation only.
+  String get tokenHelp => !AppLocale.isJapanese
+      ? tokens.join('、')
+      : [
+          for (final token in tokens)
+            switch (token) {
+              '{值}' => '$token（${tr('栏目值')}）', // l10n-ignore
+              '{百分比}' => '$token（${tr('进度百分比')}）', // l10n-ignore
+              '{本机数}' => '$token（${tr('本机数量')}）', // l10n-ignore
+              '{总数}' => '$token（${tr('总数量')}）', // l10n-ignore
+              _ => token,
+            },
+        ].join('、');
+
   String formatValue(
     String value,
     String? template, {

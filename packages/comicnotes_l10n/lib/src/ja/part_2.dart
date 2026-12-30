@@ -455,7 +455,7 @@ const jaPart2 = <String, String>{
   '{sectionLabel} 含有未编号的出版表。': '{sectionLabel} に番号なしの出版表が含まれています。',
   '{sectionLabel} 的发行日期列缺少明确的表头。': '{sectionLabel} の発売日列に明確な見出しがありません。',
   '{label} 的卷号无法可靠区分。': '{label} の巻番号を正確に区別できません。',
-  '{label} 的第 {volume} 卷日期无法可靠区分。': '{label} の第 {volume} 巻の日付を正確に区別できません。',
+  '{label} 的第 {volume} 卷日期无法可靠区分。': '{label} の第{volume}巻の日付を正確に区別できません。',
   '{label} 缺少完整的发行日期或明确的预定记录。': '{label} に完全な発売日または明確な予定記録がありません。',
   '{sectionLabel} 缺少明确的发行日期列。': '{sectionLabel} に明確な発売日列がありません。',
   '{sectionLabel} · {rangeLabel} 的表头无法唯一定位。':

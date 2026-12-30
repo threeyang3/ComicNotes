@@ -1,3 +1,7 @@
+import 'dart:convert';
+import 'dart:io';
+import 'package:crypto/crypto.dart';
+import 'package:comicnotes/features/sync/organization_cover_assets.dart';
 import 'package:comicnotes/features/discovery/discovery_store.dart';
 import 'package:comicnotes/features/discovery/japanese_metadata_provider.dart';
 import 'package:comicnotes/features/discovery/moegirl_publication_client.dart';
@@ -17,6 +21,223 @@ void main() {
   tearDown(() {
     AppLocale.current = AppLanguage.zh;
   });
+
+  test(
+    'unavailable article details never become a cached miss or a unique match',
+    () async {
+      final db = sqlite3.openInMemory();
+      addTearDown(db.dispose);
+      SqliteCatalogStore(db);
+      final pages = <int, WikipediaPage>{};
+      WikipediaPage page(int id, String title) => WikipediaPage(
+        identity: WikipediaPageIdentity(
+          pageId: id,
+          title: title,
+          source: PublicationSource.japaneseWikipedia,
+        ),
+        revision: 1,
+        html:
+            '<table class="infobox"><tr><th colspan="2">漫画</th></tr><tr><th>作者</th><td>テスト</td></tr></table>',
+      );
+      final client = _StubWikipediaClient(
+        source: PublicationSource.japaneseWikipedia,
+        pages: pages,
+        searches: {
+          'テスト': [
+            for (final title in ['甲', '乙'])
+              PublicationSearchCandidate(
+                source: PublicationSource.japaneseWikipedia,
+                title: title,
+                uri: Uri.https('ja.wikipedia.org', '/wiki/$title'),
+              ),
+          ],
+        },
+      );
+      final provider = JapaneseWikipediaMetadataProvider(
+        DiscoveryStore(db),
+        '',
+        client: client,
+      );
+      await expectLater(
+        provider.search('テスト'),
+        throwsA(isA<WikipediaPublicationException>()),
+      );
+      pages[1] = page(1, '甲');
+      final partial = await provider.search('テスト');
+      expect(partial, isA<PartialMetadataResults>());
+      expect(partial.single.title, '甲');
+      pages[2] = page(2, '乙');
+      expect(await provider.search('テスト'), hasLength(2));
+      expect(await provider.search('テスト'), hasLength(2));
+      expect(client.searchCalls, 3);
+      expect(await provider.search('別作品'), isEmpty);
+      expect(await provider.search('別作品'), isEmpty);
+      expect(client.searchCalls, 4);
+    },
+  );
+
+  test(
+    'ISBN-only NDL cache is adoptable, sync-safe and respects a chosen cover',
+    () async {
+      final root = Directory.systemTemp.createTempSync('manjian-ja-cover-');
+      addTearDown(() => root.deleteSync(recursive: true));
+      final db = sqlite3.openInMemory();
+      addTearDown(db.dispose);
+      SqliteCatalogStore(db);
+      final store = DiscoveryStore(db);
+      final dir = Directory('${root.path}/metadata-covers')..createSync();
+      const isbn = '9784088829999';
+      const url = 'https://ndlsearch.ndl.go.jp/thumbnail/$isbn.jpg';
+      final file = File('${dir.path}/${sha256.convert(utf8.encode(url))}.img')
+        ..writeAsBytesSync(
+          base64Decode(
+            'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=',
+          ),
+        );
+      final provider = JapaneseWikipediaMetadataProvider(
+        store,
+        dir.path,
+        createHttpClient: () => fail('Unexpected network'),
+      );
+      final metadata = SeriesMetadata({
+        'provider': 'ja_wikipedia',
+        'id': 42,
+        'name': 'テスト',
+        'isbn': isbn,
+      });
+      expect(metadata.canAdoptCover, isTrue);
+      db.execute(
+        "INSERT INTO series (id,title,created_at,updated_at) VALUES ('work','テスト','2026-12-01','2026-12-01')",
+      );
+      expect(
+        store
+            .seriesMetadataPreview(
+              'work',
+              metadata.data,
+            )[SeriesMetadataField.cover]
+            ?.selectedByDefault,
+        isTrue,
+      );
+      final result = await provider.artwork(metadata);
+      expect(result.data['coverLocal'], file.uri.toString());
+      expect(result.data.containsKey('localImage'), isFalse);
+      expect(
+        store.applyMetadata('work', result.data, freshSeries: true),
+        isTrue,
+      );
+      String? cover() =>
+          db
+                  .select("SELECT cover_uri FROM series WHERE id='work'")
+                  .single['cover_uri']
+              as String?;
+      expect(cover(), file.uri.toString());
+      db.execute("UPDATE series SET cover_uri=NULL WHERE id='work'");
+      db.execute("UPDATE series_metadata SET data=? WHERE series_id='work'", [
+        jsonEncode({...metadata.data, 'localImage': '/old-volume/legacy.png'}),
+      ]);
+      expect(store.applyMetadata('work', result.data), isTrue);
+      expect(cover(), file.uri.toString());
+      expect(store.metadata('work'), isNot(contains('localImage')));
+      final assets = OrganizationCoverAssets(root);
+      final snapshot = SqliteLibraryOrganization(db).capture(
+        '22222222-2222-4222-8222-222222222222',
+        encodeCover: assets.encode,
+      );
+      expect(snapshot.encodeJson(), isNot(contains(root.path)));
+      expect(snapshot.encodeJson(), isNot(contains('file:')));
+      expect(
+        snapshot.coverDigests.toSet().single,
+        sha256.convert(file.readAsBytesSync()).toString(),
+      );
+      db.execute(
+        "UPDATE series SET cover_uri='file:///user-picked.png' WHERE id='work'",
+      );
+      store.applyMetadata('work', result.data, adoptCover: true);
+      expect(cover(), 'file:///user-picked.png');
+      file.deleteSync();
+      final offline = JapaneseWikipediaMetadataProvider(
+        store,
+        dir.path,
+        createHttpClient: () => _OfflineClient(),
+      );
+      final failed = await offline.artwork(metadata);
+      expect(failed.data['coverLocal'], isNull);
+      store.applyMetadata('work', failed.data, adoptCover: true);
+      expect(cover(), 'file:///user-picked.png');
+    },
+  );
+
+  test(
+    'ordered offsets and item numbering are respected and ambiguous counts stay pending',
+    () {
+      WikipediaPublicationParse parse(
+        String items,
+      ) => WikipediaPublicationParser.parse(
+        '<table class="infobox"><tr><th colspan="2">漫画</th></tr><tr><th>巻数</th><td>全7巻</td></tr></table><h2>書誌情報</h2>$items',
+        today: DateTime.utc(2026, 12, 1),
+        japaneseWikipedia: true,
+      );
+      const book = '2020年6月4日発売、ISBN 978-4-08-882999-9';
+      for (final listing in [
+        '<ol start="7"><li>$book</li></ol>',
+        '<ol><li value="7">$book</li></ol>',
+        '<ol><li>第７巻、$book</li></ol>',
+      ]) {
+        final parsed = parse(listing);
+        expect(parsed.ranges.single.records.single.volume, 7);
+        expect(parsed.ranges.single.japaneseVolumeCount, isNull);
+        expect(parsed.japaneseFirstVolumeIsbn, isNull);
+        expect(parsed.reasons, isNotEmpty);
+      }
+      final conflict = parse('<ol><li>$book</li></ol>');
+      expect(conflict.ranges, isEmpty);
+      expect(conflict.reasons, isNotEmpty);
+      expect(conflict.japaneseFirstVolumeIsbn, isNull);
+      for (final mismatched in [
+        '<ol start="7"><li>第1巻、$book</li></ol>',
+        '<ol><li value="7">第1巻、$book</li></ol>',
+      ]) {
+        final parsed = parse(mismatched);
+        expect(parsed.ranges, isEmpty);
+        expect(parsed.reasons, isNotEmpty);
+        expect(parsed.japaneseFirstVolumeIsbn, isNull);
+      }
+      for (final other in ['文庫版', '完全版', '新装版']) {
+        final parsed = parse('<ol><li>$other $book</li></ol>');
+        expect(parsed.ranges.single.reportedCount?.count, 7);
+        expect(parsed.japaneseFirstVolumeIsbn, isNull);
+      }
+    },
+  );
+
+  test(
+    'cover ISBN comes from ordinary first volume only, including tabular bibliographies',
+    () {
+      const book = '2020年6月4日発売、ISBN 978-4-08-882999-9';
+      for (final listing in [
+        '<ol><li>$book</li></ol>',
+        '<table><tr><th>巻</th><th>発売日</th><th>ISBN</th></tr><tr><td>1</td><td>2020年6月4日</td><td>978-4-08-882999-9</td></tr></table>',
+      ]) {
+        final page = WikipediaPage(
+          identity: const WikipediaPageIdentity(
+            pageId: 1,
+            title: 'テスト',
+            source: PublicationSource.japaneseWikipedia,
+          ),
+          revision: 1,
+          html:
+              '<table class="infobox"><tr><th colspan="2">漫画</th></tr></table>'
+              '<p>参考 ISBN 978-4-08-882001-9</p><h2>書誌情報</h2>'
+              '<ol><li>文庫版 2020年6月4日発売、ISBN 978-4-08-882002-6</li></ol>$listing',
+        );
+        final meta = parseJapaneseWikipediaPage(
+          page,
+          today: DateTime.utc(2026, 12, 1),
+        )!;
+        expect(meta.data['isbn'], '9784088829999');
+      }
+    },
+  );
 
   test('parses Japanese Wikipedia 書誌情報 ordered list and ignores 文庫版', () {
     const html = '''
@@ -268,7 +489,7 @@ void main() {
             <tr><th>掲載誌</th><td>週刊テスト</td></tr>
             <tr><th>ジャンル</th><td>冒険、ファンタジー</td></tr>
             <tr><th>発表期間</th><td>2021年4月 - 連載中</td></tr>
-            <tr><th>巻数</th><td>既刊5巻（2026年1月現在）</td></tr>
+            <tr><th>巻数</th><td>既刊1巻（2026年1月現在）</td></tr>
           </table>
           <p>『テスト冒険譚』は日本の漫画作品。</p>
           <h2><span class="mw-headline" id="あらすじ">あらすじ</span></h2>
@@ -349,6 +570,7 @@ void main() {
         bangumi: bangumi,
         japanese: japanese,
       );
+      addTearDown(router.dispose);
 
       // Chinese UI -> searches Bangumi.
       AppLocale.current = AppLanguage.zh;
@@ -372,6 +594,11 @@ void main() {
       );
       expect(refreshedBangumi.provider, 'bangumi');
       expect(bangumi.subjectCalls, 1);
+      expect(
+        (await router.refreshStored(zhResults.single)).provider,
+        'bangumi',
+      );
+      expect(bangumi.subjectCalls, 2);
 
       // Refreshing an existing Japanese Wikipedia record while in Chinese UI still hits ja.wikipedia.
       AppLocale.current = AppLanguage.zh;
@@ -380,6 +607,14 @@ void main() {
         refresh: true,
       );
       expect(refreshedJa.isJapaneseWikipedia, isTrue);
+      final oldArticle = SeriesMetadata({
+        ...jaResults.single.data,
+        'url': 'https://ja.wikipedia.org/wiki/旧記事名',
+      });
+      expect(
+        (await router.refreshStored(oldArticle)).identity,
+        oldArticle.identity,
+      );
     },
   );
 }
@@ -456,4 +691,14 @@ class _StubMoegirlClient extends MoegirlPublicationClient {
     String query, {
     CancellationToken? cancellation,
   }) async => const [];
+}
+
+class _OfflineClient extends Fake implements HttpClient {
+  @override
+  Duration? connectionTimeout;
+  @override
+  Future<HttpClientRequest> getUrl(Uri url) async =>
+      throw const SocketException('Offline');
+  @override
+  void close({bool force = false}) {}
 }
