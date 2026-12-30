@@ -83,6 +83,16 @@ const install = contents.get(path.join(dist, 'guide/getting-started.html')) ?? '
 const installRows = [...install.matchAll(/<tr>([\s\S]*?)<\/tr>/g)].map(m => cells(m[1]));
 const installDevices = ['Mac', 'Windows 电脑', 'iPhone', 'iPad', 'Android 手机与平板'];
 const metadata = ['SHA256SUMS.txt', 'release-manifest.json'];
+const assetVersion = build === otherBuild ? version : `Mac ${version}`;
+for (const [target, label] of [
+  [`tag/v${version}`, '发行说明'],
+  [`download/v${version}/SHA256SUMS.txt`, '校验值'],
+  [`download/v${version}/release-manifest.json`, '构建清单'],
+]) {
+  if (!home.includes(`/releases/${target}">${assetVersion} ${label}`)) {
+    errors.push(`Check the release label for ${target}`);
+  }
+}
 const expected = new Set(metadata);
 const updateName = `Manjian-${build}-macOS-universal.pkg`;
 const update = assets.find(item => item.name === updateName);

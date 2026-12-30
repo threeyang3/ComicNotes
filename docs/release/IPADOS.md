@@ -17,7 +17,7 @@ python3 tools/release/build_ipad_beta.py --channel release --device-family unive
 
 ## 安装
 
-在 [GitHub Releases 1.0.5](https://github.com/threeyang3/ComicNotes/releases/tag/v1.0.5) 下载 `Manjian-1.0.5+64-iOS-iPadOS-arm64-unsigned.ipa`。在自行签名前，先与同页 `SHA256SUMS.txt` 核对下载文件。
+在 [漫笺 1.0.7+66](https://github.com/threeyang3/ComicNotes/releases/tag/v1.0.7) 发行页下载 `Manjian-1.0.7+66-iOS-iPadOS-arm64-unsigned.ipa`。自行签名前，请先用同页的 [SHA256SUMS.txt](https://github.com/threeyang3/ComicNotes/releases/download/v1.0.7/SHA256SUMS.txt) 核对下载文件。已安装 1.0.7 时，可从「设置 → 通用 → 关于 → 软件更新」检查后续版本。点「前往发布页」后，在电脑上下载 IPA，沿用原开发者账号和应用标识签名。
 
 未签名 IPA 需要用自己的 Apple 开发签名和适配目标设备的描述文件签名，再安装使用。自用设备可用 Xcode 的 Personal Team，按设备提示开启开发者模式并信任开发者证书。Personal Team 描述文件有效期为 7 天。 [苹果开发者账户说明](https://developer.apple.com/help/account/basics/about-your-developer-account)
 
