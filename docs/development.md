@@ -2,7 +2,7 @@
 
 [说明目录](README.md) · [项目首页](../README.md)
 
-安装应用请先看[开始使用](guide/getting-started.md)。本页面向从源码运行或维护漫笺的开发者。1.0.5（`1.0.5+64`）使用 GitHub Releases 自分发，各端签名和实际验证范围见[发行与验收](release/README.md)。
+安装应用请先看[开始使用](guide/getting-started.md)。本页面向从源码运行或维护漫笺的开发者。1.0.7（`1.0.7+66`）使用 GitHub Releases 自分发，各端签名和实际验证范围见[发行与验收](release/README.md)。
 
 ## 从源码运行
 
@@ -68,9 +68,9 @@ flutter test integration_test/android_document_smoke_test.dart -d "ANDROID_DEVIC
 flutter build apk --release --target-platform android-arm64 --split-per-abi
 ```
 
-ARM64 分包的 Android `versionCode` 为共享构建号加 2000。漫笺 `1.0.5+64` 对应 `versionCode=2064`，沿用构建 62 的开发签名。仓库不提供签名密钥。交付前请对**最终签名后的 APK** 运行 Android SDK 的 `apksigner verify --print-certs <APK路径>`，核对签名和证书指纹。构建命令成功不代表签名已通过验证。
+ARM64 分包的 Android `versionCode` 为共享构建号加 2000。漫笺 `1.0.7+66` 对应 `versionCode=2066`，沿用构建 64 的开发签名。仓库不提供签名密钥。交付前请对**最终签名后的 APK** 运行 Android SDK 的 `apksigner verify --print-certs <APK路径>`，核对签名和证书指纹。构建命令成功不代表签名已通过验证。
 
-1.0.0 和 1.0.2 的发布 APK 未通过 `apksigner` 验证，不能据此确认已安装应用与 1.0.5 的签名兼容。实机升级前先备份，核对原机包名与签名，遇到冲突时保留原应用和资料。[Android 安装指南](guide/android-tablet-testing.md)
+1.0.0 和 1.0.2 的发布 APK 未通过 `apksigner` 验证，不能据此确认已安装应用与 1.0.7 的签名兼容。实机升级前先备份，核对原机包名与签名，遇到冲突时保留原应用和资料。[Android 安装指南](guide/android-tablet-testing.md)
 
 Android Runner 位于 `apps/comicnotes/android`，原生文档桥接位于 `packages/comicnotes_editorial_native/android`。模拟器验收使用一次性路径，完成后移除测试样本和临时包。
 
@@ -87,7 +87,7 @@ flutter run -d windows
 flutter build windows --release
 ```
 
-保留 `apps/comicnotes/build/windows/x64/runner/Release` 下完整的运行文件，按 [Windows 安装包说明](release/WINDOWS.md)打包。1.0.5 安装程序未做 Authenticode 签名。首次编译会下载 SQLite 源码和 WebView2 SDK。在线漫画与文字 EPUB 使用系统安装的 WebView2，OCR 需要相应语言组件。从仓库根目录运行 `powershell -ExecutionPolicy Bypass -File tools/run_manjian_windows_acceptance.ps1` 可用独立临时资料库验收。[Windows 桌面指南](guide/windows-desktop-preview.md)
+保留 `apps/comicnotes/build/windows/x64/runner/Release` 下完整的运行文件，按 [Windows 安装包说明](release/WINDOWS.md)打包。1.0.7 安装程序未做 Authenticode 签名。首次编译会下载 SQLite 源码和 WebView2 SDK。在线漫画与文字 EPUB 使用系统安装的 WebView2，OCR 需要相应语言组件。从仓库根目录运行 `powershell -ExecutionPolicy Bypass -File tools/run_manjian_windows_acceptance.ps1` 可用独立临时资料库验收。[Windows 桌面指南](guide/windows-desktop-preview.md)
 
 ## 代码分工
 
@@ -147,16 +147,16 @@ bash tools/check_comicnotes.sh --macos
 
 ### 四端使用同一个版本和构建号
 
-先在 `apps/comicnotes/pubspec.yaml` 更新候选版本并提交，再从同一提交构建各端。每个候选使用新的递增构建号。以下用 `1.0.6+65` 演示自定义版本参数。直接执行 Flutter 命令时，分别在对应平台的 `apps/comicnotes` 目录运行，原生构建参数和 Dart 内部版本必须一致。
+先在 `apps/comicnotes/pubspec.yaml` 更新候选版本并提交，再从同一提交构建各端。每个候选使用新的递增构建号。以下用 `1.0.7+66` 演示自定义版本参数。直接执行 Flutter 命令时，分别在对应平台的 `apps/comicnotes` 目录运行，原生构建参数和 Dart 内部版本必须一致。
 
 ```sh
-flutter build macos --release --build-name=1.0.6 --build-number=65 --dart-define=MANJIAN_VERSION=1.0.6 --dart-define=MANJIAN_BUILD=65
-flutter build ios --release --no-codesign --build-name=1.0.6 --build-number=65 --dart-define=MANJIAN_VERSION=1.0.6 --dart-define=MANJIAN_BUILD=65
-flutter build windows --release --build-name=1.0.6 --build-number=65 --dart-define=MANJIAN_VERSION=1.0.6 --dart-define=MANJIAN_BUILD=65
-flutter build apk --release --target-platform android-arm64 --split-per-abi --build-name=1.0.6 --build-number=65 --dart-define=MANJIAN_VERSION=1.0.6 --dart-define=MANJIAN_BUILD=65
+flutter build macos --release --build-name=1.0.7 --build-number=66 --dart-define=MANJIAN_VERSION=1.0.7 --dart-define=MANJIAN_BUILD=66
+flutter build ios --release --no-codesign --build-name=1.0.7 --build-number=66 --dart-define=MANJIAN_VERSION=1.0.7 --dart-define=MANJIAN_BUILD=66
+flutter build windows --release --build-name=1.0.7 --build-number=66 --dart-define=MANJIAN_VERSION=1.0.7 --dart-define=MANJIAN_BUILD=66
+flutter build apk --release --target-platform android-arm64 --split-per-abi --build-name=1.0.7 --build-number=66 --dart-define=MANJIAN_VERSION=1.0.7 --dart-define=MANJIAN_BUILD=66
 ```
 
-Android 的两个构建号参数都填共享值 `65`。ARM64 分包后，最终 APK 的 `versionCode` 为 `2065`，发行清单的顶层 `build` 仍为 `"65"`。按上文验证最终 APK 的签名。Windows 需继续制作安装程序。Apple 平台正式打包直接使用下方工具，脚本会传入相同的 Dart 版本参数和提交号。
+Android 的两个构建号参数都填共享值 `66`。ARM64 分包后，最终 APK 的 `versionCode` 为 `2066`，发行清单的顶层 `build` 仍为 `"66"`。按上文验证最终 APK 的签名。Windows 需继续制作安装程序。Apple 平台正式打包直接使用下方工具，脚本会传入相同的 Dart 版本参数和提交号。
 
 ### Apple 平台打包
 

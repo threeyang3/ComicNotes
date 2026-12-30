@@ -23,6 +23,7 @@ const fields = {
   RELEASE: `${releases}/tag/v${version}`,
   VERSION_LABEL: splitRelease ? `Mac ${version} · 其他平台 ${otherVersion}` : `${version} 正式版`,
   BUILD_LABEL: splitRelease ? `Mac ${build} · 其他平台 ${otherBuild}` : `${build} 正式版`,
+  ASSET_VERSION: splitRelease ? `Mac ${version}` : version,
   DOWNLOAD_NOTE: splitRelease
     ? `Mac 更新至 ${version}。<a href="${releases}/tag/v${otherVersion}">其他平台保留 ${otherVersion}</a>，请核对 <a href="${releases}/download/v${otherVersion}/SHA256SUMS.txt">${otherVersion} 校验值</a>和<a href="${releases}/download/v${otherVersion}/release-manifest.json">发行清单</a>。`
     : `五个平台均为 ${version}，iPhone 和 iPad 共用一个 IPA。`,

@@ -2,9 +2,9 @@
 
 按系列管理和阅读漫画、用聚合目录跨卷找章节、整理卷册元数据、留下可回源的笔记，或从 Codex 通过 MCP 查询与管理本机书库。
 
-[在线说明网站](https://manjian.threeyang.top/) · [备用站](https://threeyang.top/ComicNotes/) · [项目首页](../README.md) · [功能地图](guide/features.md) · [当前开发状态](project-status.md) · [静态网站源码](../website/README.md)
+[在线说明网站](https://manjian.threeyang.top/) · [日本語ガイド](https://manjian.threeyang.top/guide/ja.html) · [备用站](https://threeyang.top/ComicNotes/) · [项目首页](../README.md) · [功能地图](guide/features.md) · [当前开发状态](project-status.md) · [静态网站源码](../website/README.md)
 
-> [Mac 1.0.6+65](https://github.com/threeyang3/ComicNotes/releases/tag/v1.0.6) 提供通用 DMG 和未签名的覆盖更新 PKG。Windows、Android、iPhone 和 iPad 继续使用 [1.0.5+64](https://github.com/threeyang3/ComicNotes/releases/tag/v1.0.5)。升级前请核对[系统要求与签名](guide/getting-started.md#获取正式版)、[平台差异](guide/features.md#平台功能对照)和 [OPDS 同步兼容性](guide/data-and-sync.md#opds-在线书库同步)。实测范围见[当前开发状态](project-status.md)。
+> [漫笺 1.0.7+66](https://github.com/threeyang3/ComicNotes/releases/tag/v1.0.7) 同时提供 Mac 通用 DMG 与未签名更新 PKG、Windows x64 安装程序、Android ARM64 APK 和 iPhone / iPad 共用的未签名 IPA。升级前请核对[系统要求与签名](guide/getting-started.md#获取正式版)、[平台差异](guide/features.md#平台功能对照)和 [OPDS 同步兼容性](guide/data-and-sync.md#opds-在线书库同步)。实测范围见[当前开发状态](project-status.md)。
 
 ## 使用指南
 

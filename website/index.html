@@ -187,7 +187,7 @@
             <span class="bento-tag"><i class="mod-dot dot-mint" aria-hidden="true"></i>在线漫画与跨设备续读</span>
           </div>
           <h3>在路上追新话，回家接着读藏书</h3>
-          <p>在包子漫画、拷贝漫画等书源搜索作品、选章、收藏。在漫笺云端漫画库读部分 CBZ 时，可按网速选图。自己的藏书可以从网盘整册下载，用坚果云或受邀的漫笺账号同步进度。</p>
+          <p>在包子漫画、拷贝漫画等书源搜索作品、选章、收藏。在漫笺云端漫画库阅读支持的 CBZ 和图片 EPUB 时，可按网速调整画质。自己的藏书可以从网盘整册下载，用坚果云或受邀的漫笺账号同步进度。</p>
           <div class="mini-viz viz-sync" aria-hidden="true">
             <span class="sync-node">搜索作品</span>
             <span class="sync-wire"><i></i></span>
@@ -500,7 +500,7 @@
     <div class="container">
       <div class="band-head">
         <div>
-          <span class="kicker-num kicker-light"><i class="kicker-bar" aria-hidden="true"></i>05 DOWNLOADS · MAC {{BUILD}}</span>
+          <span class="kicker-num kicker-light"><i class="kicker-bar" aria-hidden="true"></i>05 DOWNLOADS · {{BUILD_LABEL}}</span>
           <h2>选择你的设备</h2>
         </div>
         <p>{{DOWNLOAD_NOTE}}升级前请先备份。<a href="guide/data-and-sync.html#opds-在线书库同步">混用旧版时，先确认 OPDS 同步范围</a>。</p>
@@ -540,7 +540,7 @@
             <span class="build-badge">arm64 APK · +{{OTHER_NUMBER}}</span>
           </div>
           <h3>Android 手机与平板版</h3>
-          <p>Android 8.0 及以上的 ARM64 手机和平板。支持本机日语识别、Google 翻译和整册离线。沿用 +62 开发签名。遇到签名冲突请先保留原应用和资料。</p>
+          <p>Android 8.0 及以上的 ARM64 手机和平板。支持本机日语识别、Google 翻译和整册离线。沿用 1.0.5 的开发签名。遇到签名冲突请先保留原应用和资料。</p>
           <div class="download-actions">
             <a class="button primary" href="{{ANDROID}}">下载 ARM64 APK · {{ANDROID_SIZE}} <span aria-hidden="true">↓</span></a>
             <a class="text-link" href="guide/android-tablet-testing.html">Android 使用说明 <span class="arrow-ne" aria-hidden="true">↗</span></a>
@@ -584,9 +584,9 @@
           </li>
           <li class="rail-step is-current" data-rail-step="0.98">
             <span class="rail-node" aria-hidden="true"></span>
-            <span class="rail-ver">v{{BUILD}} · Mac</span>
-            <strong>把云端系列加入书库</strong>
-            <p>在 Mac 主页打开「云端漫画库」，点进系列即可选卷阅读或将整套作品加入自己的书库。</p>
+            <span class="rail-ver">v{{BUILD}}</span>
+            <strong>日文检索与跨设备阅读</strong>
+            <p>日文正文可用不同假名写法互搜。五个平台都能按系列收藏云端漫画，接着上次的进度读。</p>
           </li>
         </ol>
 
@@ -604,24 +604,24 @@
           <div class="decode-beam" aria-hidden="true"></div>
           <div class="decode-reveal vf-frame" id="decode-reveal" hidden>
             <div class="decode-reveal-head">
-              <span class="mono-tag">Mac {{BUILD}} · 正式版</span>
-              <h4 class="decode-title" data-decode-title="{{BUILD}} 的在线书库更新">{{BUILD}} 的在线书库更新</h4>
+              <span class="mono-tag">{{BUILD_LABEL}}</span>
+              <h4 class="decode-title" data-decode-title="{{BUILD}} 更新内容">{{BUILD}} 更新内容</h4>
             </div>
             <div class="decode-cards">
               <div>
                 <span class="mono-num">01</span>
-                <strong>按系列收藏</strong>
-                <p>系列封面、卷册和阅读位置集中在系列主页。加入书库后按需读取，无需先下载整套漫画。</p>
+                <strong>日文正文检索</strong>
+                <p>输入「ぺん」也能找到「ペン」和「ﾍﾟﾝ」。EPUB 正文检索会跳过振假名，连续匹配带注音的汉字。</p>
               </div>
               <div>
                 <span class="mono-num">02</span>
-                <strong>同步 OPDS 连接和阅读记录</strong>
-                <p>可选 iCloud Drive、坚果云或漫笺账号。若仍有设备使用 1.0.5，建议先只用账号同步进度，旧版无法合并含 OPDS 数据的账号书库。</p>
+                <strong>收藏云端系列，同步阅读记录</strong>
+                <p>在「云端漫画库」选卷阅读，或把整个系列加入书库。参与同步的设备都升级后，再同步 OPDS 连接和阅读记录。</p>
               </div>
               <div>
                 <span class="mono-num">03</span>
-                <strong>应用内检查更新</strong>
-                <p>Mac 从 1.0.5 手动升级一次后，可在「设置 → 通用 → 关于」检查更新，下载并校验后由你确认安装。</p>
+                <strong>启动与阅读</strong>
+                <p>启动时可以看到书库检查与迁移进度，升级前的快照保存更快。改进了阅读手势和笔记草稿保护。</p>
               </div>
             </div>
           </div>
@@ -640,9 +640,9 @@
       <div class="download-meta">
         <span>准备升级？先看<a href="guide/getting-started.html">安装与备份说明</a>，再核对相应版本的校验和。</span>
         <span class="meta-links">
-          <a href="{{RELEASE}}">Mac v{{VERSION}} 发行说明 ↗</a>
-          <a href="{{SUMS}}">Mac {{VERSION}} 校验值 ↗</a>
-          <a href="{{MANIFEST}}">Mac {{VERSION}} 构建清单 ↗</a>
+          <a href="{{RELEASE}}">{{ASSET_VERSION}} 发行说明 ↗</a>
+          <a href="{{SUMS}}">{{ASSET_VERSION}} 校验值 ↗</a>
+          <a href="{{MANIFEST}}">{{ASSET_VERSION}} 构建清单 ↗</a>
         </span>
       </div>
     </div>
@@ -670,7 +670,7 @@
         <article data-category="library"><h3>欲读清单尊重你的安排</h3><p>由你主动加入和移除；开始阅读或读完，作品都不会被擅自移走。</p></article>
         <article data-category="reader"><h3>进度条拖动先看一眼</h3><p>缩略图单独缓存，快速拖动时合并过时请求，优先保证正文可见页清晰加载。</p></article>
         <article data-category="reader"><h3>翻译未配置，一步直达</h3><p>弹窗内直接进入 DeepL 或 AI 配置，识别为空一键重试，支持 <code>Cmd/Ctrl+Enter</code> 保存修订。</p></article>
-        <article data-category="reader"><h3>OPDS 在线书库</h3><p>在 Mac 主页点「云端漫画库」，登录后按系列选卷或续读。适配的 CBZ 和图片 EPUB 可切换画质。自己的 OPDS 目录仍从「导入漫画」添加。</p></article>
+        <article data-category="reader"><h3>OPDS 在线书库</h3><p>在主页点「云端漫画库」，登录后按系列选卷或续读。适配的 CBZ 和图片 EPUB 可切换画质。自己的 OPDS 目录仍从「导入漫画」添加。</p></article>
         <article data-category="notes"><h3>清空间，不丢阅读痕迹</h3><p>移除本机下载不连带删除书目、进度、笔记和摘录图片；下载队列重启后保留。</p></article>
         <article data-category="notes"><h3>启动异常有自救入口</h3><p>1.0 新增启动失败重试与「取消待执行恢复并保留原资料」按钮，设置页一键复制诊断版本。</p></article>
         <article data-category="notes"><h3>笔记回收站防止误删</h3><p>删除笔记进入持久回收站并支持独立备份，到期清理必须由你明确确认。</p></article>
@@ -721,7 +721,7 @@
           </details>
           <details>
             <summary>如何在电脑、手机和平板之间接着读？</summary>
-            <p>可用受邀的漫笺账号同步进度，或另外同步书库与个人资料。需要同步摘录图片时，各平台可选坚果云，Apple 设备之间还可选 iCloud Drive。各台设备需分别导入同版原件或连接同一网盘。Mac {{VERSION}} 支持 OPDS 同步。若其他设备仍用 1.0.5，建议先只同步账号进度。旧版无法合并含 OPDS 数据的账号书库。<a href="guide/data-and-sync.html">查看同步范围</a></p>
+            <p>可用受邀的漫笺账号同步进度，或另外同步书库与个人资料。需要同步摘录图片时，各平台可选坚果云，Apple 设备之间还可选 iCloud Drive。各台设备需分别导入同版原件或连接同一网盘。各平台均可同步 OPDS 连接和个人阅读记录。若其他设备仍用 1.0.5，建议先只同步账号进度。旧版无法合并含 OPDS 数据的账号书库。<a href="guide/data-and-sync.html">查看同步范围</a></p>
           </details>
           <details>
             <summary>遇到问题怎么快速反馈？</summary>
