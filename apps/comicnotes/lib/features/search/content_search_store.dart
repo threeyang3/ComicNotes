@@ -24,13 +24,16 @@ final class ContentSearchHit {
     required this.pageIndex,
     required this.unitKey,
     required this.contentDigest,
-    required this.title,
+    required String title,
     required this.snippet,
     this.pageId,
-  });
+  }) : _title = title;
 
   final String id, documentId, fingerprint, unitKey, contentDigest;
-  final String title, snippet;
+  final String _title, snippet;
+  String get title => kind == ContentSearchKind.ocr
+      ? trf('第 {page} 页 · 已识别文字', {'page': pageIndex + 1})
+      : _title;
   final String? pageId;
   final int pageIndex;
   final ContentSearchKind kind;
@@ -71,7 +74,7 @@ class ContentSearchStore extends ChangeNotifier {
     final version = database
         .select('PRAGMA user_version')
         .single['user_version'];
-    if (version != 0 && version != 1) {
+    if (version != 0 && version != 1 && version != 2) {
       throw const FormatException('Unsupported content search cache version');
     }
     database.execute('PRAGMA auto_vacuum=INCREMENTAL');
@@ -96,6 +99,7 @@ class ContentSearchStore extends ChangeNotifier {
       title TEXT NOT NULL,
       body TEXT NOT NULL,
       search_text TEXT NOT NULL,
+      extractor INTEGER NOT NULL DEFAULT 2,
       fragments_json TEXT NOT NULL,
       text_bytes INTEGER NOT NULL CHECK(text_bytes>=0),
       updated_at TEXT NOT NULL,
@@ -105,6 +109,31 @@ class ContentSearchStore extends ChangeNotifier {
       ON content_search_units(updated_at,id)''');
     database.execute('''CREATE INDEX IF NOT EXISTS content_search_document
       ON content_search_units(document_id,fingerprint)''');
+    if (version == 1) {
+      // Keep old snippets available offline. Markup isn't cached, so refresh
+      // the ruby-free text next time the reader supplies the original bytes.
+      _transaction(() {
+        database.execute(
+          'ALTER TABLE content_search_units ADD COLUMN extractor INTEGER NOT NULL DEFAULT 1',
+        );
+        var changed = false;
+        // v1 already compacted whitespace and lowercased this column.
+        for (final row in database.select(
+          'SELECT id,search_text FROM content_search_units',
+        )) {
+          final previous = row['search_text'] as String;
+          final key = japaneseSearchKey(previous);
+          if (key == previous) continue;
+          changed = true;
+          database.execute(
+            'UPDATE content_search_units SET search_text=? WHERE id=?',
+            [key, row['id']],
+          );
+        }
+        if (changed) _markFtsDirty();
+        database.execute('PRAGMA user_version=2');
+      });
+    }
     if (useTrigram) {
       try {
         database.execute(
@@ -147,7 +176,7 @@ class ContentSearchStore extends ChangeNotifier {
         _trigram = false;
       }
     }
-    database.execute('PRAGMA user_version=1');
+    if (version == 0) database.execute('PRAGMA user_version=2');
     _enabled =
         database
             .select('SELECT enabled FROM content_search_settings WHERE id=1')
@@ -221,7 +250,9 @@ class ContentSearchStore extends ChangeNotifier {
     }
     final digest = sha256.convert(bytes).toString();
     final existing = _unit(identity);
-    if (existing != null && existing['content_digest'] == digest) {
+    if (existing != null &&
+        existing['extractor'] == 2 &&
+        existing['content_digest'] == digest) {
       database.execute(
         'UPDATE content_search_units SET updated_at=? WHERE identity=?',
         [_now().toUtc().toIso8601String(), identity],
@@ -350,7 +381,7 @@ class ContentSearchStore extends ChangeNotifier {
       pageId: pageId,
       pageIndex: pageIndex,
       digest: pageDigest,
-      title: trf('第 {page} 页 · 已识别文字', {'page': pageIndex + 1}),
+      title: '', // Generated in the active language when results are read.
       body: ordered.map((block) => block.text).join('\n'),
       fragments: jsonEncode(ordered.map((block) => block.toJson()).toList()),
     );
@@ -392,8 +423,8 @@ class ContentSearchStore extends ChangeNotifier {
         database.execute(
           '''INSERT INTO content_search_units
           (identity,document_id,fingerprint,kind,unit_key,page_id,page_index,
-           content_digest,title,body,search_text,fragments_json,text_bytes,updated_at)
-          VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)''',
+           content_digest,title,body,search_text,fragments_json,text_bytes,updated_at,extractor)
+          VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,2)''',
           [
             identity,
             documentId,
@@ -472,10 +503,11 @@ class ContentSearchStore extends ChangeNotifier {
       // rows need original body text to construct snippets.
       final rows = database.select(
         '''SELECT identity,document_id,fingerprint,kind,page_id,page_index,
-          unit_key,content_digest,title,body FROM content_search_units
+          unit_key,content_digest,title,body,instr(search_text,?) AS hit_offset
+          FROM content_search_units
         WHERE id IN (${List.filled(page.length, '?').join(',')})
         ORDER BY $order''',
-        page,
+        [normalized, ...page],
       );
       return ContentSearchResults(total, [
         for (final row in rows)
@@ -489,7 +521,10 @@ class ContentSearchStore extends ChangeNotifier {
             unitKey: row['unit_key'] as String,
             contentDigest: row['content_digest'] as String,
             title: row['title'] as String,
-            snippet: _snippet(row['body'] as String, normalized),
+            snippet: _snippet(
+              row['body'] as String,
+              (row['hit_offset'] as int) - 1,
+            ),
           ),
       ]);
     }, name: 'content_search_read');
@@ -653,17 +688,21 @@ class ContentSearchStore extends ChangeNotifier {
       )
       .toString();
   static String _normalize(String text) =>
-      text.replaceAll(RegExp(r'\s+'), ' ').trim().toLowerCase();
+      japaneseSearchKey(text.replaceAll(RegExp(r'\s+'), ' ').trim());
   static bool _overlap(NormalizedRect a, NormalizedRect b) =>
       a.left < b.right &&
       a.right > b.left &&
       a.top < b.bottom &&
       a.bottom > b.top;
-  static String _snippet(String text, String query) {
+  static bool _lowSurrogate(int unit) => unit >= 0xdc00 && unit <= 0xdfff;
+
+  static String _snippet(String text, int offset) {
     final compact = text.replaceAll(RegExp(r'\s+'), ' ').trim();
-    final match = compact.toLowerCase().indexOf(query);
-    final start = match < 40 ? 0 : match - 40;
-    final end = (start + 180).clamp(0, compact.length);
+    final match = japaneseSearchOffset(compact, offset);
+    var start = match < 40 ? 0 : match - 40;
+    if (start > 0 && _lowSurrogate(compact.codeUnitAt(start))) start--;
+    var end = (start + 180).clamp(0, compact.length);
+    if (end < compact.length && _lowSurrogate(compact.codeUnitAt(end))) end--;
     return '${start == 0 ? '' : '…'}${compact.substring(start, end)}${end == compact.length ? '' : '…'}';
   }
 }
@@ -695,6 +734,9 @@ String extractEpubSearchText(Uint8List bytes) {
             'style',
             'template',
             'noscript',
+            'rt',
+            'rp',
+            'rtc',
             'head',
           }.contains(node.localName) ||
           node.attributes.containsKey('hidden') ||

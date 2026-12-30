@@ -16,6 +16,11 @@
     sans: '"PingFang SC", "Hiragino Sans", sans-serif',
     serif: '"Songti SC", "Hiragino Mincho ProN", Georgia, serif'
   };
+  const japaneseFonts = {
+    system: '"Hiragino Sans", "Yu Gothic UI", "Noto Sans CJK JP", system-ui, sans-serif',
+    sans: '"Hiragino Sans", "Yu Gothic", "Meiryo", "Noto Sans CJK JP", sans-serif',
+    serif: '"Hiragino Mincho ProN", "Yu Mincho", "MS Mincho", "Noto Serif CJK JP", serif'
+  };
   let sequence = 0;
   let origin;
   let readerOrigin;
@@ -49,6 +54,7 @@
   function normalizeSettings(value) {
     value = value || {};
     return {
+      uiLanguage: value.uiLanguage === "ja" ? "ja" : "zh",
       fontSize: boundedNumber(value.fontSize, 20, 12, 40),
       lineHeight: boundedNumber(value.lineHeight, 1.7, 1.2, 2.4),
       margin: boundedNumber(value.margin, 24, 8, 64),
@@ -333,7 +339,8 @@
     });
     interactions = window.ManjianEpubInteractions.create({window, getBook: () => book,
       getRendition: () => rendition, getSettings: () => settings,
-      getFontFamily: () => settings.fontFamily === "publisher" ? null : fontFamilies[settings.fontFamily],
+      getFontFamily: language => settings.fontFamily === "publisher" ? null :
+        (language === "ja" ? japaneseFonts : fontFamilies)[settings.fontFamily],
       getColors: () => palette[settings.theme], internalUrl, archiveHref, requestResource, emit,
       onEscape: window.chrome?.webview ? () => emit("escape") : null});
     applyTheme();
@@ -388,12 +395,20 @@
     else if (name === "previous") await rendition.prev();
     else if (name === "display") await rendition.display(target(values && values.target));
     else if (name === "settings") {
+      const next = normalizeSettings(values);
+      if (next.uiLanguage !== settings.uiLanguage &&
+          Object.keys(next).every(key => key === "uiLanguage" || next[key] === settings[key])) {
+        // Updating the toolbar must not recreate the chapter or drop a selection.
+        settings = next;
+        interactions.refresh();
+        return null;
+      }
       const before = (await measureLocation()) || lastLocation;
       if (closed || !rendition) return null;
       const oldFlow = settings.flow;
       suppressLocation = true;
       try {
-        settings = normalizeSettings(values);
+        settings = next;
         if (oldFlow !== settings.flow) {
           rendition.flow(settings.flow === "scrolled" ? "scrolled-doc" : "paginated");
         }

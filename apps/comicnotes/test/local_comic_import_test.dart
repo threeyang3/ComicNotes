@@ -1552,45 +1552,60 @@ void main() {
     },
   );
 
-  test(
-    'an exact online subject match reuses its existing series identity',
-    () async {
-      final root = await _workspace();
-      final catalog = _catalog();
-      final directory = p.join(root.path, 'managed');
-      final source = await _comic(p.join(root.path, '书库名 第1卷.cbz'));
-      final first = (await LocalComicImporter(
-        catalog: catalog,
-        directory: directory,
-      ).importFile(source.path)).entry;
-      final japanese = await _comic(
-        p.join(root.path, '不包含系列的文件名.cbz'),
-        metadata:
-            '<ComicInfo><Series>オンライン名</Series><Number>2</Number></ComicInfo>',
-        pageWidth: 9,
-      );
-      final queries = <String>[];
-      final importer = LocalComicImporter(
-        catalog: catalog,
-        directory: directory,
-        seriesMetadata: (id) => id == first.series.id
-            ? SeriesMetadata({'id': 7, 'name': '书库名'})
-            : null,
-        lookupSeriesMetadata: (query) async {
-          queries.add(query);
-          return [
-            SeriesMetadata({'id': 7, 'name': 'オンライン名'}),
-            SeriesMetadata({'id': 8, 'name': 'オンライン名 番外編'}),
-          ];
-        },
-      );
-      final result = await importer.importFile(japanese.path);
-      expect(queries, ['オンライン名']);
-      expect(result.entry.series.id, first.series.id);
-      expect(result.entry.publication.number, 2);
-      expect(catalog.seriesSummaries, hasLength(1));
-    },
-  );
+  for (final (savedProvider, incomingProvider, same) in [
+    (null, 'bangumi', true),
+    (null, 'ja_wikipedia', false),
+    ('ja_wikipedia', 'bangumi', false),
+    ('ja_wikipedia', 'ja_wikipedia', true),
+  ]) {
+    test(
+      'online identification from $savedProvider to $incomingProvider reuses series=$same',
+      () async {
+        final root = await _workspace();
+        final catalog = _catalog();
+        final directory = p.join(root.path, 'managed');
+        final source = await _comic(p.join(root.path, '书库名 第1卷.cbz'));
+        final first = (await LocalComicImporter(
+          catalog: catalog,
+          directory: directory,
+        ).importFile(source.path)).entry;
+        final japanese = await _comic(
+          p.join(root.path, '不包含系列的文件名.cbz'),
+          metadata:
+              '<ComicInfo><Series>オンライン名</Series><Number>2</Number></ComicInfo>',
+          pageWidth: 9,
+        );
+        final queries = <String>[];
+        final importer = LocalComicImporter(
+          catalog: catalog,
+          directory: directory,
+          seriesMetadata: (id) => id == first.series.id
+              ? SeriesMetadata({
+                  'provider': ?savedProvider,
+                  'id': 7,
+                  'name': '书库名',
+                })
+              : null,
+          lookupSeriesMetadata: (query) async {
+            queries.add(query);
+            return [
+              SeriesMetadata({
+                'provider': incomingProvider,
+                'id': 7,
+                'name': 'オンライン名',
+              }),
+              SeriesMetadata({'id': 8, 'name': 'オンライン名 番外編'}),
+            ];
+          },
+        );
+        final result = await importer.importFile(japanese.path);
+        expect(queries, ['オンライン名']);
+        expect(result.entry.series.id == first.series.id, same);
+        expect(result.entry.publication.number, 2);
+        expect(catalog.seriesSummaries, hasLength(same ? 1 : 2));
+      },
+    );
+  }
 
   test(
     'an ambiguous series alias lets the reader choose an existing series',

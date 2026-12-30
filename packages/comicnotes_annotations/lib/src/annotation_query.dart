@@ -1,4 +1,5 @@
 import 'package:comicnotes_core/comicnotes_core.dart';
+import 'package:comicnotes_l10n/comicnotes_l10n.dart';
 
 import 'annotation.dart';
 
@@ -56,7 +57,7 @@ class AnnotationQuery {
            .map((tag) => tag.trim())
            .where((tag) => tag.isNotEmpty)
            .toSet(),
-       text = text.trim().toLowerCase(),
+       text = japaneseSearchKey(text.trim()),
        sourceMatchDocumentIds = sourceMatchDocumentIds.toSet(),
        documentOrder = documentOrder.toSet().toList() {
     if (offset < 0) throw ArgumentError.value(offset, 'offset');
@@ -101,13 +102,17 @@ class AnnotationQuery {
             : tags.any(note.tags.contains))) {
       return false;
     }
+    // A tag filter selects an exact saved tag. Free text also matches
+    // equivalent Japanese spellings without merging those distinct tags.
+    bool contains(String? field) =>
+        field != null && japaneseSearchKey(field).contains(text);
     return text.isEmpty ||
         sourceMatchDocumentIds.contains(note.documentId) ||
-        (note.source?.seriesTitle.toLowerCase().contains(text) ?? false) ||
-        (note.source?.publicationTitle.toLowerCase().contains(text) ?? false) ||
-        note.title.toLowerCase().contains(text) ||
-        note.body.toLowerCase().contains(text) ||
-        note.tags.any((tag) => tag.toLowerCase().contains(text));
+        contains(note.title) ||
+        contains(note.body) ||
+        contains(note.source?.seriesTitle) ||
+        contains(note.source?.publicationTitle) ||
+        note.tags.any(contains);
   }
 
   int compare(Annotation a, Annotation b) {

@@ -196,7 +196,7 @@ class Session : public std::enable_shared_from_this<Session> {
 
   void CreateController(HRESULT hr, ICoreWebView2Environment* environment) {
     if (FAILED(hr) || !environment || !IsWindow(surface_)) {
-      Fail(L"无法启动 EPUB 阅读组件，请检查 Microsoft Edge WebView2 运行时。");
+      Fail(L"epub_webview");
       return;
     }
     environment_ = environment;
@@ -212,7 +212,7 @@ class Session : public std::enable_shared_from_this<Session> {
                        }
                        return S_OK;
                      }).Get());
-    if (FAILED(hr)) Fail(L"无法建立 EPUB 阅读页面，请重新打开。");
+    if (FAILED(hr)) Fail(L"epub_start");
   }
 
   void Configure(HRESULT hr, ICoreWebView2Controller* controller) {
@@ -243,7 +243,7 @@ class Session : public std::enable_shared_from_this<Session> {
       if (controller_) controller_->Close();
       controller_.Reset();
       view_.Reset();
-      Fail(L"无法配置安全的 EPUB 阅读页面。请更新 Microsoft Edge WebView2 运行时。");
+      Fail(L"epub_webview");
     }
   }
 
@@ -306,7 +306,7 @@ class Session : public std::enable_shared_from_this<Session> {
               const auto session = self.lock();
               if (session && !ok &&
                   status != COREWEBVIEW2_WEB_ERROR_STATUS_OPERATION_CANCELED) {
-                session->Fail(L"EPUB 页面加载失败，请重试。");
+                session->Fail(L"epub_content");
               }
               return S_OK;
             }).Get(), &event));
@@ -316,7 +316,7 @@ class Session : public std::enable_shared_from_this<Session> {
                                       ICoreWebView2ProcessFailedEventArgs*)
                 -> HRESULT {
               if (const auto session = self.lock()) {
-                session->Fail(L"阅读组件已停止。请退出后重新打开，已保存的进度仍可使用。");
+                session->Fail(L"epub_terminated");
               }
               return S_OK;
             }).Get(), &event));
@@ -499,7 +499,7 @@ class Session : public std::enable_shared_from_this<Session> {
                              L").catch(() => window.chrome.webview.postMessage({kind:'error'}));";
         config_.clear();
         if (FAILED(view_->ExecuteScript(command.c_str(), nullptr))) {
-          Fail(L"EPUB 排版未能启动，请重试。");
+          Fail(L"epub_start");
         }
         return;
       }

@@ -1,6 +1,7 @@
 import 'package:comicnotes_annotations/comicnotes_annotations.dart';
 import 'package:comicnotes_core/comicnotes_core.dart';
 import 'package:comicnotes_database/comicnotes_database.dart';
+import 'package:comicnotes_l10n/comicnotes_l10n.dart';
 import 'package:comicnotes_library/comicnotes_library.dart';
 
 import '../privacy/privacy_space_controller.dart';
@@ -160,13 +161,13 @@ Iterable<DocumentId> noteSourceIdsMatching(
   Iterable<LibraryEntry> entries,
   String text,
 ) {
-  final query = text.trim().toLowerCase();
+  final query = japaneseSearchKey(text.trim());
   if (query.isEmpty) return const [];
   return entries
       .where(
-        (entry) => '${entry.series.title} ${entry.publication.title}'
-            .toLowerCase()
-            .contains(query),
+        (entry) => japaneseSearchKey(
+          '${entry.series.title} ${entry.publication.title}',
+        ).contains(query),
       )
       .map((entry) => entry.document.id);
 }

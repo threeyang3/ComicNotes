@@ -225,7 +225,7 @@ final class ManjianBookInspector: NSObject {
       let titleLabel = valueLabel(title)
       titleLabel.font = .systemFont(ofSize: 23, weight: .semibold)
       append(titleLabel, to: identity)
-      cover.setAccessibilityLabel("\(title)封面")
+      cover.setAccessibilityLabel(ManjianLocale.text("\(title)封面", "\(title) の表紙"))
       for subtitle in subtitles { append(valueLabel(subtitle, color: .secondaryLabelColor), to: identity) }
       if !badges.isEmpty {
         let volumeLabel = valueLabel(badges.joined(separator: " · "))
@@ -315,8 +315,8 @@ final class ManjianBookInspector: NSObject {
       button.controlSize = .small
       button.target = self
       button.action = #selector(copyPath(_:))
-      button.toolTip = "复制路径"
-      button.setAccessibilityLabel("复制路径")
+      button.toolTip = ManjianLocale.text("复制路径", "パスをコピー")
+      button.setAccessibilityLabel(ManjianLocale.text("复制路径", "パスをコピー"))
       row.addArrangedSubview(button)
     }
     return row

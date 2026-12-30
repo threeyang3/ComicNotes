@@ -5,6 +5,27 @@ import 'package:comicnotes_library/comicnotes_library.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 void main() {
+  test('source search matches kana and width without changing titles', () {
+    const seriesId = SeriesId('s');
+    final entry = LibraryEntry(
+      series: Series(id: seriesId, title: 'ボールﾍﾟﾝ'),
+      publication: const Publication(
+        id: PublicationId('volume'),
+        seriesId: seriesId,
+        title: 'ＶＯＬ．２',
+      ),
+      document: Document(
+        id: const DocumentId('d'),
+        format: DocumentFormat.cbz,
+        pageCount: 1,
+      ),
+    );
+    for (final text in ['ぺん', 'ペン vol.2']) {
+      expect(noteSourceIdsMatching([entry], text), [entry.document.id]);
+    }
+    expect(entry.series.title, 'ボールﾍﾟﾝ');
+  });
+
   test('verified aliases group notes without replacing their saved source', () {
     const currentId = DocumentId('current');
     const seriesId = SeriesId('same-id');

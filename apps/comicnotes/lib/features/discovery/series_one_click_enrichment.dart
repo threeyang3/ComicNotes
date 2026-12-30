@@ -7,6 +7,7 @@ import 'comic_discovery.dart';
 import 'discovery_store.dart';
 import 'publication_search_candidate.dart';
 import 'series_metadata.dart';
+import 'metadata_identity.dart';
 import 'wikipedia_publication.dart';
 import 'wikipedia_publication_service.dart';
 import 'package:comicnotes_l10n/comicnotes_l10n.dart';
@@ -78,9 +79,11 @@ class SeriesOneClickEnrichment {
     cancellation.throwIfCancelled();
     final (matches, articles) = pending;
     final retained = matches
-        .where((item) => item.id == stored?['id'])
+        .where((item) => item.matchesStored(stored))
         .firstOrNull;
-    final exact = matches.where((item) => names.any(item.matches)).singleOrNull;
+    final exact = matches is PartialMetadataResults
+        ? null
+        : matches.where((item) => names.any(item.matches)).singleOrNull;
     final article = await _previewBest(
       articles,
       {...names, ...?(retained ?? exact)?.names}.toList(),
@@ -101,18 +104,24 @@ class SeriesOneClickEnrichment {
     List<String> unavailable,
     CancellationToken cancellation,
   ) async {
-    final matches = <int, SeriesMetadata>{};
+    final matches = <MetadataIdentity, SeriesMetadata>{};
+    var partial = false;
     try {
       for (final name in names.take(2)) {
         final found = await cancellation.wait(model.searchMetadata(name));
+        if (found is PartialMetadataResults) partial = true;
         for (final item in found) {
-          matches.putIfAbsent(item.id, () => item);
+          matches.putIfAbsent(item.identity, () => item);
         }
         if (matches.values.any((item) => names.any(item.matches))) break;
       }
     } catch (_) {
       cancellation.throwIfCancelled();
+      partial = true;
+    }
+    if (partial) {
       unavailable.add(AppLocale.isJapanese ? tr('日文维基百科') : 'Bangumi');
+      return PartialMetadataResults(matches.values);
     }
     return matches.values.toList(growable: false);
   }
@@ -196,8 +205,10 @@ class SeriesOneClickEnrichment {
       throw SeriesEnrichmentException(tr('作品资料已变化，请重新检索并核对。'));
     }
     if (bangumi != null && fields.contains(SeriesMetadataField.cover)) {
+      final selected = bangumi.identity;
       bangumi = await model.metadata.artwork(bangumi);
-      if (bangumi.data['coverLocal'] is! String) {
+      if (bangumi.identity != selected ||
+          bangumi.data['coverLocal'] is! String) {
         throw SeriesEnrichmentException(tr('封面下载未完成。可取消勾选封面后保存其余资料。'));
       }
     }

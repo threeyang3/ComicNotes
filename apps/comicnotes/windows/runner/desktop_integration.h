@@ -33,9 +33,11 @@ class DesktopIntegration {
   Channel reader_share_;
   Channel reader_window_;
   Channel appearance_;
+  Channel locale_;
   Channel window_chrome_;
   Channel privacy_window_;
   flutter::EncodableValue reported_caption_metrics_;
+  bool japanese_ = false;
   bool files_ready_ = false;
   bool links_ready_ = false;
   flutter::EncodableList pending_files_;

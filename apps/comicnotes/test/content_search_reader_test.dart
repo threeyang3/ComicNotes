@@ -52,6 +52,34 @@ ContentSearchHit _target({
 
 void main() {
   test(
+    'moved OCR page uses the stable ID and still checks its digest',
+    () async {
+      for (final stale in [false, true]) {
+        final document = _Document();
+        final target = _target(
+          pageId: 'page-0',
+          digest: stale ? 'b' * 64 : null,
+        );
+        final result = verifyContentSearchTarget(
+          document,
+          target,
+          checkActive: () {},
+        );
+        if (stale) {
+          await expectLater(
+            result,
+            throwsA(isA<ContentSearchTargetUnavailable>()),
+          );
+        } else {
+          expect(await result, _pageBytes);
+        }
+        expect(document.imageReads, [0]);
+        document.close();
+      }
+    },
+  );
+
+  test(
     'OCR lookup verifies one original page and reuses those bytes in reader',
     () async {
       final document = _Document();

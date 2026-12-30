@@ -30,7 +30,7 @@ void main() {
   runApp(
     AppBootstrap(
       initialize: (progress) => _initializeApp(progress, testRoot),
-      errorMessage: _startupError(),
+      errorMessage: _startupError,
       canCancelPendingRestore: testRoot != null
           ? null
           : () async {

@@ -398,7 +398,7 @@ void main() {
   ) async {
     await tester.pumpWidget(
       AppBootstrap(
-        errorMessage: 'generic fallback',
+        errorMessage: () => 'generic fallback',
         initialize: (_) async =>
             throw const LibraryStartupException('请安装更新版本，原资料保留。'),
       ),

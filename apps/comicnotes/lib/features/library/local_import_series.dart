@@ -1,8 +1,10 @@
 import 'dart:async';
 
 import 'package:comicnotes_core/comicnotes_core.dart';
+import 'package:comicnotes_l10n/comicnotes_l10n.dart';
 import 'package:comicnotes_documents/comicnotes_documents.dart' show ComicInfo;
 
+import '../discovery/metadata_identity.dart';
 import '../discovery/series_metadata.dart';
 import 'import_title.dart';
 
@@ -13,7 +15,7 @@ class LocalImportSeries {
   final Future<List<SeriesMetadata>> Function(String)? lookupSeriesMetadata;
   final _names = <SeriesId, Set<String>>{};
   final _titles = <SeriesId, String>{};
-  final _subjects = <SeriesId, int>{};
+  final _subjects = <SeriesId, MetadataIdentity>{};
   final _byName = <String, Set<SeriesId>>{};
 
   Iterable<String> namesFor(SeriesId id) => _names[id] ?? const {};
@@ -49,7 +51,7 @@ class LocalImportSeries {
     }
     _titles[series.id] = series.title.trim().toLowerCase();
     _names[series.id] = names;
-    if (metadata?.data['id'] case final int subject) {
+    if (metadataIdentity(metadata?.data) case final subject?) {
       _subjects[series.id] = subject;
     } else {
       _subjects.remove(series.id);
@@ -100,17 +102,22 @@ class LocalImportSeries {
     try {
       // Online metadata can bridge an untranslated series name to names
       // already in the library. Only an unambiguous subject can link records.
+      final language = AppLocale.current;
       final found = await lookup(query).timeout(const Duration(seconds: 3));
+      if (language != AppLocale.current || found is PartialMetadataResults) {
+        return candidates;
+      }
       final exact = {
         for (final metadata in found)
-          if (metadata.data['id'] is int && metadata.matches(query))
-            metadata.id: metadata,
+          if (metadataIdentity(metadata.data) != null &&
+              metadata.matches(query))
+            metadata.identity: metadata,
       };
       if (exact.length != 1) return candidates;
       final metadata = exact.values.single;
       final byIdentity = {
         for (final entry in _subjects.entries)
-          if (entry.value == metadata.id) entry.key,
+          if (entry.value == metadata.identity) entry.key,
       };
       if (byIdentity.isNotEmpty) return byIdentity;
       final byTitle = _matchingNames(_metadataNames(metadata))

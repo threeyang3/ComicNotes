@@ -6,6 +6,7 @@ import 'package:comicnotes/features/translation/translation_settings.dart';
 import 'package:comicnotes/platform/keychain_credential_store.dart';
 import 'package:comicnotes_editorial_native/comicnotes_editorial_native.dart';
 import 'package:comicnotes_translation/comicnotes_translation.dart';
+import 'package:flutter/foundation.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 const _phrase = JapaneseLookupRequest(text: '見ちゃった', context: '秘密を見ちゃった。');
@@ -16,6 +17,34 @@ const _answer = JapanesePhraseExplanation(
 );
 
 void main() {
+  for (final platform in [TargetPlatform.android, TargetPlatform.iOS]) {
+    testWidgets(
+      'missing resources point to the visible $platform button',
+      (_) async {
+        final fixture = _Fixture()
+          ..apple.status = NativeTranslationStatus.supported;
+        addTearDown(fixture.service.close);
+        expect(
+          prepareTranslationLabel,
+          platform == TargetPlatform.android ? '下载本机翻译语言包' : '准备系统语言资源',
+        );
+        await expectLater(
+          fixture.service.translate('去年', TranslationCancellation()),
+          throwsA(
+            isA<TranslationFailure>().having(
+              (error) => error.message,
+              'resource action',
+              contains(prepareTranslationLabel),
+            ),
+          ),
+        );
+        expect(fixture.credentials.reads, isEmpty);
+        expect(fixture.apple.translationCalls, 0);
+      },
+      variant: TargetPlatformVariant.only(platform),
+    );
+  }
+
   test(
     'constructing configured service performs no native or paid operation',
     () {

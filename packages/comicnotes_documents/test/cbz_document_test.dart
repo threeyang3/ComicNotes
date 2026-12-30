@@ -5,6 +5,8 @@ import 'dart:math';
 import 'dart:typed_data';
 
 import 'package:archive/archive.dart';
+import 'package:comicnotes_documents/src/zip_page_name.dart';
+import 'package:crypto/crypto.dart' show sha256;
 import 'package:comicnotes_core/comicnotes_core.dart';
 import 'package:comicnotes_documents/comicnotes_documents.dart';
 import 'package:path/path.dart' as p;
@@ -212,6 +214,134 @@ void main() {
       expect(await doc.readPage(0), [1, 1]);
     },
   );
+
+  test(
+    'full-width page order changes neither old fingerprint nor page IDs',
+    () async {
+      final archive = Archive();
+      final names = ['第１頁.jpg', '第１０頁.jpg', '第２頁.jpg'];
+      final original = BytesBuilder();
+      for (final (i, name) in names.indexed) {
+        final bytes = [i];
+        archive.addFile(ArchiveFile.bytes(name, bytes));
+        final metadata = ByteData(8)
+          ..setUint32(0, bytes.length, Endian.little)
+          ..setUint32(4, getCrc32(bytes), Endian.little);
+        original
+          ..add(utf8.encode(name))
+          ..addByte(0)
+          ..add(metadata.buffer.asUint8List());
+      }
+      final encoded = Uint8List.fromList(ZipEncoder().encode(archive));
+      final expected = sha256.convert(original.takeBytes()).toString();
+      final doc = await CbzDocument.openSource(
+        PausedSource(encoded),
+        id: const DocumentId('wide'),
+        expectedFingerprint: expected,
+      );
+      addTearDown(doc.close);
+      expect(doc.pages.map((p) => p.name), [names[0], names[2], names[1]]);
+      expect(await doc.readPage(1), [2]);
+      final previous = [
+        for (final (index, name) in names.indexed)
+          DocumentPage(
+            id: PageId('stable-$index'),
+            pageIndex: index,
+            sourceName: name,
+            locator: doc.pages.singleWhere((p) => p.name == name).locator,
+          ),
+      ];
+      final old = await CbzDocument.openSource(
+        PausedSource(encoded),
+        id: doc.id,
+        expectedFingerprint: expected,
+        pageMap: previous.reversed.toList(),
+      );
+      addTearDown(old.close);
+      expect(old.pages.map((p) => p.name), names);
+      expect(old.pageAt(1).id, const PageId('stable-1'));
+      expect(await old.readPage(1), [1]);
+      expect(old.documentPages.map((p) => p.sourceName), names);
+      final reopened = await CbzDocument.openSource(
+        PausedSource(encoded),
+        id: doc.id,
+        expectedFingerprint: expected,
+        pageMap: doc.documentPages,
+      );
+      addTearDown(reopened.close);
+      expect(reopened.pages.map((p) => p.id), doc.pages.map((p) => p.id));
+    },
+  );
+
+  test(
+    'legacy CP932 page names render while locators remain compatible',
+    () async {
+      final bytes = Uint8List.fromList(
+        ZipEncoder().encode(
+          Archive()..addFile(ArchiveFile.bytes('12345.jpg', [8])),
+        ),
+      );
+      final data = ByteData.sublistView(bytes);
+      final name = [145, 230, 49, 149, 197, ...ascii.encode('.jpg')];
+      for (var i = 0; i + 46 <= bytes.length; i++) {
+        final signature = data.getUint32(i, Endian.little);
+        if (signature != 0x04034b50 && signature != 0x02014b50) continue;
+        final local = signature == 0x04034b50;
+        final flags = i + (local ? 6 : 8);
+        data.setUint16(
+          flags,
+          data.getUint16(flags, Endian.little) & ~0x800,
+          Endian.little,
+        );
+        bytes.setAll(i + (local ? 30 : 46), name);
+      }
+      final doc = await CbzDocument.openSource(
+        PausedSource(bytes),
+        id: const DocumentId('cp932'),
+      );
+      addTearDown(doc.close);
+      expect(doc.pages.single.name, '第1頁.jpg');
+      expect(doc.documentPages.single.sourceName, latin1.decode(name));
+      expect(doc.pages.single.locator.entryName, latin1.decode(name));
+      expect(await doc.readPage(0), [8]);
+    },
+  );
+
+  test('ambiguous Latin-1, GBK and Big5 names do not trigger CP932', () {
+    for (final bytes in [
+      latin1.encode('crème-brûlée.jpg'),
+      [0xb5, 0xda, 49, 0xd2, 0xb3, ...ascii.encode('.jpg')],
+      [0xab, 0xca, 0xad, 0xb1, ...ascii.encode('.jpg')],
+    ]) {
+      expect(zipPageName(Uint8List.fromList(bytes), Uint8List(0)), isNull);
+    }
+  });
+
+  test('ZIP Unicode Path is CRC-bound, UTF-8 is preferred over guesses', () {
+    final raw = Uint8List.fromList([
+      131,
+      121,
+      131,
+      147,
+      ...ascii.encode('.jpg'),
+    ]);
+    final label = utf8.encode('特別編.jpg');
+    final extra = Uint8List(9 + label.length)..setAll(9, label);
+    ByteData.sublistView(extra)
+      ..setUint16(0, 0x7075, Endian.little)
+      ..setUint16(2, 5 + label.length, Endian.little)
+      ..setUint8(4, 1)
+      ..setUint32(5, getCrc32(raw), Endian.little);
+    expect(zipPageName(raw, extra), '特別編.jpg');
+    extra[5] ^= 1;
+    expect(zipPageName(raw, extra), 'ペン.jpg');
+    expect(zipPageName(utf8.encode('日本語.jpg'), extra), '日本語.jpg');
+    expect(
+      zipPageName(Uint8List.fromList(latin1.encode('café.jpg')), extra),
+      isNull,
+    );
+    expect(zipPageName(raw, Uint8List.sublistView(extra, 0, 6)), 'ペン.jpg');
+  });
 
   test('selects image entries and sorts them by natural page order', () async {
     final document = await CbzDocument.open(

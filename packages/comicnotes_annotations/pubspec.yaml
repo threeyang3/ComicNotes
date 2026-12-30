@@ -9,6 +9,8 @@ environment:
 dependencies:
   comicnotes_core:
     path: ../comicnotes_core
+  comicnotes_l10n:
+    path: ../comicnotes_l10n
   meta: ^1.16.0
 
 dev_dependencies:

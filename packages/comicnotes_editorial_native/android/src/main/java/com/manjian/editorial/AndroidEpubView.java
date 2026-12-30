@@ -196,7 +196,7 @@ final class AndroidEpubView implements PlatformView {
                     }
                     return;
                 case "error":
-                    fail("EPUB 页面显示失败，请检查文件或网络后重试。");
+                    fail("epub_content");
                     return;
                 default:
                     return;
@@ -328,17 +328,17 @@ final class AndroidEpubView implements PlatformView {
 
         @Override
         public void onReceivedError(WebView view, WebResourceRequest request, WebResourceError error) {
-            if (request.isForMainFrame()) fail("EPUB 页面加载失败，请重试。");
+            if (request.isForMainFrame()) fail("epub_content");
         }
 
         @Override
         public void onReceivedHttpError(WebView view, WebResourceRequest request, WebResourceResponse response) {
-            if (request.isForMainFrame()) fail("EPUB 页面资源不可用，请重试。");
+            if (request.isForMainFrame()) fail("epub_content");
         }
 
         @Override
         public boolean onRenderProcessGone(WebView view, RenderProcessGoneDetail detail) {
-            fail("系统已回收阅读页面，请退出后重新打开；阅读进度已保留。");
+            fail("epub_terminated");
             dispose();
             return true;
         }

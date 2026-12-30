@@ -236,7 +236,7 @@ private final class ComicNotesEpubReader: NSObject, WKNavigationDelegate {
         WKContentRuleListStore.default().compileContentRuleList(forIdentifier: "comicnotes-epub-local-v1", encodedContentRuleList: rules) { [weak self] policy, error in
             guard let self = self, !self.closed else { return }
             guard error == nil, let policy = policy else {
-                self.fail("EPUB 本地资源保护未能初始化，请重新打开。"); return
+                self.fail("epub_protection"); return
             }
             self.webView.configuration.userContentController.add(policy)
             guard let url = URL(string: "manjian-epub://\(self.session)/reader/index.html") else { return }
@@ -281,7 +281,7 @@ private final class ComicNotesEpubReader: NSObject, WKNavigationDelegate {
                 arguments: ["config": config], in: nil, in: .page
             ) { [weak self] result in
                 guard let self = self, !self.closed else { return }
-                if case .failure = result { self.fail("EPUB 内容无法显示，请检查文件或网络后重试。") }
+                if case .failure = result { self.fail("epub_content") }
             }
         case "resource":
             guard let requestId = body["id"] as? String, requestId.count <= 64,
@@ -323,7 +323,7 @@ private final class ComicNotesEpubReader: NSObject, WKNavigationDelegate {
             ready = true
             channel.invokeMethod("ready", arguments: nil)
         case "error":
-            fail("EPUB 页面显示失败，请检查文件或网络后重试。")
+            fail("epub_content")
         default: break
         }
     }
@@ -341,16 +341,16 @@ private final class ComicNotesEpubReader: NSObject, WKNavigationDelegate {
     }
 
     func webView(_ webView: WKWebView, didFail navigation: WKNavigation!, withError error: Error) {
-        if (error as NSError).code != NSURLErrorCancelled { fail("EPUB 页面加载失败，请重试。") }
+        if (error as NSError).code != NSURLErrorCancelled { fail("epub_content") }
     }
 
     func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: Error) {
-        if (error as NSError).code != NSURLErrorCancelled { fail("EPUB 页面加载失败，请重试。") }
+        if (error as NSError).code != NSURLErrorCancelled { fail("epub_content") }
     }
 
     func webViewWebContentProcessDidTerminate(_ webView: WKWebView) {
         ready = false
-        fail("系统已回收阅读页面，请退出后重新打开；阅读进度已保留。")
+        fail("epub_terminated")
     }
 
     func close() {

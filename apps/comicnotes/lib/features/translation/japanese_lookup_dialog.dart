@@ -1,5 +1,4 @@
 import 'dart:async';
-import 'dart:io';
 
 import 'package:comicnotes_design/comicnotes_design.dart';
 import 'package:comicnotes_translation/comicnotes_translation.dart';
@@ -440,7 +439,9 @@ class _JapaneseLookupDialogState extends State<JapaneseLookupDialog> {
           CNNotice(title: tr('已复制译文'), kind: CNNoticeKind.success),
         );
       }
-    } catch (_) {}
+    } catch (_) {
+      if (mounted) setState(() => _error = tr('未能复制，请重试。'));
+    }
   }
 
   @override
@@ -454,7 +455,7 @@ class _JapaneseLookupDialogState extends State<JapaneseLookupDialog> {
         (
           provider: ReadingTranslationProvider.apple,
           key: 'japanese-ordinary-translate',
-          label: Platform.isAndroid ? tr('用 Google 翻译') : tr('普通翻译'),
+          label: usesGoogleReadingTranslation ? tr('用 Google 翻译') : tr('普通翻译'),
           callback: widget.translate,
         ),
       if (widget.translateDeepL != null)
@@ -511,10 +512,14 @@ class _JapaneseLookupDialogState extends State<JapaneseLookupDialog> {
                 ),
               ),
             Text(
+              tr('日文 → 简体中文'),
+              style: Theme.of(context).textTheme.labelLarge,
+            ),
+            Text(
               trf('{Google}DeepL 和 AI 翻译仅发送这里的原文；AI 讲解会发送原文和上下文。均由你点击后执行。', {
                 'Google': !hasNativeReadingTranslation
                     ? ''
-                    : Platform.isAndroid
+                    : usesGoogleReadingTranslation
                     ? tr('普通翻译由 Google 在本机完成。')
                     : tr('普通翻译使用系统服务。'),
               }),
@@ -527,7 +532,7 @@ class _JapaneseLookupDialogState extends State<JapaneseLookupDialog> {
                   trf('沿用默认翻译：{AI}。也可单次选用其他服务。', {
                     'AI': switch (preferred) {
                       ReadingTranslationProvider.apple =>
-                        Platform.isAndroid
+                        usesGoogleReadingTranslation
                             ? localTranslationName
                             : tr('系统普通翻译'),
                       ReadingTranslationProvider.deepl => 'DeepL',
@@ -625,17 +630,15 @@ class _JapaneseLookupDialogState extends State<JapaneseLookupDialog> {
                                 return null;
                               },
                               requireRequest: false,
-                              progress: Platform.isAndroid
+                              progress: usesGoogleReadingTranslation
                                   ? tr('正在下载本机翻译语言包…')
                                   : tr('正在准备系统语言资源…'),
-                              completed: Platform.isAndroid
+                              completed: usesGoogleReadingTranslation
                                   ? tr('本机翻译语言包已就绪，请点击 Google 翻译。')
                                   : tr('系统语言资源已准备，请点击普通翻译。'),
                             ),
                           ),
-                    child: Text(
-                      Platform.isAndroid ? tr('下载本机翻译语言包') : tr('准备系统语言资源'),
-                    ),
+                    child: Text(prepareTranslationLabel),
                   ),
                 if (_busy)
                   TextButton(

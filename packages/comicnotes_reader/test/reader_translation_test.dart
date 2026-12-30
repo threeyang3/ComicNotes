@@ -16,6 +16,81 @@ import 'package:image/image.dart' as image;
 import 'reader_fixture_images.dart';
 
 void main() {
+  for (final spread in [false, true]) {
+    testWidgets(
+      'long press reopens its own OCR selection and page, spread=$spread',
+      (tester) async {
+        _viewport(tester);
+        final requests = <ReaderTranslationRequest>[];
+        final left = NormalizedRect(.1, .15, .45, .4);
+        final right = NormalizedRect(.55, .55, .9, .8);
+        await tester.pumpWidget(
+          MaterialApp(
+            home: ComicReaderScreen(
+              document: _TranslationDocument(spread ? 2 : 1, width: 400),
+              preferences: ReaderPreferences(
+                doublePage: spread,
+                coverAlone: false,
+                direction: 'rightToLeft',
+              ),
+              onTranslate: (request) async {
+                requests.add(request);
+                final first = request.region == left;
+                if (requests.length == 4) {
+                  request.onClearMachineOverlays!();
+                  return;
+                }
+                request.onOverlayUpdated!([
+                  if (requests.length < 3)
+                    ReaderTranslationOverlayEntry(
+                      id: first ? 'left' : 'right',
+                      order: 1,
+                      region: first
+                          ? NormalizedRect(.15, .2, .35, .35)
+                          : NormalizedRect(.6, .6, .8, .75),
+                      sourceText: 'はい',
+                      translatedText: '好',
+                    ),
+                ]);
+              },
+            ),
+          ),
+        );
+        await _settle(tester);
+        Future<void> select(NormalizedRect region, {bool last = false}) async {
+          await _select(tester, '框选翻译');
+          final canvases = find.byType(AnnotationCanvas);
+          tester
+              .widget<AnnotationCanvas>(last ? canvases.last : canvases.first)
+              .onRegionCreated!(region);
+          await tester.pumpAndSettle();
+        }
+
+        await select(left);
+        await select(right, last: true);
+        final first = find.byKey(const ValueKey('translation-bubble-left'));
+        final second = find.byKey(const ValueKey('translation-bubble-right'));
+        expect(first.hitTestable(), findsOneWidget);
+        expect(second.hitTestable(), findsOneWidget);
+        await tester.longPress(first);
+        await tester.pumpAndSettle();
+        expect(requests, hasLength(3));
+        expect(requests.last.region, left);
+        expect(requests.last.pageId, requests.first.pageId);
+        expect(requests.last.wholePage, isFalse);
+        expect(first, findsNothing);
+        expect(second, findsOneWidget);
+        requests[1].onOverlayUpdated!([]);
+        await tester.pump();
+        expect(second, findsOneWidget);
+        await select(left);
+        expect(second, findsNothing);
+        await tester.pumpWidget(const SizedBox.shrink());
+        expect(tester.takeException(), isNull);
+      },
+    );
+  }
+
   testWidgets('translation stays absent when the host has not enabled it', (
     tester,
   ) async {

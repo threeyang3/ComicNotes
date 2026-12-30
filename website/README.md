@@ -19,7 +19,9 @@ node website/build.mjs
 node website/check.mjs
 ```
 
-产物位于 `website/dist/`，含首页、说明中心、当前开发状态和指南，共 21 页。构建会重建该目录，Git 忽略生成文件。
+日语指南取自应用内的离线帮助。更新日语帮助内容或对应译文后，在仓库根目录执行 `dart apps/comicnotes/tool/export_japanese_guide.dart`，将 `website/ja-guide.json` 与帮助内容一起提交。网站构建只读取生成的 JSON，无需 Flutter。
+
+产物位于 `website/dist/`，含首页、说明中心、当前开发状态、中日文指南，共 22 页。构建会重建该目录，Git 忽略生成文件。
 
 可在本地用 Python 启动静态预览。
 

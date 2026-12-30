@@ -8,6 +8,31 @@ import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 void main() {
+  testWidgets('startup errors resolve after device and library preferences', (
+    tester,
+  ) async {
+    final previous = AppLocale.current;
+    addTearDown(() => AppLocale.current = previous);
+    for (final language in ['ja', 'zh']) {
+      tester.platformDispatcher.localesTestValue = [Locale(language)];
+      addTearDown(tester.platformDispatcher.clearLocalesTestValue);
+      AppLocale.current = AppLanguage.zh;
+      await tester.pumpWidget(
+        AppBootstrap(
+          initialize: (_) async {
+            if (language == 'zh') AppLocale.current = AppLanguage.ja;
+            throw StateError('fixture');
+          },
+          errorMessage: () => tr('无法打开漫笺资料库，请检查设备存储后重试。'),
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(find.text('再試行'), findsOneWidget);
+      expect(find.text(japaneseFor('无法打开漫笺资料库，请检查设备存储后重试。')!), findsOneWidget);
+      await tester.pumpWidget(const SizedBox.shrink());
+    }
+  });
+
   testWidgets('startup paints before recovery and waits for it to finish', (
     tester,
   ) async {
@@ -16,7 +41,7 @@ void main() {
     var starts = 0;
     await tester.pumpWidget(
       AppBootstrap(
-        errorMessage: '无法打开资料库',
+        errorMessage: () => '无法打开资料库',
         initialize: (onProgress) {
           // Initialization starts after the first startup frame was built.
           expect(find.text('正在打开漫笺'), findsOneWidget);
@@ -63,7 +88,7 @@ void main() {
     late ValueChanged<StartupProgress> report;
     await tester.pumpWidget(
       AppBootstrap(
-        errorMessage: '无法打开资料库',
+        errorMessage: () => '无法打开资料库',
         initialize: (onProgress) {
           report = onProgress;
           return ready.future;
@@ -151,7 +176,7 @@ void main() {
     final ready = Completer<Widget>();
     await tester.pumpWidget(
       AppBootstrap(
-        errorMessage: '无法打开资料库',
+        errorMessage: () => '无法打开资料库',
         initialize: (report) {
           report(
             const StartupProgress(
@@ -182,7 +207,7 @@ void main() {
     var cancelled = false;
     await tester.pumpWidget(
       AppBootstrap(
-        errorMessage: '无法打开资料库',
+        errorMessage: () => '无法打开资料库',
         initialize: (onProgress) {
           starts.add(onProgress);
           return ready.future;
@@ -233,7 +258,10 @@ void main() {
   ) async {
     final ready = Completer<Widget>();
     await tester.pumpWidget(
-      AppBootstrap(errorMessage: '无法打开资料库', initialize: (_) => ready.future),
+      AppBootstrap(
+        errorMessage: () => '无法打开资料库',
+        initialize: (_) => ready.future,
+      ),
     );
     ready.completeError(StateError('storage unavailable'));
     await tester.pumpAndSettle();

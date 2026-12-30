@@ -31,8 +31,8 @@ class LibraryTableFilter {
   final String _value;
 
   bool matches(String raw, num? number) {
-    final text = raw.trim().toLowerCase();
-    final query = _value.trim().toLowerCase();
+    final text = japaneseSearchKey(raw.trim());
+    final query = japaneseSearchKey(_value.trim());
     final empty = text.isEmpty || text == '—';
     return switch (_operator) {
       _FilterOperator.contains => !empty && text.contains(query),

@@ -8,9 +8,11 @@ import 'package:comicnotes_library/comicnotes_library.dart';
 import 'package:flutter/foundation.dart' show listEquals, mapEquals, setEquals;
 import 'package:flutter/material.dart';
 
+import '../discovery/metadata_identity.dart';
 import '../covers/comic_cover.dart';
 import '../covers/cover_cache.dart';
 import '../settings/app_preferences.dart';
+import 'edition_tags.dart' show editionTagAccessibleLabel;
 import 'library_context_menu.dart';
 import 'library_resource_link_menu.dart';
 import 'library_window_toolbar.dart';
@@ -247,8 +249,7 @@ class _MediaLibraryScreenState extends State<MediaLibraryScreen> {
       communityTagVisibility: widget.preferences.communityTagVisibility,
     );
     final subjects = {
-      for (final value in _metadata.values)
-        if (value?['id'] case final int id) id,
+      for (final value in _metadata.values) ?bangumiSubjectId(value),
     };
     _ratings.removeWhere((id, _) => !subjects.contains(id));
     _personalTags.removeWhere((id, _) => !subjects.contains(id));
@@ -803,7 +804,12 @@ class _MediaLibraryScreenState extends State<MediaLibraryScreen> {
 
   String _collectionOrEdition(MediaLibraryItem item) {
     if (item.book != null) {
-      return item.editionLabel.isEmpty ? tr('单本') : item.editionLabel;
+      return item.editionLabel.isEmpty
+          ? tr('单本')
+          : item.editionLabel
+                .split(' · ')
+                .map(editionTagAccessibleLabel)
+                .join(' · ');
     }
     final summary = item.summary;
     final count = _volumeCounts.putIfAbsent(

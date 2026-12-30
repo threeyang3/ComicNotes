@@ -53,7 +53,6 @@ import 'reader_volume_picker.dart';
 import 'reader_volume_sequence.dart';
 import 'reader_volume_preparation.dart';
 import '../notes/note_previews.dart' show notePageIndex, readNoteSourceImage;
-import '../library/document_edition_editor.dart' show fileEdition;
 import '../library/library_file_locations.dart';
 import '../library/edition_tags.dart' show editionLabelsForEntry;
 import '../library/publication_section.dart';
@@ -762,6 +761,12 @@ class ReaderLauncher {
                   identical(volume, current) &&
                   !switching &&
                   onReader(readerContext),
+              isActiveVolume: () =>
+                  identical(volume, current) &&
+                  !switching &&
+                  readerContext.mounted &&
+                  active() &&
+                  ModalRoute.of(readerContext)?.isActive == true,
               fullscreenSession: fullscreen,
               navigatorAnnotations: () => _seriesAnnotations(current, sequence),
               onRevealAnnotation: (annotation) => navigateToAnnotation(
@@ -1014,7 +1019,7 @@ class ReaderLauncher {
         info?.isManga == true ||
         language == 'ja' ||
         language == 'jpn' ||
-        fileEdition(entry) == tr('日版') ||
+        editionLabelsForEntry(entry).contains('日版') || // l10n-ignore
         _kana.hasMatch(entry.series.originalTitle ?? '') ||
         _kana.hasMatch(entry.series.title);
     final automatic = ReaderPreferencesStore.automaticComicLayout(
@@ -1493,6 +1498,7 @@ class ReaderLauncher {
     BuildContext context,
     _ReaderVolume volume, {
     required bool Function() isCurrentVolume,
+    required bool Function() isActiveVolume,
     required ReaderFullscreenSession fullscreenSession,
     required List<ReaderNavigatorAnnotation> Function() navigatorAnnotations,
     required Future<ReaderAnnotationDestination?> Function(Annotation)
@@ -1686,7 +1692,9 @@ class ReaderLauncher {
                     vocabulary: (catalog as SqliteLibraryCatalog).vocabulary,
                     settings: readTranslationSettings(),
                     onRecognized: (key, blocks) {
-                      if (!isCurrentVolume() || !request.isCurrent()) return;
+                      // The translation dialog covers the reader while OCR
+                      // and translation complete. The route is still active.
+                      if (!isActiveVolume() || !request.isCurrent()) return;
                       contentSearch?.captureOcr(
                         documentId: opened.id.value,
                         fingerprint: opened.fingerprint,
@@ -1698,10 +1706,25 @@ class ReaderLauncher {
                       );
                     },
                   );
+                  var published = session.entries;
                   void publishOverlay() {
-                    if (!isCurrentVolume() || !request.isCurrent()) return;
+                    if (!isActiveVolume() || !request.isCurrent()) return;
+                    // A progress notification has no new snapshot. In
+                    // particular, starting/cancelling OCR must not erase the
+                    // previous bubbles before the new result is available.
+                    if (identical(published, session.entries)) return;
+                    published = session.entries;
+                    final engine = session.config.engine.cacheKey;
+                    if (volume.translationEngineKey != null &&
+                        volume.translationEngineKey != engine) {
+                      request.onClearMachineOverlays?.call();
+                    }
+                    volume.translationEngineKey = engine;
                     final overlayEntries = <ReaderTranslationOverlayEntry>[];
                     for (final item in session.entries) {
+                      if (item.translationIsStale || item.historicalResult) {
+                        continue;
+                      }
                       final translated = (item.effectiveTranslation ?? '')
                           .trim();
                       if (translated.isEmpty) continue;
@@ -1717,9 +1740,7 @@ class ReaderLauncher {
                         ),
                       );
                     }
-                    if (overlayEntries.isNotEmpty) {
-                      request.onOverlayUpdated?.call(overlayEntries);
-                    }
+                    request.onOverlayUpdated?.call(overlayEntries);
                   }
 
                   session.addListener(publishOverlay);
@@ -2327,6 +2348,7 @@ class _ReaderVolume {
   final LightNovelTextAnchor? targetTextAnchor;
   final ContentSearchHit? targetContent;
   TranslationSettingsStore? translationSettings;
+  String? translationEngineKey;
   final editorKey = GlobalKey<NoteComposerState>();
   final capturePromptKey = GlobalKey<NoteCapturePromptHostState>();
   final spreadImages = <AnnotationId, Uint8List>{};

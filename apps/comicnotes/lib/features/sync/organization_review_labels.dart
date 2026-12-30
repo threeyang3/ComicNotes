@@ -28,7 +28,7 @@ String _organizationFieldLabel(OrganizationConflict conflict) {
         'shelf_exclusions': tr('书架排除项'),
         'want_to_read_series': tr('欲读清单'),
         'series_related_links': tr('系列网页书签'),
-        'series_metadata': tr('Bangumi 资料'),
+        'series_metadata': tr('作品资料'),
         'series_wikipedia_publication': tr('出版参考'),
         'series_field_locks': tr('人工保护'),
         'series_aliases': tr('系列别名'),

@@ -45,19 +45,19 @@ final class OpenListWebFlow {
     return navigationErrorCode
   }
 
-  init?(provider: String) {
+  init?(provider: String, japanese: Bool = false) {
     let route: String
     let driver: String
     switch provider {
     case "baidu":
       route = "baiduyun"
       driver = "baiduyun_go"
-      title = "百度网盘授权"
+      title = japanese ? "バイドゥ網盤の認証" : "百度网盘授权"
       officialHosts = ["openapi.baidu.com", "passport.baidu.com", "pan.baidu.com", "wappass.baidu.com"]
     case "115":
       route = "115cloud"
       driver = "115cloud_go"
-      title = "115 网盘授权"
+      title = japanese ? "115 クラウドの認証" : "115 网盘授权"
       officialHosts = ["115.com", "passport.115.com", "passportapi.115.com", "qrcodeapi.115.com"]
     default:
       return nil

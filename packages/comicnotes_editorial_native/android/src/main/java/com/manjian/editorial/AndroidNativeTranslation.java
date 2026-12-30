@@ -54,7 +54,7 @@ final class AndroidNativeTranslation {
         }
         if (!SOURCE.equals(source) || !TARGET.equals(target)) {
             if (call.method.equals("availability")) {
-                result.success(availability(source, target, "unsupported", "本机翻译目前支持日语到简体中文。"));
+                result.success(availability(source, target, "unsupported"));
             } else {
                 result.error("unsupported", "本机翻译目前支持日语到简体中文。", null);
             }
@@ -68,8 +68,7 @@ final class AndroidNativeTranslation {
                     result.error("availability", "无法检查本机翻译语言包。", null);
                 } else {
                     boolean ready = Boolean.TRUE.equals(task.getResult());
-                    result.success(availability(source, target, ready ? "installed" : "supported",
-                            ready ? "由 Google 提供本机翻译。" : "请先通过 Wi-Fi 下载 Google 本机翻译语言包。"));
+                    result.success(availability(source, target, ready ? "installed" : "supported"));
                 }
             });
             return;
@@ -186,10 +185,9 @@ final class AndroidNativeTranslation {
         if (active != null) fail(active, "cancelled", "本机翻译已关闭。");
     }
 
-    private static Map<String, Object> availability(String source, String target, String status, String message) {
+    private static Map<String, Object> availability(String source, String target, String status) {
         Map<String, Object> response = envelope(source, target);
         response.put("status", status);
-        response.put("message", message);
         return response;
     }
 

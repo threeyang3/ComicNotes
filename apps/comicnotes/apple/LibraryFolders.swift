@@ -24,15 +24,15 @@ final class LibraryFolders: NSObject {
 
     var title: String {
       switch self {
-      case .downloads: return "选择漫画下载目录"
-      case .notes: return "选择便携笔记目录"
+      case .downloads: return ManjianLocale.text("选择漫画下载目录", "マンガのダウンロード先を選択")
+      case .notes: return ManjianLocale.text("选择便携笔记目录", "持ち運び用ノートの保存先を選択")
       }
     }
 
     var message: String {
       switch self {
-      case .downloads: return "之后下载的漫画将存到这个文件夹。现有副本保留在原位置。"
-      case .notes: return "便携笔记将保存到这个文件夹下的「漫笺笔记」。"
+      case .downloads: return ManjianLocale.text("之后下载的漫画将存到这个文件夹。现有副本保留在原位置。", "今後ダウンロードするマンガをこのフォルダに保存します。既存のコピーは元の場所に残ります。")
+      case .notes: return ManjianLocale.text("便携笔记将保存到这个文件夹下的「漫笺笔记」。", "このフォルダ内の「漫笺笔记」に持ち運び用ノートを保存します。")
       }
     }
   }
@@ -253,7 +253,7 @@ final class LibraryFolders: NSObject {
     let panel = NSOpenPanel()
     panel.title = purpose.title
     panel.message = purpose.message
-    panel.prompt = "选择文件夹"
+    panel.prompt = ManjianLocale.text("选择文件夹", "フォルダを選択")
     panel.canChooseDirectories = true
     panel.canChooseFiles = false
     panel.canCreateDirectories = true

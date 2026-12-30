@@ -302,7 +302,7 @@ const jaLibrary1 = <String, String>{
   // series_resume_resolver.dart
   '重新阅读': '最初から読む',
   '下一卷': '次の巻',
-  '缺第 {first} 卷': '第 {first} 巻が欠けています',
+  '缺第 {first} 卷': '第{first}巻が欠けています',
   '缺第 {first}–{last} 卷': '第 {first}〜{last} 巻が欠けています',
 
   // series_volume_actions.dart

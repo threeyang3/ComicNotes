@@ -79,9 +79,9 @@ final class ComicNotesTranslationService {
         }
         #endif
         #endif
-        let message = "系统翻译需要 macOS 15 或真实 iPad 的 iPadOS 18 及以上版本。"
+        let message = "系统翻译需要 macOS 15、iOS 18 或 iPadOS 18 及以上版本，模拟器不可用。"
         if call.method == "availability" {
-            result(Self.availability(source, target, status: "unsupported", message: message))
+            result(Self.availability(source, target, status: "unsupported", reason: "system_version"))
         } else {
             result(Self.error("unsupported", message))
         }
@@ -95,8 +95,7 @@ final class ComicNotesTranslationService {
             Task { @MainActor in
                 let status = await LanguageAvailability().status(
                     from: Locale.Language(identifier: source), to: Locale.Language(identifier: target))
-                result(Self.availability(source, target, status: Self.statusName(status),
-                                         message: Self.statusMessage(status)))
+                result(Self.availability(source, target, status: Self.statusName(status)))
             }
             return
         }
@@ -151,21 +150,14 @@ final class ComicNotesTranslationService {
         }
     }
 
-    @available(macOS 15.0, iOS 18.0, *)
-    private static func statusMessage(_ status: LanguageAvailability.Status) -> String {
-        switch status {
-        case .installed: return "语言资源已就绪，在本机翻译。"
-        case .supported: return "请先准备系统语言资源；下载由系统确认。"
-        case .unsupported: return "此设备的系统翻译不支持所选语言组合。"
-        @unknown default: return "暂时无法使用此系统翻译语言组合。"
-        }
-    }
     #endif
 
     private static func availability(_ source: String, _ target: String, status: String,
-                                     message: String) -> [String: Any] {
-        ["version": 1, "engine": "apple-translation", "sourceLanguage": source,
-         "targetLanguage": target, "status": status, "message": message]
+                                     reason: String? = nil) -> [String: Any] {
+        var response: [String: Any] = ["version": 1, "engine": "apple-translation", "sourceLanguage": source,
+                                       "targetLanguage": target, "status": status]
+        if let reason { response["reason"] = reason }
+        return response
     }
 
     fileprivate static func error(_ code: String, _ message: String) -> FlutterError {

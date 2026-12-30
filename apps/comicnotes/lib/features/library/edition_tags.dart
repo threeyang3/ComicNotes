@@ -1,4 +1,5 @@
 // l10n-ignore-file
+import 'package:comicnotes_l10n/comicnotes_l10n.dart';
 import 'package:comicnotes_design/comicnotes_design.dart';
 import 'package:comicnotes_core/comicnotes_core.dart'
     show normalizeDocumentEdition;
@@ -101,7 +102,25 @@ const _compactLabels = <String, String>{
   '掃描版': '扫',
 };
 
-String editionTagDisplayLabel(String label) => _compactLabels[label] ?? label;
+// Only localize known labels. Custom group names can coincide with arbitrary
+// UI strings and must never be looked up in the general interface catalogue.
+String editionTagAccessibleLabel(String label) {
+  if (!AppLocale.isJapanese) return label;
+  return switch (label) {
+    '扫描' || '扫描版' || '掃描' || '掃描版' => tr('扫描版'),
+    '电子版' || '電子版' => tr('电子版'),
+    '小学馆' || '讲谈社' || '长鸿' || '文化传信' => tr(label),
+    _
+        when _tonesByLabel.containsKey(label) &&
+            !const {'4K', '2K', '1080P'}.contains(label) =>
+      tr(label),
+    _ => label,
+  };
+}
+
+String editionTagDisplayLabel(String label) => AppLocale.isJapanese
+    ? editionTagAccessibleLabel(label)
+    : _compactLabels[label] ?? label;
 
 String canonicalEditionQualifier(String label) =>
     const {
@@ -666,6 +685,13 @@ EditionIdentity _editionIdentity(_EditionLabels edition) {
   );
 }
 
+String? editionDisplayLabel(LibraryEntry entry) {
+  final labels = editionIdentityForEntry(entry).labels;
+  return labels.isEmpty
+      ? null
+      : labels.map(editionTagAccessibleLabel).join(' · ');
+}
+
 String? editionIdentityLabel(LibraryEntry entry) {
   final labels = editionIdentityForEntry(entry).labels;
   return labels.isEmpty ? null : labels.join(' · ');
@@ -794,7 +820,7 @@ String? editionWithSourceTranslation(
 Map<String, Object> nativeEditionTag(String label) {
   final tone = _tonesByLabel[label] ?? _Tone.slate;
   return {
-    'label': label,
+    'label': editionTagAccessibleLabel(label),
     'displayLabel': editionTagDisplayLabel(label),
     'light': tone.light,
     'dark': tone.dark,
@@ -847,7 +873,7 @@ class EditionTags extends StatelessWidget {
       final label = tags.single;
       final tag = EditionTag(label: label);
       return editionTagDisplayLabel(label) == label
-          ? Tooltip(message: label, child: tag)
+          ? Tooltip(message: editionTagAccessibleLabel(label), child: tag)
           : tag;
     }
 
@@ -887,7 +913,7 @@ class EditionTags extends StatelessWidget {
         }
         final visible = tags.take(shown);
         return Tooltip(
-          message: tags.join(' · '),
+          message: tags.map(editionTagAccessibleLabel).join(' · '),
           child: Row(
             mainAxisSize: MainAxisSize.min,
             children: [
@@ -955,7 +981,7 @@ class EditionTag extends StatelessWidget {
     );
     final text = Text(
       displayLabel,
-      semanticsLabel: label,
+      semanticsLabel: editionTagAccessibleLabel(label),
       maxLines: 1,
       overflow: TextOverflow.ellipsis,
       style: textStyle(context).copyWith(color: foreground),
@@ -993,7 +1019,7 @@ class EditionTag extends StatelessWidget {
     return displayLabel == label
         ? chip
         : Tooltip(
-            message: label,
+            message: editionTagAccessibleLabel(label),
             triggerMode: TooltipTriggerMode.manual,
             excludeFromSemantics: true,
             child: chip,

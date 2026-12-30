@@ -16,7 +16,7 @@ async function main(platform) {
       <package xmlns="http://www.idpf.org/2007/opf" version="3.0" unique-identifier="id">
       <metadata xmlns:dc="http://purl.org/dc/elements/1.1/">
         <dc:identifier id="id">bridge-test</dc:identifier><dc:title>Bridge test</dc:title>
-        <dc:language>zh-CN</dc:language><meta property="rendition:layout">reflowable</meta>
+        <dc:language>ja-JP</dc:language><meta property="rendition:layout">reflowable</meta>
       </metadata><manifest>
         <item id="first" href="Text/chapter%20one.xhtml" media-type="application/xhtml+xml"/>
         <item id="unicode" href="第二章.xhtml" media-type="application/xhtml+xml"/>
@@ -31,14 +31,16 @@ async function main(platform) {
   const displayed = [];
   const events = [];
   const sizes = [];
-  const host = {style:{}};
+  const host = {style:{}, setAttribute(name, value) { this[name] = value; }};
+  const status = {textContent:''};
   const context = {
     URL, console, setTimeout, clearTimeout, Blob, TextDecoder, TextEncoder,
     requestAnimationFrame: callback => queueMicrotask(callback),
     addEventListener() {},
     removeEventListener() {},
     location: {href:origin+'/reader/index.html'},
-    document: {documentElement:{style:{}}, body:{style:{}}, getElementById:() => host},
+    document: {documentElement:{style:{}}, body:{style:{}},
+      getElementById:id => id === 'selection-status' ? status : host},
   };
   context.window = context;
   context.self = context;
@@ -51,12 +53,13 @@ async function main(platform) {
   };
   let publication;
   let currentLocation;
+  let attach;
   context.ePub = options => {
     publication = epub(options);
     publication.locations.generate = () => { throw new Error('Full-book indexing is forbidden'); };
     publication.renderTo = () => ({
       themes: {default() {}, override() {}, font() {}, removeOverride() {}},
-      hooks: {render:{register() {}}, content:{register() {}}},
+      hooks: {render:{register() {}}, content:{register(callback) { attach = callback; }}},
       on() {},
       flow() {},
       resize(...values) { sizes.push(values); },
@@ -77,6 +80,7 @@ async function main(platform) {
     });
     return publication;
   };
+  context.ePub.CFI = epub.CFI;
   function readResource(value) {
     const url = new URL(value);
     assert.equal(url.protocol, new URL(origin).protocol);
@@ -115,8 +119,11 @@ async function main(platform) {
   try {
     // A fresh reader always starts with an archive-root href, before any CFI
     // exists. Both the OPF URL and manifest-relative display must succeed.
-    await context.ManjianEpub.open({origin, packagePath,
+    await context.ManjianEpub.open({origin, packagePath, settings:{uiLanguage:'ja'},
       initialLocation:{href:'OPS/Text/chapter%20one.xhtml'}});
+    assert.equal(context.document.documentElement.lang, 'ja');
+    assert.equal(host['aria-label'], '本文');
+    assert.equal(context.document.title, '漫箋 EPUB リーダー');
     assert.equal(requests[0], packagePath);
     assert.equal(displayed[0], 'Text/chapter%20one.xhtml');
     assert.equal(publication.url.origin, origin);
@@ -124,6 +131,35 @@ async function main(platform) {
       'OPS/Text/chapter%20one.xhtml');
     assert.equal(requests.length, 2, 'Opening must load only the OPF and chosen chapter');
 
+    // Supply a minimal iframe and a native text selection. The host must keep
+    // the publication language separate from the reader's UI language.
+    const listeners = {};
+    const style = {
+      getPropertyValue:() => '', getPropertyPriority:() => '',
+      setProperty(name, value) { this[name] = value; }, removeProperty(name) { delete this[name]; },
+    };
+    const body = {
+      style, contains:() => true, getAttribute:name => body[name], hasAttribute:name => name in body,
+      setAttribute(name, value) { body[name] = value; }, removeAttribute(name) { delete body[name]; },
+    };
+    const document = {
+      body, head:{appendChild() {}}, documentElement:{style, getAttribute:() => null, setAttribute() {}},
+      createElement:() => ({remove() {}}), querySelectorAll:() => [],
+      addEventListener(name, handler) { listeners[name] = handler; }, removeEventListener() {},
+    };
+    const node = {nodeType:3, parentNode:body, data:'あ'.repeat(8192) + 'い'};
+    const range = {commonAncestorContainer:node, startContainer:node, startOffset:0,
+      endContainer:node, endOffset:8192};
+    const selection = {rangeCount:1, isCollapsed:false, getRangeAt:() => range, removeAllRanges() {}};
+    attach({document, sectionIndex:0, window:{getSelection:() => selection},
+      cfiFromRange:() => 'epubcfi(/6/2[first]!/4/2,/1:0,/1:8192)'});
+    assert.equal(body.lang, 'ja');
+    assert.match(style['font-family'], /Hiragino Sans/);
+    const selected = async () => {
+      listeners.selectionchange();
+      await new Promise(resolve => setTimeout(resolve, 145));
+      return events.filter(event => event.kind === 'selection').at(-1).value;
+    };
     await context.ManjianEpub.command('display', {target:'OPS/%e7%ac%ac%e4%ba%8c%e7%ab%a0.xhtml'});
     assert.equal(displayed.at(-1), '第二章.xhtml');
     assert.equal((await context.ManjianEpub.command('location')).href,
@@ -138,7 +174,24 @@ async function main(platform) {
     const link = publication.path.relative('/book/OPS/Text/chapter%20one.xhtml#note');
     assert.equal(publication.spine.get(link).index, 0);
 
+    assert.equal((await selected()).text.length, 8192);
+    assert.equal(status.textContent, '');
+    range.endOffset++;
+    assert.equal(await selected(), null);
+    assert.match(status.textContent, /8,192.*範囲/);
+    const displayCount = displayed.length;
+    await context.ManjianEpub.command('settings', {uiLanguage:'zh'});
+    assert.equal(displayed.length, displayCount, 'Changing UI language must not reload the chapter');
+    assert.equal(sizes.length, 0);
+    assert.match(status.textContent, /8,192.*选区/);
     await context.ManjianEpub.command('settings', {fontSize:28,flow:'scrolled'});
+    assert.equal(context.document.documentElement.lang, 'zh-CN');
+    assert.equal(host['aria-label'], '书籍正文');
+    assert.equal(body.lang, 'ja');
+    assert.match(style['font-family'], /Hiragino Sans/);
+    assert.match(status.textContent, /8,192.*选区/);
+    await context.ManjianEpub.command('clearSelection');
+    assert.equal(status.textContent, '');
     assert.equal(displayed.at(-1), saved.cfi);
     assert.equal(sizes.at(-1)[0], '100%');
     assert.equal(sizes.at(-1)[1], '100%');

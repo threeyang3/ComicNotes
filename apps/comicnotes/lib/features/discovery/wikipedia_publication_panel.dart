@@ -992,7 +992,19 @@ class _PublicationAssociationDialogState
   @override
   void initState() {
     super.initState();
-    if (_canSearch) _search();
+    if (_canSearch) {
+      AppLocale.addListener(_languageChanged);
+      _search();
+    }
+  }
+
+  void _languageChanged() {
+    if (!mounted || _manual || _preview != null || _request != null) return;
+    _searchRequest?.cancel();
+    _searchRequest = null;
+    _source = PublicationSource.defaultFor();
+    _link.text = _initialLink(_source) ?? '';
+    _search();
   }
 
   Future<void> _search() async {
@@ -1047,6 +1059,7 @@ class _PublicationAssociationDialogState
 
   @override
   void dispose() {
+    AppLocale.removeListener(_languageChanged);
     _searchRequest?.cancel();
     _request?.cancel();
     _link.dispose();
@@ -1159,7 +1172,13 @@ class _PublicationAssociationDialogState
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
         if (searching) ...[
-          Text(candidates.isEmpty ? tr('正在搜索中文维基百科与萌娘百科…') : tr('仍在搜索其他出版条目…')),
+          Text(
+            candidates.isEmpty
+                ? AppLocale.isJapanese
+                      ? tr('正在检索日文维基百科与出版资料…')
+                      : tr('正在搜索中文维基百科与萌娘百科…')
+                : tr('仍在搜索其他出版条目…'),
+          ),
           const SizedBox(height: 8),
           const LinearProgressIndicator(minHeight: 2),
           const SizedBox(height: 12),
@@ -1342,6 +1361,8 @@ class _PublicationAssociationDialogState
               ] else ...[
                 const SizedBox(height: 8),
                 Text(tr('确认日版普通单行本范围')),
+                if (preview.page.source == PublicationSource.japaneseWikipedia)
+                  for (final reason in preview.result.reasons) Text(reason),
                 RadioGroup<WikipediaPublicationRange>(
                   groupValue: range,
                   onChanged: (value) => setState(() {

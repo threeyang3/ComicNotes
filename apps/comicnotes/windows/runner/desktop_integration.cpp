@@ -259,6 +259,8 @@ DesktopIntegration::DesktopIntegration(FlutterWindow* window,
                      &flutter::StandardMethodCodec::GetInstance()),
       appearance_(messenger, "comicnotes/appearance",
                   &flutter::StandardMethodCodec::GetInstance()),
+      locale_(messenger, "comicnotes/locale",
+              &flutter::StandardMethodCodec::GetInstance()),
       window_chrome_(messenger, "comicnotes/window-chrome",
                      &flutter::StandardMethodCodec::GetInstance()),
       privacy_window_(messenger, "comicnotes/privacy-window",
@@ -327,9 +329,13 @@ DesktopIntegration::DesktopIntegration(FlutterWindow* window,
     }
     const auto* png = Argument<std::vector<uint8_t>>(call, "png");
     if (!png || !IsPng(*png)) {
-      reply->Error("invalid_image", "漫画图片无法解码或超过大小限制。");
+      reply->Error("invalid_image",
+                   japanese_ ? "マンガ画像をデコードできないか、サイズの上限を超えています。"
+                             : "漫画图片无法解码或超过大小限制。");
     } else if (!CopyPngToClipboard(window_->GetHandle(), *png)) {
-      reply->Error("clipboard_failed", "无法复制图片，请重试。");
+      reply->Error("clipboard_failed",
+                   japanese_ ? "画像をコピーできませんでした。やり直してください。"
+                             : "无法复制图片，请重试。");
     } else {
       reply->Success();
     }
@@ -342,13 +348,17 @@ DesktopIntegration::DesktopIntegration(FlutterWindow* window,
     const auto* png = Argument<std::vector<uint8_t>>(call, "png");
     const auto* name = Argument<std::string>(call, "filename");
     if (!png || !IsPng(*png)) {
-      reply->Error("invalid_image", "漫画图片无法解码或超过大小限制。");
+      reply->Error("invalid_image",
+                   japanese_ ? "マンガ画像をデコードできないか、サイズの上限を超えています。"
+                             : "漫画图片无法解码或超过大小限制。");
       return;
     }
     const auto outcome = ExportPng(window_->GetHandle(), *png,
                                   name ? WideFromUtf8(*name) : std::wstring{});
     if (outcome == ExportImageResult::kFailed) {
-      reply->Error("export_failed", "无法保存图片，请检查选定位置后重试。");
+      reply->Error("export_failed",
+                   japanese_ ? "画像を保存できませんでした。保存先を確認してやり直してください。"
+                             : "无法保存图片，请检查选定位置后重试。");
     } else {
       reply->Success(EncodableValue(outcome == ExportImageResult::kSaved));
     }
@@ -361,11 +371,27 @@ DesktopIntegration::DesktopIntegration(FlutterWindow* window,
     }
     const bool enter = method == "enterFullscreen";
     if (!window_->SetFullscreen(enter)) {
-      reply->Error("window_unavailable", "无法切换阅读窗口全屏。");
+      reply->Error("window_unavailable",
+                   japanese_ ? "読書ウインドウのフルスクリーン表示を切り替えられません。"
+                             : "无法切换阅读窗口全屏。");
       return;
     }
     reply->Success(EncodableValue(true));
     ReportFullscreen(enter);
+  });
+  locale_.SetMethodCallHandler([this](const auto& call, auto reply) {
+    if (call.method_name() != "setLanguage") {
+      reply->NotImplemented();
+      return;
+    }
+    const auto* language = std::get_if<std::string>(call.arguments());
+    if (!language || (*language != "ja" && *language != "zh")) {
+      reply->Error("invalid_language");
+      return;
+    }
+    japanese_ = *language == "ja";
+    SetWindowTextW(window_->GetHandle(), japanese_ ? L"漫箋" : L"漫笺");
+    reply->Success();
   });
   appearance_.SetMethodCallHandler([this](const auto& call, auto reply) {
     if (call.method_name() == "setTitlebarColors") {
@@ -374,7 +400,9 @@ DesktopIntegration::DesktopIntegration(FlutterWindow* window,
       const auto dark_caption = TitlebarColor(call, "darkCaption");
       const auto dark_text = TitlebarColor(call, "darkText");
       if (!light_caption || !light_text || !dark_caption || !dark_text) {
-        reply->Error("invalid_colors", "标题栏颜色无效。");
+        reply->Error("invalid_colors",
+                   japanese_ ? "タイトルバーの色が無効です。"
+                             : "标题栏颜色无效。");
         return;
       }
       window_->SetTitlebarColors({*light_caption, *light_text},
@@ -388,7 +416,9 @@ DesktopIntegration::DesktopIntegration(FlutterWindow* window,
     }
     const auto* theme = std::get_if<std::string>(call.arguments());
     if (!theme || (*theme != "system" && *theme != "dark" && *theme != "light")) {
-      reply->Error("invalid_theme", "不支持的外观设置。");
+      reply->Error("invalid_theme",
+                   japanese_ ? "この外観設定には対応していません。"
+                             : "不支持的外观设置。");
       return;
     }
     window_->SetDarkTitlebar(*theme == "system"
@@ -400,7 +430,9 @@ DesktopIntegration::DesktopIntegration(FlutterWindow* window,
     if (call.method_name() == "setIntegratedTitlebar") {
       const auto* enabled = Argument<bool>(call, "enabled");
       if (!enabled) {
-        reply->Error("invalid_titlebar_state", "窗口标题栏状态无效。");
+        reply->Error("invalid_titlebar_state",
+                   japanese_ ? "タイトルバーの状態が無効です。"
+                             : "窗口标题栏状态无效。");
         return;
       }
       if (!window_->SetIntegratedTitlebar(*enabled)) {
@@ -419,7 +451,9 @@ DesktopIntegration::DesktopIntegration(FlutterWindow* window,
       if (!left || !top || !width || !height || !std::isfinite(*left) ||
           !std::isfinite(*top) || !std::isfinite(*width) ||
           !std::isfinite(*height) || *width < 0 || *height < 0) {
-        reply->Error("invalid_drag_region", "窗口拖动区域无效。");
+        reply->Error("invalid_drag_region",
+                   japanese_ ? "ウインドウのドラッグ領域が無効です。"
+                             : "窗口拖动区域无效。");
         return;
       }
       window_->SetTitlebarDragRegion(
@@ -436,7 +470,7 @@ DesktopIntegration::DesktopIntegration(FlutterWindow* window,
 
 DesktopIntegration::~DesktopIntegration() {
   for (auto* channel : {&platform_, &files_, &links_, &clipboard_, &reader_share_,
-                        &reader_window_, &appearance_, &window_chrome_}) {
+                        &reader_window_, &appearance_, &locale_, &window_chrome_}) {
     channel->SetMethodCallHandler(nullptr);
   }
 }

@@ -5,7 +5,10 @@ import 'package:flutter/material.dart';
 import 'settings_reference_page.dart';
 import 'user_guide_content.dart';
 
-const userGuideWebsite = 'https://threeyang.top/ComicNotes/';
+// Keep a working landing page for installations ahead of the website rollout.
+String get userGuideWebsite => AppLocale.isJapanese
+    ? 'https://threeyang.top/ComicNotes/#ja'
+    : 'https://threeyang.top/ComicNotes/';
 
 Future<void> showUserGuide(BuildContext context) => Navigator.of(
   context,
@@ -29,20 +32,22 @@ class _UserGuidePageState extends State<_UserGuidePage> {
 
   @override
   Widget build(BuildContext context) {
-    final query = _search.text.trim().toLowerCase();
+    final query = japaneseSearchKey(_search.text.trim());
     final words = query.split(RegExp(r'\s+'));
     final topics = query.isEmpty
         ? userGuideTopics
         : userGuideTopics.where((topic) {
-            final text = [
-              topic.title,
-              topic.summary,
-              topic.keywords,
-              for (final section in topic.sections) ...[
-                section.title,
-                ...section.paragraphs,
-              ],
-            ].join(' ').toLowerCase();
+            final text = japaneseSearchKey(
+              [
+                topic.title,
+                topic.summary,
+                topic.keywords,
+                for (final section in topic.sections) ...[
+                  section.title,
+                  ...section.paragraphs,
+                ],
+              ].join(' '),
+            );
             return words.every(text.contains);
           }).toList();
 

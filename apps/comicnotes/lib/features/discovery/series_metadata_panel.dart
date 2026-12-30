@@ -10,6 +10,7 @@ import 'bangumi_match_dialog.dart';
 import 'comic_discovery.dart';
 import 'discovery_store.dart';
 import 'series_metadata.dart';
+import 'metadata_identity.dart';
 import 'package:comicnotes_l10n/comicnotes_l10n.dart';
 
 Future<bool> openSeriesMetadataLink(Uri link) async {
@@ -155,13 +156,19 @@ enum SeriesMetadataAction {
   match('匹配在线资料'),
   rematch('重新匹配'),
   refresh('刷新在线资料'),
-  restoreDescription('使用 Bangumi 简介'),
+  restoreDescription('使用在线简介'),
   unlink('解除关联…');
 
   const SeriesMetadataAction(this._label);
 
   final String _label;
   String get label => tr(_label);
+
+  String labelFor(ComicDiscovery model, String seriesId) =>
+      this == restoreDescription &&
+          bangumiSubjectId(model.store.metadata(seriesId)) != null
+      ? tr('使用 Bangumi 简介')
+      : label;
 
   static List<SeriesMetadataAction> available(
     ComicDiscovery model,
@@ -224,7 +231,9 @@ enum SeriesMetadataAction {
           _showResult(
             context,
             applied: applied,
-            title: tr('已匹配 Bangumi 资料'),
+            title: trf('已匹配 {provider} 资料', {
+              'provider': selected.metadata.providerLabel,
+            }),
             detail: model.error ?? selected.metadata.title,
             error: model.error ?? tr('匹配未完成，请重试。'),
           );
@@ -242,9 +251,13 @@ enum SeriesMetadataAction {
       case restoreDescription:
         model.restoreOnlineDescription(seriesId);
       case unlink:
+        final saved = model.store.metadata(seriesId);
+        if (saved == null) return;
         final confirmed = await cnConfirm(
           context,
-          title: tr('解除 Bangumi 关联？'),
+          title: trf('解除 {provider} 关联？', {
+            'provider': SeriesMetadata(saved).providerLabel,
+          }),
           message: tr('已采纳的在线资料和题材会移除，作品资料及人工编辑会保留。'),
           confirm: tr('解除关联'),
         );
@@ -347,7 +360,7 @@ class SeriesMetadataPanel extends StatelessWidget {
         final num score when score > 0 => score,
         _ => null,
       };
-      final personal = switch (data?['id']) {
+      final personal = switch (bangumiSubjectId(data)) {
         final int id => model.bangumiAccount?.cachedCollection(id)?.rating,
         _ => null,
       };
@@ -455,7 +468,7 @@ class SeriesMetadataPanel extends StatelessWidget {
                   )
                 else
                   ?rating,
-                if (data['id'] case final int id when id > 0)
+                if (bangumiSubjectId(data) case final id?)
                   BangumiSubjectLink(id: id),
               ],
               ?relatedLinks,
@@ -613,12 +626,11 @@ class SeriesPublicationReferenceDetails extends StatelessWidget {
                 ],
               ),
             ),
-          if (data['id'] case final int id when id > 0)
+          if (SeriesMetadata(data).articleUri case final link?)
             Align(
               alignment: Alignment.centerLeft,
               child: TextButton.icon(
                 onPressed: () async {
-                  final link = Uri.parse(SeriesMetadata(data).url);
                   try {
                     if (await openSeriesMetadataLink(link)) return;
                   } on MissingPluginException {
@@ -660,11 +672,11 @@ class SeriesMetadataTagsPanel extends StatelessWidget {
     builder: (context, _) {
       final data = model.store.metadata(seriesId);
       if (data == null) return const SizedBox.shrink();
-      final subjectId = data['id'];
+      final subjectId = bangumiSubjectId(data);
       final tags = data['tags'];
       return BangumiCollectionPanel(
         account: model.bangumiAccount,
-        subjectId: subjectId is int ? subjectId : null,
+        subjectId: subjectId,
         communityTags: tags is List
             ? tags.whereType<String>().toList(growable: false)
             : const [],

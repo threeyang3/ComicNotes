@@ -1408,6 +1408,8 @@ final class _Version {
             ? [
                 for (final pair in value) [...pair as List<Object?>],
               ]
+            : field.table.name == 'series_metadata' && field.name == 'data'
+            ? _portableMetadata(value as String)
             : value,
         manual,
       );
@@ -1595,12 +1597,39 @@ bool _publicationLinks(Object? value) {
   );
 }
 
+// Old Japanese cover snapshots stored an absolute path outside the managed
+// cover fields. Scrub both local rows and every decoded journal/peer head,
+// including concurrent revisions not materialized in the current library.
+String _portableMetadata(String json) {
+  final value = jsonDecode(json) as Map<String, Object?>;
+  return _removeLocalMetadata(value) ? jsonEncode(value) : json;
+}
+
+bool _removeLocalMetadata(Map<String, Object?> value) {
+  var changed = value.containsKey('localImage');
+  value.remove('localImage');
+  for (final key in const ['image', 'thumbnail', 'url']) {
+    if (value[key] case final String raw) {
+      final uri = Uri.tryParse(raw);
+      if (uri == null ||
+          !{'https', 'http'}.contains(uri.scheme) ||
+          uri.host.isEmpty ||
+          uri.userInfo.isNotEmpty) {
+        value.remove(key);
+        changed = true;
+      }
+    }
+  }
+  return changed;
+}
+
 String _metadataJson(
   String json, {
   OrganizationCoverEncoder? encodeCover,
   OrganizationCoverDecoder? decodeCover,
 }) {
   final value = jsonDecode(json) as Map<String, Object?>;
+  _removeLocalMetadata(value);
   final applied = value['applied'];
   final cover = value['coverLocal'];
   final convert = encodeCover ?? decodeCover!;

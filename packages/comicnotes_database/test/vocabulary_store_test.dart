@@ -10,6 +10,64 @@ import 'package:test/test.dart';
 import 'schema_test_utils.dart';
 
 void main() {
+  test('Japanese width and kana search preserves spelling and pagination', () {
+    final db = sqlite3.openInMemory();
+    addTearDown(db.dispose);
+    final store = SqliteVocabularyStore(db);
+    const variants = ['ペン', 'ぺん', 'ﾍﾟﾝ', 'へ\u309aん'];
+    final entries = [for (final term in variants) store.add(term: term)];
+    store.add(term: '鉛筆', reading: 'エンピツ', notes: 'Ｎｏ．２', example: '書ける');
+    store.add(term: 'ほか', explanation: 'ボールペン');
+    for (final query in variants) {
+      final matches = store.list(query: query);
+      expect(matches, hasLength(5));
+      expect(matches.map((item) => item.term), containsAll(variants));
+      expect(
+        store.list(query: query, limit: 2, offset: 2).map((e) => e.id),
+        matches.skip(2).take(2).map((e) => e.id),
+      );
+    }
+    for (final query in ['えんぴつ', 'ｴﾝﾋﾟﾂ', 'no.2', '書ケル']) {
+      expect(store.list(query: query).single.term, '鉛筆');
+    }
+    expect(store.list(query: 'へん'), isEmpty);
+    expect(entries.map((e) => store.get(e.id)!.term), variants);
+  });
+
+  test(
+    'OCR vocabulary identifies a page and box without merging old entries',
+    () {
+      final db = sqlite3.openInMemory();
+      addTearDown(db.dispose);
+      final store = SqliteVocabularyStore(db);
+      final left = NormalizedRect(.1, .1, .2, .2);
+      final right = NormalizedRect(.7, .7, .9, .9);
+      VocabularyEntry save(NormalizedRect box, String notes, String? digest) =>
+          store.add(
+            term: 'はい',
+            context: 'はい',
+            documentId: 'book',
+            pageId: 'page',
+            pageIndex: 0,
+            pageDigest: digest,
+            region: box,
+            notes: notes,
+          );
+      final legacy = save(left, 'legacy', null);
+      final first = save(left, 'A', 'a' * 64);
+      final second = save(right, 'B', 'a' * 64);
+      final duplicate = save(right, 'C', 'a' * 64);
+      final replaced = save(right, 'D', 'b' * 64);
+      expect({legacy.id, first.id, second.id, replaced.id}, hasLength(4));
+      expect(store.get(legacy.id)!.pageDigest, isNull);
+      expect(duplicate.id, second.id);
+      expect(duplicate.notes, 'B');
+      expect(duplicate.region, right);
+      expect(store.get(first.id)!.region, left);
+      expect(store.list(), hasLength(4));
+    },
+  );
+
   test('v36 upgrade retains OCR, machine results and human corrections', () {
     final db = sqlite3.openInMemory();
     addTearDown(db.dispose);

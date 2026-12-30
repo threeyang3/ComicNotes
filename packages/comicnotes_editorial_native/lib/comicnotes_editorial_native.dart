@@ -316,6 +316,8 @@ class NativeEditorial {
     try {
       final value = await _channel.invokeMethod<Object?>(method, {
         ...args,
+        if (method == 'publishCBZ' || method == 'exportJSON')
+          'panelTitle': tr('另存新副本（不会覆盖原文件）'),
         'requestId': id,
       });
       if (_cancelledRequestId == id &&

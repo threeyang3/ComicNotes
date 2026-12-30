@@ -80,14 +80,24 @@ class _BangumiMatchDialogState extends State<_BangumiMatchDialog> {
     _results = widget.initialResults;
     if (_results != null) _submittedQuery = _query;
     _field.addListener(_queryChanged);
+    AppLocale.addListener(_languageChanged);
     if (_results == null && _query.isNotEmpty) unawaited(_search());
   }
 
   @override
   void dispose() {
+    AppLocale.removeListener(_languageChanged);
     _field.dispose();
     _focus.dispose();
     super.dispose();
+  }
+
+  void _languageChanged() {
+    if (!mounted) return;
+    final submitted = _submittedQuery != null;
+    _submittedQuery = null;
+    _queryChanged();
+    if (submitted) unawaited(_search());
   }
 
   void _queryChanged() {
@@ -141,12 +151,7 @@ class _BangumiMatchDialogState extends State<_BangumiMatchDialog> {
     final mac = CNTheme.usesDesktopControls(context);
     final results = _results;
     final selected = _selected;
-    final cachedCover = selected?.data['coverLocal'];
-    final canAdoptCover =
-        selected != null &&
-        (selected.image != null ||
-            cachedCover is String &&
-                Uri.tryParse(cachedCover)?.scheme == 'file');
+    final canAdoptCover = selected?.canAdoptCover ?? false;
     final showCoverChoice =
         widget.adoptCoverByDefault != null && selected != null;
     final resultHeight = (MediaQuery.sizeOf(context).height - 280)
@@ -219,7 +224,7 @@ class _BangumiMatchDialogState extends State<_BangumiMatchDialog> {
                           Divider(height: 1, color: palette.separator),
                         BangumiCandidateRow(
                           candidate: candidate,
-                          selected: selected?.id == candidate.id,
+                          selected: selected?.identity == candidate.identity,
                           onSelected: () => setState(() {
                             _selected = candidate;
                           }),

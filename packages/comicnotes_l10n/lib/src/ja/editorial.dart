@@ -537,7 +537,7 @@ const jaEditorial = <String, String>{
   '逐卷书目': '巻別書誌',
   '单行本书目': '単行本書誌',
   '作品级资料': '作品単位の資料',
-  '第 {volume} 卷': '第 {volume} 巻',
+  '第 {volume} 卷': '第{volume}巻',
   '匹配参考 {score}': '一致参考値 {score}',
   'ISBN 一致': 'ISBN 一致',
   '身份冲突': '識別情報の競合',

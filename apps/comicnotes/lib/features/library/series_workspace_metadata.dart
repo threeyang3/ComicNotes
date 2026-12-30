@@ -6,6 +6,7 @@ import 'package:comicnotes_l10n/comicnotes_l10n.dart';
 import 'package:comicnotes_library/comicnotes_library.dart';
 import 'package:flutter/material.dart';
 
+import '../discovery/metadata_identity.dart';
 import '../covers/comic_cover.dart';
 import '../covers/cover_cache.dart';
 import '../covers/cover_image.dart';
@@ -256,11 +257,20 @@ class _SeriesWorkspaceMetadataState extends State<SeriesWorkspaceMetadata> {
                   crossAxisAlignment: CrossAxisAlignment.stretch,
                   children: [
                     if (widget.discovery case final model?) ...[
-                      Text(
-                        tr('Bangumi · 评分与标签'),
-                        style: CNTypography.label.copyWith(
-                          color: palette.textSecondary,
-                        ),
+                      ListenableBuilder(
+                        listenable: model,
+                        builder: (context, _) {
+                          final data = model.store.metadata(series.id.value);
+                          final japanese = data == null
+                              ? AppLocale.isJapanese
+                              : metadataProvider(data) == 'ja_wikipedia';
+                          return Text(
+                            japanese ? tr('日文维基百科') : tr('Bangumi · 评分与标签'),
+                            style: CNTypography.label.copyWith(
+                              color: palette.textSecondary,
+                            ),
+                          );
+                        },
                       ),
                       const SizedBox(height: 10),
                       SeriesMetadataPanel(
@@ -681,12 +691,12 @@ class _SavedSourceTagsState extends State<_SavedSourceTags> {
     builder: (context, _) {
       final data = widget.model.store.metadata(widget.seriesId);
       if (data == null) return const SizedBox.shrink();
-      final subject = data['id'];
+      final subject = bangumiSubjectId(data);
       final account = widget.model.bangumiAccount;
       final requiresRequest =
           account != null &&
           account.profile != null &&
-          subject is int &&
+          subject != null &&
           account.cachedCollection(subject) == null;
       final requested =
           subject == _requestedSubject &&

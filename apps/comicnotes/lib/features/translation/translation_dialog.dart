@@ -1,5 +1,4 @@
 import 'dart:async';
-import 'dart:io';
 
 import 'package:comicnotes_annotations/comicnotes_annotations.dart';
 import 'package:comicnotes_database/comicnotes_database.dart';
@@ -216,7 +215,12 @@ class _ReaderTranslationDialogState extends State<ReaderTranslationDialog> {
               .trim(),
     ];
     if (lines.isEmpty) return;
-    await Clipboard.setData(ClipboardData(text: lines.join('\n\n')));
+    try {
+      await Clipboard.setData(ClipboardData(text: lines.join('\n\n')));
+    } catch (_) {
+      if (mounted) setState(() => _localError = tr('未能复制，请重试。'));
+      return;
+    }
     if (mounted) {
       cnShowNotice(
         context,
@@ -331,9 +335,7 @@ class _ReaderTranslationDialogState extends State<ReaderTranslationDialog> {
                     onPressed: session.busy
                         ? null
                         : () => unawaited(_run(session.prepareApple)),
-                    child: Text(
-                      Platform.isAndroid ? tr('下载本机翻译语言包') : tr('准备系统语言资源'),
-                    ),
+                    child: Text(prepareTranslationLabel),
                   ),
                 if (session.stage == ReaderTranslationStage.unconfigured &&
                     (online || deepl))
@@ -348,14 +350,15 @@ class _ReaderTranslationDialogState extends State<ReaderTranslationDialog> {
               ],
             ),
             const SizedBox(height: 8),
-            Text(
-              deepl
-                  ? tr('仅将识别出的日文发送给 DeepL，使用你的 API 额度；不使用 AI 提示词。')
-                  : online
-                  ? tr('仅发送识别出的日文和必要翻译指令，费用由所选服务提供方收取。')
-                  : session.appleAvailability?.message ?? tr('识别和系统翻译在本机进行。'),
-              style: TextStyle(fontSize: 12, color: palette.textSecondary),
-            ),
+            if (online || session.appleAvailability?.message != message)
+              Text(
+                deepl
+                    ? tr('仅将识别出的日文发送给 DeepL，使用你的 API 额度；不使用 AI 提示词。')
+                    : online
+                    ? tr('仅发送识别出的日文和必要翻译指令，费用由所选服务提供方收取。')
+                    : session.appleAvailability?.message ?? tr('识别和系统翻译在本机进行。'),
+                style: TextStyle(fontSize: 12, color: palette.textSecondary),
+              ),
             const SizedBox(height: 10),
             if (session.busy) ...[
               const LinearProgressIndicator(minHeight: 2),
@@ -493,7 +496,9 @@ class _ReaderTranslationDialogState extends State<ReaderTranslationDialog> {
                 ? null
                 : () => unawaited(_run(() => session.translate())),
             child: Text(
-              Platform.isAndroid && !online ? tr('用 Google 翻译') : tr('翻译'),
+              usesGoogleReadingTranslation && !online
+                  ? tr('用 Google 翻译')
+                  : tr('翻译'),
             ),
           ),
         TextButton(onPressed: _close, child: Text(tr('关闭'))),

@@ -8,6 +8,7 @@ import 'package:comicnotes_database/comicnotes_database.dart';
 import 'package:comicnotes_editorial_native/comicnotes_editorial_native.dart';
 import 'package:comicnotes_reader/comicnotes_reader.dart';
 import 'package:comicnotes_translation/comicnotes_translation.dart';
+import 'package:flutter/foundation.dart' show TargetPlatform;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:sqlite3/sqlite3.dart';
 
@@ -17,6 +18,98 @@ import 'package:comicnotes/features/translation/translation_settings.dart';
 import 'package:comicnotes/platform/keychain_credential_store.dart';
 
 void main() {
+  testWidgets(
+    'Windows points to Japanese OCR installation and sends no text',
+    (tester) async {
+      final fixture = _Fixture();
+      addTearDown(fixture.dispose);
+      fixture.ocr.available = false;
+      final session = fixture.session();
+      await session.start();
+      expect(session.stage, ReaderTranslationStage.unavailable);
+      expect(session.message, contains('安装日语光学字符识别'));
+      expect(fixture.ocr.calls, 0);
+      expect(fixture.online.calls, 0);
+      expect(fixture.deepl.calls, 0);
+    },
+    variant: TargetPlatformVariant.only(TargetPlatform.windows),
+  );
+
+  for (final provider in [
+    ReadingTranslationProvider.deepl,
+    ReadingTranslationProvider.online,
+  ]) {
+    for (final phase in ['ocr', 'prepare', 'cancel', 'retry']) {
+      test(
+        'independent settings change to ${provider.name} during $phase needs a new click',
+        () async {
+          final dir = Directory.systemTemp.createTempSync(
+            'translation-consent-',
+          );
+          addTearDown(() => dir.deleteSync(recursive: true));
+          final file = File('${dir.path}/settings.json');
+          final settings = TranslationSettingsStore(file: file);
+          final other = TranslationSettingsStore(file: file);
+          final fixture = _Fixture();
+          addTearDown(fixture.dispose);
+          void changeProvider() =>
+              other.save(settings.value.copyWith(provider: provider));
+          final session = fixture.session(
+            settings: settings,
+            onRecognized: (_, _) {
+              if (phase == 'ocr') changeProvider();
+            },
+          );
+          await session.configureOnline(
+            endpoint: 'https://example.test/v1/chat/completions',
+            model: 'text-model',
+            apiKey: 'ai-fixture',
+          );
+          await session.configureDeepL(
+            endpoint: DeepLTranslationProvider.apiEndpoint,
+            apiKey: 'deepl-fixture',
+          );
+          await session.start();
+          if (phase == 'prepare' || phase == 'cancel') {
+            session.editSource(session.entries.single.block.id, 'こんにちは！');
+            fixture.apple.preparing = Completer<void>();
+            final preparing = session.prepareApple();
+            await fixture.apple.prepareStarted.future;
+            changeProvider();
+            if (phase == 'cancel') session.cancel();
+            fixture.apple.preparing!.complete();
+            await preparing;
+            if (phase == 'cancel') {
+              expect(session.stage, ReaderTranslationStage.cancelled);
+              await session.translate(force: true);
+            }
+          } else if (phase == 'retry') {
+            changeProvider();
+            await session.translate(force: true);
+          }
+          expect(session.message, contains('翻译服务已改变'));
+          expect(session.config.provider, provider);
+          expect(fixture.online.calls, 0);
+          expect(fixture.deepl.calls, 0);
+          final source = session.entries.single.effectiveSource;
+          await session.translate();
+          expect(
+            fixture.online.calls,
+            provider == ReadingTranslationProvider.online ? 1 : 0,
+          );
+          expect(
+            fixture.deepl.calls,
+            provider == ReadingTranslationProvider.deepl ? 1 : 0,
+          );
+          final chosen = provider == ReadingTranslationProvider.deepl
+              ? fixture.deepl
+              : fixture.online;
+          expect(chosen.lastItems!.single.text, source);
+        },
+      );
+    }
+  }
+
   test(
     'incoming authored corrections refresh an open session and invalidate its draft',
     () async {

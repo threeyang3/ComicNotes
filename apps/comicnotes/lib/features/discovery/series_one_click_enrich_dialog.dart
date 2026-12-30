@@ -73,11 +73,22 @@ class _SeriesOneClickEnrichDialogState
   @override
   void initState() {
     super.initState();
+    AppLocale.addListener(_languageChanged);
+    unawaited(_search());
+  }
+
+  void _languageChanged() {
+    if (!mounted || _saving) return;
+    _snapshot = null;
+    _bind = _adoptArticle = false;
+    _article = null;
+    _bangumi = null;
     unawaited(_search());
   }
 
   @override
   void dispose() {
+    AppLocale.removeListener(_languageChanged);
     _request?.cancel();
     super.dispose();
   }
@@ -87,7 +98,7 @@ class _SeriesOneClickEnrichDialogState
     final existing = _store.metadata(_service.seriesId);
     _bind =
         selection != null &&
-        (explicit || existing == null || selection.id == existing['id']);
+        (explicit || existing == null || selection.matchesStored(existing));
     _preview = selection == null
         ? const {}
         : _store.seriesMetadataPreview(_service.seriesId, selection.data);

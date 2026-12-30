@@ -1,10 +1,39 @@
 import 'package:comicnotes/features/translation/vocabulary_dialog.dart';
 import 'package:comicnotes_database/comicnotes_database.dart';
+import 'package:comicnotes_l10n/comicnotes_l10n.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:sqlite3/sqlite3.dart';
 
 void main() {
+  testWidgets('Japanese clipboard failure keeps the saved word', (
+    tester,
+  ) async {
+    final previous = AppLocale.current;
+    AppLocale.current = AppLanguage.ja;
+    final messenger = tester.binding.defaultBinaryMessenger;
+    messenger.setMockMethodCallHandler(SystemChannels.platform, (call) async {
+      if (call.method == 'Clipboard.setData') {
+        throw PlatformException(code: 'clipboard');
+      }
+      return null;
+    });
+    addTearDown(() {
+      messenger.setMockMethodCallHandler(SystemChannels.platform, null);
+      AppLocale.current = previous;
+    });
+    final database = sqlite3.openInMemory();
+    addTearDown(database.dispose);
+    final store = SqliteVocabularyStore(database)..add(term: 'ペン');
+    await _open(tester, store);
+    await tester.tap(find.byTooltip(tr('复制词句')));
+    await tester.pump();
+    expect(find.text('コピーできませんでした。再試行してください。'), findsOneWidget);
+    expect(store.list(query: 'ﾍﾟﾝ').single.term, 'ペン');
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
+
   testWidgets(
     'editing long imported explanations and examples preserves all saved text',
     (tester) async {

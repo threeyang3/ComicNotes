@@ -96,7 +96,8 @@ class ComicDiscovery extends ChangeNotifier {
   final _initialMatches = <String, _InitialMetadataMatch>{};
   _InitialMetadataMatch? _activeInitialMatch;
   Timer? _initialMatchResume;
-  String groupKey(String root, String series) => '$root\n$series';
+  String groupKey(String root, String series) =>
+      '${AppLocale.current.code}\n$root\n$series';
   List<ScanItem> items(String root) =>
       store.items(root).map(ScanItem.new).toList();
   void changed() {
@@ -590,7 +591,7 @@ class ComicDiscovery extends ChangeNotifier {
   }
 
   String _initialMatchKey(String seriesId, String title) =>
-      'first-import-metadata:v2:$seriesId:$title';
+      'first-import-metadata:v3:${AppLocale.current.code}:$seriesId:$title';
 
   List<SeriesMetadata>? initialMatchCandidates(String seriesId, String title) {
     final cached = store.cached(_initialMatchKey(seriesId, title));
@@ -635,6 +636,10 @@ class ComicDiscovery extends ChangeNotifier {
     _initialMatchResume = null;
     while (_initialMatches.isNotEmpty) {
       final task = _initialMatches.values.first;
+      if (task.language != AppLocale.current) {
+        task.language = AppLocale.current;
+        task.selected = null;
+      }
       if (!_initialMatchIsCurrent(task)) {
         _cancelInitialMatch(task.seriesId.value);
         continue;
@@ -660,13 +665,20 @@ class ComicDiscovery extends ChangeNotifier {
       if (task.selected == null) {
         // A numeric title remains a title, not a Bangumi subject ID.
         final results = await metadata.search(task.title);
-        if (!_initialMatchIsCurrent(task)) return;
+        if (!_initialMatchIsCurrent(task) ||
+            task.language != AppLocale.current) {
+          return;
+        }
+        if (results is PartialMetadataResults) {
+          finished = true;
+          return;
+        }
         store.cache(_initialMatchKey(task.seriesId.value, task.title), [
           for (final result in results) result.data,
         ]);
         final exact = {
           for (final result in results)
-            if (result.matches(task.title)) result.id: result,
+            if (result.matches(task.title)) result.identity: result,
         };
         if (exact.length == 1) {
           task.selected = exact.values.single;
@@ -677,18 +689,19 @@ class ComicDiscovery extends ChangeNotifier {
         }
       } else {
         final selected = await _completeMetadata(task.selected!);
-        if (_initialMatchIsCurrent(task)) {
+        if (_initialMatchIsCurrent(task) &&
+            task.language == AppLocale.current) {
           store.applyMetadata(
             task.seriesId.value,
             selected.data,
             freshSeries: true,
           );
         }
-        finished = true;
+        finished = task.language == AppLocale.current;
       }
     } catch (_) {
       // The file is already registered. Manual matching remains available.
-      finished = true;
+      finished = task.language == AppLocale.current;
     } finally {
       if (identical(_initialMatches[task.seriesId.value], task) &&
           (finished || !_initialMatchIsCurrent(task))) {
@@ -718,7 +731,11 @@ class ComicDiscovery extends ChangeNotifier {
       matchingErrors.remove(key);
       final exact = values.where((m) => m.matches(title)).toList();
       selectedMetadata.remove(key);
-      if (exact.length == 1) selectedMetadata[key] = exact.single;
+      if (values is PartialMetadataResults) {
+        matchingErrors[key] = tr('在线匹配未完成，可直接入库或重试。');
+      } else if (exact.length == 1) {
+        selectedMetadata[key] = exact.single;
+      }
     } catch (e) {
       token?.throwIfCancelled();
       matchingErrors[key] = tr('在线匹配未完成，可直接入库或重试。');
@@ -732,6 +749,9 @@ class ComicDiscovery extends ChangeNotifier {
     Set<String>? locators,
   }) async {
     if (busy) return;
+    // Import can yield while the user changes language. Keep the exact
+    // selection shown at confirmation instead of reading another locale's row.
+    final selected = selectedMetadata[groupKey(root.id, title)];
     final op = _operation = CancellationController();
     error = null;
     changed();
@@ -791,7 +811,6 @@ class ComicDiscovery extends ChangeNotifier {
           );
         }
       }
-      final selected = selectedMetadata[groupKey(root.id, title)];
       if (selected != null) {
         for (final item in group) {
           if (item.target case final target?) _cancelInitialMatch(target);
@@ -884,24 +903,26 @@ class ComicDiscovery extends ChangeNotifier {
     try {
       await _yield(op.token);
       final stored = SeriesMetadata(old);
-      final subjectRef = stored.isJapaneseWikipedia
-          ? stored.url
-          : metadata is LocaleAwareMetadataProvider
-          ? stored.url
-          : '${old['id']}';
-      final updated = await metadata.subject(subjectRef, refresh: true);
+      final provider = metadata;
+      final updated = provider is LocaleAwareMetadataProvider
+          ? await provider.refreshStored(stored)
+          : await provider.subject(
+              stored.isJapaneseWikipedia && stored.url.isNotEmpty
+                  ? stored.url
+                  : '${stored.id}',
+              refresh: true,
+            );
+      if (stored.identity != updated.identity) throw const FormatException();
       final value = await _completeMetadata(updated, op.token);
       op.token.throwIfCancelled();
+      if (!stored.matchesStored(store.metadata(series))) return false;
       final previousCount = old['legacyVolumeCount'] ?? old['volumeCount'];
       return store.applyMetadata(series, {
         ...value.data,
-        if (old['id'] == value.id) ...{
-          if (old['latestVerifiedVolume'] case final int number)
-            'latestVerifiedVolume': number,
-          if (previousCount is int &&
-              previousCount != value.data['volumeCount'])
-            'legacyVolumeCount': previousCount,
-        },
+        if (old['latestVerifiedVolume'] case final int number)
+          'latestVerifiedVolume': number,
+        if (previousCount is int && previousCount != value.data['volumeCount'])
+          'legacyVolumeCount': previousCount,
       });
     } catch (e) {
       error = tr('在线资料刷新失败，请稍后重试。');
@@ -918,7 +939,8 @@ class ComicDiscovery extends ChangeNotifier {
   ]) async {
     token?.throwIfCancelled();
     try {
-      return await metadata.artwork(value);
+      final withCover = await metadata.artwork(value);
+      return withCover.identity == value.identity ? withCover : value;
     } catch (_) {
       return value;
     }
@@ -948,5 +970,6 @@ final class _InitialMetadataMatch {
   final SeriesId seriesId;
   final String title;
   final completed = Completer<void>();
+  AppLanguage language = AppLocale.current;
   SeriesMetadata? selected;
 }

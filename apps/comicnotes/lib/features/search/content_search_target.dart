@@ -39,12 +39,22 @@ Future<Uint8List?> verifyContentSearchTarget(
     }
     return null;
   }
-  if (target.pageId == null ||
-      document.pageAt(target.pageIndex).id.value != target.pageId ||
-      target.unitKey != target.pageId) {
+  final id = target.pageId;
+  if (id == null || id.isEmpty || target.unitKey != id) {
     throw ContentSearchTargetUnavailable();
   }
-  final bytes = await document.readPage(target.pageIndex);
+  // CBZ sorting can change without changing the archive fingerprint. Use
+  // the original ID just as the reader does, then verify the bytes at its
+  // current position. Never fall back to reading the old slot by itself.
+  final index = document.pageAt(target.pageIndex).id.value == id
+      ? target.pageIndex
+      : document.documentPages.indexWhere((page) => page.id.value == id);
+  if (index < 0 ||
+      index >= document.pageCount ||
+      document.pageAt(index).id.value != id) {
+    throw ContentSearchTargetUnavailable();
+  }
+  final bytes = await document.readPage(index);
   checkActive();
   if (sha256.convert(bytes).toString() != target.contentDigest) {
     throw ContentSearchTargetUnavailable();

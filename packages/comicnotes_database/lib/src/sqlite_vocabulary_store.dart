@@ -6,6 +6,7 @@ import 'package:crypto/crypto.dart';
 import 'package:sqlite3/sqlite3.dart';
 
 import 'database_schema.dart';
+import 'japanese_search_sql.dart';
 import 'personal_data_store.dart';
 import 'vocabulary_text_source.dart';
 import 'package:comicnotes_l10n/comicnotes_l10n.dart';
@@ -103,6 +104,7 @@ final class VocabularyEntry {
 final class SqliteVocabularyStore {
   SqliteVocabularyStore(this.database, {this.personalData}) {
     migrateComicNotesDatabase(database);
+    registerJapaneseSearch(database);
     _attachSync();
   }
 
@@ -164,12 +166,11 @@ final class SqliteVocabularyStore {
     if (limit < 1 || limit > 1000 || offset < 0 || query.length > 16000) {
       throw ArgumentError('Invalid vocabulary search limits');
     }
-    final input = query.trim();
-    final pattern =
-        '%${input.replaceAll('!', '!!').replaceAll('%', '!%').replaceAll('_', '!_')}%';
+    final input = japaneseSearchKey(query).trim();
     final predicates = [
       if (input.isNotEmpty)
-        "(term LIKE ? ESCAPE '!' OR reading LIKE ? ESCAPE '!' OR translation LIKE ? ESCAPE '!' OR context LIKE ? ESCAPE '!' OR dictionary_form LIKE ? ESCAPE '!' OR notes LIKE ? ESCAPE '!')",
+        '''manjian_contains(?,term,reading,translation,
+          dictionary_form,notes,context,part_of_speech,explanation,example)''',
       if (excludedSeries.isNotEmpty)
         '''NOT EXISTS (
           SELECT 1 FROM publication_documents pd
@@ -187,7 +188,7 @@ final class SqliteVocabularyStore {
       ${predicates.isEmpty ? '' : 'WHERE ${predicates.join(' AND ')}'}
       ORDER BY updated_at DESC,id LIMIT ? OFFSET ?''',
       [
-        if (input.isNotEmpty) ...List.filled(6, pattern),
+        if (input.isNotEmpty) input,
         if (excludedSeries.isNotEmpty)
           jsonEncode([for (final id in excludedSeries) id.value]),
         limit,

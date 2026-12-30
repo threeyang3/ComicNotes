@@ -263,7 +263,9 @@ class _PublicationTile extends StatelessWidget {
                   recent.volume,
                   recent.position,
                   if (recent.editionEntry case final entry?)
-                    ...editionLabelsForEntry(entry),
+                    ...editionLabelsForEntry(
+                      entry,
+                    ).map(editionTagAccessibleLabel),
                 ].join(tr('，')),
               }),
           ].join(tr('，')),
@@ -386,7 +388,7 @@ class LibrarySeriesList extends StatelessWidget {
             recent.volume,
             recent.position,
             if (recent.editionEntry case final entry?)
-              ?editionIdentityLabel(entry),
+              ?editionDisplayLabel(entry),
           ].join(' · ');
   }
 

@@ -413,12 +413,12 @@ class NoteTagField extends StatelessWidget {
           .toLowerCase();
       final fragment = suggestions.any((tag) => tag.toLowerCase() == lastTag)
           ? ''
-          : lastTag;
+          : japaneseSearchKey(lastTag);
       final matching = suggestions
           .where(
             (tag) =>
                 !selected.contains(tag) &&
-                (fragment.isEmpty || tag.toLowerCase().contains(fragment)),
+                (fragment.isEmpty || japaneseSearchKey(tag).contains(fragment)),
           )
           .take(8)
           .toList();
@@ -519,7 +519,7 @@ class NoteTagField extends StatelessWidget {
                             if (fragment.isNotEmpty &&
                                 tags.isNotEmpty &&
                                 tags.last != tag &&
-                                tag.toLowerCase().contains(fragment)) {
+                                japaneseSearchKey(tag).contains(fragment)) {
                               tags.removeLast();
                             }
                             controller.text = '${{...tags, tag}.join(', ')}, ';

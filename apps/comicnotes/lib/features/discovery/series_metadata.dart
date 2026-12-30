@@ -1,8 +1,11 @@
 import 'package:crypto/crypto.dart';
 import 'dart:async';
 import 'dart:convert';
+import 'dart:collection';
 import 'dart:io';
 import 'discovery_store.dart';
+import 'metadata_identity.dart';
+import 'wikipedia_publication_client.dart';
 import 'package:comicnotes_l10n/comicnotes_l10n.dart';
 
 String matchName(String text) =>
@@ -86,7 +89,10 @@ class SeriesMetadata {
   SeriesMetadata(this.data);
   final Map<String, dynamic> data;
   int get id => data['id'] as int;
-  String get provider => _text(data['provider']) ?? 'bangumi';
+  String get provider => metadataProvider(data);
+  MetadataIdentity get identity => (provider: provider, id: id);
+  bool matchesStored(Map<String, dynamic>? previous) =>
+      identity == metadataIdentity(previous);
   bool get isJapaneseWikipedia => provider == 'ja_wikipedia';
   String get providerLabel => isJapaneseWikipedia ? tr('日文维基百科') : 'Bangumi';
   String get originalTitle => _text(data['name']) ?? '';
@@ -99,8 +105,30 @@ class SeriesMetadata {
   };
   String? get publisher => _text(data['publisher']);
   String? get releaseDate => _text(data['releaseDate']);
-  String get url => _text(data['url']) ?? 'https://bgm.tv/subject/$id';
+  Uri? get articleUri {
+    final identity = metadataIdentity(data);
+    if (identity == null) return null;
+    if (identity.provider == 'bangumi') {
+      return Uri.https('bgm.tv', '/subject/${identity.id}');
+    }
+    final link = _text(data['url']);
+    if (!isJapaneseWikipedia || link == null) return null;
+    try {
+      return WikipediaPublicationClient.articleUri(
+        link,
+        source: PublicationSource.japaneseWikipedia,
+      );
+    } on WikipediaPublicationException {
+      return null;
+    }
+  }
+
+  String get url => articleUri?.toString() ?? '';
   String? get image => _cover(data['image']);
+  bool get canAdoptCover =>
+      image != null ||
+      japaneseCoverIsbn(data) != null ||
+      Uri.tryParse(_text(data['coverLocal']) ?? '')?.scheme == 'file';
   String? get thumbnail => _cover(data['thumbnail']) ?? image;
   String? get publicationLabel => switch (data['publicationStatus']) {
     'completed' => tr('连载已完结'),
@@ -207,6 +235,13 @@ class SeriesMetadata {
       'votes': rating['total'],
     });
   }
+}
+
+/// Some article details could not be read. Offer these results for manual
+/// selection, but do not cache them or infer an unambiguous match from them.
+final class PartialMetadataResults
+    extends UnmodifiableListView<SeriesMetadata> {
+  PartialMetadataResults(super.source);
 }
 
 abstract interface class SeriesMetadataProvider {

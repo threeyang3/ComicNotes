@@ -8,6 +8,7 @@ import 'package:html/dom.dart';
 import 'package:html/parser.dart' as html_parser;
 
 import 'discovery_store.dart';
+import 'metadata_identity.dart';
 import 'serialization_status.dart';
 import 'series_metadata.dart';
 import 'wikipedia_publication.dart';
@@ -47,7 +48,7 @@ class JapaneseWikipediaMetadataProvider implements SeriesMetadataProvider {
   }) async {
     final trimmed = query.trim();
     if (trimmed.isEmpty) return const [];
-    final key = 'ja-wiki-meta-search:v1:${trimmed.toLowerCase()}';
+    final key = 'ja-wiki-meta-search:v2:${trimmed.toLowerCase()}';
     if (!refresh) {
       final cached = store.cached(key);
       if (cached is List) {
@@ -59,14 +60,19 @@ class JapaneseWikipediaMetadataProvider implements SeriesMetadataProvider {
     }
     final candidates = await _client.search(trimmed);
     final results = <SeriesMetadata>[];
+    Object? failure;
     for (final candidate in candidates.take(_maxSearchPages)) {
       try {
         final page = await _client.fetch(link: candidate.uri.toString());
         final parsed = parseJapaneseWikipediaPage(page, today: _now());
         if (parsed != null) results.add(parsed);
-      } catch (_) {
-        // Skip non-manga or transiently failing candidate pages.
+      } on Exception catch (error) {
+        failure ??= error;
       }
+    }
+    if (failure != null) {
+      if (results.isEmpty) throw failure;
+      return PartialMetadataResults(results);
     }
     store.cache(key, [for (final item in results) item.data]);
     return results;
@@ -76,7 +82,7 @@ class JapaneseWikipediaMetadataProvider implements SeriesMetadataProvider {
   Future<SeriesMetadata> subject(String link, {bool refresh = false}) async {
     final trimmed = link.trim();
     final pageId = int.tryParse(trimmed);
-    final cacheKey = 'ja-wiki-meta-subject:v1:$trimmed';
+    final cacheKey = 'ja-wiki-meta-subject:v2:$trimmed';
     if (!refresh) {
       final cached = store.cached(cacheKey);
       if (cached is Map) {
@@ -96,21 +102,45 @@ class JapaneseWikipediaMetadataProvider implements SeriesMetadataProvider {
 
   @override
   Future<SeriesMetadata> artwork(SeriesMetadata value) async {
-    if (value.data['localImage'] is String) return value;
-    final isbn = value.data['isbn'];
+    final isbn = japaneseCoverIsbn(value.data);
+    final ndl = isbn == null
+        ? null
+        : 'https://ndlsearch.ndl.go.jp/thumbnail/$isbn.jpg';
     var imageUrl = value.image;
-    if (imageUrl == null && isbn is String && isbn.isNotEmpty) {
-      imageUrl = await _lookupOpenBdCover(isbn);
-      imageUrl ??= 'https://ndlsearch.ndl.go.jp/thumbnail/$isbn.jpg';
+    // An ISBN-only result can reuse the NDL image without contacting openBD.
+    if (imageUrl == null && ndl != null && _cachedCover(ndl) != null) {
+      imageUrl = ndl;
     }
-    if (imageUrl == null) return value;
-    final local = await _downloadCover(imageUrl);
-    if (local == null) return value;
-    return SeriesMetadata({
-      ...value.data,
-      'image': imageUrl,
-      'localImage': local,
-    });
+    if (imageUrl == null && isbn != null) {
+      imageUrl = await _lookupOpenBdCover(isbn);
+    }
+    for (final url in <String>{?imageUrl, ?ndl}) {
+      final local = await _downloadCover(url);
+      if (local != null) {
+        return SeriesMetadata(
+          {...value.data, 'image': url, 'coverLocal': local.uri.toString()}
+            ..remove('localImage'),
+        );
+      }
+    }
+    return SeriesMetadata(
+      {...value.data}
+        ..remove('localImage')
+        ..remove('coverLocal'),
+    );
+  }
+
+  File _coverFile(String url) =>
+      File('$directory/${sha256.convert(utf8.encode(url))}.img');
+
+  File? _cachedCover(String url) {
+    final file = _coverFile(url);
+    if (FileSystemEntity.typeSync(file.path, followLinks: false) !=
+        FileSystemEntityType.file) {
+      return null;
+    }
+    final length = file.lengthSync();
+    return length > 0 && length <= _maxCoverBytes ? file : null;
   }
 
   Future<String?> _lookupOpenBdCover(String isbn) async {
@@ -122,8 +152,12 @@ class JapaneseWikipediaMetadataProvider implements SeriesMetadataProvider {
       req.headers.set(HttpHeaders.acceptHeader, 'application/json');
       final res = await req.close().timeout(const Duration(seconds: 10));
       if (res.statusCode != 200) return null;
-      final body = await res.transform(utf8.decoder).join();
-      final decoded = jsonDecode(body);
+      final bytes = <int>[];
+      await for (final chunk in res.timeout(const Duration(seconds: 10))) {
+        if (bytes.length + chunk.length > 1024 * 1024) return null;
+        bytes.addAll(chunk);
+      }
+      final decoded = jsonDecode(utf8.decode(bytes));
       if (decoded is List && decoded.isNotEmpty && decoded.first is Map) {
         final summary = (decoded.first as Map)['summary'];
         if (summary is Map && summary['cover'] is String) {
@@ -131,6 +165,8 @@ class JapaneseWikipediaMetadataProvider implements SeriesMetadataProvider {
           final parsed = Uri.tryParse(cover);
           if (parsed != null &&
               parsed.scheme == 'https' &&
+              parsed.userInfo.isEmpty &&
+              !parsed.hasPort &&
               parsed.host == 'cover.openbd.jp') {
             return cover;
           }
@@ -144,11 +180,17 @@ class JapaneseWikipediaMetadataProvider implements SeriesMetadataProvider {
     return null;
   }
 
-  Future<String?> _downloadCover(String url) async {
+  Future<File?> _downloadCover(String url) async {
     final uri = Uri.tryParse(url);
-    if (uri == null || uri.scheme != 'https') return null;
-    final file = File('$directory/${sha256.convert(utf8.encode(url))}.img');
-    if (file.existsSync() && file.lengthSync() > 0) return file.path;
+    if (uri == null ||
+        uri.scheme != 'https' ||
+        uri.hasPort ||
+        uri.userInfo.isNotEmpty ||
+        !const {'cover.openbd.jp', 'ndlsearch.ndl.go.jp'}.contains(uri.host)) {
+      return null;
+    }
+    if (_cachedCover(url) case final hit?) return hit;
+    final file = _coverFile(url);
     final client = _createHttpClient()
       ..connectionTimeout = const Duration(seconds: 10);
     try {
@@ -158,16 +200,21 @@ class JapaneseWikipediaMetadataProvider implements SeriesMetadataProvider {
       final contentType = res.headers.contentType?.mimeType ?? '';
       if (!contentType.startsWith('image/')) return null;
       final bytes = <int>[];
-      await for (final chunk in res) {
+      await for (final chunk in res.timeout(const Duration(seconds: 15))) {
         if (bytes.length + chunk.length > _maxCoverBytes) return null;
         bytes.addAll(chunk);
       }
       if (bytes.isEmpty) return null;
       Directory(directory).createSync(recursive: true);
-      final tmp = File('${file.path}.tmp');
-      tmp.writeAsBytesSync(bytes, flush: true);
-      tmp.renameSync(file.path);
-      return file.path;
+      final tmp = File(
+        '${file.path}.$pid.${DateTime.now().microsecondsSinceEpoch}.tmp',
+      );
+      try {
+        tmp.writeAsBytesSync(bytes, flush: true);
+        return tmp.renameSync(file.path);
+      } finally {
+        if (tmp.existsSync()) tmp.deleteSync();
+      }
     } catch (_) {
       return null;
     } finally {
@@ -234,10 +281,10 @@ SeriesMetadata? parseJapaneseWikipediaPage(
   final volumeCount = pub.ranges
       .map((r) => r.japaneseVolumeCount)
       .nonNulls
-      .firstOrNull;
+      .singleOrNull;
   final status = pub.serialization?.status.name;
   final summary = _extractJapaneseSummary(document);
-  final firstIsbn = _extractFirstJapaneseIsbn(document);
+  final firstIsbn = pub.japaneseFirstVolumeIsbn;
 
   return SeriesMetadata({
     'provider': 'ja_wikipedia',
@@ -329,15 +376,6 @@ bool _inTable(Element el) {
   return false;
 }
 
-final _jaIsbn13Pattern = RegExp(r'97[89][- ]?4(?:[- ]?[0-9]){9}(?![0-9])');
-
-String? _extractFirstJapaneseIsbn(DocumentFragment document) {
-  final text = document.text ?? '';
-  final match = _jaIsbn13Pattern.firstMatch(text);
-  if (match == null) return null;
-  return match.group(0)!.replaceAll(RegExp(r'[- ]'), '');
-}
-
 /// Routes new metadata lookups to Bangumi (Chinese UI) or Japanese Wikipedia
 /// (Japanese UI) while preserving the original source of existing saved records.
 class LocaleAwareMetadataProvider implements SeriesMetadataProvider {
@@ -368,6 +406,14 @@ class LocaleAwareMetadataProvider implements SeriesMetadataProvider {
         ? japanese.subject(trimmed, refresh: refresh)
         : bangumi.subject(trimmed, refresh: refresh);
   }
+
+  /// Refresh the bound identity even if the article title or UI language changed.
+  Future<SeriesMetadata> refreshStored(SeriesMetadata value) =>
+      switch (value.provider) {
+        'ja_wikipedia' => japanese.subject('${value.id}', refresh: true),
+        'bangumi' => bangumi.subject('${value.id}', refresh: true),
+        _ => throw const FormatException('Unknown metadata provider'),
+      };
 
   @override
   Future<SeriesMetadata> artwork(SeriesMetadata value) =>

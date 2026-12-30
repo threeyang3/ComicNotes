@@ -2,8 +2,11 @@ import 'dart:io';
 
 import 'package:comicnotes/features/covers/cover_cache.dart';
 import 'package:comicnotes/features/search/global_search_page.dart';
+import 'package:comicnotes/features/search/library_search.dart'
+    show LibrarySearch;
 import 'package:comicnotes_annotations/comicnotes_annotations.dart';
 import 'package:comicnotes_core/comicnotes_core.dart';
+import 'package:comicnotes_database/comicnotes_database.dart';
 import 'package:comicnotes_design/comicnotes_design.dart';
 import 'package:comicnotes_documents/comicnotes_documents.dart';
 import 'package:comicnotes_l10n/comicnotes_l10n.dart';
@@ -11,6 +14,7 @@ import 'package:comicnotes_library/comicnotes_library.dart';
 import 'package:flutter/cupertino.dart' show CupertinoSlidingSegmentedControl;
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:sqlite3/sqlite3.dart';
 
 import 'remote_fixture.dart';
 
@@ -19,6 +23,7 @@ LibraryEntry _book(
   String title = '雨夜漫画',
   String author = '作者青山',
   String volume = '第三卷',
+  int? number,
   String? edition,
 }) => LibraryEntry(
   series: Series(
@@ -31,6 +36,7 @@ LibraryEntry _book(
     id: PublicationId('volume-$id'),
     seriesId: SeriesId('series-$id'),
     title: volume,
+    number: number,
   ),
   document: Document(
     id: DocumentId(id),
@@ -66,6 +72,40 @@ Annotation _note(
 );
 
 void main() {
+  test('switching locale invalidates even a cached empty search', () {
+    final before = AppLocale.current;
+    addTearDown(() => AppLocale.current = before);
+    final entry = _book('two', volume: '第 2 卷', number: 2, edition: '黑白');
+    AppLocale.current = AppLanguage.zh;
+    final search = LibrarySearch({entry.document.id: entry});
+    expect(search.match('第2巻', books: true, noteSources: true).books, isEmpty);
+    AppLocale.current = AppLanguage.ja;
+    final result = search.match('第2巻', books: true, noteSources: true);
+    expect(result.books.single.entry, entry);
+    expect(result.noteSources, {entry.document.id});
+    final edition = search.match('モノクロ', books: true, noteSources: true);
+    expect(edition.books.single.entry, entry);
+    expect(edition.noteSources, isEmpty);
+    expect(entry.edition, '黑白');
+    AppLocale.current = AppLanguage.zh;
+    expect(search.match('モノクロ', books: true, noteSources: true).books, isEmpty);
+  });
+  test('kana fold matches all book fields and keeps original spelling', () {
+    final entries = [
+      _book('a', title: 'ﾍﾟﾝの旅'),
+      _book('b', author: 'へ\u309aん先生'),
+    ];
+    for (final query in ['ペン', 'ぺん', 'ﾍﾟﾝ']) {
+      final result = searchLibraryEntries(entries, query);
+      expect(
+        result.map((e) => e.document.id.value),
+        unorderedEquals(['a', 'b']),
+      );
+      expect(result.map((e) => e.series.title), contains('ﾍﾟﾝの旅'));
+    }
+    expect(searchLibraryEntries(entries, 'へん'), isEmpty);
+  });
+
   test(
     'book metadata search trims, folds case, searches user metadata and deduplicates documents',
     () {
@@ -164,6 +204,40 @@ void main() {
       expect(tester.takeException(), isNull);
       await tester.pumpWidget(const SizedBox.shrink());
       controller.dispose();
+    },
+  );
+
+  testWidgets(
+    'kana search opens the exact saved note and shows the original tag',
+    (tester) async {
+      _viewport(tester);
+      final db = sqlite3.openInMemory();
+      addTearDown(db.dispose);
+      final store = SqliteAnnotationStore(db)
+        ..saveAll([
+          _note('body', body: 'ボールペン'),
+          _note('tag', tags: ['ﾍﾟﾝ']),
+          _note('trash', body: 'へ\u309aん', deleted: true),
+        ]);
+      final controller = GlobalSearchController();
+      addTearDown(controller.dispose);
+      Annotation? opened;
+      await _mount(
+        tester,
+        controller,
+        MemoryLibraryCatalog([_book('book')]),
+        store,
+        onNote: (note) async => opened = note,
+      );
+      await _search(tester, 'ぺん');
+      expect(find.text('2 则笔记'), findsOneWidget);
+      expect(find.byKey(const ValueKey('search-note-trash')), findsNothing);
+      expect(find.textContaining('ﾍﾟﾝ', findRichText: true), findsOneWidget);
+      await tester.tap(find.byKey(const ValueKey('search-note-tag')));
+      await tester.pumpAndSettle();
+      expect(opened!.id.value, 'tag');
+      expect(opened!.tags, ['ﾍﾟﾝ']);
+      await tester.pumpWidget(const SizedBox.shrink());
     },
   );
 

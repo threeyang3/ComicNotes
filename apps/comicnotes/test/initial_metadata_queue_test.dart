@@ -8,9 +8,75 @@ import 'package:comicnotes_core/comicnotes_core.dart';
 import 'package:comicnotes_database/comicnotes_database.dart';
 import 'package:comicnotes_library/comicnotes_library.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:comicnotes_l10n/comicnotes_l10n.dart';
 import 'package:sqlite3/sqlite3.dart';
 
 void main() {
+  test(
+    'a refresh cannot bind another provider with the same numeric ID',
+    () async {
+      final harness = _Harness();
+      addTearDown(harness.close);
+      harness.add('a', 'Alpha');
+      harness.store.applyMetadata('a', {
+        'provider': 'ja_wikipedia',
+        'id': 42,
+        'name': 'Alpha',
+      });
+      // The fixture resolves every numeric subject to a Bangumi record.
+      expect(await harness.model.refreshMetadata('a'), isFalse);
+      expect(harness.store.metadata('a')?['provider'], 'ja_wikipedia');
+      expect(harness.metadata.artworks, isEmpty);
+    },
+  );
+
+  testWidgets(
+    'changing language rejects a pending cover and separates candidate caches',
+    (tester) async {
+      final harness = _Harness();
+      addTearDown(harness.close);
+      addTearDown(() => AppLocale.current = AppLanguage.zh);
+      final job = harness.model.matchOnFirstImport(harness.add('a', 'Alpha'));
+      harness.metadata.finishSearch(0);
+      await tester.pump();
+      expect(harness.model.initialMatchCandidates('a', 'Alpha')!.single.id, 1);
+      AppLocale.current = AppLanguage.ja;
+      expect(harness.model.initialMatchCandidates('a', 'Alpha'), isNull);
+      harness.metadata.finishArtwork(0);
+      await tester.pump();
+      expect(harness.store.metadata('a'), isNull);
+      expect(harness.metadata.searches, hasLength(2));
+      harness.metadata.searches.last.completed.complete([
+        SeriesMetadata({'provider': 'ja_wikipedia', 'id': 2, 'name': 'Alpha'}),
+      ]);
+      await tester.pump();
+      harness.metadata.finishArtwork(1);
+      await tester.pump();
+      await job;
+      expect(harness.model.initialMatchCandidates('a', 'Alpha')!.single.id, 2);
+      expect(harness.store.metadata('a')?['provider'], 'ja_wikipedia');
+      AppLocale.current = AppLanguage.zh;
+      expect(harness.model.initialMatchCandidates('a', 'Alpha')!.single.id, 1);
+      expect(harness.store.metadata('a')?['provider'], 'ja_wikipedia');
+    },
+  );
+
+  testWidgets('partial results cannot establish a unique automatic match', (
+    tester,
+  ) async {
+    final harness = _Harness();
+    addTearDown(harness.close);
+    final job = harness.model.matchOnFirstImport(harness.add('a', 'Alpha'));
+    harness.metadata.searches.single.completed.complete(
+      PartialMetadataResults([_metadata(1, 'Alpha')]),
+    );
+    await tester.pump();
+    await job;
+    expect(harness.model.initialMatchCandidates('a', 'Alpha'), isNull);
+    expect(harness.metadata.artworks, isEmpty);
+    expect(harness.store.metadata('a'), isNull);
+  });
+
   testWidgets(
     'automatic matches serialize search and cover downloads and coalesce a series',
     (tester) async {

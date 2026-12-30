@@ -38,6 +38,7 @@ class ReaderTranslationOverlayEntry {
     required this.sourceText,
     required this.translatedText,
     this.isManualCorrection = false,
+    this.sourceSelection,
   });
 
   final String id;
@@ -47,18 +48,26 @@ class ReaderTranslationOverlayEntry {
   final String translatedText;
   final bool isManualCorrection;
 
+  /// Original OCR selection in page coordinates. Null denotes a whole page.
+  /// Multiple blocks may share a selection, and the block box is not the
+  /// region used for looking up that selection's OCR cache.
+  final NormalizedRect? sourceSelection;
+
   bool get hasVisibleText =>
       translatedText.trim().isNotEmpty || sourceText.trim().isNotEmpty;
 
-  ReaderTranslationOverlayEntry copyWith({int? order}) =>
-      ReaderTranslationOverlayEntry(
-        id: id,
-        order: order ?? this.order,
-        region: region,
-        sourceText: sourceText,
-        translatedText: translatedText,
-        isManualCorrection: isManualCorrection,
-      );
+  ReaderTranslationOverlayEntry copyWith({
+    int? order,
+    NormalizedRect? sourceSelection,
+  }) => ReaderTranslationOverlayEntry(
+    id: id,
+    order: order ?? this.order,
+    region: region,
+    sourceText: sourceText,
+    translatedText: translatedText,
+    isManualCorrection: isManualCorrection,
+    sourceSelection: sourceSelection ?? this.sourceSelection,
+  );
 }
 
 /// One explicit translation operation on one real page. Coordinates are in the
@@ -77,6 +86,7 @@ class ReaderTranslationRequest {
     required this.isCurrent,
     this.requestNextSelection,
     this.onOverlayUpdated,
+    this.onClearMachineOverlays,
   });
 
   final DocumentId documentId;
@@ -106,8 +116,12 @@ class ReaderTranslationRequest {
   /// when its onTranslate callback completes before entering selection mode.
   final void Function()? requestNextSelection;
 
-  /// Publishes translated entries for the bound page so the reader can render
-  /// them directly over the comic page as collapsible bubbles.
+  /// Replaces the bubbles for this selection, including when no current
+  /// translations remain. Other selections on the page stay visible.
   final void Function(List<ReaderTranslationOverlayEntry> entries)?
   onOverlayUpdated;
+
+  /// Remove machine results across the document after clearing the local
+  /// caches or changing translation engines. Keep the user's corrections.
+  final void Function()? onClearMachineOverlays;
 }

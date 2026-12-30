@@ -9,6 +9,7 @@ import 'package:comicnotes_database/comicnotes_database.dart';
 import 'package:comicnotes_design/comicnotes_design.dart';
 import 'package:comicnotes_editorial_native/comicnotes_editorial_native.dart';
 import 'package:comicnotes_library/comicnotes_library.dart';
+import 'package:crypto/crypto.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -391,6 +392,29 @@ void main() {
   );
 
   testWidgets(
+    'without Japanese OCR, require an explicit language selection',
+    (tester) async {
+      final fixture = EditorialFixture();
+      addTearDown(fixture.close);
+      final native = _OcrNative(languages: ['en-US']);
+      await _openEditor(tester, _session(fixture, native));
+      await _openOcr(tester);
+      expect(find.text('请选择识别语言'), findsOneWidget);
+      expect(find.textContaining('安装日语光学字符识别'), findsOneWidget);
+      expect(
+        tester
+            .widget<FilledButton>(find.widgetWithText(FilledButton, '识别选区'))
+            .onPressed,
+        isNull,
+      );
+      expect(native.requests, isEmpty);
+      await tester.tap(find.text('关闭'));
+      await tester.pumpAndSettle();
+    },
+    variant: TargetPlatformVariant.only(TargetPlatform.windows),
+  );
+
+  testWidgets(
     'non-Japanese OCR retains copy and chapter tools without Japanese study actions',
     (tester) async {
       final fixture = EditorialFixture(document: _TrackedDocument());
@@ -600,6 +624,10 @@ void main() {
       expect(saved.documentId, editorialBook.value);
       expect(saved.pageId, fixture.document.pageAt(1).id.value);
       expect(saved.pageIndex, 1);
+      expect(
+        saved.pageDigest,
+        sha256.convert(native.requests.single.bytes).toString(),
+      );
       expect(saved.region!.toJson(), {
         'left': 0.0,
         'top': 0.0,
@@ -821,7 +849,9 @@ class _OcrNative extends EditorialTestNative {
     this.available = true,
     this.defer = false,
     this.text = '第二話 風の門',
+    this.languages = const ['en-US', 'ja-JP'],
   });
+  final List<String> languages;
   final bool available, defer;
   final String text;
   final requests = <_Recognition>[];
@@ -829,9 +859,9 @@ class _OcrNative extends EditorialTestNative {
 
   @override
   Future<NativeEditorialCapabilities> capabilities() async => available
-      ? const NativeEditorialCapabilities(
+      ? NativeEditorialCapabilities(
           available: true,
-          languages: ['en-US', 'ja-JP'],
+          languages: languages,
           cbzCopy: false,
           revision: 3,
         )

@@ -27,6 +27,7 @@ WizardStyle=modern dynamic
 
 [Languages]
 Name: "en"; MessagesFile: "compiler:Default.isl"
+Name: "ja"; MessagesFile: "compiler:Languages\Japanese.isl"
 Name: "zhHans"; MessagesFile: "compiler:Languages\ChineseSimplified.isl"
 
 [Files]

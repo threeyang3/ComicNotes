@@ -2,6 +2,7 @@ import 'package:comicnotes_core/comicnotes_core.dart';
 import 'package:comicnotes_l10n/comicnotes_l10n.dart';
 import 'package:comicnotes_library/comicnotes_library.dart';
 
+import '../discovery/metadata_identity.dart';
 import '../settings/app_preferences.dart' show CommunityTagVisibility;
 import 'edition_tags.dart' show editionLabelsForEntry;
 import 'publication_section.dart';
@@ -182,13 +183,16 @@ class MediaLibraryItem {
       summary.publications.single.publication.title,
     null => summary.series.title,
   };
+  late final String sortTitle = japaneseSearchKey(title);
   late final String _bookSearchText = switch (book) {
-    final entry? => [
-      title,
-      entry.publication.title,
-      ?entry.document.title,
-      editionLabel,
-    ].join('\n').toLowerCase(),
+    final entry? => japaneseSearchKey(
+      [
+        title,
+        entry.publication.title,
+        ?entry.document.title,
+        editionLabel,
+      ].join('\n'),
+    ),
     null => '',
   };
 
@@ -239,9 +243,9 @@ class MediaLibraryIndex {
         continue;
       }
       final metadata = metadataFor?.call(summary.series.id.value);
-      final subjectId = metadata?['id'];
+      final subjectId = bangumiSubjectId(metadata);
       final tags = <String>{
-        if (subjectId is int)
+        if (subjectId != null)
           for (final tag
               in personalTagsFor?.call(subjectId) ?? const <String>[])
             if (tag.trim().isNotEmpty) tag.trim(),
@@ -263,21 +267,23 @@ class MediaLibraryIndex {
           seriesPublicationDate(metadata?['releaseDate'], summary.publications);
       final communityRating = _rating(metadata?['score']);
       final personalRating = _rating(
-        subjectId is int ? personalRatingFor?.call(subjectId) : null,
+        subjectId != null ? personalRatingFor?.call(subjectId) : null,
       );
       final seriesTags = Set<String>.unmodifiable(tags);
-      final searchText = [
-        summary.series.title,
-        summary.series.originalTitle ?? '',
-        summary.series.author ?? '',
-        if (!singleBooks)
-          for (final entry in summary.publications)
-            if (!entry.hasPublicationStatus) entry.publication.title,
-        if (metadata?['publisher'] case final String value) value,
-        if (metadata?['aliases'] case final List aliases)
-          ...aliases.whereType<String>(),
-        ...tags,
-      ].join('\n').toLowerCase();
+      final searchText = japaneseSearchKey(
+        [
+          summary.series.title,
+          summary.series.originalTitle ?? '',
+          summary.series.author ?? '',
+          if (!singleBooks)
+            for (final entry in summary.publications)
+              if (!entry.hasPublicationStatus) entry.publication.title,
+          if (metadata?['publisher'] case final String value) value,
+          if (metadata?['aliases'] case final List aliases)
+            ...aliases.whereType<String>(),
+          ...tags,
+        ].join('\n'),
+      );
       // These filters describe series, so keep their order in both views.
       if (tags.isEmpty) unlabelledTags++;
       for (final tag in tags) {
@@ -331,7 +337,7 @@ class MediaLibraryIndex {
     Set<SeriesId> wantToRead = const {},
     bool preferPersonalRating = false,
   }) {
-    final terms = filter.query.trim().toLowerCase().split(RegExp(r'\s+'));
+    final terms = japaneseSearchKey(filter.query.trim()).split(RegExp(r'\s+'));
     final result = _items.where((item) {
       final category = switch (filter.category) {
         MediaLibraryCategory.all => true,
@@ -365,9 +371,7 @@ class MediaLibraryIndex {
           a.rating(preferPersonal: preferPersonalRating),
           b.rating(preferPersonal: preferPersonalRating),
         ),
-        MediaLibrarySort.title => a.title.toLowerCase().compareTo(
-          b.title.toLowerCase(),
-        ),
+        MediaLibrarySort.title => a.sortTitle.compareTo(b.sortTitle),
       };
       if (compared != 0) return compared;
       final series = a.summary.series.id.value.compareTo(

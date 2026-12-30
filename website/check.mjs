@@ -18,7 +18,8 @@ let checked = 0;
 for (const [file, html] of contents) {
   const ids = [...html.matchAll(/\bid="([^"]+)"/g)].map(m => m[1]);
   if (ids.length !== new Set(ids).size) errors.push(`${path.relative(dist, file)}: duplicate id`);
-  if (!/<html lang="zh-CN"/.test(html)) errors.push(`${file}: missing language`);
+  const language = file === path.join(dist, 'guide/ja.html') ? 'ja' : 'zh-CN';
+  if (!html.includes(`<html lang="${language}"`)) errors.push(`${file}: missing language`);
   if (!/<meta name="viewport"/.test(html)) errors.push(`${file}: missing viewport`);
   for (const match of html.matchAll(/\b(?:href|src)="([^"]+)"/g)) {
     const url = match[1].replaceAll('&amp;', '&');
@@ -37,6 +38,14 @@ for (const [file, html] of contents) {
 }
 const home = contents.get(path.join(dist, 'index.html')) ?? '';
 const features = contents.get(path.join(dist, 'guide/features.html')) ?? '';
+const ja = contents.get(path.join(dist, 'guide/ja.html')) ?? '';
+const topicCount = [...ja.matchAll(/<section data-guide-topic>/g)].length;
+if (!home.includes('href="guide/ja.html"') || !features.includes('href="ja.html"') ||
+    !home.includes('location.replace("guide/ja.html")') || topicCount < 14 ||
+    !ja.includes('日本語版 Wikipedia') || !ja.includes('簡体字中国語') ||
+    !ja.includes('OPDS') || !ja.includes('半角カタカナ')) {
+  errors.push('Missing Japanese guide topics, links or language direction');
+}
 const comparison = page => page.match(/<div data-platform-compare>[\s\S]*?<\/table>/)?.[0];
 const table = comparison(home);
 if (!table || table !== comparison(features)) errors.push('Missing or inconsistent platform table');

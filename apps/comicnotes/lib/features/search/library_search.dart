@@ -1,7 +1,10 @@
 import 'package:comicnotes_core/comicnotes_core.dart';
+import 'package:comicnotes_l10n/comicnotes_l10n.dart';
 import 'package:comicnotes_library/comicnotes_library.dart';
 
+import '../library/edition_tags.dart' show editionDisplayLabel;
 import '../library/publication_names.dart';
+import '../library/volume_display_name.dart' show publicationDisplayTitle;
 
 typedef BookSearchHit = ({LibraryEntry entry, String? detail});
 typedef LibraryMatches = ({
@@ -16,7 +19,7 @@ List<LibraryEntry> searchLibraryEntries(
   Map<String, Set<String>> tagsBySeries = const {},
 }) => _match(
   entries,
-  text.trim().toLowerCase(),
+  japaneseSearchKey(text.trim()),
   tagsBySeries,
   books: true,
   noteSources: false,
@@ -32,6 +35,7 @@ class LibrarySearch {
 
   final Map<DocumentId, LibraryEntry> _entries;
   final Map<String, Set<String>> _tags;
+  AppLanguage _language = AppLocale.current;
   String _query = '';
   LibraryMatches _last = _empty;
   bool _hasBooks = false, _hasSources = false;
@@ -47,12 +51,18 @@ class LibrarySearch {
     required bool books,
     required bool noteSources,
   }) {
-    final query = text.trim().toLowerCase();
+    final query = japaneseSearchKey(text.trim());
     if (query.isEmpty) {
       clear();
       return _empty;
     }
     if (!books && !noteSources) return _empty;
+    // Reusing a narrower result would miss newly localized volume and
+    // edition labels after an in-place language change.
+    if (_language != AppLocale.current) {
+      clear();
+      _language = AppLocale.current;
+    }
     if (_query == query &&
         (!books || _hasBooks) &&
         (!noteSources || _hasSources)) {
@@ -99,7 +109,8 @@ LibraryMatches _match(
   bool ordered = false,
 }) {
   if (query.isEmpty) return _empty;
-  bool matches(String? value) => value?.toLowerCase().contains(query) ?? false;
+  bool matches(String? value) =>
+      value != null && japaneseSearchKey(value).contains(query);
 
   final sources = <DocumentId>{};
   final found = <DocumentId, ({String title, BookSearchHit hit})>{};
@@ -107,13 +118,21 @@ LibraryMatches _match(
   for (final entry in entries) {
     final id = entry.document.id;
     final series = entry.series;
-    final title = series.title.toLowerCase();
+    final title = japaneseSearchKey(series.title);
     final sourceMatch =
-        title.contains(query) || matches(entry.publication.title);
+        title.contains(query) ||
+        matches(entry.publication.title) ||
+        (AppLocale.isJapanese &&
+            matches(publicationDisplayTitle(entry.publication)));
     if (noteSources && sourceMatch) sources.add(id);
     if (!books || (!ordered && found.containsKey(id))) continue;
     String? detail;
-    if (!sourceMatch && !matches(series.author) && !matches(entry.edition)) {
+    if (!sourceMatch &&
+        !matches(series.author) &&
+        !matches(entry.edition) &&
+        !(AppLocale.isJapanese &&
+            entry.edition != null &&
+            matches(editionDisplayLabel(entry)))) {
       detail = _otherMatch(entry, matches, tagsBySeries);
       if (detail == null) continue;
     }

@@ -4,7 +4,7 @@ import 'package:comicnotes_l10n/comicnotes_l10n.dart';
 import 'package:comicnotes_library/comicnotes_library.dart';
 import 'package:flutter/material.dart';
 
-import 'edition_tags.dart' show editionIdentityLabel;
+import 'edition_tags.dart' show editionDisplayLabel;
 import 'library_context_menu.dart';
 import 'library_resource_link.dart';
 import 'volume_display_name.dart';
@@ -81,7 +81,7 @@ Future<void> copyDocumentResourceLink(
   markdownLabel: markdown
       ? [
           volumeDisplayName(entry, includeSeries: true),
-          ?editionIdentityLabel(entry),
+          ?editionDisplayLabel(entry),
           tr('从首页查阅'),
         ].join(' · ')
       : null,

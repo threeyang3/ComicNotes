@@ -32,6 +32,7 @@ void main() {
         ),
       );
       expect(requests, isEmpty);
+      expect(find.text('日文 → 简体中文'), findsOneWidget);
       await tester.tap(find.text('DeepL 设置'));
       await tester.pumpAndSettle();
       expect(configurations, 1);

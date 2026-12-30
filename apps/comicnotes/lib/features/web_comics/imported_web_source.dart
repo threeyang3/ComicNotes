@@ -65,7 +65,7 @@ final class ImportedWebSource implements SerialWebSourceSession {
     try {
       session._worker = await Isolate.spawn(
         _run,
-        (session._events.sendPort, bootstrap, module),
+        (session._events.sendPort, bootstrap, module, AppLocale.current),
         onError: session._events.sendPort,
         onExit: session._events.sendPort,
       );
@@ -108,7 +108,7 @@ final class ImportedWebSource implements SerialWebSourceSession {
     final id = _next++;
     final reply = _pending[id] = Completer<Object?>();
     try {
-      port.send([id, method, args]);
+      port.send([id, method, args, AppLocale.current]);
       return await reply.future.timeout(const Duration(seconds: 40));
     } on TimeoutException {
       close();
@@ -139,8 +139,9 @@ final class ImportedWebSource implements SerialWebSourceSession {
   }
 }
 
-void _run((SendPort, String, String) input) async {
-  final (reply, bootstrap, source) = input;
+void _run((SendPort, String, String, AppLanguage) input) async {
+  final (reply, bootstrap, source, initialLanguage) = input;
+  AppLocale.current = initialLanguage;
   final port = ReceivePort();
   final http = WebComicHttp();
   final stop = ReceivePort();
@@ -164,6 +165,10 @@ void _run((SendPort, String, String) input) async {
     return id;
   }
 
+  js.onMessage(
+    'appLocale',
+    (dynamic _) => AppLocale.isJapanese ? 'ja_JP' : 'zh_CN',
+  );
   js.onMessage('dom', (dynamic args) {
     final value = args['value'];
     if (args['action'] == 'parse') {
@@ -234,6 +239,7 @@ void _run((SendPort, String, String) input) async {
       if (lifetime.token.isCancelled) break;
       final id = msg[0] as int;
       final method = msg[1] as String;
+      AppLocale.current = msg[3] as AppLanguage;
       try {
         final result = await lifetime.token
             .wait(

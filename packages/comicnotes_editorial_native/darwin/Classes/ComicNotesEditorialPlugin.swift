@@ -371,7 +371,8 @@ public final class ComicNotesEditorialPlugin: NSObject, FlutterPlugin {
                                work: @escaping (URL, EditorialCancellation) throws -> Any) {
         guard let task = begin(args, result: result) else { return }
         exporting = true
-        chooseDestination(name: Self.safeName(name, fallback: "edited.\(ext)"), extension: ext) { destination in
+        chooseDestination(name: Self.safeName(name, fallback: "edited.\(ext)"), extension: ext,
+                          title: args["panelTitle"] as? String) { destination in
             self.cancelPresentedUI = nil
             guard let destination = destination, !task.cancellation.isCancelled else {
                 self.active = nil; self.exporting = false
@@ -388,9 +389,10 @@ public final class ComicNotesEditorialPlugin: NSObject, FlutterPlugin {
             }
         }
     }
-    private func chooseDestination(name: String, extension ext: String, completion: @escaping (URL?) -> Void) {
+    private func chooseDestination(name: String, extension ext: String, title: String?,
+                                   completion: @escaping (URL?) -> Void) {
         let panel = NSSavePanel()
-        panel.title = "另存新副本（不会覆盖原文件）"
+        panel.title = title ?? "另存新副本（不会覆盖原文件）"
         panel.nameFieldStringValue = name
         panel.allowedFileTypes = [ext]
         panel.canCreateDirectories = true

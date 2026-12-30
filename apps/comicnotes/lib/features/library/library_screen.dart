@@ -1,3 +1,4 @@
+import '../discovery/metadata_identity.dart';
 import '../../app/local_error_log.dart';
 import '../../app/third_party_licenses.dart';
 import 'adaptive_library_navigation.dart';
@@ -1357,7 +1358,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
     final id = summary.series.id;
     final discovery = widget.sources?.discovery;
     final account = discovery?.bangumiAccount;
-    final subjectId = discovery?.store.metadata(id.value)?['id'];
+    final subjectId = bangumiSubjectId(discovery?.store.metadata(id.value));
     final remarkTarget = LibraryRemarkTarget.series(id);
     final reviewTarget = ReviewTarget.series(id);
     return ListenableBuilder(
@@ -1388,17 +1389,14 @@ class _LibraryScreenState extends State<LibraryScreen> {
           target: reviewTarget,
           title: summary.series.title,
           compact: true,
-          loadBangumi:
-              discovery != null &&
-                  account != null &&
-                  subjectId is int &&
-                  subjectId > 0
+          loadBangumi: discovery != null && account != null && subjectId != null
               ? () => loadBangumiPersonalReview(
                   account: account,
                   subjectId: subjectId,
                   isCurrent: () =>
                       mounted &&
-                      discovery.store.metadata(id.value)?['id'] == subjectId,
+                      bangumiSubjectId(discovery.store.metadata(id.value)) ==
+                          subjectId,
                 )
               : null,
         );
@@ -3216,10 +3214,9 @@ class _LibraryScreenState extends State<LibraryScreen> {
   }
 
   Widget? _buildListRelatedLinks(SeriesId id, {bool inTable = false}) {
-    final candidate = widget.sources?.discovery?.store.metadata(
-      id.value,
-    )?['id'];
-    final bangumiId = candidate is int && candidate > 0 ? candidate : null;
+    final bangumiId = bangumiSubjectId(
+      widget.sources?.discovery?.store.metadata(id.value),
+    );
     return widget.buildSeriesRelatedLinks?.call(
           id,
           bangumiId: bangumiId,

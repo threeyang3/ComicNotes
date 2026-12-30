@@ -12,6 +12,7 @@
   <link rel="icon" href="assets/app-icon.png">
   <link rel="stylesheet" href="styles.css">
   <script>
+    if (location.hash === "#ja") location.replace("guide/ja.html");
     (function(){try{var t=localStorage.getItem('manjian-theme');if(t!=='dark'&&t!=='light'){t=window.matchMedia&&window.matchMedia('(prefers-color-scheme: dark)').matches?'dark':'light';}document.documentElement.setAttribute('data-theme',t);}catch(e){}})();
   </script>
   <script defer src="site.js"></script>
@@ -32,6 +33,7 @@
       <a href="#reader">阅读笔记</a>
       <a href="#power">翻译与 MCP</a>
       <a href="guide/index.html">使用指南</a>
+      <a id="ja" href="guide/ja.html" lang="ja" hreflang="ja">日本語</a>
       <button type="button" class="theme-toggle" id="theme-toggle" aria-label="切换浅色或深色暗房主题" title="切换浅色 / 暗房风格">
         <span class="theme-icon" aria-hidden="true">◐</span>
         <span class="theme-label">暗房</span>
@@ -577,8 +579,8 @@
           <li class="rail-step" data-rail-step="0.78">
             <span class="rail-node" aria-hidden="true"></span>
             <span class="rail-ver">v1.0.3+61 · macOS</span>
-            <strong>完整日语界面与日文书目</strong>
-            <p>支持简体中文 / 日本語一键切换，接入日文维基百科与 openBD / NDL 出版元数据。</p>
+            <strong>日语界面与日文书目</strong>
+            <p>支持简体中文 / 日本語一键切换，按界面语言优先查询日文维基百科，可通过 openBD / NDL 查找日版封面。</p>
           </li>
           <li class="rail-step is-current" data-rail-step="0.98">
             <span class="rail-node" aria-hidden="true"></span>

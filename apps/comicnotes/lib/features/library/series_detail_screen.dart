@@ -1,4 +1,5 @@
 import 'library_macos_chrome.dart';
+import '../discovery/metadata_identity.dart';
 import '../editorial/editorial_quick_access.dart';
 import 'library_context_menu.dart';
 import 'library_resource_link_menu.dart';
@@ -539,7 +540,7 @@ class SeriesDetailScreen extends StatelessWidget {
           summary.series.id.value,
         ))
           LibraryMenuCommand(
-            action.label,
+            action.labelFor(model, summary.series.id.value),
             switch (action) {
               SeriesMetadataAction.match ||
               SeriesMetadataAction.rematch => CupertinoIcons.search,
@@ -2483,7 +2484,7 @@ class SeriesDetailScreen extends StatelessWidget {
             ],
           )
         : null;
-    final personal = switch (metadata?['id']) {
+    final personal = switch (bangumiSubjectId(metadata)) {
       final int id => model?.bangumiAccount?.cachedCollection(id)?.tags,
       _ => null,
     };

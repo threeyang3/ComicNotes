@@ -95,9 +95,9 @@ final class ICloudDriveSync: NSObject {
     guard host.attachedSheet == nil else { result(Failure.pickerUnavailable.reply); return }
     choosing = true
     let panel = NSOpenPanel()
-    panel.title = "选择 iCloud Drive 同步文件夹"
-    panel.message = "请在 iCloud Drive 里选择或新建一个漫笺专用文件夹，并在其他设备选择同一个文件夹。"
-    panel.prompt = "选择文件夹"
+    panel.title = ManjianLocale.text("选择 iCloud Drive 同步文件夹", "iCloud Drive の同期フォルダを選択")
+    panel.message = ManjianLocale.text("请在 iCloud Drive 里选择或新建一个漫笺专用文件夹，并在其他设备选择同一个文件夹。", "iCloud Drive で漫箋専用のフォルダを選択または作成し、ほかの端末でも同じフォルダを選んでください。")
+    panel.prompt = ManjianLocale.text("选择文件夹", "フォルダを選択")
     panel.canChooseDirectories = true
     panel.canChooseFiles = false
     panel.canCreateDirectories = true
@@ -109,6 +109,7 @@ final class ICloudDriveSync: NSObject {
     #else
     choosing = true
     let picker = UIDocumentPickerViewController(forOpeningContentTypes: [.folder], asCopy: false)
+    picker.title = ManjianLocale.text("选择 iCloud Drive 同步文件夹", "iCloud Drive の同期フォルダを選択")
     picker.allowsMultipleSelection = false
     picker.delegate = self
     self.picker = picker

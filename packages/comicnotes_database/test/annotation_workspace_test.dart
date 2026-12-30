@@ -1,3 +1,5 @@
+import 'dart:io';
+
 import 'package:comicnotes_annotations/comicnotes_annotations.dart';
 import 'package:comicnotes_core/comicnotes_core.dart';
 import 'package:comicnotes_database/comicnotes_database.dart';
@@ -10,6 +12,8 @@ Annotation note(
   String page = 'page-1',
   int? pageIndex = 1,
   AnnotationKind kind = AnnotationKind.region,
+  String title = '',
+  AnnotationSourceSnapshot? source,
   String body = '',
   List<String> tags = const [],
   int created = 1,
@@ -22,6 +26,8 @@ Annotation note(
   pageId: page,
   pageIndex: pageIndex,
   kind: kind,
+  title: title,
+  source: source,
   body: body,
   tags: tags,
   region: kind == AnnotationKind.region
@@ -35,6 +41,35 @@ List<String> ids(List<Annotation> notes) =>
     notes.map((n) => n.id.value).toList();
 
 void main() {
+  test('Japanese search works after reopening original records', () {
+    final temp = Directory.systemTemp.createTempSync('annotation-search-');
+    addTearDown(() => temp.deleteSync(recursive: true));
+    final path = '${temp.path}/notes.sqlite';
+    final db = sqlite3.open(path);
+    try {
+      SqliteAnnotationStore(
+        db,
+      ).save(note('stored', body: 'ﾍﾟﾝ', tags: ['半角ｶﾅ']));
+    } finally {
+      db.dispose();
+    }
+    final reopened = sqlite3.open(path);
+    addTearDown(reopened.dispose);
+    final words = SqliteVocabularyStore(reopened)..add(term: 'ペン');
+    final store = SqliteAnnotationStore(reopened);
+    expect(words.list(query: 'ぺん').single.term, 'ペン');
+    final saved = store.query(AnnotationQuery(text: 'ぺん')).single;
+    expect(saved.body, 'ﾍﾟﾝ');
+    expect(saved.tags, ['半角ｶﾅ']);
+    expect(store.queryIds(AnnotationQuery(text: 'かな')), [saved.id]);
+    final hidden = AnnotationQuery(
+      text: 'ぺん',
+      visibility: AnnotationVisibility(hiddenDocuments: {saved.documentId}),
+    );
+    expect(store.count(hidden), 0);
+    expect(store.queryIds(hidden), isEmpty);
+  });
+
   for (final sqlite in [false, true]) {
     group(sqlite ? 'SQLite workspace query' : 'Memory workspace query', () {
       late AnnotationStore store;
@@ -133,6 +168,41 @@ void main() {
           ids(store.query(AnnotationQuery(sort: AnnotationSort.createdAt))),
           ['d', 'b', 'a', 'c'],
         );
+      });
+
+      test('folds note and source fields before privacy, count and paging', () {
+        store.saveAll([
+          note('body', body: 'ﾍﾟﾝ', updated: 5),
+          note('title', title: 'ペン', updated: 6),
+          note('tag', tags: ['へ\u309aん', 'ぺん'], updated: 7),
+          note(
+            'snapshot',
+            source: const AnnotationSourceSnapshot(
+              seriesTitle: 'ペンの冒険',
+              publicationTitle: 'ＶＯＬ．１',
+            ),
+            updated: 8,
+          ),
+          note('hidden', document: 'private', body: 'ぺん', updated: 9),
+        ]);
+        for (final text in ['ぺん', ' ﾍﾟﾝ ', 'ヘ\u309aン', 'ペン']) {
+          final query = AnnotationQuery(
+            text: text,
+            visibility: AnnotationVisibility(
+              hiddenDocuments: {const DocumentId('private')},
+            ),
+            sourceMatchDocumentIds: const [DocumentId('private')],
+            offset: 1,
+            limit: 2,
+          );
+          expect(store.count(query), 4);
+          expect(ids(store.query(query)), ['tag', 'title']);
+          expect(store.queryIds(query).map((id) => id.value), ['tag', 'title']);
+        }
+        expect(ids(store.query(AnnotationQuery(text: 'vol.1'))), ['snapshot']);
+        expect(store.count(AnnotationQuery(text: 'へん')), 0);
+        expect(store.count(AnnotationQuery(tags: ['ペン'])), 0);
+        expect(store.count(AnnotationQuery(tags: ['ぺん'])), 1);
       });
 
       test(

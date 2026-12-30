@@ -1,3 +1,4 @@
+import 'package:comicnotes_l10n/comicnotes_l10n.dart';
 import 'package:comicnotes_design/comicnotes_design.dart';
 import 'package:flutter/material.dart';
 
@@ -37,20 +38,15 @@ class SearchResultRow extends StatelessWidget {
   Widget build(BuildContext context) {
     final palette = CNPalette.of(context);
     final theme = Theme.of(context).textTheme;
-    final needle = query.toLowerCase();
+    final needle = japaneseSearchKey(query);
     final highlight = TextStyle(
       color: palette.accentTextOn(palette.canvas),
       fontWeight: FontWeight.w700,
     );
 
     Widget line(String text, TextStyle? style) {
-      // Preserve the original casing. Avoid using folded offsets when a
-      // Unicode case conversion changed the length of the string.
-      final folded = text.toLowerCase();
-      final start = needle.isEmpty || folded.length != text.length
-          ? -1
-          : folded.indexOf(needle);
-      if (start < 0) {
+      final range = japaneseSearchRange(text, needle);
+      if (range == null) {
         return Text(
           _preview(text),
           style: style,
@@ -58,7 +54,7 @@ class SearchResultRow extends StatelessWidget {
           overflow: TextOverflow.ellipsis,
         );
       }
-      final end = start + needle.length;
+      final (:start, :end) = range;
       // A match in the middle of a long note must survive the two-line limit.
       final before = text.substring(0, start);
       final prefix = text.length > 36 || before.contains('\n')
